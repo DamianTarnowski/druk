@@ -24,6 +24,7 @@ public class FileTests
         yield return ("report", Report.Make(3, 80));
         yield return ("specimen", Specimen.Make([.. pictures]));
         yield return ("electronic", ElectronicInvoice.Make());
+        yield return ("graphics", Graphics.Make());
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>
