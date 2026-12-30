@@ -33,6 +33,7 @@ internal static class PngFile
         byte[]? palette = null, transparency = null, profile = null;
         var data = new ByteWriter(file.Length);
         var at = 8;
+        var done = false; // with the pixels, which lie in neighbouring chunks
         for (var first = true; ; first = false)
         {
             if (at + 12 > file.Length) throw new DamagedPictureException("The PNG file is cut short.");
@@ -47,19 +48,28 @@ internal static class PngFile
             {
                 if (!kind.SequenceEqual("IHDR"u8) || body.Length != 13) throw new DamagedPictureException("The PNG file is damaged.");
                 header = ReadHeader(body);
+                continue;
             }
-            else if (kind.SequenceEqual("IDAT"u8)) data.Bytes(body);
-            else if (kind.SequenceEqual("PLTE"u8))
+            if (kind.SequenceEqual("IDAT"u8))
             {
-                if (body.Length == 0 || body.Length % 3 != 0 || body.Length > 768) throw new DamagedPictureException("The PNG file is damaged.");
+                if (done) throw new DamagedPictureException("The PNG file is damaged.");
+                data.Bytes(body);
+                continue;
+            }
+            done = data.Length > 0;
+            if (kind.SequenceEqual("PLTE"u8))
+            {
+                if (palette is not null || done || body.Length == 0 || body.Length % 3 != 0 || body.Length > 768) throw new DamagedPictureException("The PNG file is damaged.");
                 palette = body.ToArray();
             }
             else if (kind.SequenceEqual("tRNS"u8)) transparency = body.ToArray();
             else if (kind.SequenceEqual("iCCP"u8)) profile = ReadProfile(body, header.Kind is 0 or 4 ? 1 : 3);
             else if (kind.SequenceEqual("IEND"u8)) break;
+            else if ((kind[0] & 0x20) == 0) throw new DamagedPictureException("The PNG file has a part that Druk does not know and that matters for the picture.");
         }
         if (header.Kind == 3 && palette is null) throw new DamagedPictureException("The PNG file has no palette.");
         if (header.Kind != 3) palette = null;
+        else Array.Resize(ref palette, 3 << header.Depth); // a colour that the palette leaves out is black
         if (header.Kind is 4 or 6) transparency = null;
 
         long size = 0;
@@ -130,6 +140,8 @@ internal static class PngFile
             using var stream = new ZLibStream(new MemoryStream(packed.ToArray()), CompressionMode.Decompress);
             if (stream.ReadAtLeast(data, size, throwOnEndOfStream: false) < size) throw new DamagedPictureException("The PNG file is cut short.");
             exact = stream.ReadByte() < 0;
+            // The packed data may go into the document as it is, so its own check has to be there and be right.
+            if (exact && (packed.Length < 6 || BinaryPrimitives.ReadUInt32BigEndian(packed[^4..]) != Deflate.Adler(data))) throw new DamagedPictureException("The PNG file is damaged.");
             return data;
         }
         catch (Exception problem) when (problem is InvalidDataException or IOException) // the second when the data asks for a dictionary

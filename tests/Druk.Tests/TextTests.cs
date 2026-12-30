@@ -47,7 +47,8 @@ public class TextTests
     [InlineData("pl-PL", "Idę w~las i~do domu")]
     [InlineData("pl", "na podstawie art.~15 ust.~2 ustawy z~dnia 3~maja 2026~r. o~1~234~567~zł i~7")]
     [InlineData("pl", "(w~tym §~5) kwota 20% z~5~zł, 12~kg oraz 7 osób; nr~5")]
-    [InlineData("pl", "ul.~Długa 5~m. 3, tel. 22~123 45 67, 100~000,50~zł, 2026 100")]
+    [InlineData("pl", "ul.~Długa 5~m. 3, tel.~22~123 45 67, 100~000,50~zł, 2026 100")]
+    [InlineData("pl", "Sowa sp.\u00A0z~o.o., np.~Lis, ks.~Jan i~św.~Anna, w~~domu, por.~art.~5, m. in. to")]
     [InlineData("pl", "koniec w\nnowym wierszu o ")]
     [InlineData("cs-CZ", "k~domu a~v~lese, čl. 5")]
     [InlineData("en", "I saw a cat, art. 15")]
@@ -98,7 +99,12 @@ public class TextTests
         var file = (Document(new Paragraph(text)) with { Page = new() { Width = 5000, Height = 100, Margins = 10 } }).Read();
         var font = Liberation.Sans.Regular;
         double units = 0;
-        for (var i = 0; i < text.Length; i++) units += font.Advance(font.Glyph(text[i])) + (i > 0 ? font.Kern(font.Glyph(text[i - 1]), font.Glyph(text[i])) : 0);
+        ulong taken = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var (left, right) = i > 0 ? font.Kern(Script.Latin, font.Glyph(text[i - 1]), font.Glyph(text[i]), ref taken) : default;
+            units += font.Advance(font.Glyph(text[i])) + left + right;
+        }
         Assert.Equal(units * 10 / font.UnitsPerEm, file.Text(1).Single().Width, 0.02);
     }
 
@@ -113,16 +119,16 @@ public class TextTests
     [Fact]
     public void A_missing_character_is_replaced_only_on_request_and_reported()
     {
-        var done = Document("a漢b字漢").Print(new() { Replacement = '?' });
+        var done = Document("a漢b字漢").Print(new() { Replacement = new('?') });
         Assert.Equal(["a?b??"], new PrintedFile(done.Bytes).Lines(1));
         Assert.Equal([new Rune('字'), new Rune('漢')], done.Replaced);
-        Assert.Equal(PdfRejection.MissingCharacter, Document("a漢").Refuse(new() { Replacement = '漢' }));
+        Assert.Equal(PdfRejection.MissingCharacter, Document("a漢").Refuse(new() { Replacement = new('漢') }));
     }
 
     [Fact]
     public void A_replacement_that_is_missing_too_is_refused()
     {
-        foreach (var replacement in new[] { '\0', '\t', '\n', '\uD800', '\uFFFE', '漢' }) Assert.Equal(PdfRejection.MissingCharacter, Document("a字").Refuse(new() { Replacement = replacement }));
+        foreach (var replacement in new[] { '\0', '\t', '\n', '\uFFFE', '漢' }) Assert.Equal(PdfRejection.MissingCharacter, Document("a字").Refuse(new() { Replacement = new(replacement) }));
     }
 
     [Theory]
@@ -204,4 +210,133 @@ public class TextTests
 
     [Fact]
     public void Page_numbers_in_the_body_are_refused() => Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(new PageNumber())).Refuse());
+
+    private static double Across(params IReadOnlyList<Inline> content) => (Document(new Paragraph(content)) with { Page = new() { Width = 1000, Height = 100, Margins = 10 } }).Read().Text(1) is var pieces
+        ? pieces[^1].X + pieces[^1].Width - pieces[0].X : 0;
+
+    [Fact]
+    public void Pieces_of_a_word_are_kerned_as_one()
+    {
+        var whole = Across("AVA");
+        Assert.True(whole < Across("A") + Across("V") + Across("A") - 1);
+        Assert.Equal(whole, Across("A", "V", "A"), 0.011);
+        Assert.Equal(whole, Across("A", new Text("V", new() { Colour = Colour.Grey(9) }), new Link("https://example.com", "A")), 0.03);
+        Assert.Equal(Across("A") * 1.2 + Across("V"), Across(new Text("A", new() { Size = 12 }), "V"), 0.03);
+        Assert.Single((Document(new Paragraph("A", "V", new Text("A"))) with { Page = Small(3) }).Read().Text(1)); // what looks the same is one piece
+    }
+
+    [Fact]
+    public void No_break_spaces_stretch_but_figure_spaces_do_not()
+    {
+        PrintedFile Even(string space) => (Document(new Paragraph($"aaaa{space}bbbb{space}cccc dddddddddddddd") { Align = Align.Justify }) with { Page = new() { Width = 100, Height = 100, Margins = 10 } }).Read();
+        var first = Even("\u00A0").Text(1)[0];
+        Assert.Equal(90, first.X + first.Width, 0.05);
+        foreach (var still in new[] { "\u2007", "\u202F" }) Assert.True(Even(still).Text(1)[0] is var piece && piece.X + piece.Width < 88, still);
+    }
+
+    [Fact]
+    public void A_letter_wider_than_the_line_is_refused()
+    {
+        Document Narrow(double width) => Document(new Paragraph("W")) with { Page = new() { Width = width, Height = 100, Margins = 0 } };
+        Narrow(9.44).Print();
+        Assert.Equal(PdfRejection.TooLarge, Narrow(9.4).Refuse());
+        Assert.Equal(PdfRejection.TooLarge, (Document(new Paragraph("W") { FirstLineIndent = 95 }) with { Page = new() { Width = 100, Height = 100, Margins = 0 } }).Refuse());
+    }
+
+    [Fact]
+    public void Sizes_are_rounded_before_anything_is_measured()
+    {
+        byte[] Print(double size) => Document(new Paragraph(new string('n', 60)) { Style = new() { Size = size } }).Print().Bytes;
+        Assert.Equal(Print(9.33), Print(28 / 3.0));
+    }
+
+    [Fact]
+    public void Accents_go_on_letters_as_Unicode_says()
+    {
+        // .NET knows the same rules, when it is set up with all of its data. Letters that Unicode changes into others even on their own are left out.
+        var letters = Enumerable.Range(0x41, 0x500).Concat(Enumerable.Range(0x1E00, 0x200)).Select(value => (char)value)
+            .Where(ch => char.IsLetter(ch) && ch.ToString().Normalize(NormalizationForm.FormC) == ch.ToString()).ToArray();
+        var accents = Enumerable.Range(0x300, 0x70).Where(value => value is not (0x340 or 0x341 or 0x343 or 0x344)).Select(value => (char)value).ToArray();
+        foreach (var letter in letters)
+            foreach (var accent in accents) Same($"{letter}{accent}");
+        var random = new Random(5);
+        for (var i = 0; i < 200_000; i++) Same(string.Concat(Enumerable.Range(0, random.Next(2, 7)).Select(_ => random.Next(3) == 0 ? letters[random.Next(letters.Length)] : accents[random.Next(accents.Length)])));
+
+        static void Same(string text)
+        {
+            if (Accents.Compose(text) != text.Normalize(NormalizationForm.FormC)) Assert.Fail(string.Join(' ', text.Select(ch => $"{(int)ch:X4}")));
+        }
+    }
+
+    [Fact]
+    public void Text_that_is_not_text_is_refused_and_not_thrown()
+    {
+        foreach (var text in new[] { "\u0301\uFFFE", "a\uD800\u0301", "\uDC00", "\uFFFF\u0301" }) Assert.Equal(PdfRejection.MissingCharacter, Document(text).Refuse());
+    }
+
+    [Theory]
+    [InlineData("https://żółć.pl/łąka?a=ą b#ę", "https://xn--kda4b0koi.pl/%C5%82%C4%85ka?a=%C4%85%20b#%C4%99")]
+    [InlineData("https://ŻÓŁĆ.PL", "https://xn--kda4b0koi.pl/")]
+    [InlineData("http://bücher.example:8080/x", "http://xn--bcher-kva.example:8080/x")]
+    [InlineData("https://例え.テスト/", "https://xn--r8jz45g.xn--zckzah/")]
+    [InlineData("https://example.com/a%20b", "https://example.com/a%20b")]
+    [InlineData("mailto:me@example.com?subject=Cześć", "mailto:me@example.com?subject=Cze%C5%9B%C4%87")]
+    [InlineData("tel:+48123456789", "tel:+48123456789")]
+    public void Addresses_are_written_as_browsers_send_them(string address, string expected)
+    {
+        var file = Document(new Paragraph(new Link(address, "x"))).Read();
+        Assert.Contains($"/URI ({expected})", file.Object(PrintedFile.References(file.Object(file.Pages[0]), "Annots").Single()));
+    }
+
+    [Fact]
+    public void Addresses_that_open_nothing_are_refused()
+    {
+        foreach (var address in new[] { "javascript:alert(1)", "file:///etc/passwd", "example.com", "", "https://" + new string('ż', 70) + ".pl", "#nowhere" })
+            Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph(new Link(address, "x"))).Refuse());
+        Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new Link("https://example.com/" + new string('a', 33_000), "x"))).Refuse());
+    }
+
+    [Fact]
+    public void A_typeface_that_only_helps_out_need_not_have_everything()
+    {
+        // The bold font has two letters. No bold of Mono is given, so its upright font shows the third.
+        var bold = FontTests.OneOutline(FontTests.Liberation("LiberationSans-Bold"), [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30], "ab");
+        var document = Document(new Paragraph("acb") { Style = TextStyle.Strong }) with { Font = Liberation.Sans with { Bold = bold } };
+        Assert.Equal(PdfRejection.MissingCharacter, document.Refuse());
+        var pieces = (document with { Fallback = [Liberation.Mono with { Bold = null }] }).Read().Text(1);
+        Assert.Equal(["LiberationSans-Bold", "LiberationMono", "LiberationSans-Bold"], pieces.Select(piece => piece.Font));
+        Assert.Equal("c", pieces[1].Text);
+    }
+
+    [Fact]
+    public void A_line_with_nothing_in_it_needs_its_font_only_when_there_is_one()
+    {
+        var plain = new FontFamily(Liberation.Sans.Regular);
+        var paragraph = new Paragraph(new Text("a", new() { Bold = false })) { Style = TextStyle.Strong };
+        (Document(paragraph) with { Font = plain }).Print();
+        Assert.Equal(PdfRejection.MissingFont, (Document(new Paragraph("") { Style = TextStyle.Strong }) with { Font = plain }).Refuse());
+    }
+
+    [Fact]
+    public void Words_joined_by_a_hyphen_may_be_parted_after_it()
+    {
+        Assert.Equal(["Kowalska-", "Nowak"], Lines(60, "Kowalska-Nowak"));
+        Assert.Equal(["Kowalska-Nowak"], Lines(90, "Kowalska-Nowak"));
+        Assert.Equal(["aaaa", "e-mail"], Lines(35, "aaaa e-mail"));
+        Assert.Equal(["od", "2026-01-02"], Lines(55, "od 2026-01-02"));
+    }
+
+    [Fact]
+    public void A_long_address_is_cut_after_a_mark_and_an_amount_is_not()
+    {
+        Assert.Equal(["https://example.com/", "very/long/address?", "number=17"], Lines(95, "https://example.com/very/long/address?number=17"));
+        Assert.Equal(["1234567890", ",12"], Lines(56, "1234567890,12"));
+    }
+
+    [Fact]
+    public void Addresses_can_be_asked_about()
+    {
+        Assert.True(Link.IsAddress("https://example.com"));
+        foreach (var other in new[] { null, "", "www.example.com/pay", "#here", "javascript:alert(1)" }) Assert.False(Link.IsAddress(other));
+    }
 }

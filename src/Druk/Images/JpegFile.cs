@@ -14,7 +14,8 @@ internal static class JpegFile
         var kept = new ByteWriter(file.Length).Byte(0xFF).Byte(0xD8);
         int width = 0, height = 0, channels = 0;
         byte turn = 1;
-        bool adobe = false, jfif = false, letters = false, scanned = false;
+        bool adobe = false, jfif = false, letters = false, scanned = false, huffman = false, quantised = false;
+        ReadOnlySpan<byte> frame = default;
         var profile = new SortedDictionary<int, byte[]>();
         var at = 2;
         while (true)
@@ -46,15 +47,23 @@ internal static class JpegFile
                     if (channels == 4) throw new DamagedPictureException("The JPEG file has CMYK colours. Convert it to RGB first.");
                     if (channels is not (1 or 3) || width == 0 || height == 0 || body.Length != 6 + 3 * channels) throw new DamagedPictureException("The JPEG file is damaged.");
                     if ((long)width * height > Picture.MaxPixels) throw new DamagedPictureException($"The picture has over {Picture.MaxPixels} pixels.");
+                    frame = body[6..];
                     letters = channels == 3 && body[6] == 'R' && body[9] == 'G' && body[12] == 'B';
                     break;
-                case 0xC4 or 0xDB or 0xDD: // tables and the restart interval
+                case 0xC4:
+                    huffman = true;
+                    break;
+                case 0xDB:
+                    quantised = true;
+                    break;
+                case 0xDD: // the restart interval
                     break;
                 case 0xDA:
-                    if (channels == 0) throw new DamagedPictureException("The JPEG file is damaged.");
+                    if (!huffman || !quantised || !FitsFrame(body, frame)) throw new DamagedPictureException("The JPEG file is damaged.");
                     scanned = true;
                     kept.Bytes(segment);
                     var end = EndOfScan(file, at);
+                    if (end == at) throw new DamagedPictureException("The JPEG file is damaged.");
                     kept.Bytes(file[at..end]);
                     at = end;
                     continue;
@@ -86,6 +95,19 @@ internal static class JpegFile
         var dictionary = $"/Width {width} /Height {height} /BitsPerComponent 8 /Filter /DCTDecode" +
             (letters && !adobe && !jfif ? " /DecodeParms <</ColorTransform 0>>" : "");
         return new(width, height, new(dictionary, kept.ToArray(), channels, Profile: icc), turn);
+    }
+
+    /// <summary>Whether the header of a scan is whole and speaks only of colours the picture has.</summary>
+    private static bool FitsFrame(ReadOnlySpan<byte> scan, ReadOnlySpan<byte> frame)
+    {
+        if (scan.Length < 6 || scan[0] is 0 || 3 * scan[0] > frame.Length || scan.Length != 4 + 2 * scan[0]) return false;
+        for (var i = 0; i < scan[0]; i++)
+        {
+            var known = false;
+            for (var j = 0; j < frame.Length; j += 3) known |= frame[j] == scan[1 + 2 * i];
+            if (!known) return false;
+        }
+        return true;
     }
 
     private static DamagedPictureException Cut() => new("The JPEG file is cut short.");

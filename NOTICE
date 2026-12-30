@@ -4,6 +4,14 @@ Copyright 2026 Damian Tarnowski
 The library in src/Druk was written from the specifications of the formats and
 contains no code from other projects.
 
+Unicode data
+------------
+The table of letters with accents in src/Druk/Typography/Accents.cs was made from
+the Unicode Character Database.
+
+Copyright (c) 1991-2024 Unicode, Inc. Used under the Unicode License v3,
+https://www.unicode.org/license.txt
+
 Liberation fonts
 ----------------
 src/Druk.Fonts.Liberation contains the Liberation fonts 2.1.5, unmodified.

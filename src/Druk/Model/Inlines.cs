@@ -25,9 +25,14 @@ public sealed record Link : Inline
     public Link(string target, params IReadOnlyList<Inline> content)
     {
         ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(content);
-        (Target, Content) = (target, content.Count > 0 ? content : [target]);
+        (Target, Content) = (target, Fixed<Inline>.Of(content is { Count: 0 } ? [target] : content));
     }
+
+    /// <summary>
+    /// Whether a document may link to this address: it starts with <c>http:</c>, <c>https:</c>, <c>mailto:</c> or <c>tel:</c> and is written as such addresses
+    /// are. A document with any other is refused, so ask first about one that a user typed.
+    /// </summary>
+    public static bool IsAddress(string? text) => text is not null && Pdf.Address.Clean(text) is not null;
 
     /// <summary>Where it leads.</summary>
     public string Target { get; }

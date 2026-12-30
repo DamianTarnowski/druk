@@ -12,12 +12,9 @@ internal sealed class Effort(int pages, CancellationToken ct)
 
     private long _left = Math.Max(100, pages) * OnPage;
 
-    /// <summary>For laying the whole document out once more.</summary>
-    public void Renew() => _left = Math.Max(100, pages) * OnPage;
-
     public void Add(int amount)
     {
         ct.ThrowIfCancellationRequested();
-        if ((_left -= amount) < 0) throw new RefusedException(PdfRejection.TooManyPages, $"The document holds more than fits on {Math.Max(100, pages)} pages.");
+        if ((_left -= amount) < 0) throw new RefusedException(PdfRejection.TooMuchWork, $"The document holds more than fits on {Math.Max(100, pages)} pages.");
     }
 }

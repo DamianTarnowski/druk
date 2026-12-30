@@ -2,17 +2,20 @@ using System.Numerics;
 
 namespace Druk.Typography;
 
+/// <summary>Scripts Druk sets. A font may kern each in its own way.</summary>
+internal enum Script { Latin, Cyrillic, Greek }
+
 /// <summary>
 /// How much closer two neighbouring glyphs stand. Newer fonts say it in <c>GPOS</c>, older ones in <c>kern</c>; when both are there the newer one counts,
-/// as in browsers. Only pairs are read, which is all that Latin, Greek and Cyrillic text needs.
+/// as in browsers. Only pairs are read, and of them only the advances, which is all that Latin, Greek and Cyrillic text needs.
 /// </summary>
 internal sealed class Kerning
 {
     private const int MostSubtables = 2000; // the largest fonts have a few hundred
 
-    private readonly FontTable _gpos, _pairs;
-    private readonly int[][] _lookups = [];
-    private readonly int _pairCount;
+    private readonly FontTable _gpos;
+    private readonly int[][][] _lookups = []; // for each script the lookups in the order they apply, for each lookup its subtables
+    private readonly List<(FontTable Pairs, int Count, bool Instead)> _older = [];
 
     public Kerning(FontTable gpos, FontTable kern)
     {
@@ -21,60 +24,96 @@ internal sealed class Kerning
             _gpos = gpos;
             _lookups = ReadLookups(gpos);
         }
-        if (_lookups.Length > 0 || kern.Length < 4 || kern.U16(0) != 0) return;
+        if (_lookups.Any(script => script.Length > 0) || kern.Length < 4 || kern.U16(0) != 0) return;
         var at = 4;
         for (var i = 0; i < kern.U16(2) && at + 14 <= kern.Length; i++)
         {
-            var length = kern.U16(at + 2);
-            if (kern.U16(at + 4) is var coverage && coverage >> 8 == 0 && (coverage & 7) == 1)
+            int length = kern.U16(at + 2), coverage = kern.U16(at + 4);
+            if (coverage >> 8 == 0)
             {
-                _pairs = kern.From(at + 14);
+                var pairs = kern.From(at + 14);
                 // The length has only 16 bits and overflows in large fonts, so the count is held to what is really there.
-                _pairCount = Math.Min(kern.U16(at + 6), _pairs.Length / 6);
-                return;
+                var count = Math.Min(kern.U16(at + 6), pairs.Length / 6);
+                length = Math.Max(length, 14 + 6 * count);
+                if ((coverage & 7) == 1) _older.Add((pairs, count, (coverage & 8) != 0)); // along the line, and not the least a pair may have
+                if (_older.Count > 100) throw new DamagedFontException("The font has far too many kerning tables.");
             }
             if (length < 6) return;
             at += length;
         }
     }
 
-    public int Between(ushort left, ushort right)
+    /// <summary>What two neighbours add to their advances. <paramref name="taken"/> has a bit for each lookup that has used the left one up as the end of a pair.</summary>
+    public (int Left, int Right) Between(Script script, ushort left, ushort right, ref ulong taken)
     {
-        var total = 0;
-        foreach (var lookup in _lookups)
-            foreach (var subtable in lookup)
-                if (InSubtable(_gpos.From(subtable), left, right) is { } value)
+        int first = 0, second = 0;
+        var lookups = _lookups.Length == 0 ? [] : _lookups[(int)script];
+        for (var i = 0; i < lookups.Length; i++)
+        {
+            var bit = 1UL << i;
+            if ((taken & bit) != 0)
+            {
+                taken &= ~bit;
+                continue;
+            }
+            foreach (var subtable in lookups[i])
+                if (InSubtable(_gpos.From(subtable), left, right) is var (one, two, both))
                 {
-                    total += value;
+                    (first, second) = (first + one, second + two);
+                    if (both) taken |= bit;
                     break; // the first subtable that knows the pair settles it
                 }
-        if (_pairCount == 0) return total;
+        }
+        foreach (var (pairs, count, instead) in _older)
+            if (InPairs(pairs, count, left, right) is { } value) first = instead ? value : first + value;
+        return (first, second);
+    }
+
+    private static int? InPairs(FontTable pairs, int count, ushort left, ushort right)
+    {
         var wanted = (uint)left << 16 | right;
-        for (int low = 0, high = _pairCount - 1; low <= high;)
+        for (int low = 0, high = count - 1; low <= high;)
         {
             var middle = (low + high) / 2;
-            var pair = _pairs.U32(6 * middle);
-            if (pair == wanted) return _pairs.S16(6 * middle + 4);
+            var pair = pairs.U32(6 * middle);
+            if (pair == wanted) return pairs.S16(6 * middle + 4);
             if (pair < wanted) low = middle + 1;
             else high = middle - 1;
         }
-        return total;
+        return null;
     }
 
-    /// <summary>Places of all pair subtables behind the 'kern' feature of the scripts Druk sets, one array for each lookup, in the order they apply.</summary>
-    private static int[][] ReadLookups(FontTable gpos)
+    private static int[][][] ReadLookups(FontTable gpos)
     {
-        var scripts = gpos.From(gpos.U16(4));
-        var features = gpos.From(gpos.U16(6));
-        var lookups = gpos.From(gpos.U16(8));
-        var used = new SortedSet<int>();
-        var steps = 0;
-        for (var i = 0; i < scripts.U16(0); i++)
+        const uint Default = 0x44464C54, Latin = 0x6C61746E, Cyrillic = 0x6379726C, Greek = 0x6772656B; // DFLT, latn, cyrl, grek
+        var known = new Dictionary<int, int[]>(); // scripts mostly share their lookups
+        int steps = 0, subtables = 0;
+        return [.. new[] { Latin, Cyrillic, Greek }.Select(ForScript)];
+
+        // Any number of entries may point to one place, so a small table can ask for a great deal of work.
+        void Step()
         {
-            if (scripts.U32(2 + 6 * i) is not (0x44464C54 or 0x6C61746E or 0x6379726C or 0x6772656B)) continue; // DFLT, latn, cyrl, grek
-            var script = scripts.From(scripts.U16(6 + 6 * i));
-            if (script.U16(0) == 0) continue;
+            if (++steps > 100_000) throw new DamagedFontException("The font has far too many kerning features.");
+        }
+
+        int[][] ForScript(uint wanted)
+        {
+            var scripts = gpos.From(gpos.U16(4));
+            FontTable? own = null, common = null, latin = null;
+            for (var i = 0; i < scripts.U16(0); i++)
+            {
+                Step();
+                var tag = scripts.U32(2 + 6 * i);
+                if (tag != wanted && tag is not (Default or Latin)) continue;
+                var place = scripts.From(scripts.U16(6 + 6 * i));
+                if (tag == wanted) own ??= place;
+                else if (tag == Default) common ??= place;
+                else latin ??= place;
+            }
+            if ((own ?? common ?? latin) is not { } script || script.U16(0) == 0) return [];
             var language = script.From(script.U16(0));
+            var features = gpos.From(gpos.U16(6));
+            var used = new SortedSet<int>();
             for (var j = 0; j < language.U16(4); j++)
             {
                 Step();
@@ -87,17 +126,21 @@ internal sealed class Kerning
                     used.Add(feature.U16(4 + 2 * k));
                 }
             }
+            var found = used.Select(Lookup).Where(places => places.Length > 0).ToArray();
+            return found.Length <= 64 ? found : throw new DamagedFontException("The font has far too many kerning tables.");
         }
-        var found = new List<int[]>();
-        var subtables = 0;
-        foreach (var index in used)
+
+        // The places of the pair subtables of a lookup.
+        int[] Lookup(int index)
         {
-            if (index >= lookups.U16(0)) continue;
+            if (known.TryGetValue(index, out var places)) return places;
+            var lookups = gpos.From(gpos.U16(8));
+            if (index >= lookups.U16(0)) return known[index] = [];
             var start = gpos.U16(8) + lookups.U16(2 + 2 * index);
             var lookup = gpos.From(start);
             var kind = lookup.U16(0);
-            if (kind is not (2 or 9)) continue;
-            var places = new List<int>();
+            if (kind is not (2 or 9)) return known[index] = [];
+            var found = new List<int>();
             for (var i = 0; i < lookup.U16(4); i++)
             {
                 var place = start + lookup.U16(6 + 2 * i);
@@ -108,26 +151,19 @@ internal sealed class Kerning
                 }
                 if (place >= gpos.Length) continue;
                 if (++subtables > MostSubtables) throw new DamagedFontException("The font has far too many kerning tables.");
-                places.Add(place);
+                found.Add(place);
             }
-            if (places.Count > 0) found.Add([.. places]);
-        }
-        return [.. found];
-
-        // Any number of entries may point to one place, so a small table can ask for a great deal of work.
-        void Step()
-        {
-            if (++steps > 100_000) throw new DamagedFontException("The font has far too many kerning features.");
+            return known[index] = [.. found];
         }
     }
 
-    private static int? InSubtable(FontTable table, ushort left, ushort right)
+    /// <summary>What a pair adds to the first and to the second advance, and whether the second glyph is used up by it.</summary>
+    private static (int Left, int Right, bool Both)? InSubtable(FontTable table, ushort left, ushort right)
     {
         var covered = Coverage(table.From(table.U16(2)), left);
         if (covered < 0) return null;
         int first = table.U16(4), second = table.U16(6);
         int firstSize = 2 * BitOperations.PopCount((uint)first), secondSize = 2 * BitOperations.PopCount((uint)second);
-        var advance = (first & 4) != 0 ? 2 * BitOperations.PopCount((uint)first & 3) : -1; // the horizontal advance, after two values that may be missing
         switch (table.U16(0))
         {
             case 1:
@@ -138,7 +174,7 @@ internal sealed class Kerning
                 {
                     var middle = (low + high) / 2;
                     var glyph = set.U16(2 + size * middle);
-                    if (glyph == right) return advance < 0 ? 0 : set.S16(2 + size * middle + 2 + advance);
+                    if (glyph == right) return Values(set, 2 + size * middle + 2);
                     if (glyph < right) low = middle + 1;
                     else high = middle - 1;
                 }
@@ -146,10 +182,15 @@ internal sealed class Kerning
             case 2:
                 int leftClass = Class(table.From(table.U16(8)), left), rightClass = Class(table.From(table.U16(10)), right);
                 if (leftClass >= table.U16(12) || rightClass >= table.U16(14)) return null;
-                return advance < 0 ? 0 : table.S16((int)Math.Min(int.MaxValue, 16 + ((long)leftClass * table.U16(14) + rightClass) * (firstSize + secondSize) + advance));
+                return Values(table, (int)Math.Min(int.MaxValue / 2, 16 + ((long)leftClass * table.U16(14) + rightClass) * (firstSize + secondSize)));
             default:
                 return null;
         }
+
+        (int, int, bool) Values(FontTable from, int at) => (Advance(from, at, first), Advance(from, at + firstSize, second), second != 0);
+
+        // The horizontal advance comes after two values that may be missing.
+        static int Advance(FontTable from, int at, int format) => (format & 4) == 0 ? 0 : from.S16(at + 2 * BitOperations.PopCount((uint)format & 3));
     }
 
     private static int Coverage(FontTable table, ushort glyph)

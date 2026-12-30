@@ -8,18 +8,17 @@ public sealed record Table : Block
     /// <summary>Makes a table with these columns.</summary>
     public Table(params IReadOnlyList<TableColumn> columns)
     {
-        ArgumentNullException.ThrowIfNull(columns);
-        Columns = columns;
+        Columns = Fixed<TableColumn>.Of(columns);
     }
 
     /// <summary>The columns, from the left.</summary>
     public IReadOnlyList<TableColumn> Columns { get; }
 
     /// <summary>Rows at the top, repeated on every page.</summary>
-    public IReadOnlyList<TableRow> Header { get; init; } = [];
+    public IReadOnlyList<TableRow> Header { get; init => field = Fixed<TableRow>.Of(value); } = Fixed<TableRow>.Empty;
 
     /// <summary>The rows.</summary>
-    public IReadOnlyList<TableRow> Rows { get; init; } = [];
+    public IReadOnlyList<TableRow> Rows { get; init => field = Fixed<TableRow>.Of(value); } = Fixed<TableRow>.Empty;
 
     /// <summary>Room around the contents of a cell.</summary>
     public Sides Padding { get; init; } = new(4, 3);
@@ -35,6 +34,12 @@ public sealed record Table : Block
 
     /// <summary>A line under the header.</summary>
     public Line? HeaderLine { get; init; }
+
+    /// <summary>A line above the table, and again at the top of every page it goes over to.</summary>
+    public Line? TopLine { get; init; }
+
+    /// <summary>A line below the table, and below the part of it on every page.</summary>
+    public Line? BottomLine { get; init; }
 
     /// <summary>The colour behind the header.</summary>
     public Colour? HeaderBackground { get; init; }
@@ -68,8 +73,7 @@ public sealed record TableRow
     /// <param name="cells">Strings, blocks or <see cref="Cell"/>, from the left. Together they fill all the columns that cells from above do not reach into.</param>
     public TableRow(params IReadOnlyList<Cell> cells)
     {
-        ArgumentNullException.ThrowIfNull(cells);
-        Cells = cells;
+        Cells = Fixed<Cell>.Of(cells);
     }
 
     /// <summary>The cells, from the left.</summary>

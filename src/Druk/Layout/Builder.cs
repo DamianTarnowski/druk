@@ -32,7 +32,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         var box = Make(block, width, around);
         box.Before = Check(block.SpaceBefore, nameof(Block.SpaceBefore));
         box.After = Check(block.SpaceAfter, nameof(Block.SpaceAfter));
-        box.KeepWithNext = block.KeepWithNext || block is Heading;
+        box.KeepWithNext = block.KeepWithNext || block is Heading || box is ColumnBox { EndKeeps: true };
         box.Solid = block.KeepTogether || block is Heading;
         box.Id = block.Id;
         _depth--;
@@ -46,15 +46,14 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             case Paragraph paragraph:
                 var look = around.With(paragraph.Style, paragraph.Align);
                 Check(paragraph.LinesTogether, nameof(Paragraph.LinesTogether), 1, 1000);
-                return Text(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether);
+                return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether);
             case Heading heading:
                 var level = HeadingLook(heading, around);
-                var box = Text(Shape(heading, heading.Content, level.Style, keep: false), width, level.Align, 0, 1);
+                var box = Lines(Shape(heading, heading.Content, level.Style, keep: false), width, level.Align, 0, 1);
                 if (heading.Bookmark) box.Bookmark = (heading.Level, Plain(heading.Content));
                 return box;
             case Column column:
-                var inside = around.With(column.Style);
-                return new ColumnBox([.. column.Blocks.Where(item => item is not null).Select(item => Build(item, width, inside))], Check(column.Gap, nameof(Column.Gap)));
+                return Stack(column.Blocks, nameof(Column.Blocks), 0, column.Blocks.Count, width, around.With(column.Style), Check(column.Gap, nameof(Column.Gap)));
             case Row row:
                 return MakeRow(row, width, around);
             case Frame frame:
@@ -70,7 +69,12 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 Check(code.Size, "The size of a QR code", 1, width + 0.01);
                 Check(code.QuietZone, nameof(QrCode.QuietZone), 0, 40);
                 if (!Enum.IsDefined(code.Correction)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no correction {code.Correction} of QR codes.");
-                var matrix = QrMatrix.Make(code.Text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{code.Text.Length} characters are too many for one QR code.");
+                var text = code.Text ?? "";
+                for (var i = 0; i < text.Length; i++)
+                    if (char.IsSurrogatePair(text, i)) i++;
+                    else if (char.IsSurrogate(text[i])) throw new RefusedException(PdfRejection.MissingCharacter, "The text of a QR code has half of a character in it.");
+                var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
+                effort.Add(matrix.Size * matrix.Size / 8);
                 return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size) };
             case Rule rule:
                 var length = Math.Min(Check(rule.Width ?? width, "The length of a rule"), width);
@@ -95,11 +99,20 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return shape;
     }
 
-    private static TextBox Text(TextShape shape, double width, Align align, double indent, int together)
+    /// <summary>Some blocks of a list one under another.</summary>
+    public ColumnBox Stack(IReadOnlyList<Block> blocks, string name, int from, int to, double width, Around around, double gap)
     {
-        var lines = shape.Break(width, indent, align == Align.Justify);
-        return new(shape, lines, 0, lines.Count, width, align, together);
+        var boxes = new List<Box>(to - from);
+        for (var i = from; i < to; i++)
+            try
+            {
+                if (blocks[i] is { } block) boxes.Add(Build(block, width, around));
+            }
+            catch (RefusedException refused) when (refused.In($"{name}[{i}]")) { }
+        return new([.. boxes], gap);
     }
+
+    private static TextBox Lines(TextShape shape, double width, Align align, double indent, int together) => new(shape, shape.Break(width, indent, align == Align.Justify), width, align, together);
 
     private static double Shift(Align align, double spare) => align switch { Align.Centre => spare / 2, Align.Right => spare, _ => 0 };
 
@@ -115,15 +128,31 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     private RowBox MakeRow(Row row, double width, Around around)
     {
         var free = width - Check(row.Gap, nameof(Row.Gap)) * Math.Max(0, row.Items.Count - 1);
-        var widths = Widths([.. row.Items.Select(item => item.Width)], free, i => Measure(row.Items[i].Content, around));
+        var widths = Widths([.. row.Items.Select(item => item?.Width ?? Width.Auto)], free, i => MeasureItem(row, i, around));
         var parts = new (Box?, double)[row.Items.Count];
         double x = 0;
         for (var i = 0; i < parts.Length; i++)
         {
-            parts[i] = (Build(row.Items[i].Content, widths[i], around), x);
+            try
+            {
+                parts[i] = (Build(row.Items[i]?.Content, widths[i], around), x);
+            }
+            catch (RefusedException refused) when (refused.In($"{nameof(Row.Items)}[{i}]")) { }
             x += widths[i] + row.Gap;
         }
         return new(parts, row.Align);
+    }
+
+    private (double Least, double Most) MeasureItem(Row row, int index, Around around)
+    {
+        try
+        {
+            return Measure(row.Items[index]?.Content, around);
+        }
+        catch (RefusedException refused) when (refused.In($"{nameof(Row.Items)}[{index}]"))
+        {
+            throw;
+        }
     }
 
     private FrameBox MakeFrame(Frame frame, double width, Around around)
@@ -151,19 +180,35 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     private ColumnBox MakeList(List list, double width, Around around)
     {
+        around = around.With(list.Style);
+        var (marks, indent) = Marks(list, around);
+        var items = new Box[marks.Length];
+        for (var i = 0; i < items.Length; i++)
+            try
+            {
+                items[i] = new ListItemBox(Build(marks[i], Math.Max(indent, 0.01), around with { Align = Align.Left }), Build(list.Items[i], width - indent, around), indent);
+            }
+            catch (RefusedException refused) when (refused.In($"{nameof(List.Items)}[{i}]")) { }
+        return new(items, Check(list.Gap, nameof(List.Gap)));
+    }
+
+    /// <summary>What stands before the items, and how far those stand from the edge: as far as was asked for, or more when a mark needs it.</summary>
+    private (Paragraph[] Marks, double Indent) Marks(List list, Around around)
+    {
         var indent = Check(list.Indent, nameof(List.Indent));
         if (list.Start > int.MaxValue - list.Items.Count) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
-        var items = new Box[list.Items.Count];
-        for (var i = 0; i < items.Length; i++)
+        var marks = new Paragraph[list.Items.Count];
+        for (var i = 0; i < marks.Length; i++)
         {
-            var marker = Build(new Paragraph(list.Marker?.Invoke(list.Start + i) ?? "–"), Math.Max(indent, 1), around with { Align = Align.Left });
-            items[i] = new ListItemBox(marker, Build(list.Items[i], width - indent, around), indent);
+            marks[i] = new(list.Marker?.Invoke(list.Start + i) ?? "–");
+            if (Measure(marks[i], around).Most is var wide and > 0) indent = Math.Max(indent, wide + around.Style.Size!.Value * 0.3);
         }
-        return new(items, Check(list.Gap, nameof(List.Gap)));
+        return (marks, indent);
     }
 
     private (double Width, double Height) PictureSize(Image image, double room)
     {
+        if (image.Picture is null) throw new RefusedException(PdfRejection.Misplaced, "An image has no picture.");
         double wide = image.Picture.Width, high = image.Picture.Height;
         if (image.Width is { } width) Check(width, "The width of a picture", 0.1);
         if (image.Height is { } height) Check(height, "The height of a picture", 0.1);
@@ -198,10 +243,12 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             case Heading heading:
                 return Shape(heading, heading.Content, HeadingLook(heading, around).Style, keep: true).Widths(0);
             case Column column:
-                return Widest(column.Blocks, around.With(column.Style));
+                return Widest(column.Blocks, nameof(Column.Blocks), around.With(column.Style));
             case List list:
-                var items = Widest(list.Items, around);
-                return (items.Least + list.Indent, items.Most + list.Indent);
+                var inside = around.With(list.Style);
+                var items = Widest(list.Items, nameof(List.Items), inside);
+                var indent = Marks(list, inside).Indent;
+                return (items.Least + indent, items.Most + indent);
             case Frame frame:
                 if (frame.Width is { } fixedWidth) return (fixedWidth, fixedWidth);
                 var (least, most) = Measure(frame.Content, around.With(frame.Style));
@@ -209,10 +256,11 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             case Row row:
                 var gaps = row.Gap * Math.Max(0, row.Items.Count - 1);
                 (double Least, double Most) sum = (gaps, gaps);
-                foreach (var item in row.Items)
+                for (var i = 0; i < row.Items.Count; i++)
                 {
-                    var part = item.Width.Kind == WidthKind.Points ? (item.Width.Value, item.Width.Value) : Measure(item.Content, around);
-                    sum = (sum.Least + part.Item1, sum.Most + part.Item2);
+                    var wide = row.Items[i]?.Width ?? Width.Auto;
+                    var part = wide.Of(wide.Kind == WidthKind.Points ? default : MeasureItem(row, i, around));
+                    sum = (sum.Least + part.Least, sum.Most + part.Most);
                 }
                 return sum;
             case Table table:
@@ -229,28 +277,31 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         }
     }
 
-    private (double Least, double Most) Widest(IReadOnlyList<Block> blocks, Around around)
+    private (double Least, double Most) Widest(IReadOnlyList<Block> blocks, string name, Around around)
     {
         (double Least, double Most) widest = (0, 0);
-        foreach (var block in blocks)
-        {
-            var one = Measure(block, around);
-            widest = (Math.Max(widest.Least, one.Least), Math.Max(widest.Most, one.Most));
-        }
+        for (var i = 0; i < blocks.Count; i++)
+            try
+            {
+                var one = Measure(blocks[i], around);
+                widest = (Math.Max(widest.Least, one.Least), Math.Max(widest.Most, one.Most));
+            }
+            catch (RefusedException refused) when (refused.In($"{name}[{i}]")) { }
         return widest;
     }
 
-    /// <summary>
-    /// Shares out the width. Fixed parts get what they ask for. Parts that follow their contents get what they would like, or when that is too much, something
-    /// between that and the least they can do with. Shares divide the rest.
-    /// </summary>
+    /// <summary>Shares out the room between parts that stand side by side.</summary>
+    /// <param name="wanted">What each asked for.</param>
+    /// <param name="room">The room for all of them.</param>
+    /// <param name="measure">Width of the longest word of a part, and the width with no line broken.</param>
     public static double[] Widths(ReadOnlySpan<Width> wanted, double room, Func<int, (double Least, double Most)> measure)
     {
         var widths = new double[wanted.Length];
         var least = new double[wanted.Length];
-        double shares = 0, leasts = 0, mosts = 0, sharesLeast = 0, rest = room;
+        double floors = 0, leasts = 0, mosts = 0, shares = 0, shareFloors = 0, shareLeasts = 0, rest = room;
         for (var i = 0; i < widths.Length; i++)
         {
+            var floor = Check(wanted[i].Floor, "The least width");
             switch (wanted[i].Kind)
             {
                 case WidthKind.Points:
@@ -258,26 +309,44 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                     break;
                 case WidthKind.Share:
                     shares += Check(wanted[i].Value, "A share of the width", 0.001, 1_000_000);
+                    shareFloors += floor;
                     break;
                 default:
-                    (least[i], widths[i]) = measure(i);
+                    (least[i], widths[i]) = wanted[i].Of(measure(i));
+                    floors += floor;
                     leasts += least[i];
                     mosts += widths[i];
                     break;
             }
         }
-        if (rest < -0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Fixed widths add up to {room - rest:0.#} points, and there is room for {room:0.#}."));
-        if (mosts > 0 && shares > 0) // the columns that share the rest must still have room for their longest words
-            for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Share) sharesLeast += measure(i).Least;
-        var forAuto = Math.Max(rest - sharesLeast, Math.Min(leasts, rest * 0.8));
-        for (var i = 0; i < widths.Length; i++)
+        if (rest - floors - shareFloors < -0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Fixed widths add up to {room - rest + floors + shareFloors:0.#} points, and there is room for {room:0.#}."));
+        if (mosts > 0)
         {
-            if (wanted[i].Kind != WidthKind.Auto || mosts <= 0) continue;
-            if (mosts > forAuto) widths[i] = leasts > 0 && leasts >= forAuto ? least[i] * forAuto / leasts : least[i] + (widths[i] - least[i]) * (forAuto - leasts) / (mosts - leasts);
-            else if (shares == 0) widths[i] *= forAuto / mosts;
+            // The parts that share the rest must still have room for their longest words, and they keep their proportions.
+            for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Share) shareLeasts = Math.Max(shareLeasts, wanted[i].Of(measure(i)).Least / wanted[i].Value * shares);
+            // When not all words fit whatever is done, those of the shares are the ones to be cut: the others are mostly numbers.
+            var forAuto = Math.Clamp(Math.Max(rest - shareLeasts, Math.Min(leasts, rest * 0.9)), floors, Math.Max(floors, rest - shareFloors));
+            for (var i = 0; i < widths.Length; i++)
+            {
+                if (wanted[i].Kind != WidthKind.Auto) continue;
+                if (leasts > forAuto) widths[i] = wanted[i].Floor + (least[i] - wanted[i].Floor) * (forAuto - floors) / (leasts - floors);
+                else if (mosts > forAuto) widths[i] = least[i] + (widths[i] - least[i]) * (forAuto - leasts) / (mosts - leasts);
+                else if (shares == 0) widths[i] *= forAuto / mosts;
+            }
+            for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Auto) rest -= widths[i];
         }
-        for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Auto) rest -= widths[i];
-        for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Share) widths[i] = Math.Max(0, rest) * wanted[i].Value / shares;
+        // A share smaller than it may be takes what it must, and the others divide what is left.
+        for (var again = shares > 0; again;)
+        {
+            again = false;
+            for (var i = 0; i < widths.Length; i++)
+            {
+                if (wanted[i].Kind != WidthKind.Share || widths[i] > 0 || rest * wanted[i].Value / shares >= wanted[i].Floor) continue;
+                widths[i] = wanted[i].Floor;
+                (rest, shares, again) = (rest - widths[i], shares - wanted[i].Value, true);
+            }
+        }
+        for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Share && widths[i] == 0) widths[i] = Math.Max(0, rest) * wanted[i].Value / shares;
         return widths;
     }
 }

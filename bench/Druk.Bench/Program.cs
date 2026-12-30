@@ -18,24 +18,24 @@ if (args is ["run", var wanted, .. var rest])
     var file = make();
     var first = clock.Elapsed.TotalMilliseconds;
     var peak = Peak();
-    var times = new List<double>();
-    long allocated = 0;
+    var (times, allocated) = (new List<double>(), new List<long>());
     for (var total = Stopwatch.StartNew(); times.Count < 200 && total.Elapsed < TimeSpan.FromSeconds(6);)
     {
         var before = GC.GetTotalAllocatedBytes(precise: true);
         clock.Restart();
         make();
         times.Add(clock.Elapsed.TotalMilliseconds);
-        allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+        allocated.Add(GC.GetTotalAllocatedBytes(precise: true) - before);
     }
     times.Sort();
+    allocated.Sort();
     if (rest is [var folder]) File.WriteAllBytes(Path.Combine(folder, wanted.Replace(' ', '-') + ".pdf"), file);
-    Console.WriteLine($"| {wanted} | {first:0} | {times[times.Count / 2]:0.0} | {file.Length / 1024.0:0} | {allocated / 1048576.0:0.0} | {peak / 1048576.0:0} |");
+    Console.WriteLine($"| {wanted} | {first:0} | {times[times.Count / 2]:0.0} | {file.Length / 1024.0:0} | {allocated[allocated.Count / 2] / 1048576.0:0.0} | {peak / 1048576.0:0} |");
     return;
 }
 
 if (args is [var target]) Directory.CreateDirectory(target);
-Console.WriteLine("| | First, ms | Next (median), ms | File, KB | Allocated by .NET, MB | Peak memory of the process after the first, MB |\n|---|---|---|---|---|---|");
+Console.WriteLine("| | First, ms | Next (median), ms | File, KB | Allocated by .NET (median), MB | Peak memory of the process after the first, MB |\n|---|---|---|---|---|---|");
 foreach (var (name, _) in makers)
 {
     using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [.. Path.GetFileNameWithoutExtension(Environment.ProcessPath) == "dotnet" ? [typeof(DrukFiles).Assembly.Location] : Array.Empty<string>(), "run", name, .. args]))!;

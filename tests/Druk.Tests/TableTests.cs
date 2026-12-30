@@ -38,7 +38,7 @@ public class TableTests
     public void A_row_higher_than_a_page_is_divided_with_the_header_on_every_page()
     {
         var pages = Pages(4, new Table(100, 100) { Padding = None, Header = [new("H", "I")], Rows = [new(Lines("a", 7), "b"), new("c", "d")] });
-        Assert.Equal(["HI a1b a2 a3", "HI a4 a5 a6", "HI a7 cd"], pages);
+        Assert.Equal(["HI a1b a2 a3", "HI a4 a5", "HI a6 a7 cd"], pages);
     }
 
     [Fact]
@@ -113,5 +113,59 @@ public class TableTests
         var words = string.Join(' ', Enumerable.Repeat("słowo", 30));
         var file = (Document(new Table(Width.Auto, Width.Auto) { Padding = 2, Rows = [new(words, "krótko"), new(words, words)] }) with { Page = Small(60) }).Read();
         Assert.All(file.Text(1), piece => Assert.True(piece.X + piece.Width <= 210.05, piece.ToString()));
+    }
+
+    private static string Strokes(PrintedFile file, int page) => string.Join('|', System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[page - 1]), "Contents"))), @"\S+ (\S+) m \S+ \S+ l S").Select(match => match.Groups[1].Value));
+
+    [Fact]
+    public void Lines_above_and_below_come_back_on_every_page()
+    {
+        var line = new Line(1, Colour.Black);
+        var file = (Document(Two(5) with { TopLine = line, BottomLine = line }) with { Page = Small(3), Gap = 0 }).Read();
+        var (top, end) = (10 + 3 * LineHeight + 0.5, 10.5);
+        string At(double y) => Math.Round(y, 2).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal([$"{At(top)}|{At(end)}", $"{At(top)}|{At(end)}", $"{At(top)}|{At(top - 2 * LineHeight)}"], Enumerable.Range(1, 3).Select(page => Strokes(file, page)));
+        file = (Document(new Table(100) { Padding = None, Header = [new("H") { LineAbove = line }], Rows = [new("a")] }) with { Page = Small(3), Gap = 0 }).Read();
+        Assert.Equal(At(top), Strokes(file, 1));
+        Assert.Equal("", Strokes((Document(new Table(100) { TopLine = line, BottomLine = line }) with { Page = Small(3) }).Read(), 1));
+        Assert.Equal(PdfRejection.WrongNumber, Document(Two(1) with { BottomLine = new(-1, Colour.Black) }).Refuse());
+    }
+
+    [Fact]
+    public void Rows_of_no_height_beside_a_tall_cell_leave_no_empty_page()
+    {
+        Assert.Equal(["A", "B"], Pages(1, new Table(50) { Padding = None, Rows = [new(new Cell("A\nB") { Rows = 2 }), new()] }));
+        Assert.Equal(["A", "B", "C", "x"], Pages(1, new Table(50) { Padding = None, Rows = [new(new Cell("A\nB\nC") { Rows = 3 }), new(), new(), new("x")] }));
+    }
+
+    [Fact]
+    public void Tables_in_one_another_are_divided_without_doubling_the_work_at_every_level()
+    {
+        Block cell = "A\nB";
+        for (var i = 0; i < 40; i++) cell = i % 2 == 0 ? new Table(50) { Padding = None, Rows = [new(cell)] } : new Row(new RowItem(cell, 50));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(["A", "B"], Pages(1, cell));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void Amounts_stay_whole_beside_a_word_that_has_to_be_cut_anyway()
+    {
+        const string Amount = "1\u00A0219\u00A0326\u00A0285,20";
+        var table = new Table(Width.Share(), Width.Auto, Width.Auto, Width.Auto) { Rows = [new(new string('W', 30), Amount, Amount, Amount)] };
+        var file = (Document(table) with { Page = new() { Width = 300, Height = 400, Margins = 0 } }).Read();
+        Assert.Equal(3, file.Text(1).Count(piece => piece.Text == Amount));
+    }
+
+    [Fact]
+    public void Columns_are_never_narrower_than_they_were_asked_to_be()
+    {
+        double[] Edges(params Width[] widths) => [.. (Document(new Table([.. widths.Select(width => new TableColumn(width))]) { Padding = 0, Rows = [new([.. widths.Select((_, i) => (Cell)$"{i}")])] })
+            with { Page = new() { Width = 200, Height = 100, Margins = 0 } }).Read().Text(1).Select(piece => Math.Round(piece.X, 1))];
+        Assert.Equal([0, 50, 125], Edges(Width.Auto.AtLeast(50), Width.Share(), Width.Share()));
+        Assert.Equal([0, 80, 110], Edges(Width.Share().AtLeast(80), Width.Share(), Width.Share(3)));
+        Assert.Equal([0, 30, 100], Edges(Width.Points(20).AtLeast(30), Width.Auto.AtLeast(70), Width.Share()));
+        Assert.Equal(PdfRejection.TooLarge, (Document(new Table(Width.Auto.AtLeast(150), Width.Share().AtLeast(100)) { Rows = [new("a", "b")] }) with { Page = new() { Width = 200, Height = 100, Margins = 0 } }).Refuse());
+        Assert.Equal(PdfRejection.WrongNumber, Document(new Table(Width.Auto.AtLeast(double.NaN)) { Rows = [new("a")] }).Refuse());
     }
 }

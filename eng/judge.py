@@ -8,7 +8,7 @@
     Poppler     draws every file without a complaint; its text is the text that went in
     HarfBuzz    kerning of every pair of letters
     fontTools   outlines and widths of the glyphs in a file against the font they came from
-    zxing-cpp   reads the QR codes
+    zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
     PDFium      draws every picture; Pillow says how it should look
     LittleCMS   the colour profile against its own sRGB
 
@@ -38,8 +38,8 @@ def structure(file):
     if code != 0 or "WARNING" in said:
         return f"qpdf: {file.name}: {said[-300:]}"
     done = subprocess.run(["pdftoppm", "-r", "30", str(file)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    if done.stderr:
-        return f"Poppler: {file.name}: {done.stderr[:300]}"
+    if done.returncode or done.stderr:
+        return f"Poppler: {file.name}: {done.returncode} {done.stderr[:300]}"
     return None
 
 
@@ -47,9 +47,11 @@ def archive(flavour, files):
     problems = []
     parts = [files[i::4] for i in range(4) if files[i::4]]
     with ThreadPoolExecutor(4) as pool:
-        for _, said in pool.map(lambda part: run(os.environ.get("VERAPDF", "verapdf"), "--flavour", flavour, "--format", "text", "-v", *part), parts):
+        for part, (_, said) in zip(parts, pool.map(lambda part: run(os.environ.get("VERAPDF", "verapdf"), "--flavour", flavour, "--format", "text", "-v", *part), parts)):
             problems += [f"veraPDF {flavour}: {line}" for line in said.splitlines() if line and not line.startswith("PASS")]
-            passed.append(said.count("PASS "))
+            if (fine := sum(line.startswith("PASS ") for line in said.splitlines())) != len(part):
+                problems.append(f"veraPDF {flavour}: {fine} files passed out of {len(part)}")
+            passed.append(fine)
     return problems
 
 
@@ -58,10 +60,15 @@ passed = []
 
 def text(file):
     wanted = file.with_suffix(".txt").read_text("utf-8")
-    _, found = run("pdftotext", "-enc", "UTF-8", file, "-")
-    strip = lambda value: re.sub(r"\s", "", value)
-    if strip(wanted) != strip(found):
-        a, b = strip(wanted), strip(found)
+    layout = ["-layout"] if file.stem == "prose" else []  # otherwise Poppler takes away every hyphen at the end of a line
+    _, found = run("pdftotext", "-enc", "UTF-8", *layout, file, "-")
+    # The long lists of characters are read without spaces; in prose the spaces count, and a hyphen at the end of a line is not part of the word.
+    if file.stem == "prose":
+        found = re.sub(r"(nie|za|po|mi|naj)-\n\s*", r"\1", re.sub(r"(Kowalska-)\n\s*", r"\1", found.replace("\f", "")))
+        a, b = (" ".join(value.replace("\u00ad", "").split()) for value in (wanted, found))
+    else:
+        a, b = (re.sub(r"\s", "", value) for value in (wanted, found))
+    if a != b:
         at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         return f"text: {file.name}: from character {at}: {a[at:at + 20]!r} became {b[at:at + 20]!r}"
     return None
@@ -82,13 +89,14 @@ def kerning(job):
     off = {tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
     wrong = []
     for line in listing.read_text().splitlines():
-        left, right, value = map(int, line.split())
+        script, *numbers = line.split()
+        left, right, value = map(int, numbers)
         widths = []
         for kern in (True, False):
             buffer = hb.Buffer()
             buffer.add_codepoints([left, right])
             buffer.guess_segment_properties()
-            buffer.script, buffer.language, buffer.direction = "Latn", "pl", "ltr"
+            buffer.script, buffer.language, buffer.direction = {"Latin": "Latn", "Cyrillic": "Cyrl", "Greek": "Grek"}[script], "pl", "ltr"
             hb.shape(font, buffer, {**off, "kern": kern})
             widths.append(sum(position.x_advance for position in buffer.glyph_positions))
         if widths[0] - widths[1] != value:
@@ -117,13 +125,20 @@ def kerning(job):
 
 
 def code(file):
+    import pypdfium2
     import zxingcpp
 
     wanted, *rows = file.read_text("utf-8").split("\n")
     image = np.array([[0 if module == "1" else 255 for module in row] for row in rows], np.uint8)
     image = np.pad(image, 4, constant_values=255).repeat(4, 0).repeat(4, 1)
-    found = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
-    return None if len(found) == 1 and found[0].text == json.loads(wanted) else f"QR: {file.stem}: {[one.text[:40] for one in found]}"
+    printed = np.asarray(pypdfium2.PdfDocument(file.with_suffix(".pdf"))[0].render(scale=1).to_pil().convert("L"))
+    for name, one in (("", image), (" on a page", printed)):
+        found = zxingcpp.read_barcodes(one, formats=zxingcpp.BarcodeFormat.QRCode)
+        if len(found) != 1 or found[0].text != json.loads(wanted):
+            return f"QR: {file.stem}{name}: {[one.text[:40] for one in found]}"
+    if printed.shape != image.shape or (np.abs(printed.astype(int) - image) > 100).any():
+        return f"QR: {file.stem}: the page does not show the same modules"
+    return None
 
 
 def picture(job):

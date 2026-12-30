@@ -113,12 +113,15 @@ internal sealed class PdfFile
     {
         var plain = true;
         foreach (var ch in value) plain &= ch is >= ' ' and <= '~';
-        return plain ? Literal(value) : "<FEFF" + Convert.ToHexString(Encoding.BigEndianUnicode.GetBytes(value)) + ">";
+        if (plain) return Literal(value);
+        Fits(2 + 2 * (long)value.Length, value);
+        return "<FEFF" + Convert.ToHexString(Encoding.BigEndianUnicode.GetBytes(value)) + ">";
     }
 
     /// <summary>A string of bytes in parentheses.</summary>
     public static string Literal(string ascii)
     {
+        Fits(ascii.Length, ascii);
         var text = new StringBuilder(ascii.Length + 2).Append('(');
         foreach (var ch in ascii)
         {
@@ -126,6 +129,12 @@ internal sealed class PdfFile
             text.Append(ch);
         }
         return text.Append(')').ToString();
+    }
+
+    /// <summary>PDF/A allows no string of more bytes.</summary>
+    private static void Fits(long bytes, string value)
+    {
+        if (bytes > 32_767) throw new Layout.RefusedException(PdfRejection.TooLarge, $"A title, an address or the like has {value.Length} characters, more than a PDF can hold in one place: '{value[..40]}...'.");
     }
 
     public static string Number(double value, int decimals = 2) => Encoding.ASCII.GetString(new ByteWriter(24).Number(value, decimals).Written);

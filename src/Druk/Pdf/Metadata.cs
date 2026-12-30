@@ -23,7 +23,7 @@ internal static class Metadata
         Entry("Producer", Producer);
         if (document.Created is { } created)
         {
-            var stamp = "D:" + created.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + Offset(created, "'") + (created.Offset == TimeSpan.Zero ? "" : "'");
+            var stamp = "D:" + created.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + Offset(created, "'");
             Entry("CreationDate", stamp);
             Entry("ModDate", stamp);
         }

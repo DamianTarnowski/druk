@@ -32,7 +32,11 @@ internal abstract class Box
     /// Divides the box so that the first part is no higher than <paramref name="room"/>. Null means that it has to go to the next page whole. With
     /// <paramref name="force"/> there is no better page to go to, so only what cannot be divided at all stays whole.
     /// </summary>
-    public Cut? Split(double room, bool force) => Solid && !force || room <= 0 ? null : Finish(Divide(room, force));
+    public Cut? Split(double room, bool force) =>
+        room <= 0 || Solid && !force ? null : Finish(Divide(room, false) ?? (force ? Divide(room, true) : null)); // even then, first a place where nothing suffers
+
+    /// <summary>Whether there is nothing left to print, so that no page has to be started for it.</summary>
+    public virtual bool Nothing => false;
 
     /// <summary>Takes the shortest possible part off the end, to go along with what follows.</summary>
     public Cut? SplitEnd() => Solid ? null : Finish(DivideEnd());
@@ -57,13 +61,20 @@ internal sealed class TextBox : Box
     private readonly int _start, _end, _together;
     private readonly double _width;
     private readonly Align _align;
+    private double[]? _tops; // of every line of the paragraph, and the end of the last; made when it is first divided
 
-    public TextBox(TextShape shape, List<TextShape.Line> lines, int start, int end, double width, Align align, int together)
+    public TextBox(TextShape shape, List<TextShape.Line> lines, double width, Align align, int together)
     {
-        (_shape, _lines, _start, _end, _width, _align, _together) = (shape, lines, start, end, width, align, together);
+        (_shape, _lines, _end, _width, _align, _together) = (shape, lines, lines.Count, width, align, together);
         double height = 0;
-        for (var i = start; i < end; i++) height += lines[i].Height;
+        foreach (var line in lines) height += line.Height;
         Height = height;
+    }
+
+    private TextBox(TextBox whole, int start, int end)
+    {
+        (_shape, _lines, _start, _end, _width, _align, _together, _tops) = (whole._shape, whole._lines, start, end, whole._width, whole._align, whole._together, whole._tops);
+        (Height, Shift) = (_tops![end] - _tops[start], whole.Shift);
     }
 
     public override void Draw(Painter painter, double x, double y)
@@ -85,7 +96,15 @@ internal sealed class TextBox : Box
 
     protected override Cut? DivideEnd() => _end - _start >= 2 * _together ? At(_end - _together) : null;
 
-    private Cut At(int line) => new(new TextBox(_shape, _lines, _start, line, _width, _align, _together) { Shift = Shift }, new TextBox(_shape, _lines, line, _end, _width, _align, _together) { Shift = Shift });
+    private Cut At(int line)
+    {
+        if (_tops is null)
+        {
+            _tops = new double[_lines.Count + 1];
+            for (var i = 0; i < _lines.Count; i++) _tops[i + 1] = _tops[i] + _lines[i].Height;
+        }
+        return new(new TextBox(this, _start, line), new TextBox(this, line, _end));
+    }
 }
 
 /// <summary>Boxes one under another.</summary>
@@ -108,7 +127,17 @@ internal sealed class ColumnBox : Box
         Height = height;
     }
 
-    public int Count => _parts.Count;
+    public override bool Nothing
+    {
+        get
+        {
+            for (var i = 0; i < _parts.Count; i++) if (!_parts[i].Nothing) return false;
+            return Id is null;
+        }
+    }
+
+    /// <summary>Whether the last box wants to stay with whatever comes after this column.</summary>
+    public bool EndKeeps => _parts.Count > 0 && _parts[_parts.Count - 1].KeepWithNext;
 
     private static double[] Tops(Box[] boxes, double gap)
     {
@@ -162,7 +191,7 @@ internal sealed class ColumnBox : Box
         var at = _parts.Count - 1;
         if (at < 0) return null;
         if (_parts[at].SplitEnd() is { } cut) return At(at, cut);
-        while (at > 0 && _parts[at - 1].KeepWithNext) at--;
+        for (; at > 0 && _parts[at - 1].KeepWithNext; at--) if (_parts[at - 1].SplitEnd() is { } end) return At(at - 1, end);
         return at > 0 ? new(Part(_parts.Before(at)), Part(_parts.After(at))) : null;
     }
 
@@ -270,7 +299,7 @@ internal sealed class CodeBox : Box
 
     public CodeBox(QrMatrix code, QrCode look) => (_code, _look, Height) = (code, look, look.Size);
 
-    public override void Draw(Painter painter, double x, double y) => painter.Code(_code, x, y, _look.Size, _look.QuietZone, _look.Colour);
+    public override void Draw(Painter painter, double x, double y) => painter.Code(_code, x, y, _look.Size, _look.QuietZone, _look.Colour, _look.Background);
 }
 
 internal sealed class RuleBox : Box
@@ -287,6 +316,8 @@ internal sealed class RuleBox : Box
 internal sealed class SpaceBox : Box
 {
     public SpaceBox(double height) => Height = height;
+
+    public override bool Nothing => Id is null;
 
     public override void Draw(Painter painter, double x, double y) { }
 

@@ -4,13 +4,13 @@ using Druk.Pdf;
 namespace Druk.Layout;
 
 /// <summary>Draws one page. Places are counted from the top left corner; the file counts from the bottom, and only this class knows.</summary>
-internal sealed class Painter(Resources resources, double pageHeight)
+internal sealed class Painter(Resources resources, double pageHeight, ByteWriter operations)
 {
     private readonly record struct State(Colour? Fill, Colour? Stroke, double LineWidth, FontUse? Font, double Size, double Opacity);
 
     private static readonly State Fresh = new(null, null, 1, null, 0, 1);
 
-    private readonly ByteWriter _ops = new(4096);
+    private readonly ByteWriter _ops = operations;
     private readonly Stack<State> _saved = [];
     private State _state = Fresh;
 
@@ -45,9 +45,15 @@ internal sealed class Painter(Resources resources, double pageHeight)
         }
         _ops.Text("BT ").Number(x).Byte((byte)' ').Number(pageHeight - baseline).Text(" Td [<");
         double wanted = 0, pen = 0;
+        var together = 0;
         foreach (ref readonly var glyph in glyphs)
         {
             if (glyph.Slot == 0) continue;
+            if (++together > 16_000) // PDF/A allows no string of more than 32,767 bytes, and every glyph takes two
+            {
+                _ops.Text("><");
+                together = 1;
+            }
             var drift = Math.Round((pen - wanted) * 1000 / size);
             if (drift != 0)
             {
@@ -153,8 +159,9 @@ internal sealed class Painter(Resources resources, double pageHeight)
         Matrix(a, b, c, d, e, f).Text(" /P").Int(resources.Picture(picture)).Text(" Do Q\n");
     }
 
-    public void Code(QrMatrix code, double x, double y, double side, int quiet, Colour colour)
+    public void Code(QrMatrix code, double x, double y, double side, int quiet, Colour colour, Colour? background)
     {
+        if (background is { } behind) Rectangle(x, y, side, side, behind);
         Fill(colour);
         var module = side / (code.Size + 2 * quiet);
         _ops.Text("q ");

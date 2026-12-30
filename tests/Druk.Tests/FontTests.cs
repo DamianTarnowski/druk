@@ -9,7 +9,7 @@ public class FontTests
 {
     private const string Sample = "AVAW Ty. Zażółć gęślą jaźń ½ „a”";
 
-    private static byte[] Liberation(string name)
+    internal static byte[] Liberation(string name)
     {
         using var stream = typeof(Fonts.Liberation).Assembly.GetManifestResourceStream(name)!;
         var data = new byte[stream.Length];
@@ -68,6 +68,49 @@ public class FontTests
         Assert.Contains("licence", problem);
     }
 
+    [Theory]
+    [InlineData(1)] // no part of the font alone
+    [InlineData(2)] // only pictures of the letters
+    public void A_font_that_forbids_what_Druk_does_with_it_is_refused(byte rights)
+    {
+        var data = Liberation("LiberationSans-Regular");
+        for (var i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(4)); i++)
+            if (data.AsSpan(12 + 16 * i, 4).SequenceEqual("OS/2"u8)) data[BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(12 + 16 * i + 8)) + 8] = rights;
+        Assert.False(Font.TryLoad(data, out _, out var problem));
+        Assert.Contains("a part of it", problem);
+    }
+
+    [Fact]
+    public void A_font_keeps_its_own_copy_of_the_file()
+    {
+        var data = Liberation("LiberationSans-Regular");
+        var font = Font.Load(data);
+        Array.Clear(data);
+        Assert.Equal(Printing.Document(Sample).Print().Bytes, (Printing.Document(Sample) with { Font = new(font) }).Print().Bytes);
+    }
+
+    [Theory]
+    [InlineData("latn", 4, 0, true)] // the first advance
+    [InlineData("latn", 0, 4, true)] // the second
+    [InlineData("DFLT", 4, 0, true)]
+    [InlineData("cyrl", 4, 0, false)] // for another script
+    public void Kerning_belongs_to_a_script_and_to_either_glyph(string script, int first, int second, bool counts)
+    {
+        var plain = Liberation("LiberationSans-Regular");
+        var font = Font.Load(plain);
+        ushort a = font.Glyph('A'), v = font.Glyph('V'), cyrillic = font.Glyph('А');
+        // One pair in a list of pairs: A and V 200 units closer. The Cyrillic А has a glyph of its own.
+        byte[] Pair(ushort left) => Table(table => table.U16(1).U16(18).U16(first).U16(second).U16(1).U16(12).U16(1).U16(v).U16(65_536 - 200).U16(1).U16(1).U16(left));
+        double Width(ushort left, string text) => (Printing.Document(text) with { Font = new(Font.Load(With(plain, "GPOS", Kerns(1, 1, 1, Lookup(1, Pair(left)), script)))) }).Read().Text(1) is [var piece] ? piece.Width : 0;
+        var full = (font.Advance(a) + font.Advance(v)) * 10.0 / font.UnitsPerEm;
+        Assert.Equal(counts ? full - 200 * 10.0 / font.UnitsPerEm : full, Width(a, "AVi") - font.Advance(font.Glyph('i')) * 10.0 / font.UnitsPerEm, 0.03);
+        if (script == "cyrl" && cyrillic != a) Assert.NotEqual(0, Width(cyrillic, "АV"));
+    }
+
+    [Fact]
+    public void An_outline_with_no_contours_is_a_space() =>
+        (Printing.Document("A") with { Font = new(OneOutline(Liberation("LiberationSans-Regular"), new byte[10], "A")) }).Print();
+
     [Fact]
     public void A_damaged_font_prints_or_is_refused()
     {
@@ -87,7 +130,7 @@ public class FontTests
                     data[start + random.Next(random.Next(2) == 0 ? Math.Min(length, 64) : length)] = (byte)random.Next(256);
                 }
             if (!Font.TryLoad(data, out var font, out _)) return;
-            if (new Document { Font = new(font), Body = [new Paragraph(Sample), new Table(Width.Auto) { HeaderStyle = new(), Header = [new(Sample)] }] }.ToPdf(new() { Replacement = ' ' }) is PdfResult.Done) Interlocked.Increment(ref printed);
+            if (new Document { Font = new(font), Body = [new Paragraph(Sample), new Table(Width.Auto) { HeaderStyle = new(), Header = [new(Sample)] }] }.ToPdf(new() { Replacement = new(' ') }) is PdfResult.Done) Interlocked.Increment(ref printed);
         });
         Assert.InRange(printed, 50, 1490);
     }
@@ -115,11 +158,11 @@ public class FontTests
     }
 
     /// <summary>A GPOS table with these scripts, features of a script, lookups of a feature, and one lookup.</summary>
-    private static byte[] Kerns(int scripts, int features, int lookups, byte[] lookup) => Table(table =>
+    private static byte[] Kerns(int scripts, int features, int lookups, byte[] lookup, string script = "latn") => Table(table =>
     {
         int feature = 10 + 2 + 6 * scripts + 4 + 6 + 2 * features, list = feature + 8 + 4 + 2 * lookups;
         table.U32(0x00010000).U16(10).U16(feature).U16(list).U16(scripts);
-        for (var i = 0; i < scripts; i++) table.Text("latn").U16(2 + 6 * scripts);
+        for (var i = 0; i < scripts; i++) table.Text(script).U16(2 + 6 * scripts);
         table.U16(4).U16(0).U16(0).U16(0xFFFF).U16(features);
         for (var i = 0; i < features; i++) table.U16(0);
         table.U16(1).Text("kern").U16(8).U16(0).U16(lookups);
@@ -193,7 +236,7 @@ public class FontTests
     }
 
     /// <summary>A font in which all these characters look the same.</summary>
-    private static Font OneOutline(byte[] font, byte[] outline, string characters)
+    internal static Font OneOutline(byte[] font, byte[] outline, string characters)
     {
         const int Glyph = 5;
         var count = Font.Load(font).GlyphCount;

@@ -5,7 +5,10 @@ public abstract record Block
 {
     private protected Block() { }
 
-    /// <summary>A name that <see cref="Link"/> can lead to and <see cref="PdfResult.Done.Places"/> gives the page of.</summary>
+    /// <summary>
+    /// A name that <see cref="Link"/> can lead to and <see cref="PdfResult.Done.Places"/> gives the page of. In a header or a footer it means the first page
+    /// where that is printed.
+    /// </summary>
     public string? Id { get; init; }
 
     /// <summary>Empty room above, in points. Left out at the top of a page.</summary>
@@ -31,8 +34,7 @@ public sealed record Paragraph : Block
     /// <param name="content">Strings, <see cref="Text"/>, <see cref="Link"/> and the like, one after another.</param>
     public Paragraph(params IReadOnlyList<Inline> content)
     {
-        ArgumentNullException.ThrowIfNull(content);
-        Content = content;
+        Content = Fixed<Inline>.Of(content);
     }
 
     /// <summary>What it says.</summary>
@@ -61,8 +63,7 @@ public sealed record Heading : Block
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(level, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(level, 6);
-        ArgumentNullException.ThrowIfNull(content);
-        (Level, Content) = (level, content);
+        (Level, Content) = (level, Fixed<Inline>.Of(content));
     }
 
     /// <summary>From 1, the most important, to 6.</summary>
@@ -77,7 +78,7 @@ public sealed record Heading : Block
     /// <summary>Where lines stand.</summary>
     public Align? Align { get; init; }
 
-    /// <summary>Whether it becomes a bookmark.</summary>
+    /// <summary>Whether it becomes a bookmark. In headers and footers it never does.</summary>
     public bool Bookmark { get; init; } = true;
 }
 
@@ -87,8 +88,7 @@ public sealed record Column : Block
     /// <summary>Puts blocks one under another.</summary>
     public Column(params IReadOnlyList<Block> blocks)
     {
-        ArgumentNullException.ThrowIfNull(blocks);
-        Blocks = blocks;
+        Blocks = Fixed<Block>.Of(blocks);
     }
 
     /// <summary>The blocks, from the top.</summary>
@@ -107,8 +107,7 @@ public sealed record Row : Block
     /// <summary>Puts blocks side by side.</summary>
     public Row(params IReadOnlyList<RowItem> items)
     {
-        ArgumentNullException.ThrowIfNull(items);
-        Items = items;
+        Items = Fixed<RowItem>.Of(items);
     }
 
     /// <summary>The parts, from the left.</summary>
@@ -171,24 +170,29 @@ public sealed record List : Block
     /// <summary>Makes a list.</summary>
     public List(params IReadOnlyList<Block> items)
     {
-        ArgumentNullException.ThrowIfNull(items);
-        Items = items;
+        Items = Fixed<Block>.Of(items);
     }
 
     /// <summary>The items.</summary>
     public IReadOnlyList<Block> Items { get; }
 
-    /// <summary>What stands before an item, given its number, which starts with <see cref="Start"/>. Left out, it is a dash.</summary>
+    /// <summary>
+    /// What stands before an item, given its number, which starts with <see cref="Start"/>. Left out, it is a dash. An exception thrown here comes out of
+    /// <see cref="Document.ToPdf"/>, and the same document is the same file only when the answers stay the same.
+    /// </summary>
     public Func<int, string>? Marker { get; init; }
 
     /// <summary>The number of the first item.</summary>
     public int Start { get; init; } = 1;
 
-    /// <summary>How far the items stand from the left edge, in points.</summary>
+    /// <summary>How far the items stand from the left edge, in points. When a mark is wider they all stand further.</summary>
     public double Indent { get; init; } = 18;
 
     /// <summary>Room between items, in points.</summary>
     public double Gap { get; init; } = 3;
+
+    /// <summary>The look of the items and their marks, where they say nothing themselves.</summary>
+    public TextStyle? Style { get; init; }
 
     /// <summary>For <see cref="Marker"/>: 1., 2., 3.</summary>
     public static string Numbers(int number) => number.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".";
@@ -230,6 +234,9 @@ public sealed record QrCode(string Text) : Block
     /// <summary>Colour of the dark modules.</summary>
     public Colour Colour { get; init; } = Colour.Black;
 
+    /// <summary>The colour behind the code and its quiet zone. White unless set, because on a dark page readers find nothing. Null leaves the page as it is.</summary>
+    public Colour? Background { get; init; } = Colour.White;
+
     /// <summary>Where it stands.</summary>
     public Align? Align { get; init; }
 }
@@ -265,6 +272,6 @@ public sealed record Rule(Line Line) : Block
 /// <param name="Height">Height in points.</param>
 public sealed record Spacer(double Height) : Block;
 
-/// <summary>Ends the page. It may stand only directly in <see cref="Document.Body"/>.</summary>
+/// <summary>Ends the page. It may stand only directly in <see cref="Document.Body"/>. Its <see cref="Block.Id"/> is a name for the next page.</summary>
 /// <param name="Page">How the pages from here on look, if they change.</param>
 public sealed record PageBreak(PageSetup? Page = null) : Block;

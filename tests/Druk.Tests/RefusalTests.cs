@@ -69,8 +69,8 @@ public class RefusalTests
         for (var i = 0; i < 50; i++) table = new Table(Width.Auto, Width.Auto) { Rows = [new(table, table)] };
         for (var i = 0; i < 50; i++) row = new Row(new RowItem(row, Width.Auto), new RowItem(row, Width.Auto));
         for (var i = 0; i < 30; i++) (link, nothing) = (new Link("#a", link, link), new Link("#a", nothing, nothing));
-        foreach (var block in new[] { twice, table, row, new Heading(1, link), new Paragraph(nothing) }) Assert.Equal(PdfRejection.TooManyPages, Document(block).Refuse(new() { MaxPages = 100 }));
-        Assert.Equal(PdfRejection.TooManyPages, Document(new Table(Width.Auto) { Rows = [.. Enumerable.Repeat(new TableRow(new string('a', 5000)), 1000)] }).Refuse(new() { MaxPages = 100 }));
+        foreach (var block in new[] { twice, table, row, new Heading(1, link), new Paragraph(nothing) }) Assert.Equal(PdfRejection.TooMuchWork, Document(block).Refuse(new() { MaxPages = 100 }));
+        Assert.Equal(PdfRejection.TooMuchWork, Document(new Table(Width.Auto) { Rows = [.. Enumerable.Repeat(new TableRow(new string('a', 5000)), 1000)] }).Refuse(new() { MaxPages = 100 }));
         foreach (var none in new[] { 0, -1 }) Assert.Equal(PdfRejection.TooManyPages, Document("a").Refuse(new() { MaxPages = none }));
     }
 
@@ -116,27 +116,50 @@ public class RefusalTests
     public void Random_documents_print_or_are_refused()
     {
         var picture = Picture.FromPixels(2, 2, new byte[16]);
+        var printed = 0;
         Parallel.For(0, 1500, seed =>
         {
-            _words = 0;
+            _words = [];
             var random = new Random(seed);
             var document = Document([.. Enumerable.Range(0, random.Next(1, 12)).Select(_ => Any(random, 0, picture))]) with
             {
                 Language = random.Next(2) == 0 ? "pl" : null,
-                Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph("h") : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber()) : null },
+                Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
             };
             if (document.ToPdf(new() { MaxPages = 300 }) is not PdfResult.Done done) return;
             var file = new PrintedFile(done.Bytes);
-            // No text is lost or doubled. Numbers of all the words come out, though not in order, because rows go on side by side.
-            var text = string.Concat(Enumerable.Range(1, done.Pages).SelectMany(page => file.Text(page)).Select(piece => piece.Text));
-            Assert.True(_words == text.Count(ch => ch == 'q'), $"seed {seed}: {_words} words, {text.Count(ch => ch == 'q')} printed");
+            Interlocked.Increment(ref printed);
+            // No text is lost or doubled: all the letters of all the words come out, though not in order, because rows go on side by side.
+            var pages = Enumerable.Range(1, done.Pages).Select(file.Text).ToArray();
+            static string Letters(IEnumerable<string> texts) => string.Concat(texts.SelectMany(text => text).Where(ch => ch is >= 'a' and <= 'z').Order());
+            Assert.True(Letters(_words!) == Letters(pages.SelectMany(page => page).Select(piece => piece.Text)), $"seed {seed}: {_words!.Count} words did not come out the same");
+            foreach (var page in pages)
+            {
+                var pieces = page.Where(piece => piece.Text.AsSpan().Trim().Length > 0).Select(piece => (piece.X, piece.Top, piece.Size, piece.Text, End: piece.X + piece.Width - (piece.Text.Length - piece.Text.TrimEnd().Length) * 0.278 * piece.Size)).ToArray();
+                for (var i = 0; i < pieces.Length; i++)
+                {
+                    var one = pieces[i];
+                    Assert.True(one.X > -0.02 && one.End < document.Page.Width + 0.02 && one.Top - 0.7 * one.Size > -0.02 && one.Top < document.Page.Height + 0.02, $"seed {seed}: {one} is not on the page");
+                    for (var j = 0; j < i; j++)
+                    {
+                        var other = pieces[j];
+                        var apart = one.X >= other.End - 0.05 || other.X >= one.End - 0.05 || one.Top - 0.6 * one.Size >= other.Top || other.Top - 0.6 * other.Size >= one.Top;
+                        Assert.True(apart, $"seed {seed}: {one} lies on {other}");
+                    }
+                }
+            }
         });
+        Assert.True(printed > 700, $"Only {printed} were printed.");
     }
 
     [ThreadStatic]
-    private static int _words;
+    private static List<string>? _words;
 
-    private static string Words(Random random) => string.Concat(Enumerable.Range(0, random.Next(0, 30)).Select(_ => $"q{++_words}" + (random.Next(10) == 0 ? "\n" : " ")));
+    private static string Words(Random random) => string.Concat(Enumerable.Range(0, random.Next(0, 30)).Select(_ =>
+    {
+        _words!.Add("q" + Convert.ToString(_words.Count + 1, 8).Aggregate("", (word, digit) => word + (char)('a' + digit - '0')));
+        return _words[^1] + (random.Next(10) == 0 ? "\n" : " ");
+    }));
 
     private static Block Any(Random random, int depth, Picture picture)
     {
@@ -170,5 +193,48 @@ public class RefusalTests
                 Rows = [.. Enumerable.Range(0, random.Next(0, 5)).Select(_ => new TableRow([.. Enumerable.Range(0, columns).Select(_ => new Cell(Inside()))]) { KeepWithNext = random.Next(4) == 0 })],
             };
         }
+    }
+
+    [Fact]
+    public void A_refusal_says_where_the_mistake_is()
+    {
+        static string? Where(Document document) => Assert.IsType<PdfResult.Rejected>(document.ToPdf()).Where;
+        var table = new Table(Width.Auto, Width.Share()) { Rows = [new("a", "b"), new(new Cell("c"), new Cell(new Frame(new List("x", "漢"))))] };
+        Assert.Equal("Body[1].Blocks[2].Rows[1].Cells[1].Items[1]", Where(Document("a", new Column("b", "c", table))));
+        Assert.Equal("Body[0].Items[1]", Where(Document(new Row("a", new Paragraph("b") { SpaceBefore = -1 }))));
+        Assert.Equal("Body[0].Items[1]", Where(Document(new Row(new RowItem("a", Width.Auto), new RowItem("漢", Width.Auto)))));
+        Assert.Equal("Page.Footer.Blocks[0]", Where(Document("a") with { Page = new() { Footer = new Column("漢") } }));
+        Assert.Equal("Body[1].Page.Header", Where(Document("a", new PageBreak(new() { Header = "漢" }))));
+        Assert.Null(Where(Document("a") with { Page = new() { Margins = 1000 } }));
+    }
+
+    [Fact]
+    public void What_is_not_there_counts_as_empty()
+    {
+        Document(null!, new Column((Block)null!), new Table(50, 50) { Rows = [new(null!, "a")] }, new Row((RowItem)null!, "a"), new List((Block)null!), new QrCode(null!), new Frame(null!)).Print();
+        Assert.Equal(PdfRejection.Misplaced, Document(new Image(null!)).Refuse());
+        Assert.Equal(PdfRejection.WrongTable, Document(new Table(50) { Rows = [null!] }).Refuse());
+    }
+
+    [Fact]
+    public void An_unknown_standard_and_half_a_character_in_a_code_are_refused()
+    {
+        Assert.Equal(PdfRejection.WrongNumber, Document("a").Refuse(new() { Standard = (PdfStandard)9 }));
+        Assert.Equal(PdfRejection.MissingCharacter, Document(new QrCode("a\uD83D")).Refuse());
+        Document(new QrCode("\U0001F600")).Print();
+    }
+
+    [Fact]
+    public void Blocks_deep_in_one_another_are_divided_quickly()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var wrap in new Func<Block, Block>[] { block => new Column(block), block => new Frame(block), block => new List(block) { Indent = 0, Marker = _ => "" }, block => new Row(block), block => new Table(Width.Share()) { Padding = 0, Rows = [new(block)] } })
+            for (var kept = 0; kept < 2; kept++)
+            {
+                Block deep = Lines("a", 8);
+                for (var i = 0; i < 40; i++) deep = wrap(deep) with { KeepTogether = kept == 1, KeepWithNext = kept == 1 };
+                (Document(deep, "b") with { Page = Small(3) }).Print();
+            }
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), clock.Elapsed.ToString());
     }
 }

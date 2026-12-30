@@ -6,7 +6,7 @@ namespace Druk.Typography;
 internal static class LineRules
 {
     private static readonly FrozenSet<string> PolishBefore = FrozenSet.ToFrozenSet(
-        ["art.", "ust.", "pkt", "pkt.", "lit.", "nr", "poz.", "par.", "zał.", "s.", "str.", "tj.", "tzw.", "ok.", "sygn.", "dr", "mgr", "inż.", "prof.", "ul.", "al.", "pl.", "os.", "godz.", "§", "§§", "nip", "regon", "krs"],
+        ["sp.", "p.", "pp.", "np.", "por.", "zob.", "tel.", "lok.", "św.", "ks.", "art.", "ust.", "pkt", "pkt.", "lit.", "nr", "poz.", "par.", "zał.", "s.", "str.", "tj.", "tzw.", "ok.", "sygn.", "dr", "mgr", "inż.", "prof.", "ul.", "al.", "pl.", "os.", "godz.", "§", "§§", "nip", "regon", "krs"],
         StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenSet<string> PolishAfterNumber = FrozenSet.ToFrozenSet(
@@ -23,14 +23,18 @@ internal static class LineRules
         var start = 0;
         for (var i = 0; i < text.Length; i++)
         {
-            if (text[i] is '\n' or '\u200B') start = i + 1;
+            if (text[i] is '\n' or '\t' or '\u200B' or '\u00A0' or '\u2007' or '\u202F') start = i + 1;
             if (text[i] != ' ') continue;
             var left = text[start..i].TrimStart("(„\"«[");
             start = i + 1;
-            if (left.IsEmpty || i + 1 == text.Length || text[i + 1] is ' ' or '\n') continue;
-            var rest = text[(i + 1)..];
-            var end = rest.IndexOfAny(' ', '\n');
-            held[i] = left.Length == 1 && char.IsLetter(left[0]) || polish && Polish(left, end < 0 ? rest : rest[..end]);
+            while (start < text.Length && text[start] == ' ') start++; // several spaces hold as one or not at all
+            if (!left.IsEmpty && start < text.Length && text[start] != '\n')
+            {
+                var rest = text[start..];
+                var end = rest.IndexOfAny(' ', '\n');
+                held[i..start].Fill(left.Length == 1 && char.IsLetter(left[0]) || polish && Polish(left, end < 0 ? rest : rest[..end]));
+            }
+            i = start - 1;
         }
     }
 
@@ -48,5 +52,18 @@ internal static class LineRules
         if (digits.Length <= 2 && bare.TrimEnd('.').Length <= 12 && PolishMonths.Contains(bare.TrimEnd('.').ToString())) return true;
         // 1 234 567,89: a group of up to three digits before a group of exactly three
         return right.Length >= 3 && right[..3].IndexOfAnyExceptInRange('0', '9') < 0 && (right.Length == 3 || !char.IsAsciiDigit(right[3]));
+    }
+
+    /// <summary>Whether the hyphen here joins two words, so that a line may end after it: Kowalska-Nowak, but not e-mail or 2026-01-02.</summary>
+    public static bool IsBetweenWords(ReadOnlySpan<char> text, int at) =>
+        at >= 2 && at + 2 < text.Length && char.IsLetter(text[at - 2]) && char.IsLetter(text[at - 1]) && char.IsLetter(text[at + 1]) && char.IsLetter(text[at + 2]);
+
+    /// <summary>Whether a word too long for any line, as an address on the web may be, is better cut after this character than between two letters.</summary>
+    public static bool IsSeam(ReadOnlySpan<char> text, int at)
+    {
+        if (!IsMark(text[at]) || at + 1 >= text.Length || IsMark(text[at + 1])) return false;
+        return text[at] is not ('.' or ',' or ':') || !char.IsAsciiDigit(text[at + 1]); // not in the middle of an amount
+
+        static bool IsMark(char ch) => ch is '/' or '?' or '&' or '=' or '_' or '@' or '-' or '+' or ';' or '#' or '.' or ',' or ':';
     }
 }

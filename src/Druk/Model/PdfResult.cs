@@ -23,10 +23,13 @@ public sealed record PdfOptions
     /// Character printed in place of one that no font has. Left out, such a document is refused, so that a name never loses a letter without anybody knowing.
     /// What was replaced is in <see cref="PdfResult.Done.Replaced"/>.
     /// </summary>
-    public char? Replacement { get; init; }
+    public System.Text.Rune? Replacement { get; init; }
 
     /// <summary>The most pages a document may have.</summary>
     public int MaxPages { get; init; } = 10_000;
+
+    /// <summary>Whether the reader opens the file with the list of its bookmarks beside the page.</summary>
+    public bool ShowBookmarks { get; init; }
 }
 
 /// <summary>Why a document was refused.</summary>
@@ -61,6 +64,9 @@ public enum PdfRejection
 
     /// <summary>More pages than <see cref="PdfOptions.MaxPages"/>.</summary>
     TooManyPages,
+
+    /// <summary>Far more to lay out than fits on <see cref="PdfOptions.MaxPages"/>, as when blocks stand in one another again and again.</summary>
+    TooMuchWork,
 }
 
 /// <summary>A finished PDF or the reason there is none. A document that cannot be printed is an ordinary outcome here, not an exception.</summary>
@@ -78,5 +84,12 @@ public abstract record PdfResult
     /// <summary>The document was refused.</summary>
     /// <param name="Reason">Why, for the program.</param>
     /// <param name="Message">Why, for the log.</param>
-    public sealed record Rejected(PdfRejection Reason, string Message) : PdfResult;
+    public sealed record Rejected(PdfRejection Reason, string Message) : PdfResult
+    {
+        /// <summary>
+        /// Where in the document, for the log, such as <c>Body[4].Rows[17].Cells[3]</c>. The way ends at the last list, and there is none when no single block is
+        /// to blame.
+        /// </summary>
+        public string? Where { get; init; }
+    }
 }

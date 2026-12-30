@@ -75,10 +75,10 @@ public class PageTests
     [Fact]
     public void Pages_over_ten_thousand_have_room_for_their_numbers()
     {
-        // The header is as wide as four digits. With five it takes two lines, which leaves one line of the text on a page instead of two.
+        // The header is as wide as four digits. With five it takes two lines, so from page 10,000 on there is one line of the text on a page instead of two.
         var file = Document(Lines("a", 20_100)) with { Page = Small(3) with { Gap = 0, Header = new Frame(new Paragraph(new PageNumber())) { Width = 23 } } };
         var done = file.Print(new() { MaxPages = 30_000 });
-        Assert.Equal(20_100, done.Pages);
+        Assert.Equal(9_999 + 20_100 - 2 * 9_999, done.Pages);
     }
 
     [Fact]
@@ -145,5 +145,82 @@ public class PageTests
         var done = Document([.. Enumerable.Range(0, 10_000).Select(i => (Block)$"p{i}")]).Print();
         Assert.True(done.Pages > 150);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), clock.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void Headers_are_as_high_as_what_they_really_say()
+    {
+        // With 1 the first line has room for large letters, with 8888 it would not. Measured with a made-up number, the header lay over the text.
+        var plain = Document("100") with { Page = new() { Width = 33, Height = 100, Margins = 0, Gap = 0 } };
+        var file = (plain with { Page = plain.Page with { Header = new Paragraph(new PageNumber(), " ", new Text("X Y", new() { Size = 20 })) } }).Read();
+        Assert.Equal(["1 X", "Y", "100"], file.Lines(1).Select(line => line.Trim()));
+        Assert.Equal(plain.Read().Text(1)[0].Top + 2 * 2 * LineHeight, file.Text(1)[^1].Top, 0.02); // two lines of size 20
+        // One digit fits where four would take four lines and leave no room.
+        (Document("a") with { Page = new() { Width = 30, Height = 27, Margins = 0, Gap = 0, Header = new Frame(new Paragraph(new PageNumber())) { Width = 6 } } }).Print();
+    }
+
+    [Fact]
+    public void The_number_of_pages_is_right_even_when_it_changes_the_number_of_pages()
+    {
+        // The footer is as wide as one digit. From ten pages on it takes two lines, and the text needs more pages for that reason alone.
+        var footer = new Frame(new Paragraph(new PageCount())) { Width = 6 };
+        foreach (var lines in Enumerable.Range(20, 30))
+        {
+            var done = (Document(Lines("a", lines) with { LinesTogether = 1 }) with { Page = Small(4) with { Gap = 0, Footer = footer } }).Print();
+            var file = new PrintedFile(done.Bytes);
+            Assert.Equal(lines <= 27 ? (lines + 2) / 3 : (lines + 1) / 2, done.Pages);
+            Assert.All(Enumerable.Range(1, done.Pages), page => Assert.EndsWith(done.Pages.ToString(), string.Concat(file.Lines(page))));
+        }
+    }
+
+    [Fact]
+    public void A_name_in_a_header_means_the_first_page_and_a_heading_there_is_no_bookmark()
+    {
+        var header = new Heading(1, "Top") { Id = "top", Style = new() { Size = 10 } };
+        var done = (Document(new Paragraph(new Link("#top", "a")), new PageBreak { Id = "second" }, "b") with { Page = Small(6) with { Header = header } }).Print();
+        Assert.Equal((2, 1, 2), (done.Pages, done.Places["top"], done.Places["second"]));
+        Assert.DoesNotContain("/Outlines", new PrintedFile(done.Bytes).Root);
+        Assert.Equal(PdfRejection.WrongLink, (Document(new Paragraph("a") { Id = "top" }) with { Page = Small(6) with { Header = header } }).Refuse());
+    }
+
+    [Fact]
+    public void Lines_stay_in_pairs_even_where_a_paragraph_has_to_be_divided() => Assert.Equal(["a1 a2 a3", "a4 a5"], Pages(4, Lines("a", 5) with { KeepTogether = true }));
+
+    [Fact]
+    public void A_heading_at_the_end_of_a_column_goes_along_with_what_follows_it() =>
+        Assert.Equal(["a", "H b"], Pages(2, new Column("a", new Heading(1, "H") { Style = new() { Size = 10 } }), "b"));
+
+    [Fact]
+    public void Only_the_end_of_a_long_block_goes_along_with_a_signature()
+    {
+        var table = new Table(100) { Padding = 0, Rows = [.. Enumerable.Range(1, 4).Select(i => new TableRow($"r{i}"))], KeepWithNext = true };
+        Assert.Equal(["r1 r2 r3", "r4 k s1 s2"], Pages(5, table, new Paragraph("k") { KeepWithNext = true }, Lines("s", 2)));
+        Assert.Equal(["r1 r2 r3", "r4 k s1 s2"], Pages(5, new Column(table, new Paragraph("k") { KeepWithNext = true }), Lines("s", 2)));
+    }
+
+    [Fact]
+    public void Room_left_over_at_the_end_starts_no_page()
+    {
+        Assert.Equal(["a1 a2 a3"], Pages(3, Lines("a", 3), new Spacer(100)));
+        Assert.Equal(["a1 a2 a3"], Pages(3, Lines("a", 3), new Column(new Spacer(1), new Column())));
+        Assert.Equal(["a1 a2 a3", "b"], Pages(3, Lines("a", 3), new Spacer(100), "b"));
+        Assert.Equal(["a", ""], Pages(3, "a", new PageBreak(), new Spacer(5)));
+    }
+
+    [Fact]
+    public void A_mark_wider_than_its_place_moves_the_items()
+    {
+        var file = (Document(new List("a", "b") { Marker = number => $"Załącznik nr {number}", Indent = 10 }) with { Page = Small(4) }).Read();
+        var pieces = file.Text(1);
+        Assert.Equal(["Załącznik nr 1", "a", "Załącznik nr 2", "b"], pieces.Select(piece => piece.Text));
+        Assert.Equal(pieces[0].X + pieces[0].Width + 3, pieces[1].X, 0.05);
+        Assert.Equal(28, (Document(new List("a") { Marker = List.Numbers }) with { Page = Small(4) }).Read().Text(1)[1].X);
+    }
+
+    [Fact]
+    public void Shares_keep_their_proportions_and_still_have_room()
+    {
+        var row = new Row(new RowItem("xxxxxx xxxxxx", Width.Auto), new QrCode("Q") { Size = 30 }, "a");
+        (Document(row) with { Page = new() { Width = 100, Height = 100, Margins = 0 } }).Print();
     }
 }

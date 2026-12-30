@@ -65,7 +65,8 @@ public class FileTests
         var file = Document(new Heading(1, "A"), new Heading(2, "B"), new Heading(3, "C"), new Heading(2, "D"), new Heading(1, "Żółw", "\n", "2"), new Heading(3, "F"), new Heading(2, "hidden") { Bookmark = false }).Read();
         var root = PrintedFile.Reference(file.Root, "Outlines");
         Assert.Equal("A(B(C)D)Żółw 2(F)", Walk(root));
-        Assert.Contains("/PageMode /UseOutlines", file.Root);
+        Assert.DoesNotContain("/PageMode", file.Root);
+        Assert.Contains("/PageMode /UseOutlines", new PrintedFile(Document(new Heading(1, "A")).Print(new() { ShowBookmarks = true }).Bytes).Root);
 
         string Walk(int parent)
         {
@@ -173,5 +174,44 @@ public class FileTests
                     Assert.Equal(code[x, y], winding != 0);
                 }
         }
+    }
+
+    [Theory]
+    [InlineData(0, "D:20260102030405Z")]
+    [InlineData(90, "D:20260102030405+01'30")]
+    [InlineData(-210, "D:20260102030405-03'30")]
+    public void Dates_are_written_as_the_standard_says(int minutes, string expected)
+    {
+        var file = (Document("a") with { Created = new(2026, 1, 2, 3, 4, 5, TimeSpan.FromMinutes(minutes)) }).Read();
+        Assert.Contains($"/CreationDate ({expected})", file.Object(PrintedFile.Reference(file.Trailer, "Info")));
+    }
+
+    [Fact]
+    public void No_string_is_longer_than_an_archive_allows()
+    {
+        var text = new string('i', 16_100);
+        var file = (Document(new Paragraph(text) { Style = new() { Size = 4 } }) with { Page = new() { Width = 14_400, Height = 100, Margins = 1 } }).Read();
+        Assert.Equal([text], file.Lines(1));
+        var operations = Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[0]), "Contents")));
+        Assert.InRange(Regex.Matches(operations, "<([0-9A-F]*)>").Max(match => match.Groups[1].Length / 2), 1, 32_767);
+        Assert.Equal(PdfRejection.TooLarge, (Document("a") with { Title = new('ż', 17_000) }).Refuse());
+        Assert.Equal(PdfRejection.TooLarge, Document(new Heading(1, new string('ż', 17_000))).Refuse());
+        (Document("a") with { Title = new('ż', 16_000) }).Print();
+    }
+
+    [Fact]
+    public void One_document_can_be_printed_by_many_at_once()
+    {
+        var document = Specimen.Make([Picture.Load(PictureTests.File("plain.jpg"))]);
+        var expected = document.Print().Bytes;
+        Parallel.For(0, 40, _ => Assert.Equal(expected, document.Print().Bytes));
+    }
+
+    [Fact]
+    public void A_QR_code_brings_its_own_background()
+    {
+        static string Operations(QrCode code) => new PrintedFile(Document(code).Print().Bytes) is var file ? Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[0]), "Contents"))) : "";
+        Assert.StartsWith("1 1 1 rg\n", Operations(new("a")));
+        Assert.StartsWith("0 0 0 rg\n", Operations(new("a") { Background = null }));
     }
 }

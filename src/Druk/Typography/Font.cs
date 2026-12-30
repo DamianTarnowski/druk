@@ -42,7 +42,9 @@ public sealed class Font
         CapHeight = Ascender * 7 / 10;
         if (_tables.TryGetValue("OS/2", out var os2) && os2.Length >= 78)
         {
-            if ((os2.U16(8) & 0xF) == 2) throw new DamagedFontException("The licence set in the font does not allow embedding.");
+            var rights = os2.U16(8);
+            if ((rights & 0xF) == 2) throw new DamagedFontException("The licence set in the font does not allow embedding.");
+            if (os2.U16(0) >= 2 && (rights & 0x300) != 0) throw new DamagedFontException("The licence set in the font does not allow embedding a part of it, and Druk embeds only what a document uses.");
             var selection = os2.U16(62);
             IsItalic = (selection & 1) != 0;
             IsBold = (selection & 32) != 0;
@@ -84,20 +86,20 @@ public sealed class Font
     internal double ItalicAngle { get; }
     internal (int Left, int Bottom, int Right, int Top) Box { get; }
 
-    /// <summary>Reads a TrueType font (.ttf). The array must not change afterwards.</summary>
+    /// <summary>Reads a TrueType font (.ttf).</summary>
     /// <exception cref="InvalidDataException">The file is damaged, of another kind, or does not allow embedding.</exception>
-    public static Font Load(byte[] data) => TryLoad(data, out var font, out var problem) ? font : throw new InvalidDataException(problem);
+    public static Font Load(ReadOnlySpan<byte> data) => TryLoad(data, out var font, out var problem) ? font : throw new InvalidDataException(problem);
 
-    /// <summary>Reads a TrueType font (.ttf) that may be anything, for example one uploaded by a user. The array must not change afterwards.</summary>
+    /// <summary>Reads a TrueType font (.ttf) that may be anything, for example one uploaded by a user.</summary>
     /// <param name="data">The file.</param>
     /// <param name="font">The font, if it can be used.</param>
     /// <param name="problem">What is wrong with it, if it cannot.</param>
-    public static bool TryLoad(byte[] data, [NotNullWhen(true)] out Font? font, [NotNullWhen(false)] out string? problem)
+    public static bool TryLoad(ReadOnlySpan<byte> data, [NotNullWhen(true)] out Font? font, [NotNullWhen(false)] out string? problem)
     {
-        ArgumentNullException.ThrowIfNull(data);
         try
         {
-            (font, problem) = (new Font(data), null);
+            if (data.Length > MostBytes) throw new DamagedFontException("The font is over 64 MB.");
+            (font, problem) = (new Font(data.ToArray()), null);
             return true;
         }
         catch (DamagedFontException damage)
@@ -119,14 +121,18 @@ public sealed class Font
 
     internal int Advance(ushort glyph) => _hmtx.U16(4 * Math.Min(glyph, _metrics - 1));
 
-    internal int Kern(ushort left, ushort right) => _kerning.Between(left, right);
+    /// <summary>What the font adds to the advance of two neighbours in one script.</summary>
+    /// <param name="script">The script they are in.</param>
+    /// <param name="left">The first.</param>
+    /// <param name="right">The second.</param>
+    /// <param name="taken">Kept from pair to pair along the text, and 0 where it starts anew.</param>
+    internal (int Left, int Right) Kern(Script script, ushort left, ushort right, ref ulong taken) => _kerning.Between(script, left, right, ref taken);
 
     private FontTable Table(string tag) =>
         _tables.TryGetValue(tag, out var table) && table.Exists ? table : throw new DamagedFontException($"The font has no '{tag.TrimEnd()}' table.");
 
     private static Dictionary<string, FontTable> Directory(byte[] data)
     {
-        if (data.Length > MostBytes) throw new DamagedFontException("The font is over 64 MB.");
         var file = new FontTable(data, 0, data.Length);
         if (data.Length < 12) throw new DamagedFontException("Not a font file.");
         _ = file.U32(0) switch
@@ -281,14 +287,15 @@ public sealed class Font
     {
         if (data.Length < 10) return; // a space
         var contours = BinaryPrimitives.ReadInt16BigEndian(data);
-        if (contours >= 0)
+        if (contours == 0) return; // a space as well, with nothing but its frame
+        if (contours > 0)
         {
             var hints = 10 + 2 * contours;
             if (hints + 2 > data.Length) throw new DamagedFontException("The font has a damaged outline.");
             var length = BinaryPrimitives.ReadUInt16BigEndian(data[hints..]);
             if (hints + 2 + length > data.Length) throw new DamagedFontException("The font has a damaged outline.");
             var points = data[(hints + 2 + length)..];
-            var count = contours == 0 ? 0 : BinaryPrimitives.ReadUInt16BigEndian(data[(hints - 2)..]) + 1;
+            var count = BinaryPrimitives.ReadUInt16BigEndian(data[(hints - 2)..]) + 1;
             output.Bytes(data[..hints]).U16(0).Bytes(points[..PointBytes(points, count)]);
             return;
         }
@@ -302,6 +309,7 @@ public sealed class Font
             if (part >= GlyphCount) throw new DamagedFontException("The font builds a glyph from one it does not have.");
             if (!parts.TryGetValue(part, out var place))
             {
+                if (order.Count == ushort.MaxValue) throw new DamagedFontException("The document uses more glyphs of the font than one font in a PDF can have.");
                 parts[part] = place = (ushort)order.Count;
                 order.Add(part);
             }

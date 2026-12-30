@@ -213,4 +213,90 @@ public class PictureTests
             Assert.Null(IccHeader.Accept(damaged, 3));
         }
     }
+
+    private static byte[] Part(string kind, params byte[] body)
+    {
+        var part = new byte[12 + body.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(part, body.Length);
+        System.Text.Encoding.ASCII.GetBytes(kind, part.AsSpan(4));
+        body.CopyTo(part, 8);
+        return part;
+    }
+
+    /// <summary>The file with something put in just before the first or the last part of this kind, and all checksums right.</summary>
+    private static byte[] Insert(byte[] file, string before, byte[] part, bool last = false)
+    {
+        var kind = System.Text.Encoding.ASCII.GetBytes(before);
+        var at = (last ? file.AsSpan().LastIndexOf(kind) : file.AsSpan().IndexOf(kind)) - 4;
+        return PngMaker.Repair([.. file[..at], .. part, .. file[at..]]);
+    }
+
+    [Fact]
+    public void PNG_parts_out_of_place_are_refused()
+    {
+        var (file, _) = PngMaker.Make(2, 8, false, 30, 20, false, new(3));
+        var (coloured, _) = PngMaker.Make(3, 8, false, 30, 20, false, new(3));
+        Assert.True(Picture.TryLoad(Insert(file, "IDAT", Part("abCd", 1, 2)), out _, out _)); // a small first letter: may be left alone
+        Assert.False(Picture.TryLoad(Insert(file, "IDAT", Part("ABCD", 1, 2)), out _, out var problem));
+        Assert.Contains("does not know", problem);
+        foreach (var wrong in new[]
+        {
+            Insert(coloured, "IDAT", Part("PLTE", 1, 2, 3)), // a second palette
+            Insert(file, "IEND", Part("PLTE", 1, 2, 3)), // after the pixels
+            Insert(file, "IDAT", Part("abCd"), last: true), // between the pixels
+        }) Assert.False(Picture.TryLoad(wrong, out _, out _));
+    }
+
+    [Fact]
+    public void Colours_that_a_palette_leaves_out_are_black()
+    {
+        var (file, _) = PngMaker.Make(3, 8, false, 30, 20, false, new(3));
+        var start = file.AsSpan().IndexOf("PLTE"u8) - 4;
+        var picture = Picture.Load(PngMaker.Repair([.. file[..start], .. Part("PLTE", 9, 9, 9), .. file[(start + 12 + 768)..]]));
+        Assert.Equal(768, picture.Data.Palette!.Length);
+        Assert.Equal([9, 9, 9, 0, 0, 0], picture.Data.Palette[..6]);
+    }
+
+    [Fact]
+    public void PNG_data_with_a_wrong_checksum_of_its_own_is_refused()
+    {
+        foreach (var (kind, interlaced) in new[] { (2, false), (6, false), (2, true) })
+        {
+            var (file, _) = PngMaker.Make(kind, 8, interlaced, 30, 20, false, new(3));
+            file[file.Length - 12 - 5] ^= 1; // the last byte before the checksum of the part and the end
+            Assert.False(Picture.TryLoad(PngMaker.Repair(file), out _, out _), $"{kind} {interlaced}");
+        }
+    }
+
+    [Fact]
+    public void A_JPEG_without_what_it_takes_to_show_it_is_refused()
+    {
+        var file = File("plain.jpg");
+        int Find(byte marker)
+        {
+            for (var at = 2; ; at += 2 + (file[at + 2] << 8 | file[at + 3])) if (file[at + 1] == marker) return at;
+        }
+
+        byte[] Without(byte marker)
+        {
+            var result = file.ToList();
+            for (var at = 2; result[at + 1] != 0xDA;)
+            {
+                var size = 2 + (result[at + 2] << 8 | result[at + 3]);
+                if (result[at + 1] == marker) result.RemoveRange(at, size);
+                else at += size;
+            }
+            return [.. result];
+        }
+
+        var scan = Find(0xDA);
+        byte[] Changed(int at, byte value) => [.. file[..(scan + at)], value, .. file[(scan + at + 1)..]];
+        Assert.True(Picture.TryLoad(file, out _, out _));
+        Assert.False(Picture.TryLoad(Without(0xC4), out _, out _));
+        Assert.False(Picture.TryLoad(Without(0xDB), out _, out _));
+        Assert.False(Picture.TryLoad(Changed(4, 0), out _, out _)); // no colours in the scan
+        Assert.False(Picture.TryLoad(Changed(4, 4), out _, out _)); // more than there are
+        Assert.False(Picture.TryLoad(Changed(5, 99), out _, out _)); // one that the picture does not have
+        Assert.False(Picture.TryLoad([.. file[..(scan + 2 + (file[scan + 2] << 8 | file[scan + 3]))], 0xFF, 0xD9], out _, out _)); // nothing after the header of the scan
+    }
 }

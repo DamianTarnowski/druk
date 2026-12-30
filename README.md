@@ -32,9 +32,9 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 
 ![An invoice, a letter and a page of a report](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/samples.png)
 
-- **A document is plain data**: a tree of immutable records that you can build, compare and test like any other value.
+- **A document is plain data**: a tree of immutable records. Two that say the same are equal, so you can build, compare and test them like any other value.
 - **The same document gives the same bytes** on Windows, Linux and macOS, x64 and ARM. Nothing comes from a clock, a random number or the fonts of the system.
-- **Nothing goes wrong quietly.** A character that no font has, a table that does not add up or a link to nowhere is a refusal with a reason, not a question mark on the paper and not an exception.
+- **Nothing goes wrong quietly.** A character that no font has, a table that does not add up or a link to nowhere is a refusal that says why and where (`Body[2].Rows[17].Cells[3]`), not a question mark on the paper and not an exception.
 
 ## What it does
 
@@ -42,7 +42,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 |---|---|
 | Layout | columns, rows, frames, lists, tables with merged cells and a header on every page, headers and footers with page numbers, watermarks |
 | Text | TrueType fonts cut down to what is used, kerning, fallback fonts, justified text with line breaks chosen for the whole paragraph, no single lines left at the end or top of a page |
-| Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, dates and references such as *art. 15* stay in one piece |
+| Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, a day with its month and references such as *art. 15* stay in one piece |
 | Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels; QR codes as shapes |
 | File | PDF 1.7, PDF/A-2b and PDF/A-2u, bookmarks, links, metadata |
 
@@ -50,9 +50,9 @@ It does not read PDF files, turn HTML into PDF or make forms. Scripts whose lett
 
 ## Nothing underneath
 
-Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 16 ms. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
+Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 7 ms. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
 
-`Druk.Fonts.Liberation` is a separate package with the Liberation fonts, which take the same room as Arial, Times New Roman and Courier New. Any other TrueType font works through `Font.Load`.
+`Druk.Fonts.Liberation` is a separate package with the Liberation fonts, which take the same room as Arial, Times New Roman and Courier New. Other TrueType fonts work through `Font.Load`, unless their licence forbids putting a part of them into a document.
 
 ## Status
 

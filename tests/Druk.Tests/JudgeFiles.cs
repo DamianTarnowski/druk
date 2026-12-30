@@ -49,24 +49,45 @@ public class JudgeFiles
             File.WriteAllBytes(Path.Combine(folder, $"{name}.pdf"), document.Print(new() { Standard = PdfStandard.PdfA2u }).Bytes);
             File.WriteAllText(Path.Combine(folder, $"{name}.txt"), string.Join('\n', known));
         }
+        // Prose of many kinds, in which every space counts.
+        var random = new Random(7);
+        string[] words = ["Zażółć", "gęślą", "jaźń,", "a", "potem", "w", "AVAWA", "To", "„Łódź”", "1\u00A0234,50", "zł", "Kowalska-Nowak", "Съешь", "ещё", "Ελλάδα", "e-mail", "(por.", "art.", "15)", "nie\u00ADza\u00ADpo\u00ADmi\u00ADnaj\u00ADka"];
+        var paragraphs = Enumerable.Range(0, 60).Select(i => Enumerable.Range(0, random.Next(1, 90)).Select(_ => words[random.Next(words.Length)]).ToArray()).ToArray();
+        var prose = Document([.. paragraphs.Select((said, i) => (Block)new Paragraph([.. said.Select((word, at) => (Inline)new Text((at > 0 ? " " : "") + word, new() { Bold = random.Next(9) == 0, Colour = random.Next(9) == 0 ? Colour.Grey(90) : null }))])
+            { Align = (Align)(i % 4), Style = new() { Font = i % 3 == 0 ? Liberation.Serif : null, Size = 8 + i % 5 } })]) with { Language = "pl" };
+        File.WriteAllBytes(Path.Combine(folder, "prose.pdf"), prose.Print(new() { Standard = PdfStandard.PdfA2u }).Bytes);
+        File.WriteAllText(Path.Combine(folder, "prose.txt"), string.Join('\n', paragraphs.Select(said => string.Join(' ', said))));
     }
 
     [Fact]
     public void Kerning()
     {
         var folder = In("kerning");
-        const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzĄĆĘŁŃÓŚŹŻąćęłńóśźżÄÖÜßéèñ0123456789.,:;-–—()„”’\"'/?! ";
+        var scripts = new[]
+        {
+            (Typography.Script.Latin, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzĄĆĘŁŃÓŚŹŻąćęłńóśźżÄÖÜßéèñ0123456789.,:;-–—()„”’\"'/?! "),
+            (Typography.Script.Cyrillic, "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя"),
+            (Typography.Script.Greek, "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωάέήίόύώ"),
+        };
         foreach (var path in Given("DRUK_FONTS", ".ttf"))
         {
             var font = Font.Load(File.ReadAllBytes(path));
             var lines = new StringBuilder();
-            foreach (var left in Letters)
-                foreach (var right in Letters)
-                    if (font.Glyph(left) != 0 && font.Glyph(right) != 0) lines.Append(CultureInfo.InvariantCulture, $"{(int)left} {(int)right} {font.Kern(font.Glyph(left), font.Glyph(right))}\n");
+            foreach (var (script, letters) in scripts)
+                foreach (var left in letters)
+                    foreach (var right in letters)
+                        if (font.Glyph(left) != 0 && font.Glyph(right) != 0) lines.Append(CultureInfo.InvariantCulture, $"{script} {(int)left} {(int)right} {Kern(font, script, left, right)}\n");
             File.WriteAllText(Path.Combine(folder, Path.GetFileNameWithoutExtension(path) + ".txt"), lines.ToString());
             // The same letters printed, for looking into the part of the font that is in the file.
-            var known = string.Concat(Letters.Where(letter => font.Glyph(letter) != 0));
+            var known = string.Concat(scripts[0].Item2.Where(letter => font.Glyph(letter) != 0));
             File.WriteAllBytes(Path.Combine(folder, Path.GetFileNameWithoutExtension(path) + ".pdf"), (Document(known) with { Font = new(font) }).Print().Bytes);
+        }
+
+        static int Kern(Font font, Typography.Script script, char left, char right)
+        {
+            ulong taken = 0;
+            var (first, second) = font.Kern(script, font.Glyph(left), font.Glyph(right), ref taken);
+            return first + second;
         }
     }
 
@@ -89,6 +110,10 @@ public class JudgeFiles
                 Assert.Equal(version, code.Version);
                 var rows = string.Join('\n', Enumerable.Range(0, code.Size).Select(y => string.Concat(Enumerable.Range(0, code.Size).Select(x => code[x, y] ? '1' : '0'))));
                 File.WriteAllText(Path.Combine(folder, $"{version}-{correction}.txt"), JsonSerializer.Serialize(text) + "\n" + rows);
+                // And as it stands on a page, four points to a module.
+                var side = 4 * (code.Size + 8);
+                var printed = Document(new QrCode(text) { Size = side, Correction = correction }) with { Page = new() { Width = side, Height = side, Margins = 0 } };
+                File.WriteAllBytes(Path.Combine(folder, $"{version}-{correction}.pdf"), printed.Print().Bytes);
 
                 string Longest(Func<int, string> make)
                 {

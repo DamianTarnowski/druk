@@ -8,7 +8,7 @@ namespace Druk.Samples;
 public static class Invoice
 {
     private static readonly Colour Accent = Colour.Hex("#1f5fa8"), Quiet = Colour.Grey(105), Pale = Colour.Hex("#f3f6fa");
-    private static readonly CultureInfo Polish = CultureInfo.GetCultureInfo("pl-PL");
+    private static readonly NumberFormatInfo Polish = new() { NumberDecimalSeparator = ",", NumberGroupSeparator = "\u00A0" }; // not asked of the system, whose answers change
 
     public sealed record Item(string Name, decimal Quantity, string Unit, decimal Price, int Rate)
     {

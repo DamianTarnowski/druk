@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A program of one library alone, compiled ahead of time: dotnet publish bench/Native -r win-x64 -p:Library=Druk -o folder, with Druk, QuestPDF or MigraDoc. -->
+  <PropertyGroup>
+    <Library>Druk</Library>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks></TargetFrameworks>
+    <TargetFramework>net11.0</TargetFramework>
+    <PublishAot>true</PublishAot>
+    <OptimizationPreference>Size</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DefineConstants>$(DefineConstants);$(Library.ToUpperInvariant())</DefineConstants>
+    <NoWarn>$(NoWarn);NU1902;NU1903</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Druk.Bench/DrukFiles.cs" />
+    <Compile Include="../Druk.Bench/QuestFiles.cs" Condition="'$(Library)' == 'QuestPDF'" />
+    <Compile Include="../Druk.Bench/MigraFiles.cs" Condition="'$(Library)' == 'MigraDoc'" />
+    <PackageReference Include="QuestPDF" Condition="'$(Library)' == 'QuestPDF'" />
+    <PackageReference Include="PDFsharp-MigraDoc" Condition="'$(Library)' == 'MigraDoc'" />
+    <ProjectReference Include="../../samples/Druk.Samples/Druk.Samples.csproj" />
+  </ItemGroup>
+</Project>

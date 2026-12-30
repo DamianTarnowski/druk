@@ -10,7 +10,10 @@ internal sealed class Press
 {
     private static readonly TextStyle Plain = new() { Size = 10, Bold = false, Italic = false, Colour = Colour.Black, LineHeight = 1.15, LetterSpacing = 0, Underline = false, Strike = false, Rise = 0 };
 
-    private sealed record Page(PageSetup Setup, Block? Header, Block? Footer, double Top, Box? Body);
+    /// <summary>Blocks from one <see cref="PageBreak"/> to the next, laid out for their paper.</summary>
+    private sealed record Section(PageSetup Setup, string Where, Box Body);
+
+    private sealed record Page(PageSetup Setup, Box? Header, Box? Footer, double Top, Box Body);
 
     private readonly Document _document;
     private readonly PdfOptions _options;
@@ -18,15 +21,16 @@ internal sealed class Press
     private readonly Shaper _shaper;
     private readonly Builder _builder;
     private readonly Builder.Around _around;
-    private readonly Effort _effort;
-    private int _anyPage = 8888; // headers are measured with a number no shorter than any real one, so that the real ones fit in the same lines
+    private readonly Dictionary<Block, (double Width, Box Box)> _same = new(ReferenceEqualityComparer.Instance); // headers and footers that say the same on every page
+    private readonly ByteWriter _operations = new(16_384); // of one page after another
+    private bool _counted; // whether a header or a footer says how many pages there are
 
     private Press(Document document, PdfOptions options, CancellationToken ct)
     {
         (_document, _options) = (document, options);
-        _effort = new(options.MaxPages, ct);
-        _shaper = new(document, _resources, options, _effort);
-        _builder = new(document, _shaper, _effort);
+        var effort = new Effort(options.MaxPages, ct);
+        _shaper = new(document, _resources, options, effort);
+        _builder = new(document, _shaper, effort);
         _around = new(Shaper.Combine(document.Style with { Font = document.Style.Font ?? document.Font }, Plain), Align.Left);
     }
 
@@ -38,7 +42,7 @@ internal sealed class Press
         }
         catch (RefusedException refusal)
         {
-            return new PdfResult.Rejected(refusal.Reason, refusal.Message);
+            return new PdfResult.Rejected(refusal.Reason, refusal.Message) { Where = refusal.Where };
         }
         catch (DamagedFontException damage)
         {
@@ -48,19 +52,15 @@ internal sealed class Press
 
     private PdfResult.Done Print(CancellationToken ct)
     {
+        if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no standard {_options.Standard}.");
         var pages = Paginate(ct);
-        for (var longest = 9999L; pages.Count > longest; longest = longest * 10 + 9)
-        {
-            _anyPage = (int)Math.Min(_anyPage * 10L + 8, int.MaxValue);
-            _effort.Renew();
-            pages = Paginate(ct);
-        }
         var file = new PdfFile();
         int catalogue = file.Reserve(), tree = file.Reserve(), resources = file.Reserve();
         var numbers = new int[pages.Count];
         for (var i = 0; i < numbers.Length; i++) numbers[i] = file.Reserve();
 
         var places = new Dictionary<string, int>(StringComparer.Ordinal);
+        var repeated = new Dictionary<string, int>(StringComparer.Ordinal); // blocks of headers and footers and the page where each was seen first
         var targets = new Dictionary<string, string>(StringComparer.Ordinal);
         var bookmarks = new List<(int Level, string Title, string Target)>();
         var links = new List<(int Page, List<(Sides Area, string Target)> Links, string Dictionary)>();
@@ -68,13 +68,15 @@ internal sealed class Press
         {
             ct.ThrowIfCancellationRequested();
             var page = pages[i];
-            var painter = Draw(page, i + 1, pages.Count);
+            var (painter, edges) = Draw(page);
             var content = file.AddStream("", painter.Operations);
-            foreach (var (box, top) in painter.Starts)
+            for (var j = 0; j < painter.Starts.Count; j++)
             {
+                var (box, top) = painter.Starts[j];
                 var target = $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]";
-                if (box.Bookmark is { Title.Length: > 0 } bookmark) bookmarks.Add((bookmark.Level, bookmark.Title, target));
-                if (box.Id is not { } id) continue;
+                if (box.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
+                if (box.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
+                if (j < edges) repeated[id] = i;
                 if (!places.TryAdd(id, i + 1)) throw new RefusedException(PdfRejection.WrongLink, $"Two blocks have the Id '{id}'.");
                 targets[id] = target;
             }
@@ -88,7 +90,7 @@ internal sealed class Press
         var root = new StringBuilder($"<</Type /Catalog /Pages {tree} 0 R");
         if (!string.IsNullOrEmpty(_document.Language)) root.Append(" /Lang ").Append(PdfFile.TextString(_document.Language));
         if (!string.IsNullOrEmpty(_document.Title)) root.Append(" /ViewerPreferences <</DisplayDocTitle true>>");
-        if (bookmarks.Count > 0) root.Append(" /Outlines ").Append(Outlines(file, bookmarks)).Append(" 0 R /PageMode /UseOutlines");
+        if (bookmarks.Count > 0) root.Append(" /Outlines ").Append(Outlines(file, bookmarks)).Append(_options.ShowBookmarks ? " 0 R /PageMode /UseOutlines" : " 0 R");
         if (_options.Standard != PdfStandard.Pdf17)
         {
             var profile = file.AddStream("/N 3", SrgbProfile.Bytes);
@@ -101,75 +103,111 @@ internal sealed class Press
 
     private List<Page> Paginate(CancellationToken ct)
     {
-        var pages = new List<Page>();
-        var setup = _document.Page;
-        for (var from = 0; from <= _document.Body.Count;)
+        var sections = Sections();
+        // How high a header is may depend on the number of all the pages, which depends on how high it is. So they are counted until the answer stays the
+        // same. Room once given to a header is not taken back, or two answers could take turns for ever.
+        var room = new List<(double Above, double Below)>();
+        var pages = Divide(sections, 1, room, ct);
+        if (!_counted || pages.Count == 1) return pages;
+        room.Clear();
+        for (var i = 0; i < 10; i++)
         {
+            var count = pages.Count;
+            pages = Divide(sections, count, room, ct);
+            if (pages.Count == count) return pages;
+        }
+        throw new RefusedException(PdfRejection.TooLarge, "The header or the footer grows with every page, because it says how many there are.");
+    }
+
+    private List<Section> Sections()
+    {
+        var sections = new List<Section>();
+        var (setup, where) = (_document.Page, nameof(Document.Page));
+        string? id = null;
+        for (var from = 0; ;)
+        {
+            Check(setup.Width, "The width of the paper", 3);
+            Check(setup.Height, "The height of the paper", 3);
+            Builder.CheckSides(setup.Margins, "The margin of the page");
+            Check(setup.Gap, nameof(PageSetup.Gap));
+            var width = setup.Width - setup.Margins.Across;
+            if (width <= 0 || setup.Height <= setup.Margins.Down) throw new RefusedException(PdfRejection.TooLarge, "The margins leave no room on the page.");
             var to = from;
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
-            Section(setup, _document.Body.Skip(from).Take(to - from), pages, ct);
-            if (to == _document.Body.Count) break;
-            setup = ((PageBreak)_document.Body[to]).Page ?? setup;
+            var body = _builder.Stack(_document.Body, nameof(Document.Body), from, to, width, _around, Check(_document.Gap, nameof(Document.Gap)));
+            body.Id = id;
+            sections.Add(new(setup, where, body));
+            if (to == _document.Body.Count) return sections;
+            var next = (PageBreak)_document.Body[to];
+            id = next.Id;
+            if (next.Page is not null) (setup, where) = (next.Page, $"{nameof(Document.Body)}[{to}].{nameof(PageBreak.Page)}");
             from = to + 1;
         }
+    }
+
+    /// <summary>Divides the document into pages whose headers say that there are <paramref name="count"/> of them.</summary>
+    private List<Page> Divide(List<Section> sections, int count, List<(double Above, double Below)> taken, CancellationToken ct)
+    {
+        var pages = new List<Page>();
+        foreach (var (setup, where, body) in sections)
+            for (Box? rest = body; rest is not null;)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
+                var first = pages.Count == 0;
+                var header = first && setup.FirstHeader is not null ? Edge(setup.FirstHeader, nameof(PageSetup.FirstHeader)) : Edge(setup.Header, nameof(PageSetup.Header));
+                var footer = first && setup.FirstFooter is not null ? Edge(setup.FirstFooter, nameof(PageSetup.FirstFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
+                var (above, below) = (Room(header), Room(footer));
+                if (pages.Count == taken.Count) taken.Add((above, below));
+                else taken[pages.Count] = (above, below) = (Math.Max(above, taken[pages.Count].Above), Math.Max(below, taken[pages.Count].Below));
+                var room = setup.Height - setup.Margins.Down - above - below;
+                if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
+                var here = rest;
+                if (rest.Height <= room + 0.01) rest = null;
+                else
+                {
+                    var cut = rest.Split(room, true)
+                        ?? throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are."));
+                    (here, rest) = (cut.First, cut.Rest.Nothing ? null : cut.Rest);
+                }
+                pages.Add(new(setup, header, footer, setup.Margins.Top + above, here));
+
+                Box? Edge(Block? block, string name)
+                {
+                    if (block is null) return null;
+                    var width = setup.Width - setup.Margins.Across;
+                    if (_same.TryGetValue(block, out var known) && known.Width == width) return known.Box;
+                    (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount) = ((pages.Count + 1, count), false, false);
+                    Box? box = null;
+                    try
+                    {
+                        box = _builder.Build(block, width, _around);
+                    }
+                    catch (RefusedException refused) when (refused.In($"{where}.{name}")) { }
+                    _shaper.Page = null;
+                    _counted |= _shaper.SaidCount;
+                    if (!_shaper.SaidNumber && !_shaper.SaidCount) _same[block] = (width, box!);
+                    return box;
+                }
+
+                double Room(Box? box) => box is { Height: > 0 } ? box.Height + setup.Gap : 0;
+            }
         return pages;
     }
 
-    private void Section(PageSetup setup, IEnumerable<Block> blocks, List<Page> pages, CancellationToken ct)
-    {
-        Check(setup.Width, "The width of the paper", 3);
-        Check(setup.Height, "The height of the paper", 3);
-        Builder.CheckSides(setup.Margins, "The margin of the page");
-        Check(setup.Gap, nameof(PageSetup.Gap));
-        var width = setup.Width - setup.Margins.Across;
-        Box? rest = _builder.Build(new Column([.. blocks]) { Gap = _document.Gap }, width, _around);
-        while (rest is not null)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
-            var first = pages.Count == 0;
-            var (header, footer) = (first ? setup.FirstHeader ?? setup.Header : setup.Header, first ? setup.FirstFooter ?? setup.Footer : setup.Footer);
-            var above = Reserve(header, setup, width);
-            var room = setup.Height - setup.Margins.Down - above - Reserve(footer, setup, width);
-            if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
-            var body = rest;
-            if (rest.Height <= room + 0.01) rest = null;
-            else
-            {
-                var cut = rest.Split(room, false) ?? rest.Split(room, true)
-                    ?? throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are."));
-                (body, rest) = (cut.First, cut.Rest);
-            }
-            pages.Add(new(setup, header, footer, setup.Margins.Top + above, body));
-        }
-    }
-
-    private double Reserve(Block? block, PageSetup setup, double width)
-    {
-        if (block is null) return 0;
-        _shaper.Page = (_anyPage, _anyPage);
-        var height = _builder.Build(block, width, _around).Height;
-        _shaper.Page = null;
-        return height > 0 ? height + setup.Gap : 0;
-    }
-
-    private Painter Draw(Page page, int number, int count)
+    /// <summary>Draws a page. The first so many of the blocks that start on it belong to the header and the footer.</summary>
+    private (Painter Painter, int Edges) Draw(Page page)
     {
         var setup = page.Setup;
-        var painter = new Painter(_resources, setup.Height);
-        var width = setup.Width - setup.Margins.Across;
+        _operations.Clear();
+        var painter = new Painter(_resources, setup.Height, _operations);
         if (setup.Watermark is { Over: false } under) DrawWatermark(painter, setup, under);
-        _shaper.Page = (number, count);
-        if (page.Header is { } header) painter.Place(_builder.Build(header, width, _around), setup.Margins.Left, setup.Margins.Top);
-        if (page.Footer is { } footer)
-        {
-            var box = _builder.Build(footer, width, _around);
-            painter.Place(box, setup.Margins.Left, setup.Height - setup.Margins.Bottom - box.Height);
-        }
-        _shaper.Page = null;
-        if (page.Body is { } body) painter.Place(body, setup.Margins.Left, page.Top);
+        if (page.Header is { } header) painter.Place(header, setup.Margins.Left, setup.Margins.Top);
+        if (page.Footer is { } footer) painter.Place(footer, setup.Margins.Left, setup.Height - setup.Margins.Bottom - footer.Height);
+        var edges = painter.Starts.Count;
+        painter.Place(page.Body, setup.Margins.Left, page.Top);
         if (setup.Watermark is { Over: true } over) DrawWatermark(painter, setup, over);
-        return painter;
+        return (painter, edges);
     }
 
     private void DrawWatermark(Painter painter, PageSetup setup, Watermark watermark)

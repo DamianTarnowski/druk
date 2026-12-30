@@ -8,9 +8,7 @@ namespace Druk.Pdf;
 /// </summary>
 internal static class SrgbProfile
 {
-    private static byte[]? _bytes;
-
-    public static byte[] Bytes => _bytes ??= Build();
+    public static byte[] Bytes { get; } = Build();
 
     private static byte[] Build()
     {

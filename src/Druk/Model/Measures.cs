@@ -100,11 +100,17 @@ public enum VerticalAlign
 /// <summary>How wide a column of a table or a part of a row is. A plain number means points.</summary>
 public readonly record struct Width
 {
-    private Width(WidthKind kind, double value) => (Kind, Value) = (kind, value);
+    private Width(WidthKind kind, double value, double floor = 0) => (Kind, Value, Floor) = (kind, value, floor);
 
     internal WidthKind Kind { get; }
 
     internal double Value { get; }
+
+    internal double Floor { get; }
+
+    /// <summary>What the contents ask for, with the least width taken into account.</summary>
+    internal (double Least, double Most) Of((double Least, double Most) contents) =>
+        Kind == WidthKind.Points ? (Value, Value) : (Math.Max(Floor, contents.Least), Math.Max(Floor, contents.Most));
 
     /// <summary>As wide as its contents ask for, narrower when there is no room.</summary>
     public static Width Auto => new(WidthKind.Auto, 0);
@@ -114,6 +120,9 @@ public readonly record struct Width
 
     /// <summary>Exactly this many points.</summary>
     public static Width Points(double points) => new(WidthKind.Points, points);
+
+    /// <summary>The same, but never narrower than this many points: <c>Width.Auto.AtLeast(50)</c>.</summary>
+    public Width AtLeast(double points) => Kind == WidthKind.Points ? Points(Math.Max(Value, points)) : new(Kind, Value, points);
 
     /// <summary>Exactly this many points.</summary>
     public static implicit operator Width(double points) => Points(points);

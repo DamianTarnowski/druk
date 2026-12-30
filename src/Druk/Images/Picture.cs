@@ -5,7 +5,7 @@ namespace Druk;
 
 /// <summary>
 /// A picture ready to go into documents. It can be shared by any number of documents and threads. A JPEG goes in as it is, without losing quality once more,
-/// but without the metadata it carries, such as the place where a photo was taken.
+/// but without the metadata it carries, such as the place where a photo was taken. Colours are taken as sRGB unless the file has an ICC profile.
 /// </summary>
 public sealed class Picture
 {

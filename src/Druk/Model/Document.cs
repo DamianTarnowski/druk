@@ -2,7 +2,8 @@ namespace Druk;
 
 /// <summary>
 /// A document: what it says and how it looks. The same document gives the same bytes on every machine, because nothing in the file comes from a clock, a
-/// random number or the fonts of the system.
+/// random number or the fonts of the system. It is a plain value: lists are copied when they are set, and two documents that say the same are equal, with fonts
+/// and pictures counted as the same when they are one object.
 /// </summary>
 public sealed record Document
 {
@@ -10,16 +11,19 @@ public sealed record Document
     public required FontFamily Font { get; init; }
 
     /// <summary>What the document says, from the top.</summary>
-    public required IReadOnlyList<Block> Body { get; init; }
+    public required IReadOnlyList<Block> Body { get; init => field = Fixed<Block>.Of(value); }
 
-    /// <summary>Typefaces to look in, in this order, for characters the chosen one does not have.</summary>
-    public IReadOnlyList<FontFamily> Fallback { get; init; } = [];
+    /// <summary>
+    /// Typefaces to look in, in this order, for characters the chosen one does not have. One without a bold or an italic font shows such characters in its
+    /// upright one.
+    /// </summary>
+    public IReadOnlyList<FontFamily> Fallback { get; init => field = Fixed<FontFamily>.Of(value); } = Fixed<FontFamily>.Empty;
 
     /// <summary>The look of text that says nothing itself. Size 10, black and line height 1.15 unless set.</summary>
     public TextStyle Style { get; init; } = new();
 
     /// <summary>The look of headings, level 1 first. Levels without an entry use the last one.</summary>
-    public IReadOnlyList<TextStyle> Headings { get; init; } = [new() { Size = 18, Bold = true }, new() { Size = 14, Bold = true }, new() { Size = 11.5, Bold = true }];
+    public IReadOnlyList<TextStyle> Headings { get; init => field = Fixed<TextStyle>.Of(value); } = Fixed<TextStyle>.Of([new() { Size = 18, Bold = true }, new() { Size = 14, Bold = true }, new() { Size = 11.5, Bold = true }]);
 
     /// <summary>Room between the blocks of the body, in points.</summary>
     public double Gap { get; init; } = 6;
@@ -47,14 +51,14 @@ public sealed record Document
 
     /// <summary>
     /// Language, such as <c>pl-PL</c>, for reading aloud and for line breaks. In Polish, Czech and Slovak a line never ends with a one-letter word, and in
-    /// Polish amounts, dates and references such as <c>art. 15</c> are not torn apart either.
+    /// Polish amounts, a day with its month and references such as <c>art. 15</c> are not torn apart either.
     /// </summary>
     public string? Language { get; init; }
 
     /// <summary>Lays the document out and writes it as a PDF.</summary>
     /// <param name="options">Kind of PDF and limits.</param>
     /// <param name="ct">Stops the work.</param>
-    /// <returns>The file, or the reason there is none. What a document says never causes an exception.</returns>
+    /// <returns>The file, or the reason there is none. What a document says never causes an exception; only a <see cref="List.Marker"/> of yours can.</returns>
     public PdfResult ToPdf(PdfOptions? options = null, CancellationToken ct = default) => Layout.Press.Print(this, options ?? new(), ct);
 }
 
