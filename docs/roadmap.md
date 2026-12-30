@@ -39,7 +39,7 @@ Tests compare Druk with what we think is right. `eng/judge.py` shows its output 
 
 For the other profiles of Factur-X we compared what the file says about its attachment with what Mustang writes itself: the same words in all six. We did not check whole invoices in them.
 
-What goes in broken is tested as well: 1500 random documents, 1500 damaged fonts and over a thousand damaged pictures in every run of the tests, fonts made to ask for endless work, and a document in which every property and every entry of a list is null in turn. All end in a file or a refusal. In the random documents that print, no letter is missing or doubled, nothing lies on anything else and nothing leaves the page.
+What goes in broken is tested as well: 1500 random documents, 1500 damaged fonts and over a thousand damaged pictures in every run of the tests, fonts made to ask for endless work, a document in which every property and every entry of a list is null in turn, 1500 documents full of empty room whose last page must not be empty, and tables whose long words must not get in the way of what can be printed with short ones. All end in a file or a refusal. In the random documents that print, no letter is missing or doubled, nothing lies on anything else and nothing leaves the page.
 
 Names of servers in links with letters outside ASCII were compared with `IdnMapping` of .NET on Windows, one character after another from U+0080 to U+2FFFF: the same address in all 136,092 cases in which both give one. Druk refuses some 4,000 characters that `IdnMapping` turns into others, such as ligatures and letters in circles.
 
@@ -57,10 +57,10 @@ Apple M2, macOS, .NET 11, every row in a process of its own:
 
 | Druk 0.1 / QuestPDF 2026.9.2 / MigraDoc 6.2.4 | Invoice | Report |
 |---|---|---|
-| First document, ms | 103 / 504 / 119 | 493 / 892 / 1600 |
-| Next ones, median, ms | 5.6 / 6.8 / 10.7 | 139 / 517 / 688 |
+| First document, ms | 102 / 622 / 119 | 513 / 867 / 1638 |
+| Next ones, median, ms | 5.0 / 6.8 / 12.1 | 138 / 523 / 733 |
 | File, KB | 18 / 36 / 48 | 461 / 873 / 870 |
-| Memory allocated by .NET, median, MB | 1.0 / 0.4 / 5.1 | 57 / 26 / 618 |
+| Memory allocated by .NET, median, MB | 1.0 / 0.4 / 5.1 | 58 / 26 / 618 |
 
 The first document is timed inside the process, after .NET has started; that of QuestPDF took between 0.5 and 1 second from one run to another. QuestPDF does its work in native code, whose memory .NET does not count. On Windows the whole process took at most 98 / 133 / 209 MB for the report.
 
