@@ -395,7 +395,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
     }
 
     /// <summary>A paint with numbers that make sense, and its opacity when that is the same everywhere. Nothing when it cannot be seen.</summary>
-    private static (Paint Paint, double? Opacity)? Ready(Paint? paint)
+    public static (Paint Paint, double? Opacity)? Ready(Paint? paint)
     {
         switch (paint)
         {
@@ -437,16 +437,10 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         Check(label.X, "The place of a label", -Scanner.Most, Scanner.Most);
         Check(label.Y, "The place of a label", -Scanner.Most, Scanner.Most);
         if (string.IsNullOrEmpty(label.Text)) return;
-        string text = label.Text.ReplaceLineEndings(" ");
-        var style = Shaper.Combine(label.Style, around);
-        var (shape, line) = shaper.InOneLine(text, style, label.MaxWidth is { } most ? Check(most, nameof(Shape.Label.MaxWidth), 0.1, Scanner.Most) : null);
-        var run = shape.Runs[0];
-        double high = run.Size * run.Font.Font.CapHeight / run.Font.Font.UnitsPerEm, low = -run.Size * run.Font.Font.Descender / run.Font.Font.UnitsPerEm;
-        var left = label.X - label.Anchor switch { Align.Centre => line.Width / 2, Align.Right => line.Width, _ => 0 };
-        var baseline = label.Y + label.Vertical switch { VerticalAlign.Top => high, VerticalAlign.Middle => high / 2, _ => 0 };
-
+        var (shape, line, left, baseline, high, low) = Place(label, around, shaper);
         var (canvas, seen) = (sheet.Canvas, new Bounds(left, baseline - high, left + line.Width, baseline + low).Under(sheet.ToCanvas));
         var spare = 0.05 + Math.Max(canvas.Width, canvas.Height) / 10_000;
+        var text = label.Text.ReplaceLineEndings(" ");
         foreach (var (over, edge) in (ReadOnlySpan<(double, string)>)[(canvas.Left - seen.Left, "left"), (seen.Right - canvas.Right, "right"), (canvas.Top - seen.Top, "upper"), (seen.Bottom - canvas.Bottom, "lower")])
             if (!(over <= spare)) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"The label '{(text.Length > 40 ? text[..40] + "..." : text)}' goes {over:0.#} points past the {edge} edge of the drawing. Make room, or set {nameof(Shape.Label.MaxWidth)}."));
 
@@ -464,5 +458,15 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
             sheet.Form.Uses(opacity);
             sheet.Whole.Transparent = true;
         }
+    }
+
+    /// <summary>The words of a label with the place where they start, and how far they reach above and below the line they stand on.</summary>
+    public static (TextShape Shape, TextShape.Line Line, double Left, double Baseline, double High, double Low) Place(Shape.Label label, TextStyle around, Shaper shaper)
+    {
+        var (shape, line) = shaper.InOneLine(label.Text.ReplaceLineEndings(" "), Shaper.Combine(label.Style, around), label.MaxWidth is { } most ? Check(most, nameof(Shape.Label.MaxWidth), 0.1, Scanner.Most) : null);
+        var run = shape.Runs[0];
+        double high = run.Size * run.Font.Font.CapHeight / run.Font.Font.UnitsPerEm, low = -run.Size * run.Font.Font.Descender / run.Font.Font.UnitsPerEm;
+        var left = label.X - label.Anchor switch { Align.Centre => line.Width / 2, Align.Right => line.Width, _ => 0 };
+        return (shape, line, left, label.Y + label.Vertical switch { VerticalAlign.Top => high, VerticalAlign.Middle => high / 2, _ => 0 }, high, low);
     }
 }

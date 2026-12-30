@@ -100,6 +100,8 @@ internal sealed class DocxPress
                 PdfRejection.WrongNumber => DocxRejection.WrongNumber,
                 PdfRejection.TooMuchForQrCode => DocxRejection.TooMuchForQrCode,
                 PdfRejection.TooMuchWork => DocxRejection.TooMuchWork,
+                PdfRejection.WrongBarcode => DocxRejection.WrongBarcode,
+                PdfRejection.CannotDraw => DocxRejection.CannotDraw,
                 _ => DocxRejection.Misplaced,
             }, refusal.Message) { Where = where };
         }
@@ -149,7 +151,7 @@ internal sealed class DocxPress
         _shared.Faces.Write(Reach(main, "fontTable", "fontTable"));
         if (_shared.Numbers.Any) _shared.Numbers.Write(Reach(main, "numbering", "numbering"));
         Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses);
-        return new(Pack(main), notes.All);
+        return new(Pack(main, ct), notes.All);
     }
 
     private Part Reach(Part main, string name, string kind)
@@ -276,7 +278,7 @@ internal sealed class DocxPress
         part.End();
     }
 
-    private byte[] Pack(Part main)
+    private byte[] Pack(Part main, CancellationToken ct)
     {
         var core = Add("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml");
         Properties(core);
@@ -287,7 +289,8 @@ internal sealed class DocxPress
 
         var types = new Part("[Content_Types].xml", "", _allowance);
         types.Xml.WriteStartElement("Types", Names.Types);
-        foreach (var (ending, type) in (ReadOnlySpan<(string, string)>)[("rels", "application/vnd.openxmlformats-package.relationships+xml"), ("xml", "application/xml"), ("png", "image/png"), ("jpeg", "image/jpeg")])
+        var kinds = _shared.Pictures.Exists(one => one.Sketch is not null) ? (ReadOnlySpan<(string, string)>)[("svg", "image/svg+xml")] : [];
+        foreach (var (ending, type) in (ReadOnlySpan<(string, string)>)[("rels", "application/vnd.openxmlformats-package.relationships+xml"), ("xml", "application/xml"), ("png", "image/png"), ("jpeg", "image/jpeg"), .. kinds])
         {
             types.Xml.WriteStartElement("Default", Names.Types);
             types.Xml.WriteAttributeString("Extension", ending);
@@ -311,7 +314,19 @@ internal sealed class DocxPress
             zip.Add(part.Path, part.Finish());
             if (part.Relations.Count > 0) zip.Add(part.Path.Replace("word/", "word/_rels/") + ".rels", Relations(part.Relations));
         }
-        foreach (var (path, bytes) in _shared.Pictures) zip.Add("word/" + path, bytes, pack: false); // packed already
+        foreach (var (path, bytes, sketch) in _shared.Pictures)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (sketch is null)
+            {
+                zip.Add("word/" + path, bytes, pack: false); // packed already
+                continue;
+            }
+            var (outlines, pixels) = sketch.Make(_shared);
+            _allowance.Take(outlines.Length);
+            zip.Add($"word/{path}.svg", outlines);
+            zip.Add($"word/{path}.png", pixels, pack: false);
+        }
         return zip.Finish();
     }
 

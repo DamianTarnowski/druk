@@ -117,19 +117,55 @@ internal sealed partial class Flow
         Figure(place, look, shared.File(code, matrix), code.Size, code.Size, code.Description ?? text, 1);
     }
 
+    private void Drawing(Drawing drawing, Place place, Look look)
+    {
+        double width, height;
+        Form form;
+        try
+        {
+            (form, width, height) = _builder.Checked(drawing, place.Width, place.Around);
+        }
+        catch (RefusedException refused) when (refused.In(_builder.Way.ToString())) { throw; } // which shape it is
+        if (form.Operations.Length == 0) // nothing to see, but it takes its room
+        {
+            _room += look.Before + height + look.After;
+            _asked = true;
+            return;
+        }
+        look.Align = drawing.Align ?? place.Around.Align;
+        var style = place.Around.Style;
+        var file = shared.File(form, width, height, tracer => tracer.Trace(drawing, style));
+        Figure(place, look, file.Name + ".png", width, height, drawing.Description, 1, file.Name + ".svg");
+    }
+
+    private void Code(Barcode code, Place place, Look look)
+    {
+        var box = _builder.MakeBarcode(code, place.Width, place.Around);
+        look.Align = code.Align ?? place.Around.Align;
+        var key = (code.Text, code.Kind, code.ModuleWidth, code.Height, code.QuietZone, code.Colour, code.Background, Shown: code.ShowText ? (code.Style, place.Around.Style) : default);
+        var file = shared.File(key, box.Width, box.Height, tracer => tracer.Trace(box));
+        Figure(place, look, file.Name + ".png", box.Width, box.Height, code.Description ?? code.Text, 1, file.Name + ".svg");
+    }
+
     /// <summary>A paragraph with nothing but a picture.</summary>
-    private void Figure(Place place, Look look, string file, double width, double height, string? description, byte turn)
+    private void Figure(Place place, Look look, string file, double width, double height, string? description, byte turn, string? outlines = null)
     {
         var scale = Math.Min(1, Math.Min(place.Width / width, place.Height / height));
         if (scale < 0.999) _notes.Add(DocxChangeKind.Width, "A picture was made smaller, because there is no room for it.");
         look.Line = 240; // more room for a line would be more room for the picture
         Open(place.Style, look, place);
         Say(place);
-        Picture(file, width * scale, height * scale, description, turn);
+        Picture(file, width * scale, height * scale, description, turn, outlines);
         Close();
     }
 
-    private void Picture(string file, double width, double height, string? description, byte turn)
+    /// <param name="file">The picture.</param>
+    /// <param name="width">Its width once turned.</param>
+    /// <param name="height">Its height once turned.</param>
+    /// <param name="description">What it shows.</param>
+    /// <param name="turn">How it is turned, as in EXIF.</param>
+    /// <param name="outlines">The same picture as SVG, for a Word that knows it.</param>
+    private void Picture(string file, double width, double height, string? description, byte turn, string? outlines)
     {
         // A picture that lies on its side is given as large as it was before turning, and beside it how much it sticks out of that place once turned.
         var lies = turn >= 5;
@@ -169,6 +205,17 @@ internal sealed partial class Flow
         Pic("blipFill");
         Drawing("blip");
         xml.WriteAttributeString("r", "embed", Names.Relation, part.Refer(Names.Relation + "/image", file));
+        if (outlines is not null)
+        {
+            Drawing("extLst");
+            Drawing("ext");
+            xml.WriteAttributeString("uri", "{96DAC541-7B7A-43D3-8B79-37D633B846F1}");
+            xml.WriteStartElement("asvg", "svgBlip", Names.SvgPicture);
+            xml.WriteAttributeString("r", "embed", Names.Relation, part.Refer(Names.Relation + "/image", outlines));
+            part.End();
+            part.End();
+            part.End();
+        }
         part.End();
         Drawing("stretch");
         Drawing("fillRect");

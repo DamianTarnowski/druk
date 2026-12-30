@@ -215,6 +215,15 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             case QrCode code:
                 Code(code, place, look);
                 break;
+            case Drawing drawing:
+                Drawing(drawing, place, look);
+                break;
+            case Canvas canvas:
+                Drawing(_builder.Sketch(canvas, place.Width, place.Around), place, look);
+                break;
+            case Barcode code:
+                Code(code, place, look);
+                break;
             case Rule rule:
                 Rule(rule, place, look);
                 break;

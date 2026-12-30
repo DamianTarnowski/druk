@@ -51,6 +51,27 @@ internal static class PictureFile
         static byte Eight(double opacity) => (byte)Math.Round(opacity * 255);
     }
 
+    /// <summary>Pixels of four bytes each, written with as few of the four as they need.</summary>
+    public static byte[] Of(int width, int height, byte[] pixels)
+    {
+        bool isOpaque = true, isGrey = true;
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            isOpaque &= pixels[i + 3] == 255;
+            isGrey &= pixels[i] == pixels[i + 1] && pixels[i] == pixels[i + 2];
+        }
+        var channels = (isGrey ? 1 : 3) + (isOpaque ? 0 : 1);
+        var samples = channels == 4 ? pixels : new byte[pixels.Length / 4 * channels];
+        if (channels < 4)
+            for (int i = 0, to = 0; i < pixels.Length; i += 4)
+            {
+                samples[to++] = pixels[i];
+                if (!isGrey) (samples[to++], samples[to++]) = (pixels[i + 1], pixels[i + 2]);
+                if (!isOpaque) samples[to++] = pixels[i + 3];
+            }
+        return Png(width, height, 8, (isGrey ? 0 : 2) + (isOpaque ? 0 : 4), PngFile.PackPlane(width, height, channels, samples, plain: false).Bytes, null, null, null);
+    }
+
     private static byte[] Png(int width, int height, int depth, int kind, byte[] packed, byte[]? palette, byte[]? opacity, byte[]? profile)
     {
         var file = new ByteWriter(packed.Length + 1024).Bytes([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);

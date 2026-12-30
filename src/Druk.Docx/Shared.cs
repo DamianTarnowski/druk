@@ -1,4 +1,5 @@
 using Druk.Layout;
+using Druk.Vector;
 
 namespace Druk.Docx;
 
@@ -11,6 +12,8 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     private readonly Dictionary<string, string?> _wanted = new(StringComparer.Ordinal); // each Id that a link leads to, and where the first such link is
     private readonly Dictionary<Picture, string> _pictures = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(string, QrCorrection, int, Colour, Colour?), string> _codes = [];
+    private readonly Dictionary<object, Sketch> _sketches = []; // by the form of a drawing, or by all that makes a barcode look as it does
+    private Tracer? _tracer;
     private Dictionary<string, (int Page, int Length)>? _pages; // on paper, once somebody has asked
     private bool _printed;
     private int _number;
@@ -27,8 +30,8 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     /// <summary>Where in the document the work is, one step after another.</summary>
     public List<Step> Path => path;
 
-    /// <summary>Files with pictures, in the order they came up.</summary>
-    public List<(string Path, byte[] Bytes)> Pictures { get; } = [];
+    /// <summary>Files with pictures, in the order they came up. Drawings are made only when all is known of them, and so have no bytes yet.</summary>
+    public List<(string Path, byte[]? Bytes, Sketch? Sketch)> Pictures { get; } = [];
 
     /// <summary>The language of the document, as Word writes it.</summary>
     public string? Language { get; init; }
@@ -147,10 +150,64 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
         return _codes.TryGetValue(key, out var known) ? known : _codes[key] = Keep(PictureFile.Of(matrix, code.QuietZone, code.Colour, code.Background), "png");
     }
 
+    /// <summary>A drawing, in the file once however often it is shown.</summary>
+    /// <param name="key">What is the same when the drawing is.</param>
+    /// <param name="width">Its width here.</param>
+    /// <param name="height">Its height here.</param>
+    /// <param name="trace">Makes its outlines.</param>
+    public Sketch File(object key, double width, double height, Func<Tracer, Scene> trace)
+    {
+        if (!_sketches.TryGetValue(key, out var sketch))
+        {
+            _tracer ??= new(shaper, effort);
+            sketch = _sketches[key] = new($"media/image{Pictures.Count + 1}", Step.Join(path), _tracer, trace);
+            Pictures.Add((sketch.Name, null, sketch));
+        }
+        if (width > sketch.Width) (sketch.Width, sketch.Height) = (width, height);
+        return sketch;
+    }
+
     private string Keep(byte[] bytes, string kind)
     {
         var path = $"media/image{Pictures.Count + 1}.{kind}";
-        Pictures.Add((path, bytes));
+        Pictures.Add((path, bytes, null));
         return path;
+    }
+}
+
+/// <summary>A drawing in two files that show the same: outlines for the Word of today, and pixels for every other program.</summary>
+/// <param name="name">What both files are called, without the ending.</param>
+/// <param name="where">Where in the document it stands first.</param>
+/// <param name="tracer">What the outlines are made with.</param>
+/// <param name="trace">Makes them. They take much more room than the drawing itself and are needed only for a while.</param>
+internal sealed class Sketch(string name, string? where, Tracer tracer, Func<Tracer, Scene> trace)
+{
+    private const double Density = 220 / 72.0; // what Word itself keeps pictures at
+
+    public string Name => name;
+
+    /// <summary>The largest it is anywhere on the pages, in points.</summary>
+    public double Width { get; set; }
+
+    public double Height { get; set; }
+
+    /// <summary>Makes the files.</summary>
+    public (byte[] Outlines, byte[] Pixels) Make(Shared shared)
+    {
+        var effort = shared.Effort;
+        try
+        {
+            tracer.Forget();
+            var scene = trace(tracer);
+            shared.Path.Clear();
+            if (where is not null) shared.Path.Add(new(where));
+            if (tracer.Misses) shared.Notes.Add(DocxChangeKind.Character, "No font of the document has a character in a drawing, so it is left out. Word cannot look for one, because the words of a drawing are outlines.");
+            if (tracer.IsPlain) shared.Notes.Add(DocxChangeKind.Font, "Words in a drawing are plain, because their typeface has no bold or italic font.");
+            shared.Path.Clear();
+            var (width, height) = Raster.Size(scene, Width, Height, Density);
+            effort.Add(width * height / 4); // to pack them takes longer than to paint them
+            return (SvgFile.Of(scene), PictureFile.Of(width, height, Raster.Paint(scene, width, height, effort)));
+        }
+        catch (RefusedException refused) when (refused.In(where ?? "")) { throw; }
     }
 }
