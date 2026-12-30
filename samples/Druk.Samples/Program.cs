@@ -24,5 +24,19 @@ foreach (var (name, make) in samples)
                 Console.WriteLine($"{name}-{standard}: {rejected.Reason}: {rejected.Message}");
                 break;
         }
+        if (standard is not (PdfStandard.Pdf17 or PdfStandard.PdfA3b)) continue;
+        clock = Stopwatch.GetTimestamp();
+        switch (make().ToDocx())
+        {
+            case DocxResult.Done done:
+                File.WriteAllBytes(Path.Combine(folder, $"{name}.docx"), done.Bytes);
+                Console.WriteLine($"{name}.docx: {done.Bytes.Length:N0} bytes, {Stopwatch.GetElapsedTime(clock).TotalMilliseconds:0} ms");
+                foreach (var change in done.Changes) Console.WriteLine($"    {change.Where}: {change.Message}");
+                break;
+            case DocxResult.Rejected rejected:
+                failed++;
+                Console.WriteLine($"{name}.docx: {rejected.Reason}: {rejected.Message}");
+                break;
+        }
     }
 return failed;

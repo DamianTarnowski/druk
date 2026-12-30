@@ -124,6 +124,52 @@ public class JudgeFiles
     private static string Characters() => string.Concat(Enumerable.Range(0x21, 0x2FFF).Where(code => code is not (0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5) && char.GetUnicodeCategory((char)code) is not (UnicodeCategory.Control or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Format
             or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark) && code is < 0x590 or > 0x8FF).Select(code => (char)code));
 
+    /// <summary>
+    /// Word files beside the PDF files of the same documents. Those named text- have no headers, because the two are divided into pages differently, and beside
+    /// them is what tables print again on each page. Those named random- take one page, so all of it has to be the same, headers and page numbers too.
+    /// </summary>
+    [Fact]
+    public void Docx()
+    {
+        var folder = In("docx");
+        foreach (var (name, document) in FileTests.Samples())
+        {
+            Write(name, document);
+            Write("text-" + name, document with { Page = document.Page with { Header = null, FirstHeader = null, Footer = null, FirstFooter = null, Watermark = null }, Body = [.. document.Body.Select(block => block is PageBreak { Page: { } page } ? new PageBreak(page with { Header = null, Footer = null, Watermark = null }) : block)] });
+            var headers = document.Body.OfType<Table>().Where(table => table.Header.Count > 0).Select(table => string.Concat(table.Header.SelectMany(row => row.Cells).Select(cell => Plain(cell.Content))));
+            File.WriteAllText(Path.Combine(folder, $"text-{name}.repeats"), string.Join('\n', headers));
+            File.WriteAllText(Path.Combine(folder, $"{name}.json"), JsonSerializer.Serialize(new
+            {
+                title = document.Title,
+                author = document.Author ?? "",
+                headings = document.Body.OfType<Heading>().Select(heading => new { level = heading.Level, text = Plain(heading) }),
+                tables = document.Body.OfType<Table>().Select(table => new { rows = table.Header.Count + table.Rows.Count, columns = table.Columns.Count }),
+                sections = document.Body.OfType<PageBreak>().Where(one => one.Page is not null).Select(one => one.Page!).Prepend(document.Page).Select(page => new { width = page.Width, height = page.Height }),
+            }));
+        }
+        // Every picture there is, with the name of its file as its description.
+        var pictures = Given("DRUK_PICTURES", ".png", ".jpg").Select(path => (Name: Path.GetFileName(path), Picture: Picture.TryLoad(File.ReadAllBytes(path), out var loaded, out _) ? loaded : null)).Where(one => one.Picture is not null).ToArray();
+        if (pictures.Length > 0) Write("pictures", Document([.. pictures.Select(one => (Block)new Image(one.Picture!) { Description = one.Name })]));
+        var picture = Picture.FromPixels(2, 2, new byte[16]);
+        for (int seed = 0, written = 0; written < 150; seed++)
+        {
+            var (document, _) = RefusalTests.Any(seed, picture);
+            document = document with { Page = document.Page with { Width = 500, Height = 1200 } }; // and some room to spare, because lines and tables are not quite as high in Word
+            if (document.ToPdf() is not PdfResult.Done { Pages: 1 }) continue;
+            Write($"random-{seed}", document with { Page = document.Page with { Height = 1500 } });
+            written++;
+        }
+        Done(folder);
+
+        void Write(string name, Document document)
+        {
+            File.WriteAllBytes(Path.Combine(folder, name + ".docx"), DocxTests.Word(document).Bytes);
+            File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), (document with { Attachments = [] }).Print().Bytes);
+        }
+
+        static string Plain(Block? block) => string.Concat((block switch { Paragraph one => one.Content, Heading one => one.Content, _ => [] }).Select(inline => inline is Text text ? text.Value : ""));
+    }
+
     [Fact]
     public void Text()
     {

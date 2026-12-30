@@ -8,7 +8,8 @@ namespace Druk.Layout;
 /// <summary>Prints a document: lays it out, divides it into pages, draws them and writes the file.</summary>
 internal sealed class Press
 {
-    private static readonly TextStyle Plain = new() { Size = 10, Bold = false, Italic = false, Colour = Colour.Black, LineHeight = 1.15, LetterSpacing = 0, Underline = false, Strike = false, Rise = 0 };
+    /// <summary>What a document that says nothing looks like.</summary>
+    public static readonly TextStyle Plain = new() { Size = 10, Bold = false, Italic = false, Colour = Colour.Black, LineHeight = 1.15, LetterSpacing = 0, Underline = false, Strike = false, Rise = 0 };
 
     /// <summary>Blocks from one <see cref="PageBreak"/> to the next, laid out for their paper.</summary>
     private sealed record Section(PageSetup Setup, string Where, Box Body);

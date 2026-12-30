@@ -66,6 +66,9 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     /// <summary>A new element inside the present one.</summary>
     public Tag? Under(string kind, string about = "", bool takesText = false) => Parent is null ? null : new(kind, Parent, about) { TakesText = takesText };
 
+    /// <summary>Lets go of what was measured and never laid out.</summary>
+    public void Forget() => _measured.Clear();
+
     public Box Build(Block? block, double width, Around around)
     {
         effort.Add(Effort.Block);
@@ -189,7 +192,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     private static double Shift(Align align, double spare) => align switch { Align.Centre => spare / 2, Align.Right => spare, _ => 0 };
 
-    private Around HeadingLook(Heading heading, Around around)
+    public Around HeadingLook(Heading heading, Around around)
     {
         var look = _headings.Length == 0 ? around : around.With(_headings[Math.Min(heading.Level, _headings.Length) - 1]);
         return look.With(heading.Style, heading.Align);
@@ -321,8 +324,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     private RowBox MakeRow(Row row, double width, Around around)
     {
-        var free = width - Check(row.Gap, nameof(Row.Gap)) * Math.Max(0, row.Items.Count - 1);
-        var widths = Widths([.. row.Items.Select(item => item?.Width ?? Width.Auto)], free, i => MeasureItem(row, i, around));
+        var widths = RowWidths(row, width, around);
         var parts = new (Box?, double)[row.Items.Count];
         double x = 0;
         var length = Way.Length;
@@ -334,6 +336,13 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             x += widths[i] + row.Gap;
         }
         return new(parts, row.Align);
+    }
+
+    /// <summary>The widths of the parts of a row, without the room between them.</summary>
+    public double[] RowWidths(Row row, double width, Around around)
+    {
+        var free = width - Check(row.Gap, nameof(Row.Gap)) * Math.Max(0, row.Items.Count - 1);
+        return Widths([.. row.Items.Select(item => item?.Width ?? Width.Auto)], free, i => MeasureItem(row, i, around));
     }
 
     private Need MeasureItem(Row row, int index, Around around)
@@ -354,7 +363,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new(frame, inside, own) { Shift = Shift(frame.Align ?? around.Align, width - own) };
     }
 
-    private static double Sideways(Frame frame)
+    public static double Sideways(Frame frame)
     {
         CheckSides(frame.Padding, "The padding of a frame");
         return frame.Padding.Across + 2 * Check(frame.Border?.Width ?? 0, "The border of a frame") + Check(frame.LeftBar?.Width ?? 0, "The bar beside a frame");
@@ -417,7 +426,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     }
 
     /// <summary>What stands before the items, and how far those stand from the edge: as far as was asked for, or more when a mark needs it.</summary>
-    private (Paragraph[] Marks, double Indent) Marks(List list, Around around)
+    public (Paragraph[] Marks, double Indent) Marks(List list, Around around)
     {
         var indent = Check(list.Indent, nameof(List.Indent));
         if ((long)list.Start + list.Items.Count - 1 > int.MaxValue) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
@@ -430,7 +439,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return (marks, indent);
     }
 
-    private (double Width, double Height) PictureSize(Image image, double room)
+    public (double Width, double Height) PictureSize(Image image, double room)
     {
         if (image.Picture is null) throw new RefusedException(PdfRejection.Misplaced, "An image has no picture.");
         double wide = image.Picture.Width, high = image.Picture.Height;

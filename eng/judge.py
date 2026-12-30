@@ -15,8 +15,10 @@
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
+    LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
+    python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
-Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen pillow numpy.
+Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen pillow numpy python-docx.
 """
 import json
 import os
@@ -25,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from importlib.util import find_spec
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -106,6 +109,92 @@ def reading(file):
         at = next((i for i, (x, y) in enumerate(zip(wanted, found)) if x != y), min(len(wanted), len(found)))
         return f"reading: {file.name}: {code}: from letter {at}: {wanted[at:at + 12]!r} became {found[at:at + 12]!r}"
     return None
+
+
+def office(files):
+    """Text of Word files as LibreOffice prints them against the PDF files that Druk made of the same documents."""
+    problems = []
+    with tempfile.TemporaryDirectory() as folder:
+        for start in range(0, len(files), 40):
+            part = files[start:start + 40]
+            code, said = run(os.environ["SOFFICE"], f"-env:UserInstallation={(Path(folder) / 'profile').as_uri()}", "--headless", "--convert-to", "pdf", "--outdir", folder, *part)
+            if code:
+                problems.append(f"LibreOffice: {code} {said[-300:]}")
+        for file in files:
+            printed = Path(folder) / f"{file.stem}.pdf"
+            if not printed.exists():
+                problems.append(f"LibreOffice: {file.name} was not printed")
+                continue
+            repeats = file.with_suffix(".repeats")
+            repeats = [letters(line) for line in repeats.read_text("utf-8").splitlines()] if repeats.exists() else []
+            # In the order in which it is drawn, because each of the two would put columns together again in its own way.
+            a, b = (letters(run("pdftotext", "-raw", "-enc", "UTF-8", one, "-")[1]) for one in (file.with_suffix(".pdf"), printed))
+            for line in filter(None, repeats):
+                a, b = (value.replace(line, "\0", 1).replace(line, "").replace("\0", line) for value in (a, b))
+            if a != b:
+                at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                problems.append(f"LibreOffice: {file.name}: from character {at} of {len(a)}: {a[max(0, at - 10):at + 30]!r} became {b[max(0, at - 10):at + 30]!r}")
+    return problems
+
+
+def letters(said):
+    """Text without spaces and hyphens, which fall differently when lines do."""
+    return re.sub(r"[\s\u00ad\u2010\u2011\ufffe-]", "", said)
+
+
+def word(file):
+    import docx
+
+    wanted = json.loads(file.with_suffix(".json").read_text("utf-8"))
+    document = docx.Document(str(file))
+    found = {
+        "title": document.core_properties.title,
+        "author": document.core_properties.author,
+        "headings": [{"level": int(one.style.name[-1]), "text": one.text.replace("\u00a0", " ")} for one in document.paragraphs if re.fullmatch(r"[Hh]eading \d", one.style.name)],
+        "tables": [{"rows": len(one.rows), "columns": len(one.columns)} for one in document.tables if one.style is None or one.rows],
+        "sections": [{"width": one.page_width.pt, "height": one.page_height.pt} for one in document.sections],
+    }
+    problems = [f"python-docx: {file.name}: {name}: {found[name]} not {wanted[name]}" for name in ("title", "author", "headings") if found[name] != wanted[name]]
+    left = iter(found["tables"])  # rows of blocks are tables as well
+    if not all(one in left for one in wanted["tables"]):
+        problems.append(f"python-docx: {file.name}: tables: {found['tables']} without {wanted['tables']}")
+    if len(found["sections"]) != len(wanted["sections"]) or any(abs(a[side] - b[side]) > 0.03 for a, b in zip(found["sections"], wanted["sections"]) for side in a):
+        problems.append(f"python-docx: {file.name}: sections: {found['sections']} not {wanted['sections']}")
+    return problems
+
+
+def figures(job):
+    """The pictures in a Word file against the ones they were made from. How they are turned is said beside them."""
+    file, source = job
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    from PIL import Image, ImageOps
+
+    space = {"wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing", "a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    problems = []
+    with zipfile.ZipFile(file) as package:
+        links = {one.get("Id"): one.get("Target") for one in ElementTree.fromstring(package.read("word/_rels/document.xml.rels"))}
+        for inline in ElementTree.fromstring(package.read("word/document.xml")).iterfind(".//wp:inline", space):
+            name = inline.find("wp:docPr", space).get("descr")
+            blip, frame = inline.find(".//a:blip", space), inline.find(".//a:xfrm", space)
+            with Image.open(source / name) as wanted, Image.open(io.BytesIO(package.read("word/" + links[blip.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")]))) as found:
+                deep = wanted.mode.startswith("I")
+                if deep and not found.mode.startswith("I"):  # 16 bits became 8
+                    a, b = (np.asarray(wanted).astype(np.int64) >> 8), np.asarray(found.convert("LA"))[..., 0].astype(np.int64)
+                else:
+                    turned = found.convert("RGBA")
+                    if frame.get("flipH"):
+                        turned = ImageOps.mirror(turned)
+                    if frame.get("flipV"):
+                        turned = ImageOps.flip(turned)
+                    turned = turned.rotate(-int(frame.get("rot", 0)) / 60000, expand=True)
+                    a, b = (np.asarray(one).astype(np.int64) for one in (ImageOps.exif_transpose(wanted).convert("RGBA"), turned))
+                    a, b = (one[..., :3] * one[..., 3:] // 255 + 255 - one[..., 3:] for one in (a, b))  # on white, as above
+                if a.shape != b.shape or np.abs(a - b).max() > 1:
+                    problems.append(f"picture in Word: {name}: {a.shape} {b.shape} {np.abs(a - b).max() if a.shape == b.shape else ''}")
+    return problems
 
 
 def outlines(descriptor, unit):
@@ -260,7 +349,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures"):
+    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "docx"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -268,6 +357,8 @@ def missing(folder, pictures, fonts):
             problems.append(f"missing: {group}: {there} files, {wanted or 'none'} promised")
     if not os.environ.get("MUSTANG"):
         problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoice")
+    if not os.environ.get("SOFFICE"):
+        problems.append("missing: SOFFICE is not set, so nobody has opened the Word files")
     if pictures is None:
         problems.append("missing: the folder of pictures was not named")
     else:
@@ -346,6 +437,13 @@ def main():
         if os.environ.get("MUSTANG"):
             invoices = [file for file in holders if file.stem.startswith("electronic")]
             jobs.append(("electronic invoice", threads.map(invoice, invoices), len(invoices)))
+        words = sorted((folder / "docx").glob("*.docx"))
+        if os.environ.get("SOFFICE"):
+            compared = [file for file in words if file.stem.startswith(("text-", "random-"))]
+            jobs.append(("Word files printed", threads.submit(office, compared) if compared else [], len(compared)))
+        if not partial or find_spec("docx"):
+            described = [file for file in words if file.with_suffix(".json").exists()]
+            jobs.append(("Word files read", threads.map(word, described), len(described)))
         codes = sorted((folder / "codes").glob("*.txt"))
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
         profiles = list((folder / "samples").glob("srgb.icc"))
@@ -358,6 +456,8 @@ def main():
         jobs.append(("fonts", processes.map(kerning, [(listing, fonts) for listing in listings]), len(listings)))
         if pictures is not None:
             drawn = sorted((folder / "pictures").glob("*.pdf"))
+            shown = [file for file in words if file.stem == "pictures"]
+            jobs.append(("Word file with pictures", processes.map(figures, [(file, pictures) for file in shown]), len(shown)))
             jobs.append(("pictures", processes.map(picture, [(file, pictures / file.stem) for file in drawn], chunksize=8), len(drawn)))
         for flavour in ("2b", "2u", "2a", "3b", "3u", "3a", "ua1"):
             files = [file for file in every if file.stem.endswith(("PdfA2a", "PdfA3a") if flavour == "ua1" else "PdfA" + flavour) or (file.parent.name, flavour) in (("pictures", "2b"), ("text", "2u"))]

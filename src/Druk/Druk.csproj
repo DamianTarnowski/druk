@@ -12,6 +12,7 @@
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="UNICODE-LICENSE.txt" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="Druk.Docx" />
     <InternalsVisibleTo Include="Druk.Tests" />
     <InternalsVisibleTo Include="Druk.Bench" />
   </ItemGroup>
