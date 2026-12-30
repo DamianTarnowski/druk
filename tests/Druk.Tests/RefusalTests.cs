@@ -130,7 +130,7 @@ public class RefusalTests
             // Read aloud, they come in the very order of the document, whatever pages and columns they stand in.
             var read = new PrintedFile((document with { Title = "t", Language = "pl" }).Print(new() { MaxPages = 300, Accessible = true }).Bytes);
             Assert.Equal(done.Pages, read.Pages.Count);
-            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H'], StringSplitOptions.RemoveEmptyEntries)));
+            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u00A0', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H'], StringSplitOptions.RemoveEmptyEntries)));
             foreach (var page in pages)
             {
                 var pieces = page.Where(piece => piece.Text.AsSpan().Trim().Length > 0).Select(piece => (piece.X, piece.Top, piece.Size, piece.Text, End: piece.X + piece.Width - (piece.Text.Length - piece.Text.TrimEnd().Length) * 0.278 * piece.Size)).ToArray();
@@ -174,14 +174,14 @@ public class RefusalTests
 
     private static Block Any(Random random, int depth, Picture picture)
     {
-        var kind = random.Next(depth > 3 ? 5 : 13);
+        var kind = random.Next(depth > 3 ? 5 : 14);
         Block Inside() => Any(random, depth + 1, picture);
         Block[] Some() => [.. Enumerable.Range(0, random.Next(0, 4)).Select(_ => Inside())];
         Width Wide() => random.Next(3) switch { 0 => Width.Auto, 1 => Width.Share(random.Next(1, 4)), _ => random.Next(10, 80) };
         Block block = kind switch
         {
             0 => new Paragraph(new Text(Words(random), new() { Unbroken = random.Next(4) == 0 }), new Leader(random.Next(2) == 0 ? '.' : ' '), new PageOf("end")) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4) },
-            1 => new Paragraph(Words(random)) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
+            1 => new Paragraph(random.Next(5) == 0 ? [new Text(Words(random)), new Footnote(Words(random))] : [new Text(Words(random))]) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
             2 => new Rule(new(random.Next(1, 4), Colour.Black)),
             3 => new Spacer(random.Next(0, 60)),
             4 => new Image(picture) { Width = random.Next(1, 90), Description = random.Next(2) == 0 ? "" : "7" },
@@ -192,6 +192,7 @@ public class RefusalTests
             9 => new List(Some()) { Marker = random.Next(2) == 0 ? List.Numbers : null, Indent = random.Next(0, 20) },
             10 => MakeTable(),
             11 => new Drawing(random.Next(1, 90), random.Next(1, 90), new Shape.Ellipse(5, 5, 5, 5) { Fill = Colour.Black }) { Width = random.Next(3) == 0 ? random.Next(1, 90) : null, Description = random.Next(2) == 0 ? "" : "8" },
+            12 => new MultiColumn(random.Next(1, 4), Some()) { Gap = random.Next(0, 5), ColumnGap = random.Next(0, 9), Line = random.Next(2) == 0 ? new(1, Colour.Black) : null },
             _ => new Barcode("1234") { ModuleWidth = 0.5, Height = random.Next(1, 40), ShowText = false },
         };
         if (random.Next(15) == 0) block = new FirstThatFits(block with { KeepTogether = true }, block, block) { MaxHeight = random.Next(2) == 0 ? random.Next(0, 90) : null };
@@ -228,6 +229,10 @@ public class RefusalTests
         Assert.Equal("Body[1].Blocks[1]", Where(Document("a", new Column(new Paragraph(new Link("#here", "b")) { Id = "here" }, new Paragraph(new Link("#nowhere", "c"))))));
         Assert.Equal("Page.Footer", Where(Document("a") with { Page = new() { Footer = new Paragraph(new Link("#nowhere", new PageNumber())) } }));
     }
+
+    [Fact]
+    public void A_mark_higher_than_the_page_is_refused() =>
+        Assert.Equal(PdfRejection.TooLarge, (Document(new List(new Rule(new(2, Colour.Black)), "a")) with { Page = new() { Width = 200, Height = 28, Margins = 10 } }).Refuse());
 
     [Fact]
     public void All_mistakes_are_told_at_once()

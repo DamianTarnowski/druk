@@ -120,4 +120,59 @@ public class FitTests
         Assert.NotEqual(plain.Bytes, shown.Bytes);
         Assert.Equal(new PrintedFile(plain.Bytes).Lines(2), new PrintedFile(shown.Bytes).Lines(2));
     }
+
+    [Fact]
+    public void Blocks_run_through_columns()
+    {
+        // Seven lines in three columns, and what comes after them stands under the highest.
+        var file = (Document("above", new MultiColumn(3, new Paragraph("a\nb\nc\nd\ne\nf\ng")) { ColumnGap = 10 }, "below") with { Gap = 0 }).Read();
+        var pieces = file.Text(1).ToDictionary(piece => piece.Text);
+        var step = (Document("a").Page.Width - 20 + 10) / 3;
+        Assert.Equal([0, 0, 0, 1, 1, 2, 2], "abcdefg".Select(letter => (int)Math.Round((pieces[letter.ToString()].X - pieces["above"].X) / step)));
+        Assert.Equal(pieces["a"].Top, pieces["d"].Top);
+        Assert.Equal(pieces["a"].Top, pieces["f"].Top);
+        Assert.Equal(pieces["c"].Top + LineHeight, pieces["below"].Top, 0.02);
+    }
+
+    [Fact]
+    public void Columns_go_on_on_the_next_page()
+    {
+        var page = Small(10);
+        var file = (Document(new MultiColumn(2, [.. Enumerable.Range(1, 50).Select(i => new Paragraph($"n{i}"))]) { Line = new(1, Colour.Black) }, "end") with { Page = page, Gap = 0 }).Read();
+        Assert.Equal(3, file.Pages.Count);
+        Assert.Equal(Enumerable.Range(1, 20).Select(i => $"n{i}"), file.Text(1).Select(piece => piece.Text));
+        Assert.Equal(Enumerable.Range(41, 10).Select(i => $"n{i}").Append("end"), file.Text(3).Select(piece => piece.Text));
+        var last = file.Text(3);
+        Assert.Equal(last[0].Top, last[5].Top); // five and five
+        Assert.Equal(last[4].Top + LineHeight, last[10].Top, 0.02);
+        // A heading does not stay at the bottom of a column.
+        var headed = (Document(new MultiColumn(2, "a\nb\nc\nd\ne", new Heading(1, "H") { Style = new() { Size = 10 } }, "f\ng\nh")) with { Page = page }).Read().Text(1);
+        Assert.Equal(headed.Single(piece => piece.Text == "a").Top, headed.Single(piece => piece.Text == "H").Top);
+    }
+
+    [Fact]
+    public void Columns_say_what_they_cannot_do()
+    {
+        Assert.Equal(PdfRejection.WrongNumber, Document(new MultiColumn(0, "a")).Refuse());
+        Assert.Equal(PdfRejection.WrongNumber, Document(new MultiColumn(2, "a") { ColumnGap = double.NaN }).Refuse());
+        Assert.Equal(PdfRejection.Misplaced, Document(new MultiColumn(2, new Frame(new MultiColumn(2, "a")))).Refuse());
+        Assert.Equal(PdfRejection.TooLarge, Document(new MultiColumn(20, "a") { ColumnGap = 100 }).Refuse());
+        Assert.Equal("Body[0].Blocks[1]", Assert.IsType<PdfResult.Rejected>(Document(new MultiColumn(2, "a", "漢")).ToPdf()).Where);
+        Document(new MultiColumn(2), new MultiColumn(1, "a"), new MultiColumn(3, new Spacer(10))).Print();
+        // In a column of a table with a width of its own they take what they need.
+        Assert.Contains("aaa bbb", Document(new Table(Width.Auto, Width.Share()) { Rows = [new(new MultiColumn(2, "aaa bbb", "ccc"), "x")] }).Read().Lines(1)[0]);
+    }
+
+    [Fact]
+    public void A_long_text_in_columns_takes_little_longer()
+    {
+        var text = string.Concat(Enumerable.Repeat("some words of a long text ", 40));
+        var blocks = Enumerable.Range(0, 5000).Select(_ => (Block)text).ToArray();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var pages = Document(blocks).Print().Pages;
+        var plain = watch.Elapsed;
+        watch.Restart();
+        Assert.InRange(Document(new MultiColumn(2, blocks) { ColumnGap = 10 }).Print().Pages, pages * 0.9, pages * 1.3);
+        Assert.True(watch.Elapsed < plain * 4 + TimeSpan.FromSeconds(1), $"{watch.Elapsed} against {plain}");
+    }
 }

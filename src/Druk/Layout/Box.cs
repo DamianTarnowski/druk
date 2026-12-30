@@ -370,6 +370,83 @@ internal sealed class ColumnBox : Box
     private ColumnBox Part(Parts<Box> parts) => new(parts, _gap, _tops, _ends, _wants) { Shift = Shift };
 }
 
+/// <summary>Boxes that run through columns side by side.</summary>
+internal sealed class MultiColumnBox : Box
+{
+    /// <summary>What would be higher than this goes on on the next page anyway, so nobody looks for the best height of it.</summary>
+    private const double Highest = 14_400;
+
+    private readonly Look _look;
+    private readonly Box? _content; // what is still to be divided; none in a part that is finished
+    private readonly Box?[] _columns;
+
+    /// <param name="Count">How many columns.</param>
+    /// <param name="Step">How far one starts from the next.</param>
+    /// <param name="Gap">The room between them.</param>
+    /// <param name="Line">The line between them.</param>
+    /// <param name="Effort">Counts the work.</param>
+    public sealed record Look(int Count, double Step, double Gap, Line? Line, Effort Effort);
+
+    public MultiColumnBox(Look look, Box content)
+    {
+        (_look, _content, _columns) = (look, content, [content]);
+        Height = content.Height / look.Count;
+        if (Height > Highest) return;
+        Height = content.Height;
+        // As low as possible, and still nothing is left over or stands where it should not.
+        double low = 0, high = Height;
+        while (look.Count > 1 && high - low > 0.01)
+        {
+            var middle = (low + high) / 2;
+            look.Effort.Add(Effort.Block);
+            if (Fill(middle, false) is { Left: null } found) (_columns, Height, high) = (found.Columns, Tallest(found.Columns), Tallest(found.Columns));
+            else low = middle;
+        }
+    }
+
+    private MultiColumnBox(Look look, Box?[] columns) => (_look, _columns, Height) = (look, columns, Tallest(columns));
+
+    private static double Tallest(Box?[] columns) => columns.Max(column => column?.Height ?? 0);
+
+    public override bool Nothing => Id is null && Array.TrueForAll(_columns, column => column is null or { Nothing: true });
+
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        foreach (var column in _columns) column?.Visit(see);
+    }
+
+    public override int Lines(int most) => _columns[0]?.Lines(most) ?? 0;
+
+    public override void Draw(Painter painter, double x, double y)
+    {
+        for (var i = 0; i < _columns.Length; i++)
+        {
+            if (_columns[i] is not { } column) continue;
+            if (i > 0 && _look.Line is { } line) painter.Rectangle(x + i * _look.Step - (_look.Gap + line.Width) / 2, y, line.Width, Height, line.Colour);
+            painter.Place(column, x + i * _look.Step, y);
+        }
+    }
+
+    protected override Cut? Divide(double room, bool force) =>
+        _content is null || Fill(room, force) is not { } found ? null : new(new MultiColumnBox(_look, found.Columns) { Shift = Shift }, found.Left is null ? new SpaceBox(0) : new MultiColumnBox(_look, found.Left) { Shift = Shift });
+
+    /// <summary>Fills columns of a height one after another. Null when not even the first has anything in it.</summary>
+    private (Box?[] Columns, Box? Left)? Fill(double room, bool force)
+    {
+        var columns = new Box?[_look.Count];
+        var rest = _content;
+        for (var i = 0; i < columns.Length && rest is not null; i++)
+        {
+            if (rest.Height <= room) (columns[i], rest) = (rest, null);
+            else if (rest.Least <= room) (columns[i], rest) = (rest.Shorten(room), null);
+            else if (rest.Split(room, force) is { } cut) (columns[i], rest) = (cut.First, cut.Rest.Idle ? null : cut.Rest);
+            else break;
+        }
+        return columns[0] is null ? null : (columns, rest);
+    }
+}
+
 /// <summary>Boxes side by side.</summary>
 internal sealed class RowBox : Box
 {
@@ -534,7 +611,7 @@ internal sealed class NoteBox : Box
     {
         painter.Note(_number, _drawn[0], _inside, x, y);
         // It ends here, so whatever comes later is the same note once more.
-        if (!_parted || Marks is { GoesOn: true }) _drawn[0] = true;
+        if (!_parted) _drawn[0] = true;
     }
 
     private bool _parted;
