@@ -147,6 +147,8 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size), Tag = Figure(code.Description ?? text) };
             case Drawing drawing:
                 return MakeDrawing(drawing, width, around);
+            case Canvas canvas:
+                return MakeDrawing(Sketch(canvas, width, around), width, around);
             case Barcode barcode:
                 return MakeBarcode(barcode, width, around);
             case Rule rule:
@@ -530,6 +532,8 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 return new(code.Size, code.Size, code.Size);
             case Drawing drawing:
                 return MeasureDrawing(drawing);
+            case Canvas canvas:
+                return canvas.Width is { } wide ? new(wide, wide, wide) : new(1, 24, 200);
             case Barcode barcode:
                 var bars = ReadBarcode(barcode).Width;
                 return new(bars, bars, bars);

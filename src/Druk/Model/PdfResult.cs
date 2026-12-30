@@ -109,6 +109,9 @@ public enum PdfRejection
     /// <summary>The text of a barcode has a character this kind of code does not know, a wrong length or a wrong check digit.</summary>
     WrongBarcode,
 
+    /// <summary>A block that draws itself, such as a chart, cannot be drawn as it is. See <see cref="CanvasSpace.Refuse"/>.</summary>
+    CannotDraw,
+
     /// <summary>The <see cref="PdfOptions.Password"/> is empty, too long or hard to type, or the kind of PDF does not allow one.</summary>
     WrongPassword,
 

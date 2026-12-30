@@ -102,6 +102,14 @@ internal sealed partial class Builder
         return new(form, wide / drawing.CanvasWidth, wide, high) { Shift = Shift(drawing.Align ?? around.Align, width - wide), Tag = form.Operations.Length == 0 ? null : Figure(drawing.Description) };
     }
 
+    /// <summary>Has a block draw itself. Works for every kind of file, so that all of them show the same.</summary>
+    public Drawing Sketch(Canvas canvas, double room, Around around)
+    {
+        if (Check(canvas.Width ?? room, "The width of a canvas", 0.01) > room + 0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A {canvas.GetType().Name.ToLowerInvariant()} is to be {canvas.Width:0.#} points wide, and there is room for {room:0.#}."));
+        var drawing = canvas.Draw(new(shaper, canvas.Width ?? room, around.Style, around.Style.Language ?? document.Language)) ?? throw new RefusedException(PdfRejection.CannotDraw, $"A {canvas.GetType().Name.ToLowerInvariant()} did not draw anything.");
+        return drawing with { Align = canvas.Align ?? drawing.Align, Description = canvas.Description ?? drawing.Description };
+    }
+
     private static (double Width, double Height) DrawingSize(Drawing drawing, double room) =>
         Fit(Check(drawing.CanvasWidth, "The width of a canvas", 0.01, 1_000_000), Check(drawing.CanvasHeight, "The height of a canvas", 0.01, 1_000_000), drawing.Width, drawing.Height, 1, room, "a drawing");
 
