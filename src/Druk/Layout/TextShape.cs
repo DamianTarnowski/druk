@@ -512,7 +512,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         var words = Divided(all, pieces); // empty when no word is divided by the rules
         var divided = !words.IsEmpty || all.Contains('\u00AD');
         bool seen = false, empty = false; // on the line so far; whether some line has nothing on it
-        (int End, bool IsAddress) word = default;
+        (int Start, int End, bool IsAddress) word = default;
         FontUse? current = null;
         TextStyle? currentLook = null; // of the last thing printed: a piece in which nothing is has no say
         Lead? currentLead = null;
@@ -598,12 +598,13 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         if (_words.Length < all.Length) _words = new bool[Math.Max(256, all.Length)];
         var words = _words.AsSpan(0, all.Length);
         words.Clear();
+        var last = (0, false);
         for (int i = 0, from = 0, to = 0; i < pieces.Count; i++)
         {
             to += pieces[i].Text.Length;
             var rules = pieces[i].Style.Hyphenation;
             if (i + 1 < pieces.Count && pieces[i + 1].Style.Hyphenation == rules) continue; // a word may go on in the next piece
-            if (rules is not null) Typography.LineRules.Divide(all, from, to, rules, words);
+            if (rules is not null) Typography.LineRules.Divide(all, from, to, rules, words, ref last);
             effort.Add(to - from);
             from = to;
         }

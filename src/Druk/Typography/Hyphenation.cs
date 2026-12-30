@@ -18,9 +18,13 @@ public sealed class Hyphenation
     private readonly Dictionary<string, int[]> _exceptions;
     private readonly int _left, _right;
 
+    /// <summary>Whether an apostrophe belongs to the word, as in French and Ukrainian, because there are patterns with one.</summary>
+    internal bool KnowsApostrophes { get; }
+
     private Hyphenation((string Letters, byte[] Digits)[] patterns, Dictionary<string, int[]> exceptions, int left, int right)
     {
         (_exceptions, _left, _right) = (exceptions, left, right);
+        KnowsApostrophes = patterns.Any(pattern => pattern.Letters.Contains('\''));
         List<char> letters = ['\0'];
         List<int> children = [], levels = [];
         List<byte> digits = [];
@@ -67,8 +71,8 @@ public sealed class Hyphenation
         var found = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         foreach (var word in patterns.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
-            var letters = string.Concat(word.Where(ch => !char.IsAsciiDigit(ch)));
-            if (letters.Length is 0 or > LongestPattern || word.Length > 2 * letters.Length + 1) throw new FormatException($"'{word}' is not a pattern.");
+            var letters = Lower(string.Concat(word.Where(ch => !char.IsAsciiDigit(ch))));
+            if (letters.Length is 0 or > LongestPattern || word.Zip(word.Skip(1), (one, next) => char.IsAsciiDigit(one) && char.IsAsciiDigit(next)).Contains(true)) throw new FormatException($"'{word}' is not a pattern.");
             var digits = new byte[letters.Length + 1];
             var at = 0;
             foreach (var ch in word)
@@ -102,13 +106,13 @@ public sealed class Hyphenation
     /// <summary>Marks the letters of a word that may be the first ones in a new line.</summary>
     internal void Mark(ReadOnlySpan<char> word, Span<bool> places)
     {
-        if (word.Length < _left + _right || word.Length > LongestWord) return;
+        if (word.Length > LongestWord || word.Length - _right < _left) return;
         Span<char> text = stackalloc char[word.Length + 2]; // with a full stop on both sides, which is how patterns call the ends of a word
         text[0] = text[^1] = '.';
-        for (var i = 0; i < word.Length; i++) text[i + 1] = char.ToLowerInvariant(word[i]);
+        for (var i = 0; i < word.Length; i++) text[i + 1] = word[i] == '’' ? '\'' : char.ToLowerInvariant(word[i]);
         if (_exceptions.Count > 0 && _exceptions.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(text[1..^1], out var known))
         {
-            foreach (var place in known) if (place > 0 && place < places.Length) places[place] = true;
+            foreach (var place in known) if (place >= _left && place <= word.Length - _right && !IsMark(word[place])) places[place] = true;
             return;
         }
         Span<byte> levels = stackalloc byte[text.Length + 1];
@@ -126,8 +130,8 @@ public sealed class Hyphenation
         for (var i = _left; i <= word.Length - _right; i++) if (levels[i + 1] % 2 == 1 && !IsMark(word[i])) places[i] = true;
     }
 
-    /// <summary>An accent written on its own belongs to the letter before it.</summary>
-    private static bool IsMark(char ch) => ch >= 0x300 && char.GetUnicodeCategory(ch) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark;
+    /// <summary>An accent written on its own belongs to the letter before it, and so does the second half of a rare letter.</summary>
+    private static bool IsMark(char ch) => char.IsLowSurrogate(ch) || ch >= 0x300 && char.GetUnicodeCategory(ch) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark;
 
     private static string Lower(string text) => string.Create(text.Length, text, (to, from) =>
     {

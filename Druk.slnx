@@ -3,6 +3,7 @@
   <Project Path="src/Druk.Docx/Druk.Docx.csproj" />
   <Project Path="src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
   <Project Path="src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
+  <Project Path="src/Druk.Markdown/Druk.Markdown.csproj" />
   <Project Path="bench/Druk.Bench/Druk.Bench.csproj" />
   <Project Path="samples/Druk.Samples/Druk.Samples.csproj" />
   <Project Path="tests/Druk.Tests/Druk.Tests.csproj" />

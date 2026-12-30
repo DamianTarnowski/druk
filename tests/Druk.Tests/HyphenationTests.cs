@@ -19,6 +19,8 @@ public class HyphenationTests
     [InlineData("de", "Donaudampfschifffahrtsgesellschaft", "Do-nau-dampf-schiff-fahrts-ge-sell-schaft")]
     [InlineData("uk", "бібліотека", "бі-бліо-те-ка")]
     [InlineData("pl", "jak", "jak")]
+    [InlineData("fr", "aujourd’hui", "au-jour-d’hui")]
+    [InlineData("uk", "об'єднання", "об'-єд-нан-ня")]
     public void Words_are_divided_where_their_language_divides_them(string language, string word, string expected) =>
         Assert.Equal(expected, Hyphenations.For(language)!.Divide(word).Replace('\u00AD', '-'));
 
@@ -34,6 +36,7 @@ public class HyphenationTests
     [Theory]
     [InlineData("12")]
     [InlineData("a1234b")]
+    [InlineData("a12b")]
     public void What_is_no_pattern_is_not_read(string pattern) => Assert.Throws<FormatException>(() => Hyphenation.Load(pattern));
 
     [Fact]
@@ -55,6 +58,15 @@ public class HyphenationTests
             foreach (var word in new[] { "", "a", Any(120, "ab"), Any(90, "ab\u0301\uD800") }) Assert.Equal(word, rules.Divide(word).Replace("\u00AD", ""));
         }
         Assert.Equal("", Hyphenation.Load("").Divide(""));
+    }
+
+    [Fact]
+    public void Exceptions_keep_as_many_letters_together_as_the_patterns()
+    {
+        Assert.Equal("ab-cde", Hyphenation.Load("", "a-b-c-de", 2, 3).Divide("abcde").Replace('\u00AD', '-'));
+        Assert.Equal("table", Hyphenation.Load("", "ta-ble", 1, int.MaxValue).Divide("table"));
+        Assert.Equal("ta-ble", Hyphenation.Load("Ta1b").Divide("table").Replace('\u00AD', '-'));
+        Assert.Equal("\U00010437", Hyphenation.Load("\uD8011\uDC37", "", 1, 1).Divide("\U00010437"));
     }
 
     private static readonly TextStyle Polish = new() { Hyphenation = Hyphenations.Polish };

@@ -1,0 +1,245 @@
+using System.Globalization;
+using System.Text;
+using Druk.Marked;
+
+namespace Druk;
+
+/// <summary>Reads Markdown into blocks of a document.</summary>
+public static class Markdown
+{
+    private static readonly Func<int, string> Brackets = number => number.ToString(CultureInfo.InvariantCulture) + ")";
+
+    /// <summary>
+    /// The blocks that a text in Markdown stands for: headings, paragraphs, lists, quotes, code, tables and links as CommonMark and GitHub understand them. Every text is
+    /// Markdown, so this never fails. HTML is not understood: its tags are printed as they stand, but for <c>&lt;br&gt;</c>, which ends a line, and comments, which are
+    /// left out.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    /// <param name="look">How the blocks look.</param>
+    public static IReadOnlyList<Block> Read(string text, MarkdownLook? look = null)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var (root, links) = BlockReader.Read(text, extended: true);
+        var writer = new Writer(look ?? new(), links);
+        writer.Prepare(root);
+        return writer.Blocks(root);
+    }
+
+    private sealed class Writer(MarkdownLook look, Dictionary<string, (string Target, string? Title)> links)
+    {
+        private readonly Dictionary<string, Node> _headings = new(StringComparer.Ordinal); // by the names that links use
+        private readonly Dictionary<string, int> _times = new(StringComparer.Ordinal); // how often each of them came
+        private readonly HashSet<string> _wanted = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<Piece>> _cells = new(StringComparer.Ordinal);
+        private readonly Dictionary<Node, string> _names = [];
+        private readonly TextStyle?[] _styles = new TextStyle?[8];
+        private readonly Func<int, string> _bullet = _ => look.Bullet;
+
+        /// <summary>Reads the text of all leaves, to know which headings links lead to.</summary>
+        public void Prepare(Node node)
+        {
+            if (node.Kind is Kind.Paragraph or Kind.Heading) node.Pieces = Pieces(node.Text.ToString());
+            foreach (var row in node.Rows) foreach (var cell in row) if (!_cells.ContainsKey(cell)) _cells[cell] = Pieces(cell);
+            if (node.Kind == Kind.Heading)
+            {
+                var name = Name(node.Pieces);
+                var times = _times[name] = _times.GetValueOrDefault(name) + 1;
+                _headings.TryAdd(times == 1 ? name : FormattableString.Invariant($"{name}-{times - 1}"), node);
+            }
+            foreach (var kid in node.Kids) Prepare(kid);
+            if (node.Kind != Kind.Document) return;
+            foreach (var (name, heading) in _headings) if (_wanted.Contains(name)) _names[heading] = look.IdPrefix + name;
+        }
+
+        private List<Piece> Pieces(string text)
+        {
+            var pieces = InlineReader.Read(text, links, extended: true);
+            foreach (var piece in pieces) if (piece.Mark == Mark.OpenLink && piece.Value.StartsWith('#')) _wanted.Add(Uri.UnescapeDataString(piece.Value[1..]).ToLowerInvariant());
+            return pieces;
+        }
+
+        /// <summary>The name GitHub gives a heading: its letters and digits, with hyphens for spaces.</summary>
+        private static string Name(List<Piece> pieces)
+        {
+            var name = new StringBuilder();
+            foreach (var piece in pieces)
+                if (piece.Mark is Mark.Text or Mark.Code)
+                {
+                    foreach (var c in piece.Value) if (char.IsLetterOrDigit(c) || c is '-' or '_' || char.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) name.Append(char.ToLowerInvariant(c)); else if (c == ' ') name.Append('-');
+                }
+                else if (piece.Mark is Mark.SoftBreak or Mark.HardBreak) name.Append('-');
+            return name.ToString();
+        }
+
+        public List<Block> Blocks(Node node)
+        {
+            var blocks = new List<Block>(node.Kids.Count);
+            foreach (var kid in node.Kids) if (Make(kid) is { } block) blocks.Add(block);
+            return blocks;
+        }
+
+        private Block? Make(Node node)
+        {
+            switch (node.Kind)
+            {
+                case Kind.Paragraph:
+                    if (node.Pieces.Count == 0) return null;
+                    return Picture(node.Pieces) ?? new Paragraph(Inlines(node.Pieces));
+                case Kind.Heading:
+                    var level = Math.Clamp(look.FirstLevel, 1, 6) + node.Number - 1;
+                    var words = Inlines(node.Pieces);
+                    return words.Count == 0 ? null : new Heading(Math.Min(6, level), words) { Id = _names.GetValueOrDefault(node) };
+                case Kind.Code:
+                    return new Frame(new Paragraph(Kept(node.Text.ToString().TrimEnd('\n'))) { Style = Letters(look.Code, false, false) }) { Background = look.CodeBackground, Padding = look.CodeBackground is null ? new Sides() : new Sides(8, 6) };
+                case Kind.Html:
+                    var html = Uncommented(node.Text.ToString()).Trim();
+                    return html.Length == 0 ? null : new Paragraph(html);
+                case Kind.Break:
+                    return new Rule(look.Rule);
+                case Kind.Quote:
+                    var quoted = Blocks(node);
+                    return quoted.Count == 0 ? null : new Frame(new Column([.. quoted]) { Gap = look.Gap, Style = look.Quote }) { LeftBar = look.QuoteBar, Padding = new(10, 2, 0, 2) };
+                case Kind.List:
+                    return new List([.. node.Kids.Select(Item)])
+                    {
+                        Marker = !node.Ordered ? _bullet : node.Mark == ')' ? Brackets : List.Numbers,
+                        Start = node.Ordered ? node.Number : 1,
+                        Gap = node.Loose ? look.Gap : Math.Min(2, look.Gap),
+                    };
+                case Kind.Table:
+                    return Table(node);
+                default:
+                    return null;
+            }
+        }
+
+        private Block Item(Node item)
+        {
+            var blocks = Blocks(item);
+            return blocks.Count switch { 0 => new Paragraph(), 1 => blocks[0], _ => new Column([.. blocks]) { Gap = item.Parent!.Loose ? look.Gap : Math.Min(2, look.Gap) } };
+        }
+
+        private Table Table(Node node)
+        {
+            var table = new Table([.. node.Columns.Select(align => new TableColumn(Width.Auto, align ?? Align.Left))])
+            {
+                Header = [Row(node.Rows[0])],
+                Rows = [.. node.Rows.Skip(1).Select(Row)],
+                HeaderLine = new(0.8, Colour.Grey(120)),
+                RowLine = new(0.4, Colour.Grey(210)),
+            };
+            return look.Table?.Invoke(table) ?? table;
+
+            TableRow Row(string[] cells)
+            {
+                var row = new List<Cell>(cells.Length + 1);
+                foreach (var cell in cells) row.Add(new(cell.Length == 0 ? null : Picture(_cells[cell]) ?? new Paragraph(Inlines(_cells[cell]))));
+                if (cells.Length < node.Columns.Length) row.Add(new((Block?)null) { Columns = node.Columns.Length - cells.Length });
+                return new([.. row]);
+            }
+        }
+
+        /// <summary>The picture, when there is nothing but one.</summary>
+        private Block? Picture(List<Piece> pieces)
+        {
+            if (look.Picture is null || pieces.Count < 2 || pieces[0].Mark != Mark.OpenImage || pieces.FindIndex(piece => piece.Mark == Mark.CloseImage) != pieces.Count - 1) return null;
+            return look.Picture(pieces[0].Value, string.Concat(pieces.Where(piece => piece.Mark is Mark.Text or Mark.Code or Mark.SoftBreak).Select(piece => piece.Mark == Mark.SoftBreak ? " " : piece.Value)));
+        }
+
+        private List<Inline> Inlines(List<Piece> pieces)
+        {
+            var (all, inside) = (new List<Inline>(), new List<Inline>());
+            var into = all;
+            var text = new StringBuilder();
+            int bold = 0, italic = 0, struck = 0, pictures = 0;
+            string? target = null;
+            foreach (var piece in pieces)
+                switch (piece.Mark)
+                {
+                    case Mark.Text: text.Append(piece.Value); break;
+                    case Mark.SoftBreak: text.Append(' '); break;
+                    case Mark.HardBreak: text.Append('\n'); break;
+                    case Mark.Html:
+                        if (IsLineBreak(piece.Value)) text.Append('\n');
+                        else if (!piece.Value.StartsWith("<!--", StringComparison.Ordinal)) text.Append(piece.Value);
+                        break;
+                    case Mark.Code:
+                        Say();
+                        if (piece.Value.Length > 0) into.Add(new Text(piece.Value, Letters(look.Code, bold > 0, italic > 0)));
+                        break;
+                    case Mark.OpenStrong: Say(); bold++; break;
+                    case Mark.CloseStrong: Say(); bold--; break;
+                    case Mark.OpenEmphasis: Say(); italic++; break;
+                    case Mark.CloseEmphasis: Say(); italic--; break;
+                    case Mark.OpenStrike: Say(); struck++; break;
+                    case Mark.CloseStrike: Say(); struck--; break;
+                    case Mark.OpenImage: pictures++; break;
+                    case Mark.CloseImage: pictures--; break;
+                    case Mark.OpenLink when pictures == 0:
+                        Say();
+                        target = Reached(piece.Value);
+                        if (target is not null) into = inside = [];
+                        break;
+                    case Mark.CloseLink when pictures == 0:
+                        Say();
+                        if (target is not null && inside.Count > 0) all.Add(new Link(target, [.. inside]) { Style = look.Link });
+                        (into, target) = (all, null);
+                        break;
+                }
+            Say();
+            return all;
+
+            void Say()
+            {
+                if (text.Length == 0) return;
+                var which = (bold > 0 ? 1 : 0) + (italic > 0 ? 2 : 0) + (struck > 0 ? 4 : 0);
+                into.Add(new Text(text.ToString(), which == 0 ? null : _styles[which] ??= new() { Bold = bold > 0 ? true : null, Italic = italic > 0 ? true : null, Strike = struck > 0 ? true : null }));
+                text.Clear();
+            }
+        }
+
+        /// <summary>Where a link may lead in a document: to an address, or to a heading of the same text. Others are only text.</summary>
+        private string? Reached(string target)
+        {
+            if (!target.StartsWith('#')) return Link.IsAddress(target) ? target : null;
+            return _headings.TryGetValue(Uri.UnescapeDataString(target[1..]).ToLowerInvariant(), out var heading) && _names.TryGetValue(heading, out var name) ? "#" + name : null;
+        }
+
+        /// <summary>The look of code, bold or italic only when its typeface is.</summary>
+        private static TextStyle Letters(TextStyle code, bool bold, bool italic)
+        {
+            if (code.Font is not { } font) return bold || italic ? code with { Bold = code.Bold ?? (bold ? true : null), Italic = code.Italic ?? (italic ? true : null) } : code;
+            return code with { Bold = code.Bold ?? (font.Bold is null ? false : bold ? true : null), Italic = code.Italic ?? (font.Italic is null || font.BoldItalic is null ? false : italic ? true : null) };
+        }
+
+        /// <summary>Code with spaces that stay where they are.</summary>
+        private static string Kept(string code)
+        {
+            var kept = new StringBuilder(code.Length);
+            var column = 0;
+            foreach (var c in code)
+                if (c == '\t') for (var i = 4 - column % 4; i > 0; i--, column++) kept.Append('\u00A0');
+                else
+                {
+                    kept.Append(c == ' ' && (column == 0 || kept[^1] is ' ' or '\u00A0') ? '\u00A0' : c);
+                    column = c == '\n' ? 0 : column + 1;
+                }
+            return kept.ToString();
+        }
+
+        private static bool IsLineBreak(string tag) => tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase) && tag.AsSpan(3).Trim(" \t\n/>").Length == 0;
+
+        private static string Uncommented(string html)
+        {
+            var text = new StringBuilder();
+            for (var at = 0; ;)
+            {
+                var start = html.IndexOf("<!--", at, StringComparison.Ordinal);
+                text.Append(html, at, (start < 0 ? html.Length : start) - at);
+                var end = start < 0 ? -1 : html.IndexOf("-->", start, StringComparison.Ordinal);
+                if (end < 0) return text.ToString();
+                at = end + 3;
+            }
+        }
+    }
+}

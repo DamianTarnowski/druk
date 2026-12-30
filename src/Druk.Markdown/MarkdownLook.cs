@@ -1,0 +1,47 @@
+namespace Druk;
+
+/// <summary>How the blocks that <see cref="Markdown.Read"/> makes look. Headings look as <see cref="Document.Headings"/> says, and all other text as <see cref="Document.Style"/>.</summary>
+public sealed record MarkdownLook
+{
+    /// <summary>The look of code. Give it a font with letters of one width, such as <c>new() { Font = Liberation.Mono, Size = 9 }</c>.</summary>
+    public TextStyle Code { get; init; } = new() { Colour = Colour.Grey(60) };
+
+    /// <summary>The colour behind blocks of code.</summary>
+    public Colour? CodeBackground { get; init; } = Colour.Grey(245);
+
+    /// <summary>The look of links.</summary>
+    public TextStyle Link { get; init; } = new() { Colour = Colour.Hex("#1B5FAA") };
+
+    /// <summary>The look of quotes.</summary>
+    public TextStyle Quote { get; init; } = new() { Colour = Colour.Grey(80) };
+
+    /// <summary>The bar at the left of quotes.</summary>
+    public Line? QuoteBar { get; init; } = new(2, Colour.Grey(200));
+
+    /// <summary>The line that three dashes make.</summary>
+    public Line Rule { get; init; } = new(0.5, Colour.Grey(180));
+
+    /// <summary>What stands before the items of a list without numbers.</summary>
+    public string Bullet { get; init; } = "•";
+
+    /// <summary>Room between the blocks in a quote or an item of a list, in points. Between the others it is <see cref="Document.Gap"/>.</summary>
+    public double Gap { get; init; } = 6;
+
+    /// <summary>The level of the heading that <c>#</c> makes. With 2 the text goes under a heading of the document.</summary>
+    public int FirstLevel { get; init; } = 1;
+
+    /// <summary>
+    /// What the <see cref="Block.Id"/> of headings that links lead to begins with. When a document has several texts, each needs its own, or two headings may have the
+    /// same name.
+    /// </summary>
+    public string IdPrefix { get; init; } = "";
+
+    /// <summary>Changes every table, for instance <c>table => table with { Stripe = Colour.Grey(248) }</c>.</summary>
+    public Func<Table, Table>? Table { get; init; }
+
+    /// <summary>
+    /// Finds the picture for an address and a description. Nothing is ever read from a disk or a network without it: a picture that is not found, or that stands in
+    /// the middle of a line, is only its description.
+    /// </summary>
+    public Func<string, string, Block?>? Picture { get; init; }
+}

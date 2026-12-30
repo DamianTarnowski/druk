@@ -75,28 +75,38 @@ internal static class LineRules
     public static bool IsBetweenWords(ReadOnlySpan<char> text, int at) =>
         at >= 2 && at + 2 < text.Length && char.IsLetter(text[at - 2]) && char.IsLetter(text[at - 1]) && char.IsLetter(text[at + 1]) && char.IsLetter(text[at + 2]);
 
-    /// <summary>Whether the word around this place is an address or a path, whose hyphens belong to it, and where the word ends.</summary>
-    public static (int End, bool IsAddress) WordAt(ReadOnlySpan<char> text, int at)
+    /// <summary>Whether the word around this place is an address or a path, whose hyphens belong to it, and where the word starts and ends.</summary>
+    public static (int Start, int End, bool IsAddress) WordAt(ReadOnlySpan<char> text, int at)
     {
         var (start, end) = (at, at);
         while (start > 0 && !IsSpace(text[start - 1])) start--;
         while (end < text.Length && !IsSpace(text[end])) end++;
         for (var i = start + 1; i < end - 1; i++)
-            if (text[i] is '/' or '\\' or '@' or '_' or '=' or '&' or '#' || text[i] is '.' or ':' && char.IsLetterOrDigit(text[i - 1]) && char.IsLetterOrDigit(text[i + 1])) return (end, true);
-        return (end, false);
+            if (text[i] is '/' or '\\' or '@' or '_' or '=' or '&' or '#' || text[i] is '.' or ':' && char.IsLetterOrDigit(text[i - 1]) && char.IsLetterOrDigit(text[i + 1])) return (start, end, true);
+        return (start, end, false);
 
         static bool IsSpace(char ch) => ch == '\u200B' || char.IsWhiteSpace(ch);
     }
 
     /// <summary>Marks the letters that may be the first ones in a new line, in all words of a part of a text that nobody has divided by hand.</summary>
-    public static void Divide(string text, int from, int to, Hyphenation hyphenation, Span<bool> places)
+    /// <param name="text">The whole text.</param>
+    /// <param name="from">Where the part starts.</param>
+    /// <param name="to">Where it ends.</param>
+    /// <param name="hyphenation">The rules of its language.</param>
+    /// <param name="places">Where the marks go, one for every character of the text.</param>
+    /// <param name="last">The word looked at last, for the next part, so that no word is looked at once for each of its parts.</param>
+    public static void Divide(string text, int from, int to, Hyphenation hyphenation, Span<bool> places, ref (int End, bool IsWhole) last)
     {
         for (var at = from; at < to; at++)
         {
             if (!char.IsLetter(text[at])) continue;
-            var (end, isAddress) = WordAt(text, at);
-            end = Math.Max(at + 1, Math.Min(end, to));
-            if (isAddress || text.AsSpan(at, end - at).Contains('\u00AD'))
+            if (at >= last.End)
+            {
+                var word = WordAt(text, at);
+                last = (Math.Max(at + 1, word.End), word.IsAddress || text.AsSpan(word.Start, word.End - word.Start).Contains('\u00AD'));
+            }
+            var end = Math.Min(last.End, to);
+            if (last.IsWhole)
             {
                 at = end - 1;
                 continue;
@@ -104,15 +114,17 @@ internal static class LineRules
             for (var i = at; i < end; i++)
             {
                 var start = i;
-                while (i < end && IsLetter(text[i])) i++;
+                while (i < end && (IsLetter(text[i]) || IsInside(i))) i++;
                 // A word that goes on in another part, or has digits in it, stays whole.
-                if (i - start < 4 || Goes(start - 1) || Goes(i)) continue;
+                if (i - start < 2 || Goes(start - 1) || Goes(i)) continue;
                 hyphenation.Mark(text.AsSpan(start, i - start), places[start..i]);
             }
             at = end - 1;
         }
 
-        bool Goes(int at) => at >= 0 && at < text.Length && (IsLetter(text[at]) || char.IsDigit(text[at]));
+        bool Goes(int at) => at >= 0 && at < text.Length && (IsLetter(text[at]) || char.IsDigit(text[at]) || IsInside(at));
+
+        bool IsInside(int at) => text[at] is '\'' or '’' && hyphenation.KnowsApostrophes && at > 0 && at + 1 < text.Length && IsLetter(text[at - 1]) && IsLetter(text[at + 1]);
 
         static bool IsLetter(char ch) => char.IsLetter(ch) || ch >= 0x300 && char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.NonSpacingMark;
     }

@@ -13,6 +13,7 @@
     <ProjectReference Include="../../src/Druk.Docx/Druk.Docx.csproj" />
     <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
     <ProjectReference Include="../../src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
+    <ProjectReference Include="../../src/Druk.Markdown/Druk.Markdown.csproj" />
     <ProjectReference Include="../../samples/Druk.Samples/Druk.Samples.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -47,11 +47,14 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 
 | | |
 |---|---|
-| Layout | columns, rows, frames, lists, tables with merged cells and a header on every page, headers and footers with page numbers, watermarks |
-| Text | TrueType fonts cut down to what is used, kerning, fallback fonts, justified text with line breaks chosen for the whole paragraph, no single lines left at the end or top of a page |
+| Layout | columns, rows, frames, lists, page headers and footers, watermarks; a table of contents and "see page 12" with numbers that are always true; the first of several variants that fits |
+| Tables | merged cells, a header on every page and at its bottom the sum of the page and what is carried forward, numbers lined up at the decimal mark, totals that never stand alone on a new page |
+| Text | TrueType and OpenType fonts (`.ttf`, `.otf`) cut down to what is used, kerning, fallback fonts, justified text with line breaks chosen for the whole paragraph, words divided in 12 languages, no single lines left at the end or top of a page |
 | Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, a day with its month and references such as *art. 15* stay in one piece |
 | Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels; QR codes as shapes |
-| File | PDF 1.7, PDF/A-2b, 2u, 3b and 3u, attached files, electronic invoices as Factur-X (ZUGFeRD 2), bookmarks, links, metadata |
+| File | PDF 1.7, PDF/A-2 and 3 (a, b and u), attached files, electronic invoices as Factur-X (ZUGFeRD 2), bookmarks, links, metadata, a password (AES-256) |
+| For everybody | PDF/UA-1: with one option the file says what is a heading, a table or a picture, so that it can be read aloud |
+| Word | with `Druk.Docx` the same document as a `.docx` to go on editing: styles, numbering, tables, headers and footers of Word |
 
 An invoice that carries its own data for the program of the buyer:
 
@@ -62,13 +65,36 @@ var result = electronic.ToPdf(new() { Standard = PdfStandard.PdfA3b });
 
 You make the XML; Druk puts it in and says in the file what it is.
 
-It does not read PDF files, turn HTML into PDF or make forms. Scripts whose letters join or change places, such as Arabic and Devanagari, are not supported, nor are fonts with PostScript outlines (`.otf`).
+Every page of a long table can end with sums. The function is told which rows stand on the page:
+
+```csharp
+new Table(Width.Share(), new(Width.Auto) { LineUpAt = '.' })
+{
+    Header = [new("Item", "Price")],
+    Rows = [.. items.Select(item => new TableRow(item.Name, Money(item.Price)))],
+    Footer = part => [new(part.IsLast ? "Total" : "Carried forward", Money(items[part.SoFar].Sum(item => item.Price)))],
+}
+```
+
+It does not turn HTML into PDF or make forms. Scripts whose letters join or change places, such as Arabic and Devanagari, are not supported, nor are font collections (`.ttc`) and variable fonts with PostScript outlines.
+
+## A document that can be tested
+
+A template is code, so it can be tested like code. The result says where every block with an `Id` stands, and a refusal lists all mistakes at once:
+
+```csharp
+var done = (PdfResult.Done)invoice.ToPdf();
+Assert.Equal(done.Areas["last item"][^1].Page, done.Areas["total"][0].Page); // the total stands with the last item
+Assert.Equal(expected, Convert.ToHexString(SHA256.HashData(done.Bytes)));    // the same bytes on every machine
+```
+
+`PdfOptions.ShowBlocks` draws a thin line around every block, to see why a page looks as it does.
 
 ## Nothing underneath
 
 Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 7 ms. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
 
-`Druk.Fonts.Liberation` is a separate package with the Liberation fonts, which take the same room as Arial, Times New Roman and Courier New. Other TrueType fonts work through `Font.Load`, unless their licence forbids putting a part of them into a document.
+`Druk.Fonts.Liberation` is a separate package with the Liberation fonts, which take the same room as Arial, Times New Roman and Courier New. `Druk.Hyphenation` knows where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian. Other fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids putting a part of them into a document.
 
 ## Status
 

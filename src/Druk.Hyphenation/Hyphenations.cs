@@ -48,7 +48,7 @@ public static class Hyphenations
         return parts[0].ToLowerInvariant() switch
         {
             "de" => German,
-            "en" => parts.Length > 1 && parts[^1].Equals("us", StringComparison.OrdinalIgnoreCase) ? EnglishAmerican : EnglishBritish,
+            "en" => parts.TakeWhile(part => part.Length > 1).Contains("us", StringComparer.OrdinalIgnoreCase) ? EnglishAmerican : EnglishBritish, // what follows a single letter is private
             "es" => Spanish,
             "fr" => French,
             "it" => Italian,

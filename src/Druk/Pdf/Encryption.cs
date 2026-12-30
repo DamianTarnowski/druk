@@ -97,15 +97,16 @@ internal sealed class Encryption
         return Encoding.UTF8.GetByteCount(password) > LongestPassword ? $"The password is too long. It may have {LongestPassword} bytes in UTF-8, which is as many letters without accents." : null;
     }
 
+    /// <summary>Whether everybody reads it alike (RFC 4013). Only letters of Unicode 3.2 are, which that standard is about.</summary>
     private static bool IsPlain(int ch) => ch switch
     {
         >= 0x20 and <= 0x7E => true,
         0xA8 or 0xAA or 0xAD or 0xAF or >= 0xB2 and <= 0xB5 or >= 0xB8 and <= 0xBA or >= 0xBC and <= 0xBE => false,
-        >= 0xA1 and <= 0x131 or >= 0x134 and <= 0x13E or >= 0x141 and <= 0x148 or >= 0x14A and <= 0x17E or >= 0x180 and <= 0x1C3 or >= 0x1CD and <= 0x1F0 or >= 0x1F4 and <= 0x24F => true,
+        >= 0xA1 and <= 0x131 or >= 0x134 and <= 0x13E or >= 0x141 and <= 0x148 or >= 0x14A and <= 0x17E or >= 0x180 and <= 0x1C3 or >= 0x1CD and <= 0x1F0 or >= 0x1F4 and <= 0x220 or >= 0x222 and <= 0x233 => true,
         0x386 or >= 0x388 and <= 0x38A or 0x38C or >= 0x38E and <= 0x3A1 or >= 0x3A3 and <= 0x3CE => true, // Greek
-        >= 0x400 and <= 0x481 or >= 0x48A and <= 0x52F => true, // Cyrillic
+        >= 0x400 and <= 0x481 or >= 0x48A and <= 0x4CE or >= 0x4D0 and <= 0x4F5 or 0x4F8 or 0x4F9 or >= 0x500 and <= 0x50F => true, // Cyrillic
         0x20AC => true, // the euro
-        >= 0x3041 and <= 0x3096 or >= 0x30A1 and <= 0x30FA or 0x30FC or >= 0x4E00 and <= 0x9FFF or >= 0xAC00 and <= 0xD7A3 => true, // Japanese, Chinese, Korean
+        >= 0x3041 and <= 0x3096 or >= 0x30A1 and <= 0x30FA or 0x30FC or >= 0x4E00 and <= 0x9FA5 or >= 0xAC00 and <= 0xD7A3 => true, // Japanese, Chinese, Korean
         _ => false,
     };
 }

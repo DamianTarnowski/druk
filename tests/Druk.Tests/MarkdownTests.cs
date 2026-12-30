@@ -1,0 +1,293 @@
+using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Druk.Fonts;
+using Druk.Marked;
+using static Druk.Tests.Printing;
+
+namespace Druk.Tests;
+
+/// <summary>Markdown as CommonMark and GitHub understand it, and what documents become of it.</summary>
+public class MarkdownTests
+{
+    private static string? Folder => Environment.GetEnvironmentVariable("DRUK_MARKDOWN");
+
+    /// <summary>Examples with named characters of HTML 5 that .NET does not know, such as &amp;HilbertSpace;.</summary>
+    private static readonly int[] Names = [25];
+
+    [Fact]
+    public void Every_example_of_CommonMark_is_read_as_it_says()
+    {
+        Assert.SkipWhen(Folder is null, "Set DRUK_MARKDOWN to a folder with spec.json of CommonMark 0.31.2 and spec.txt of cmark-gfm.");
+        using var examples = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Folder!, "spec.json")));
+        var wrong = new List<string>();
+        foreach (var example in examples.RootElement.EnumerateArray())
+        {
+            var (number, text, wanted) = (example.GetProperty("example").GetInt32(), example.GetProperty("markdown").GetString()!, example.GetProperty("html").GetString()!);
+            if (Html(text, false) is var found && Same(found) != Same(wanted) && !Names.Contains(number)) wrong.Add($"{number}\n{text}\nwanted\n{wanted}\nfound\n{found}");
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} of {examples.RootElement.GetArrayLength()}\n" + string.Join("\n----\n", wrong));
+    }
+
+    [Fact]
+    public void Tables_and_the_like_are_read_as_GitHub_does()
+    {
+        Assert.SkipWhen(Folder is null, "Set DRUK_MARKDOWN to a folder with spec.json of CommonMark 0.31.2 and spec.txt of cmark-gfm.");
+        var examples = Regex.Matches(File.ReadAllText(Path.Combine(Folder!, "gfm.txt")).ReplaceLineEndings("\n"), "^`{32} example (table|strikethrough|autolink)\n(.*?)^\\.\n(.*?)^`{32}$", RegexOptions.Multiline | RegexOptions.Singleline);
+        Assert.InRange(examples.Count, 15, 40);
+        var wrong = new List<string>();
+        foreach (Match example in examples)
+        {
+            var (text, wanted) = (example.Groups[2].Value.Replace('→', '\t'), example.Groups[3].Value.Replace('→', '\t'));
+            if (text.Contains('@') || text.Contains("ftp://")) continue; // addresses of letters are links only in <>
+            if (Html(text, true) is var found && Same(found) != Same(wanted)) wrong.Add($"{text}\nwanted\n{wanted}\nfound\n{found}");
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} of {examples.Count}\n" + string.Join("\n----\n", wrong));
+    }
+
+    private const string Answer = """
+        # Summary
+
+        Sales grew by **12%**, mostly *abroad*. See [the report](https://example.com/r) and [details](#the-details).
+
+        1. First, with `code`
+        2. Second
+           - inner one
+           - inner two
+
+        > A quote
+        > goes on
+
+        | Town | Sold |
+        |:-----|-----:|
+        | York | 12   |
+        | Leeds |
+
+        ## The details
+
+        ```csharp
+        if (a)
+            b();
+        ```
+
+        ---
+        ~~Old~~ line one<br>line two ![a chart](chart.png)
+        """;
+
+    [Fact]
+    public void An_answer_becomes_blocks()
+    {
+        var blocks = Markdown.Read(Answer);
+        Assert.Equal(["Heading", "Paragraph", "List", "Frame", "Table", "Heading", "Frame", "Rule", "Paragraph"], blocks.Select(block => block.GetType().Name));
+        Assert.Equal("the-details", blocks[5].Id);
+        Assert.Null(blocks[0].Id);
+        var lines = Document([.. blocks]).Read().Lines(1);
+        Assert.Contains("Sales grew by 12%, mostly abroad. See the report and details.", lines);
+        Assert.Contains("•inner one", lines);
+        Assert.Contains("TownSold", lines);
+        Assert.Contains("\u00A0\u00A0\u00A0\u00A0b();", lines);
+        Assert.Contains("Old line one", lines);
+        Assert.Contains("line two a chart", lines);
+    }
+
+    [Fact]
+    public void Blocks_of_the_same_text_are_equal() => Assert.Equal(Markdown.Read(Answer.Replace("- inner", "3. inner")), Markdown.Read(Answer.Replace("- inner", "3. inner")));
+
+    [Fact]
+    public void Links_lead_only_where_a_document_may()
+    {
+        Assert.Equal(new Paragraph("a b c"), new Paragraph(string.Concat(Texts("[a](javascript:x) [b](../file) [c](#nowhere)"))));
+        Assert.IsType<Link>(((Paragraph)Markdown.Read("https://example.com/a?b=1.")[0]).Content[0]);
+        Assert.IsType<Link>(((Paragraph)Markdown.Read("[https://example.com](https://example.com)")[0]).Content[0]);
+
+        static IEnumerable<string> Texts(string markdown) => ((Paragraph)Markdown.Read(markdown)[0]).Content.Select(inline => ((Text)inline).Value);
+    }
+
+    [Fact]
+    public void Pictures_come_from_the_program()
+    {
+        var asked = new List<(string, string)>();
+        var blocks = Markdown.Read("![a *chart*](c.png)\n\ntext ![other](d.png)", new() { Picture = (target, about) => { asked.Add((target, about)); return new Spacer(10); } });
+        Assert.Equal([("c.png", "a chart")], asked);
+        Assert.IsType<Spacer>(blocks[0]);
+        Assert.IsType<Paragraph>(blocks[1]);
+    }
+
+    [Fact]
+    public void The_look_is_followed()
+    {
+        var look = new MarkdownLook { FirstLevel = 2, IdPrefix = "x-", Code = new() { Font = new(Liberation.Mono.Regular) }, Table = table => table with { Stripe = Colour.Grey(240) } };
+        var blocks = Markdown.Read("# A **`b`**\n\n[a](#a-b)\n\n|a|\n|-|\n|b|", look);
+        Assert.Equal((2, "x-a-b"), (((Heading)blocks[0]).Level, blocks[0].Id));
+        Assert.Equal("#x-a-b", ((Link)((Paragraph)blocks[1]).Content[0]).Target);
+        Assert.Equal(Colour.Grey(240), ((Table)blocks[2]).Stripe);
+        Document([.. blocks]).Print(); // the typeface of code has no bold font, and none is asked for
+        Assert.Equal(6, ((Heading)Markdown.Read("###### a", look)[0]).Level);
+    }
+
+    /// <summary>Texts that make careless readers of Markdown work for minutes.</summary>
+    [Fact]
+    public void No_text_takes_long()
+    {
+        const int Many = 40_000;
+        string[] texts =
+        [
+            Times("[", Many), Times("]", Many), Times("[a](", Many), Times("[a](<b", Many), Times("![[]()", Many), Times("*a **a ", Many), Times("a**b", Many) + Times("c* ", Many), Times("a_ ", Many), Times("*a_ ", Many),
+            Times("`", Many), string.Concat(Enumerable.Range(1, 400).Select(i => "e" + new string('`', i))), Times("<!-- ", Many), Times("<a b='", Many), Times("<?", Many), Times("<![CDATA[", Many), Times("> ", Many), Times(">", 1000) + "\n" + Times("> a\n", Many),
+            Times("- ", Many), Times("  - a\n", Many), string.Concat(Enumerable.Range(0, 1000).Select(i => new string(' ', i) + "- a\n")), Times("|-|-|\n|-|\n", Many), "|" + Times("a|", 90) + "\n|" + Times("-|", 90) + "\n" + Times("|\n", Many), Times("[a]: b\n", Many), Times("[a]: b '\n", Many),
+            Times("# a\n", Many), Times("\\", Many), Times("&", Many), Times("&#", Many), Times("&copy;", Many), Times("www.", Many), Times("http://a.b/", Many) + Times(")", Many), Times("(www.", Many), Times("~a ", Many), Times("**a** ", Many) + Times("b* ", Many), Times("\t", Many), Times("a\n", Many), Times("a\n\n", Many), Times("```\n", Many),
+            Times("[a][", Many), Times("[a]", Many) + "\n\n[a]: b", Times("![a](b", Many), Times("*_~", Many), Times("a *b _c ", Many) + Times("d* ", Many), Times("**x [a*b**c*](d)", Many / 4),
+        ];
+        var slow = new List<string>();
+        foreach (var text in texts)
+        {
+            var clock = Stopwatch.StartNew();
+            Markdown.Read(text);
+            if (clock.ElapsedMilliseconds > 1500) slow.Add($"{text[..20]}: {clock.ElapsedMilliseconds} ms");
+        }
+        Assert.True(slow.Count == 0, string.Join('\n', slow));
+
+        static string Times(string text, int count) => new StringBuilder(text.Length * count).Insert(0, text, count).ToString();
+    }
+
+    [Fact]
+    public void Any_text_becomes_blocks_that_print()
+    {
+        string[] parts = ["\n", "\n\n", "    ", "  ", "\t", "> ", "- ", "1. ", "2) ", "# ", "* ", "*", "**", "_", "`", "```", "~~~", "~~", "[", "]", "(", ")", "![", "](https://example.com)", "[a]: https://example.com\n", "|", "|-|-|\n", "a|b\n", "---\n", "===\n", "<br>", "<!--", "-->", "<div>", "\\", "&amp;", "&#0;", "word", "łódź", "http://example.com/", "#", "x"];
+        for (var seed = 0; seed < 1500; seed++)
+        {
+            var random = new Random(seed);
+            var text = string.Concat(Enumerable.Range(0, random.Next(1, 60)).Select(_ => parts[random.Next(parts.Length)]));
+            var result = new Document { Font = Liberation.Sans, Body = [.. Markdown.Read(text)] }.ToPdf(new() { Replacement = new('?') });
+            if (result is not PdfResult.Done) Assert.Fail($"seed {seed}: {result}\n{text}");
+        }
+    }
+
+    private static string Same(string html) => html.Replace("\r", "").Trim('\n');
+
+    private static string Html(string text, bool extended)
+    {
+        var (root, links) = BlockReader.Read(text, extended);
+        var html = new StringBuilder();
+        Write(root, false);
+        return html.ToString();
+
+        void Line()
+        {
+            if (html.Length > 0 && html[^1] != '\n') html.Append('\n');
+        }
+
+        void Write(Node node, bool tight)
+        {
+            switch (node.Kind)
+            {
+                case Kind.Document: foreach (var kid in node.Kids) Write(kid, false); break;
+                case Kind.Quote:
+                    Line();
+                    html.Append("<blockquote>\n");
+                    foreach (var kid in node.Kids) Write(kid, false);
+                    Line();
+                    html.Append("</blockquote>\n");
+                    break;
+                case Kind.List:
+                    Line();
+                    html.Append(node.Ordered ? node.Number == 1 ? "<ol>\n" : $"<ol start=\"{node.Number}\">\n" : "<ul>\n");
+                    foreach (var item in node.Kids)
+                    {
+                        html.Append("<li>");
+                        foreach (var kid in item.Kids)
+                        {
+                            if (node.Loose || kid.Kind != Kind.Paragraph) Line();
+                            Write(kid, !node.Loose);
+                        }
+                        html.Append("</li>\n");
+                    }
+                    html.Append(node.Ordered ? "</ol>\n" : "</ul>\n");
+                    break;
+                case Kind.Paragraph:
+                    if (node.Text.Length == 0) break;
+                    html.Append(tight ? "" : "<p>").Append(Inline(node.Text.ToString())).Append(tight ? "" : "</p>\n");
+                    break;
+                case Kind.Heading: Line(); html.Append($"<h{node.Number}>{Inline(node.Text.ToString())}</h{node.Number}>\n"); break;
+                case Kind.Code:
+                    Line();
+                    html.Append(node.Info.Length > 0 ? $"<pre><code class=\"language-{Escape(node.Info.Split(' ')[0])}\">" : "<pre><code>").Append(Escape(node.Text.ToString())).Append("</code></pre>\n");
+                    break;
+                case Kind.Html: Line(); html.Append(node.Text); break;
+                case Kind.Break: Line(); html.Append("<hr />\n"); break;
+                case Kind.Table:
+                    Line();
+                    html.Append("<table>\n<thead>\n");
+                    Row(node, 0, "th");
+                    html.Append("</thead>\n");
+                    if (node.Rows.Count > 1) html.Append("<tbody>\n");
+                    for (var i = 1; i < node.Rows.Count; i++) Row(node, i, "td");
+                    html.Append(node.Rows.Count > 1 ? "</tbody>\n</table>\n" : "</table>\n");
+                    break;
+            }
+        }
+
+        void Row(Node table, int row, string tag)
+        {
+            html.Append("<tr>\n");
+            for (var i = 0; i < table.Columns.Length; i++)
+            {
+                var align = table.Columns[i] switch { Align.Centre => " align=\"center\"", Align.Right => " align=\"right\"", Align.Left => " align=\"left\"", _ => "" };
+                html.Append($"<{tag}{align}>{(i < table.Rows[row].Length ? Inline(table.Rows[row][i]) : "")}</{tag}>\n");
+            }
+            html.Append("</tr>\n");
+        }
+
+        string Inline(string line)
+        {
+            var (inline, pictures, titles) = (new StringBuilder(), 0, new Stack<string?>());
+            foreach (var piece in InlineReader.Read(line, links, extended))
+                if (piece.Mark == Mark.OpenImage)
+                {
+                    titles.Push(piece.Title);
+                    if (pictures++ == 0) inline.Append($"<img src=\"{Address(piece.Value)}\" alt=\"");
+                }
+                else if (piece.Mark == Mark.CloseImage)
+                {
+                    var title = titles.Pop();
+                    if (--pictures == 0) inline.Append(title is null ? "\" />" : $"\" title=\"{Escape(title)}\" />");
+                }
+                else if (pictures > 0) inline.Append(piece.Mark is Mark.Text or Mark.Code ? Escape(piece.Value) : piece.Mark == Mark.SoftBreak ? "\n" : "");
+                else inline.Append(piece.Mark switch
+                {
+                    Mark.Text => Escape(piece.Value),
+                    Mark.Code => $"<code>{Escape(piece.Value)}</code>",
+                    Mark.Html => piece.Value,
+                    Mark.SoftBreak => "\n",
+                    Mark.HardBreak => "<br />\n",
+                    Mark.OpenEmphasis => "<em>",
+                    Mark.CloseEmphasis => "</em>",
+                    Mark.OpenStrong => "<strong>",
+                    Mark.CloseStrong => "</strong>",
+                    Mark.OpenStrike => "<del>",
+                    Mark.CloseStrike => "</del>",
+                    Mark.OpenLink => $"<a href=\"{Address(piece.Value)}\"{(piece.Title is null ? "" : $" title=\"{Escape(piece.Title)}\"")}>",
+                    _ => "</a>",
+                });
+            return inline.ToString();
+        }
+
+        static string Escape(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+
+        static string Address(string target)
+        {
+            var clean = new StringBuilder();
+            for (var i = 0; i < target.Length; i++)
+                if (target[i] == '%' && i + 2 < target.Length && char.IsAsciiHexDigit(target[i + 1]) && char.IsAsciiHexDigit(target[i + 2]) || char.IsAsciiLetterOrDigit(target[i]) || ";/?:@&=+$,-_.!~*'()#".Contains(target[i])) clean.Append(target[i]);
+                else
+                {
+                    var length = char.IsSurrogatePair(target, i) ? 2 : 1;
+                    foreach (var one in Encoding.UTF8.GetBytes(target.Substring(i, length))) clean.Append($"%{one:X2}");
+                    i += length - 1;
+                }
+            return Escape(clean.ToString());
+        }
+    }
+}
