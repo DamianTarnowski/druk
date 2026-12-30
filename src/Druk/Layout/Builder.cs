@@ -104,7 +104,8 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether, Parent is { TakesText: true } ? Parent : Under("P"), paragraph.MaxLines);
             case Heading heading:
                 var level = HeadingLook(heading, around);
-                var box = Lines(Shape(heading, heading.Content, level.Style, keep: false), width, level.Align, 0, 1, UnderHeadings(heading.Level));
+                var shape = Shape(heading, heading.Content, level.Style, keep: false);
+                var box = Lines(shape, width, level.Align, 0, 1, shape.HasInk ? UnderHeadings(heading.Level) : Under("P")); // nobody hears an empty heading, so the ones under it may not count on it
                 if (Headings >= 0) box.Heading = ++Headings;
                 if (heading.Bookmark) box.Bookmark = (heading.Level, Plain(heading.Content));
                 return box;
@@ -208,8 +209,9 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return string.IsNullOrWhiteSpace(description) ? Tag.Decoration : Under("Figure", $" /Alt {Pdf.PdfFile.TextString(description)}");
     }
 
-    public static string Plain(IReadOnlyList<Inline> content) =>
-        string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+    /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
+    public static string Plain(IReadOnlyList<Inline> content, int depth = 0) => depth > Shaper.Deepest ? "" :
+        string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
 
     private ColumnBox MakeContents(Contents contents, double width, Around around)
     {
@@ -357,7 +359,13 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         var (first, second) = (Core(0), Core(1));
         return first switch
         {
-            "" => "Disc",
+            "" => Plain(marks[0].Content) switch
+            {
+                "" => "None",
+                "○" or "◦" or "o" => "Circle",
+                "■" or "□" or "▪" or "▫" => "Square",
+                _ => "Disc",
+            },
             _ when first.All(char.IsAsciiDigit) => "Decimal",
             "i" when second is "" or "ii" => "LowerRoman",
             "I" when second is "" or "II" => "UpperRoman",

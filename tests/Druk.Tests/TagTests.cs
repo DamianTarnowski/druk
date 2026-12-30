@@ -126,4 +126,51 @@ public class TagTests
         Assert.DoesNotContain("StructTreeRoot", file.Root);
         Assert.DoesNotContain("BDC", Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[0]), "Contents"))));
     }
+
+    [Fact]
+    public void Headings_with_nothing_in_them_do_not_count()
+    {
+        var file = new PrintedFile((Document(new Heading(1, " \u00AD"), new Heading(2, "A"), new Heading(3, "B")) with { Title = "T", Language = "en" }).Print(Accessible).Bytes);
+        Assert.Equal("Document(H1'A' H2'B')", file.Structure().ToString());
+    }
+
+    [Theory]
+    [InlineData("", "None")]
+    [InlineData("•", "Disc")]
+    [InlineData("–", "Disc")]
+    [InlineData("○", "Circle")]
+    [InlineData("▪", "Square")]
+    [InlineData("1.", "Decimal")]
+    public void A_list_says_how_it_counts(string mark, string kind)
+    {
+        var document = Document(new List("a", "b") { Marker = _ => mark }) with { Title = "T", Language = "en", Fallback = [Liberation.Mono] };
+        Assert.Contains($"/ListNumbering /{kind}", new PrintedFile(document.Print(Accessible).Bytes).Structure().All.First(element => element.Kind == "L").Dictionary);
+    }
+
+    [Fact]
+    public void Links_in_links_without_end_are_refused_and_nothing_worse()
+    {
+        Inline link = "a";
+        for (var i = 0; i < 100_000; i++) link = new Link("https://example.com", link);
+        foreach (var body in new Block[][] { [new Paragraph(link)], [new Contents(), new Heading(1, link)], [new List("x") { Marker = _ => "1" }, new Table(Width.Auto) { Rows = [new(new Cell(new Paragraph(link)))] }] })
+        {
+            var document = Document(body) with { Title = "T", Language = "en" };
+            Assert.Equal(PdfRejection.Misplaced, Assert.IsType<PdfResult.Rejected>(document.ToPdf(Accessible)).Reason);
+            Assert.Equal(PdfRejection.Misplaced, Assert.IsType<PdfResult.Rejected>(document.ToPdf()).Reason);
+        }
+    }
+
+    [Theory]
+    [InlineData("a", false)]
+    [InlineData("z-123", false)]
+    [InlineData("x-own", true)]
+    [InlineData("pl", true)]
+    [InlineData("en-GB", true)]
+    [InlineData("en-", false)]
+    public void A_language_is_one(string language, bool fine) =>
+        Assert.Equal(fine, (Document("a") with { Title = "T", Language = language }).ToPdf(Accessible) is PdfResult.Done);
+
+    [Fact]
+    public void A_title_of_characters_nobody_can_say_is_none() =>
+        Assert.Equal("Title", Assert.IsType<PdfResult.Rejected>((Document("a") with { Title = "\u0001 ", Language = "en" }).ToPdf(Accessible)).Where);
 }

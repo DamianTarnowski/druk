@@ -109,7 +109,7 @@ internal sealed class Press
             var profile = file.AddStream("/N 3", SrgbProfile.Bytes);
             root.Append($" /OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /Info (sRGB IEC61966-2.1) /DestOutputProfile {profile} 0 R>>]");
         }
-        if (_structure is not null) root.Append(_structure.Write(file, numbers));
+        if (_structure is not null) root.Append(_structure.Write(file, numbers, ct));
         root.Append(Attachments.Write(file, _document, _options.Standard));
         root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options), pack: false)).Append(" 0 R>>");
         file.Set(catalogue, root.ToString());
@@ -119,16 +119,16 @@ internal sealed class Press
     /// <summary>What a document has to say about itself before anybody can hear it.</summary>
     private void CheckAccessible()
     {
-        if (string.IsNullOrWhiteSpace(_document.Title)) Missing(nameof(Document.Title), "has no title, and that is what somebody who cannot see it hears first");
+        if (string.IsNullOrWhiteSpace(Metadata.Clean(_document.Title))) Missing(nameof(Document.Title), "has no title, and that is what somebody who cannot see it hears first");
         var language = _document.Language;
         if (string.IsNullOrEmpty(language))
         {
             Missing(nameof(Document.Language), "does not say in what language it is, so nobody knows how to read it aloud");
             return;
         }
-        // As in RFC 3066: letters, and after hyphens letters and digits, never more than eight.
+        // As in RFC 3066: letters, and after hyphens letters and digits, never more than eight. A single letter says that the rest is somebody's own.
         var parts = language.Split('-');
-        if (parts.Any(part => part.Length is 0 or > 8 || !part.All(char.IsAsciiLetterOrDigit)) || !parts[0].All(char.IsAsciiLetter)) Missing(nameof(Document.Language), $"is in '{language}', which is not a language, such as pl or en-GB");
+        if (parts.Any(part => part.Length is 0 or > 8 || !part.All(char.IsAsciiLetterOrDigit)) || !parts[0].All(char.IsAsciiLetter) || parts[0].Length == 1 && (parts.Length == 1 || parts[0] is not ("i" or "I" or "x" or "X"))) Missing(nameof(Document.Language), $"is in '{language}', which is not a language, such as pl or en-GB");
 
         void Missing(string where, string what)
         {

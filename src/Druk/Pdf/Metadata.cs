@@ -115,7 +115,7 @@ internal static class Metadata
     }
 
     /// <summary>Text without characters XML has no place for, so that both places can say the same.</summary>
-    private static string Clean(string? value)
+    public static string Clean(string? value)
     {
         if (value is null) return "";
         var text = new StringBuilder(value.Length);

@@ -108,13 +108,13 @@ internal sealed class Structure
     }
 
     /// <summary>Writes the elements, and returns what the catalogue says about them.</summary>
-    public string Write(PdfFile file, int[] pages)
+    public string Write(PdfFile file, int[] pages, CancellationToken ct)
     {
         var self = file.Reserve();
         var parents = file.Reserve();
         Number(file, Root);
         var text = new ByteWriter(256);
-        Write(file, pages, Root, self, text);
+        Write(file, pages, Root, self, text, ct);
         text.Clear();
         text.Text("<</Nums [");
         var one = new ByteWriter(1024);
@@ -140,8 +140,9 @@ internal sealed class Structure
     }
 
     /// <summary>One element and all in it. They stand no deeper than blocks may, times the few levels of a table.</summary>
-    private static void Write(PdfFile file, int[] pages, Tag tag, int parent, ByteWriter text)
+    private static void Write(PdfFile file, int[] pages, Tag tag, int parent, ByteWriter text, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var page = -1; // of its first piece
         foreach (var kid in tag.Kids)
             if (kid.Element is null)
@@ -165,6 +166,6 @@ internal sealed class Structure
         }
         if (count > 0 && tag.Kids.Count > 1) text.Byte((byte)']');
         file.Set(tag.Number, text.Text(">>").ToArray());
-        foreach (var kid in tag.Kids) if (kid.Element is { Number: > 0 } element) Write(file, pages, element, tag.Number, text);
+        foreach (var kid in tag.Kids) if (kid.Element is { Number: > 0 } element) Write(file, pages, element, tag.Number, text, ct);
     }
 }

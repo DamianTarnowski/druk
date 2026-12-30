@@ -213,7 +213,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
 
     private Tag? CellTag(Cell cell, bool header, int column)
     {
-        var names = !header && table.Columns[column].NamesRows;
+        var names = !header && table.Columns[column].NamesRows && cell.Columns < table.Columns.Count; // over the whole row it names nothing
         var about = (header, names) switch { (true, _) => " /Scope /Column", (_, true) => " /Scope /Row", _ => "" };
         if (cell.Columns > 1) about += FormattableString.Invariant($" /ColSpan {cell.Columns}");
         if (cell.Rows > 1) about += FormattableString.Invariant($" /RowSpan {cell.Rows}");

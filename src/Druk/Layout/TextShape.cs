@@ -61,6 +61,9 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
 
     public ReadOnlySpan<Run> Runs => runs;
 
+    /// <summary>Whether there is anything in it to see.</summary>
+    public bool HasInk => Array.Exists(glyphs, glyph => glyph.Kind == GlyphKind.Visible);
+
     /// <summary>One line: which glyphs, how wide they are and how much room the line takes.</summary>
     /// <param name="Start">The first glyph.</param>
     /// <param name="End">After the last glyph that is seen.</param>
@@ -435,6 +438,9 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
 /// <summary>Turns the contents of a paragraph into glyphs.</summary>
 internal sealed class Shaper(Document document, Resources resources, PdfOptions options, Effort effort, bool tagged)
 {
+    /// <summary>How deep links may stand in one another.</summary>
+    public const int Deepest = 32;
+
     /// <summary>Characters printed as something else because no font had them.</summary>
     public SortedSet<Rune> Replaced { get; } = [];
 
@@ -596,7 +602,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     private void Flatten(IReadOnlyList<Inline> content, TextStyle style, Lead? lead, List<Piece> pieces, int depth)
     {
-        if (depth > 32) throw new RefusedException(PdfRejection.Misplaced, "Links stand inside links over 32 deep.");
+        if (depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Links stand inside links over {Deepest} deep.");
         for (var i = 0; i < content.Count; i++)
         {
             var inline = content[i];
