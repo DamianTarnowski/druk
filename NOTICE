@@ -1,8 +1,8 @@
 Druk
 Copyright 2026 Damian Tarnowski
 
-The library in src/Druk was written from the specifications of the formats and
-contains no code from other projects.
+The libraries in src/Druk and src/Druk.Pages were written from the specifications
+of the formats and contain no code from other projects.
 
 Unicode data
 ------------
