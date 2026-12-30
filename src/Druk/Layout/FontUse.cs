@@ -54,15 +54,15 @@ internal sealed class FontUse(Font font, int index)
         // Six letters in front of the name mark a part of a font. They come from what the part holds.
         var hash = System.Security.Cryptography.SHA256.HashData(program);
         var name = string.Concat(hash.Take(6).Select(value => (char)('A' + value % 26))) + "+" + font.Name;
-        var program2 = file.AddStream($"/Length1 {program.Length}", program);
+        var outlines = file.AddStream(font.IsCompact ? "/Subtype /CIDFontType0C" : $"/Length1 {program.Length}", program);
         var flags = 4 | (font.IsFixedPitch ? 1 : 0) | (font.IsItalic ? 64 : 0);
         var box = font.Box;
         var descriptor = file.Add($"<</Type /FontDescriptor /FontName /{name} /Flags {flags} /FontBBox [{N(Scale(box.Left))} {N(Scale(box.Bottom))} {N(Scale(box.Right))} {N(Scale(box.Top))}]" +
             $" /ItalicAngle {N(font.ItalicAngle)} /Ascent {N(Scale(font.Ascender))} /Descent {N(Scale(font.Descender))} /CapHeight {N(Scale(font.CapHeight))}" +
-            $" /StemV {(font.IsBold ? 140 : 80)} /FontFile2 {program2} 0 R>>");
+            $" /StemV {(font.IsBold ? 140 : 80)} /FontFile{(font.IsCompact ? 3 : 2)} {outlines} 0 R>>");
         var widths = string.Join(' ', _widths.Skip(1).Select(N));
-        var descendant = file.Add($"<</Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>>" +
-            $" /FontDescriptor {descriptor} 0 R /DW 0 /W [1 [{widths}]] /CIDToGIDMap /Identity>>");
+        var descendant = file.Add($"<</Type /Font /Subtype /CIDFontType{(font.IsCompact ? 0 : 2)} /BaseFont /{name} /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>>" +
+            $" /FontDescriptor {descriptor} 0 R /DW 0 /W [1 [{widths}]]{(font.IsCompact ? "" : " /CIDToGIDMap /Identity")}>>");
         var characters = file.AddStream("", Characters());
         file.Set(number, $"<</Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{descendant} 0 R] /ToUnicode {characters} 0 R>>");
 

@@ -46,11 +46,11 @@ public class FontTests
     }
 
     [Theory]
-    [InlineData("OTTO", "PostScript")]
+    [InlineData("OTTO", "'head'")]
     [InlineData("ttcf", "collections")]
     [InlineData("wOFF", "Web fonts")]
     [InlineData("wOF2", "Web fonts")]
-    [InlineData("%PDF", "Not a TrueType")]
+    [InlineData("%PDF", "Not a TrueType or OpenType")]
     public void Other_kinds_of_font_are_refused_by_name(string start, string expected)
     {
         Assert.False(Font.TryLoad([.. Encoding.ASCII.GetBytes(start), .. new byte[100]], out _, out var problem));
@@ -158,7 +158,7 @@ public class FontTests
     }
 
     /// <summary>A GPOS table with these scripts, features of a script, lookups of a feature, and one lookup.</summary>
-    private static byte[] Kerns(int scripts, int features, int lookups, byte[] lookup, string script = "latn") => Table(table =>
+    internal static byte[] Kerns(int scripts, int features, int lookups, byte[] lookup, string script = "latn") => Table(table =>
     {
         int feature = 10 + 2 + 6 * scripts + 4 + 6 + 2 * features, list = feature + 8 + 4 + 2 * lookups;
         table.U32(0x00010000).U16(10).U16(feature).U16(list).U16(scripts);
@@ -172,7 +172,7 @@ public class FontTests
         table.Bytes(lookup);
     });
 
-    private static byte[] Lookup(int subtables, byte[] subtable) => Table(table =>
+    internal static byte[] Lookup(int subtables, byte[] subtable) => Table(table =>
     {
         table.U16(2).U16(0).U16(subtables);
         for (var i = 0; i < subtables; i++) table.U16(6 + 2 * subtables);

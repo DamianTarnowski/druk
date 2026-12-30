@@ -24,6 +24,9 @@ public class FileTests
         yield return ("report", Report.Make(3, 80));
         yield return ("specimen", Specimen.Make([.. pictures]));
         yield return ("electronic", ElectronicInvoice.Make());
+        // Fonts with PostScript outlines, one whose glyphs have names and one whose glyphs have numbers.
+        yield return ("outlines", Document([.. new[] { 48, 24, 12 }.SelectMany(size => new[] { false, true }.Select(numbered =>
+            (Block)new Paragraph("LOT VIA AVIÓN, NOVI LATINO") { Style = new() { Size = size, Font = new(OutlineTests.Capitals(numbered)) } }))]) with { Fallback = [Fonts.Liberation.Sans] });
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>
