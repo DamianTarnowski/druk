@@ -147,6 +147,21 @@ public class JudgeFiles
                 sections = document.Body.OfType<PageBreak>().Where(one => one.Page is not null).Select(one => one.Page!).Prepend(document.Page).Select(page => new { width = page.Width, height = page.Height }),
             }));
         }
+        // Numbers of headings and notes are not in the text of a Word file: whoever opens it has to come to the same ones.
+        foreach (var (name, formats) in new (string, HeadingNumber[])[] { ("digits", ["{1}.", "{1}.{2}", "{1}.{2}.{3}"]), ("mixed", ["§ {1:I}", "{2:A})", "({1:I}-{2:A}-{3:a})"]), ("legal", ["{1:I}.", "{1}.{2}", new("[{3}]") { Restarts = false }]), ("text", ["{1}%", "{1}%{2}"]) })
+        {
+            var twice = new Footnote("A note that stands in two places.");
+            Block[] chapter(string id) =>
+            [
+                new Heading(1, "Subject ", id) { Id = id }, new Paragraph("Plain words", new Footnote($"The first note of {id}, with ", new Text("bold", TextStyle.Strong), " words."), " and more of them, see ", new NumberOf(id + "b"), " and ", new NumberOf(id), "."),
+                new Heading(2, "Goods"), new Heading(3, "Of iron"), new Heading(3, "Of wood"), new Heading(2, "Services", twice) { Id = id + "b" }, new Heading(3, "Of all kinds"),
+                new MultiColumn(2, "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.", new Paragraph("And the end", new Footnote("Starred.") { Mark = "*" }, "."), new Heading(3, "In a column")) { Gap = 6 },
+                new Heading(1, "Without a number") { Numbered = false },
+                new Table(Width.Share(), Width.Share()) { Rows = [new(new Cell("Group") { Columns = 2 }) { GroupLevel = 1 }, new(new Paragraph("a", new Footnote("In a cell.")), "b"), new(new Heading(2, "Inside"), new Paragraph("c", twice))] },
+            ];
+            Write("text-chapters-" + name, Document([.. chapter("one"), .. chapter("two")]) with { HeadingNumbers = formats, Page = new() { Width = 500, Height = 1300, Margins = 30 } });
+            Write("chapters-" + name, Document([.. chapter("one"), new PageBreak(), .. chapter("two"), new Spacer(300), "end"]) with { HeadingNumbers = formats, Page = new() { Width = 500, Height = 700, Margins = 30, Header = new Paragraph(new RunningTitle(), new Leader(' '), new RunningTitle(2)), Footer = new Paragraph(new PageNumber()) } });
+        }
         // Every picture there is, with the name of its file as its description.
         var pictures = Given("DRUK_PICTURES", ".png", ".jpg").Select(path => (Name: Path.GetFileName(path), Picture: Picture.TryLoad(File.ReadAllBytes(path), out var loaded, out _) ? loaded : null)).Where(one => one.Picture is not null).ToArray();
         if (pictures.Length > 0) Write("pictures", Document([.. pictures.Select(one => (Block)new Image(one.Picture!) { Description = one.Name })]));
