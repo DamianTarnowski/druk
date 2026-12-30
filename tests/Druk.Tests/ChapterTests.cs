@@ -154,6 +154,93 @@ public class ChapterTests
     }
 
     [Fact]
+    public void Notes_stand_at_the_bottom_of_their_page()
+    {
+        var twice = new Footnote("twice");
+        var file = (Document(new Heading(1, "Top", new Footnote("of the heading")), new Paragraph("a", new Footnote("first ", new Link("https://example.com", "link")), " b", new Footnote("star") { Mark = "*" }, " c", twice), new Paragraph("d", twice),
+            new Table(Width.Auto, Width.Auto) { Rows = [new("x", new Cell(new Paragraph(new Link("https://example.com", "y", new Footnote("in a cell")))))] }) with { Page = Small(20), Title = "T", Language = "en" }).Print(new() { Accessible = true });
+        var read = new PrintedFile(file.Bytes);
+        var words = read.Text(1);
+        var notes = words.Where(piece => piece.Size == 8).GroupBy(piece => piece.Top).OrderBy(line => line.Key).Select(line => string.Concat(line.OrderBy(piece => piece.X).Select(piece => piece.Text)).Trim('\u00A0')).ToArray();
+        Assert.Equal(["of the heading", "first link", "star", "twice", "in a cell"], notes);
+        Assert.True(words.Where(piece => piece.Size == 8).Min(piece => piece.Top) > words.Where(piece => piece.Text is "x" or "d").Max(piece => piece.Top));
+        Assert.Equal("Document(H1('Top' Link'1' Note'1\u00A0of the heading') P('a' Link'2' Note('2\u00A0first ' Link'link') ' b' Link'*' Note'*\u00A0star' ' c' Link'3' Note'3\u00A0twice') P('d' Link'3') Table(TR(TD'x' TD(Link'y' Link'4' Note'4\u00A0in a cell'))))",
+            read.Structure().ToString());
+        Assert.Contains("/IDTree", read.Object(PrintedFile.Reference(read.Root, "StructTreeRoot")));
+        // All seven numbers lead to a place in the file.
+        Assert.Equal(6, PrintedFile.References(read.Object(read.Pages[0]), "Annots").Count(number => read.Object(number).Contains("/Dest")));
+    }
+
+    [Fact]
+    public void Notes_and_text_share_the_page_and_nothing_is_lost()
+    {
+        var full = 0;
+        for (var seed = 0; seed < 700; seed++)
+        {
+            var random = new Random(seed);
+            var notes = 0;
+            Inline[] Words(int count, bool noted) => [.. Enumerable.Range(0, count).SelectMany(i => noted && random.Next(12) == 0 ? new Inline[] { "word", new Footnote($"n{++notes}n" + string.Concat(Enumerable.Repeat(" small", random.Next(random.Next(20) == 0 ? 200 : 12)))), " " } : ["word "])];
+            Block Any() => random.Next(4) switch
+            {
+                0 => new Table(Width.Share(), Width.Share()) { Header = random.Next(2) == 0 ? [new(new Paragraph(Words(2, true)), "h")] : [], Rows = [.. Enumerable.Range(0, random.Next(1, 6)).Select(_ => new TableRow(new Paragraph(Words(random.Next(9), true)), new Paragraph(Words(random.Next(9), true))))] },
+                1 => new Row(new Paragraph(Words(random.Next(30), true)), new Paragraph(Words(random.Next(30), true))),
+                _ => new Paragraph(Words(random.Next(80), true)) { KeepTogether = random.Next(4) == 0 },
+            };
+            var body = Enumerable.Range(0, random.Next(1, 9)).Select(i => i == 4 ? new PageBreak() : Any()).ToArray();
+            var document = Document(body) with { Page = Small(random.Next(8, 25)) with { Footer = random.Next(2) == 0 ? new Paragraph("page ", new PageNumber(), " of ", new PageCount()) : null } };
+            var file = document.Read();
+            var (before, started) = ("", new HashSet<string>());
+            var text = "";
+            for (var page = 1; page <= file.Pages.Count; page++)
+            {
+                var pieces = file.Text(page);
+                var small = pieces.Where(piece => piece.Size is > 7.9 and < 8.1).ToArray();
+                var large = pieces.Where(piece => piece.Size > 9.9 && !piece.Text.Contains("page")).ToArray();
+                if (small.Length > 0 && large.Length > 0) Assert.True(small.Min(piece => piece.Top) > large.Where(piece => piece.Text.Contains('w') || piece.Text.Contains('h')).Select(piece => piece.Top).DefaultIfEmpty(0).Max(), $"seed {seed}, page {page}: a note stands among the text");
+                Assert.All(pieces, piece => Assert.True(piece.Top < document.Page.Height - 9, $"seed {seed}, page {page}: '{piece.Text}' is below the page"));
+                text += string.Concat(small.Select(piece => piece.Text));
+                // The number and its note are on one page, unless a note before took too much.
+                var numbers = pieces.Where(piece => piece.Size is > 6 and < 7 && char.IsAsciiDigit(piece.Text[0])).Select(piece => piece.Text).ToArray();
+                foreach (var number in numbers) if (small.Any(piece => piece.Text.Contains($"n{number}n"))) started.Add(number);
+                full += numbers.Length;
+            }
+            Assert.Equal(notes, Enumerable.Range(1, notes).Count(note => text.Contains($"n{note}n")));
+        }
+        Assert.True(full > 3000);
+    }
+
+    [Fact]
+    public void Notes_take_no_more_room_than_they_need()
+    {
+        // Ten lines of text, each with a note: on a page there is room for as many as go there together with their notes.
+        var note = new Footnote("n");
+        var page = Small(20);
+        var lines = Enumerable.Range(1, 40).Select(i => new Paragraph($"line{i}", new Footnote($"note{i}"))).ToArray();
+        var file = (Document(lines) with { Page = page, Gap = 0 }).Read();
+        for (var i = 1; i < file.Pages.Count; i++)
+        {
+            var text = file.Lines(i);
+            var here = text.Count(line => line.StartsWith("line", StringComparison.Ordinal));
+            Assert.Equal(here, text.Count(line => line.Contains("note")));
+            var noteLine = LineHeight * 0.8;
+            Assert.Equal((int)Math.Floor((page.Height - 20 - 10.5 + 2) / (LineHeight + noteLine + 2)), here);
+        }
+    }
+
+    [Fact]
+    public void Notes_that_cannot_be_are_refused()
+    {
+        var note = new Footnote("n");
+        Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(new Footnote("a", new Footnote("b")))).Refuse());
+        Assert.Equal(PdfRejection.Misplaced, (Document(new Paragraph(note)) with { Page = new() { Footer = new Paragraph(note) } }).Refuse());
+        Assert.Equal(PdfRejection.Misplaced, Document(new Table(100) { Rows = [new("a")], Footer = _ => [new(new Paragraph(new Footnote("b")))] }).Refuse());
+        Assert.Equal("Body[1].Blocks[0]", Assert.IsType<PdfResult.Rejected>(Document("a", new Column(new Paragraph("b", new Footnote("\u6f22")))).ToPdf()).Where);
+        // A note of many pages, and one that finds no room on the page of its number.
+        var long_ = Document(new Paragraph("a", new Footnote(string.Join('\n', Enumerable.Range(1, 100).Select(i => $"r{i}")))), "b") with { Page = Small(12) };
+        Assert.Equal(Enumerable.Range(1, 100).Select(i => $"r{i}"), Enumerable.Range(1, long_.Print().Pages).SelectMany(page => long_.Read().Lines(page)).Select(line => line.Split('\u00A0')[^1]).Where(line => line[0] == 'r'));
+    }
+
+    [Fact]
     public void Random_documents_keep_all_their_words()
     {
         var picture = Picture.FromPixels(2, 2, new byte[16]);

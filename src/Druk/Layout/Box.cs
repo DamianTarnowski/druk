@@ -11,7 +11,8 @@ internal readonly record struct Cut(Box First, Box Rest);
 /// <param name="Bookmark">Its entry in the list of bookmarks.</param>
 /// <param name="Heading">Which of the headings of the document it is, counted from 1, or 0.</param>
 /// <param name="GoesOn">Whether it is not the beginning of the block, which is on a page before.</param>
-internal sealed record Marks(string? Id, double Width, (int Level, string Title)? Bookmark = null, int Heading = 0, bool GoesOn = false);
+/// <param name="Note">Which of the notes of the document it is, counted from 1, or 0.</param>
+internal sealed record Marks(string? Id, double Width, (int Level, string Title)? Bookmark = null, int Heading = 0, bool GoesOn = false, int Note = 0);
 
 /// <summary>Something with its size already known: a block that has been laid out for a certain width.</summary>
 internal abstract class Box
@@ -142,6 +143,13 @@ internal sealed class TextBox : Box
     protected override Cut? DivideEnd(int lines) => Math.Max(lines, _together) is var end && _end - _start >= end + _together ? At(_end - end) : null;
 
     public override int Lines(int most) => Math.Min(most, _end - _start);
+
+    /// <summary>Finds the notes whose numbers stand in it.</summary>
+    public void FindNotes(List<int> found)
+    {
+        if (!_shape.HasNotes) return;
+        for (var i = _start; i < _end; i++) _shape.FindNotes(_lines[i], found);
+    }
 
     private Cut At(int line)
     {
@@ -509,6 +517,49 @@ internal sealed class CodeBox : Box
     public override int Lines(int most) => 1;
 
     public override void Draw(Painter painter, double x, double y) => painter.Code(_code, x, y, _look.Size, _look.QuietZone, _look.Colour, _look.Background);
+}
+
+/// <summary>A note at the bottom of a page, or a part of one.</summary>
+internal sealed class NoteBox : Box
+{
+    private readonly int _number;
+    private readonly Box _inside;
+    private readonly bool[] _drawn; // whether all of it has been printed before
+
+    public NoteBox(int number, Box inside) : this(number, inside, [false, false]) { }
+
+    private NoteBox(int number, Box inside, bool[] drawn) => (_number, _inside, _drawn, Height) = (number, inside, drawn, inside.Height);
+
+    public override void Draw(Painter painter, double x, double y)
+    {
+        painter.Note(_number, _drawn[0], _inside, x, y);
+        // It ends here, so whatever comes later is the same note once more.
+        if (!_parted || Marks is { GoesOn: true }) _drawn[0] = true;
+    }
+
+    private bool _parted;
+
+    protected override Cut? Divide(double room, bool force) => _inside.Split(room, force) is { } cut ? new(new NoteBox(_number, cut.First, _drawn) { _parted = true }, new NoteBox(_number, cut.Rest, _drawn)) : null;
+}
+
+/// <summary>The notes of a page under a short line.</summary>
+internal sealed class NotesBox : Box
+{
+    /// <summary>What it takes besides the notes: room, the line and room again.</summary>
+    public const double Around = 6 + Thick + 4;
+
+    private const double Thick = 0.5;
+
+    private readonly Box _notes;
+    private readonly double _line;
+
+    public NotesBox(Box notes, double width) => (_notes, _line, Height) = (notes, Math.Min(width / 3, 144), Around + notes.Height);
+
+    public override void Draw(Painter painter, double x, double y)
+    {
+        painter.Rectangle(x, y + 6, _line, Thick, Colour.Grey(120));
+        painter.Place(_notes, x, y + Around);
+    }
 }
 
 internal sealed class RuleBox : Box
