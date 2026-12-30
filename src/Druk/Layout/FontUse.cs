@@ -15,6 +15,7 @@ internal sealed class FontUse(Font font, int index)
     private readonly List<ushort> _glyphs = [];
     private readonly List<int> _characters = []; // of a ligature the place of its letters, less than zero
     private readonly List<string> _ligatures = [];
+    private bool? _noLigatures;
     private readonly List<double> _widths = [0];
     private readonly (ulong Pair, int Left, int Right)[] _pairs = new (ulong, int, int)[256]; // a new pair takes the place of another
 
@@ -65,6 +66,7 @@ internal sealed class FontUse(Font font, int index)
     /// <summary>The number of a ligature that begins with a character: its number, and how many characters it takes. Only as many are given as may be in one.</summary>
     public (ushort Slot, int Count)? Ligature(ReadOnlySpan<char> text, FontFeatures features)
     {
+        if (_noLigatures ??= !font.Shapes.Has(FontFeatures.Ligatures)) return null;
         Span<ushort> glyphs = stackalloc ushort[Math.Min(text.Length, 8)];
         for (var i = 0; i < glyphs.Length; i++)
         {

@@ -11,7 +11,7 @@ internal sealed class Substitution
 
     private readonly SortedSet<int>[] _lookups = [.. Tags.Select(_ => new SortedSet<int>())]; // of every feature
     private readonly Dictionary<int, Dictionary<ushort, ushort>> _singles = []; // of every lookup
-    private readonly Dictionary<ushort, List<(ushort[] After, ushort Glyph)>> _ligatures = []; // by the first letter
+    private readonly List<Dictionary<ushort, List<(ushort[] After, ushort Glyph)>>> _ligatures = []; // of every lookup in their order, by the first letter
     private int _steps;
 
     public Substitution(FontTable gsub)
@@ -60,16 +60,27 @@ internal sealed class Substitution
         return glyph;
     }
 
-    /// <summary>The first ligature that begins the glyphs, and how many of them it takes.</summary>
+    /// <summary>
+    /// The ligature that begins the glyphs, and how many of them it takes. What one lookup joins, a later one may join with more: some fonts make ffi of ff and i.
+    /// </summary>
     public (ushort Glyph, int Count)? Ligature(ReadOnlySpan<ushort> glyphs)
     {
-        if (_ligatures.TryGetValue(glyphs[0], out var known))
-            foreach (var (rest, glyph) in known) if (glyphs[1..].StartsWith(rest)) return (glyph, rest.Length + 1);
-        return null;
+        var (glyph, count) = (glyphs[0], 1);
+        foreach (var lookup in _ligatures)
+        {
+            if (!lookup.TryGetValue(glyph, out var known)) continue;
+            foreach (var (after, joined) in known)
+            {
+                if (!glyphs[count..].StartsWith(after)) continue;
+                (glyph, count) = (joined, count + after.Length);
+                break;
+            }
+        }
+        return count > 1 ? (glyph, count) : null;
     }
 
     /// <summary>Whether some ligature begins with this glyph.</summary>
-    public bool Begins(ushort glyph) => _ligatures.ContainsKey(glyph);
+    public bool Begins(ushort glyph) => _ligatures.Exists(lookup => lookup.ContainsKey(glyph));
 
     // Any number of entries may point to one place, so a small table can ask for a great deal of work.
     private void Step()
@@ -83,7 +94,7 @@ internal sealed class Substitution
         if (index >= lookups.U16(0)) return;
         var lookup = lookups.From(lookups.U16(2 + 2 * index));
         var kind = lookup.U16(0);
-        var ligatures = _lookups[0].Contains(index);
+        var joined = new Dictionary<ushort, List<(ushort[] After, ushort Glyph)>>();
         for (var i = 0; i < lookup.U16(4); i++)
         {
             Step();
@@ -94,25 +105,27 @@ internal sealed class Substitution
                 own = table.U16(2);
                 table = table.From(table.Size(4));
             }
-            if (own == 4 && ligatures) Ligatures(table);
-            else if (own is 1 or 3) Singles(table, own == 3, index);
+            if (own == 4 && _lookups[0].Contains(index)) Ligatures(table, joined);
+            else if (own is 1 or 2 or 3) Singles(table, own, index);
         }
+        if (joined.Count > 0) _ligatures.Add(joined);
     }
 
-    private void Singles(FontTable table, bool several, int index)
+    private void Singles(FontTable table, int kind, int index)
     {
         if (!_singles.TryGetValue(index, out var found)) _singles[index] = found = [];
         var format = table.U16(0);
         foreach (var (place, glyph) in Covered(table.From(table.U16(2))))
         {
-            var other = several ? place < table.U16(4) && table.From(table.U16(6 + 2 * place)) is var choices && choices.U16(0) > 0 ? choices.U16(2) : glyph
+            // Of several to choose from it is the first. Where several stand for one, they count only when there is but one of them.
+            var other = kind != 1 ? place < table.U16(4) && table.From(table.U16(6 + 2 * place)) is var choices && choices.U16(0) is var count && (kind == 3 ? count > 0 : count == 1) ? choices.U16(2) : glyph
                 : format == 1 ? (ushort)(glyph + table.U16(4))
                 : place < table.U16(4) ? table.U16(6 + 2 * place) : glyph;
             if (other != glyph) found.TryAdd(glyph, other);
         }
     }
 
-    private void Ligatures(FontTable table)
+    private void Ligatures(FontTable table, Dictionary<ushort, List<(ushort[] After, ushort Glyph)>> joined)
     {
         foreach (var (place, glyph) in Covered(table.From(table.U16(2))))
         {
@@ -125,7 +138,7 @@ internal sealed class Substitution
                 if (ligature.U16(2) is not (> 1 and <= 8 and var count)) continue;
                 var rest = new ushort[count - 1];
                 for (var j = 0; j < rest.Length; j++) rest[j] = ligature.U16(4 + 2 * j);
-                if (!_ligatures.TryGetValue(glyph, out var known)) _ligatures[glyph] = known = [];
+                if (!joined.TryGetValue(glyph, out var known)) joined[glyph] = known = [];
                 known.Add((rest, ligature.U16(0)));
             }
         }

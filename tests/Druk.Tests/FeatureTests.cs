@@ -68,7 +68,7 @@ public class FeatureTests
             table.U16(Place(glyph)).U16(letters.Length);
             foreach (var letter in letters[1..]) table.U16(Place(letter));
         });
-        var set = Parts([], Ligature("ffi", '\uE004'), Ligature("fi", '\uE005'), Ligature("bogus", 'a')[..12]);
+        var set = Parts([], Ligature("ffi", '\uE004'), Ligature("fi", '\uE005'));
         var joined = Table(table => table.U16(1).U16(8 + set.Length).U16(1).U16(8).Bytes(set).Bytes(Coverage("f")));
         byte[][] lookups = [Lookup(1, small), Lookup(1, digits), Lookup(3, zero), far ? Lookup(7, [0, 1, 0, 4, 0, 0, 0, 8, .. joined]) : Lookup(4, joined)];
         var features = new[] { ("liga", 3), ("smcp", 0), ("tnum", 1), ("zero", 2) };

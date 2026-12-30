@@ -261,7 +261,6 @@ def kerning(job):
     font = hb.Font(face)
     off = {tag: False for tag in ("rvrn", "liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
     wrong = []
-    shapes, tables = 0, set()
     for line in listing.read_text().splitlines():
         script, *numbers = line.split()
         if script in FEATURES:
@@ -270,9 +269,10 @@ def kerning(job):
             buffer.add_str("".join(map(chr, text)))
             buffer.guess_segment_properties()
             buffer.language = "en"
+            if buffer.script in (None, "", "Zyyy"):
+                buffer.script = "Latn"  # digits among letters
             hb.shape(font, buffer, {**off, "kern": False, **{tag: tag == FEATURES[script] for tag in FEATURES.values()}})
             found = [one.codepoint for one in buffer.glyph_infos]
-            shapes += 1
             if found != said:
                 wrong.append(f"{script} {''.join(map(chr, text))} {said} not {found}")
             continue
