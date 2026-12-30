@@ -4,7 +4,7 @@ using Druk.Pdf;
 namespace Druk.Layout;
 
 /// <summary>Draws one page. Places are counted from the top left corner; the file counts from the bottom, and only this class knows.</summary>
-internal sealed class Painter(Resources resources, double pageHeight, ByteWriter operations)
+internal sealed partial class Painter(Resources resources, double pageHeight, ByteWriter operations)
 {
     private readonly record struct State(Colour? Fill, Colour? Stroke, double LineWidth, FontUse? Font, double Size, double Opacity);
 

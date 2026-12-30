@@ -1,0 +1,166 @@
+using Druk.Codes;
+using Druk.Pdf;
+using static Druk.Layout.RefusedException;
+
+namespace Druk.Layout;
+
+internal sealed class DrawingBox : Box
+{
+    private readonly Form _form;
+    private readonly double _scale;
+
+    public DrawingBox(Form form, double scale, double height) => (_form, _scale, Height) = (form, scale, height);
+
+    public override void Draw(Painter painter, double x, double y) => painter.Drawing(_form, x, y, _scale);
+}
+
+/// <summary>Bars with the text under them.</summary>
+internal sealed class BarcodeBox : Box
+{
+    private readonly BarPattern _bars;
+    private readonly Barcode _look;
+    private readonly double _width;
+    private readonly (TextShape Shape, TextShape.Line Line, double X, double Y)[] _texts;
+
+    /// <param name="bars">The bars.</param>
+    /// <param name="look">How they look.</param>
+    /// <param name="width">Width with both quiet zones.</param>
+    /// <param name="height">Height with the text.</param>
+    /// <param name="texts">Lines of text, from the left top corner.</param>
+    public BarcodeBox(BarPattern bars, Barcode look, double width, double height, (TextShape, TextShape.Line, double, double)[] texts) => (_bars, _look, _width, Height, _texts) = (bars, look, width, height, texts);
+
+    public override void Draw(Painter painter, double x, double y) => painter.Barcode(_bars, _look, _texts, x, y, _width, Height);
+}
+
+internal sealed partial class Painter
+{
+    public void Drawing(Form form, double x, double y, double scale)
+    {
+        if (form.Operations.Length == 0) return;
+        Transparent |= form.Transparent;
+        Opacity(1);
+        _ops.Text("q ").Matrix(new Transform(scale, 0, 0, -scale, x, pageHeight - y)).Text(" cm /D").Int(resources.Drawing(form)).Text(" Do Q\n");
+    }
+
+    public void Barcode(BarPattern bars, Barcode look, ReadOnlySpan<(TextShape Shape, TextShape.Line Line, double X, double Y)> texts, double x, double y, double width, double height)
+    {
+        if (look.Background is { } behind) Rectangle(x, y, width, height, behind);
+        Fill(look.Colour);
+        _ops.Text("q ");
+        Matrix(look.ModuleWidth, 0, 0, -1, x + bars.Left * look.ModuleWidth, pageHeight - y).Byte((byte)'\n');
+        for (int i = 0, at = 0; i < bars.Widths.Length; at += bars.Widths[i], i++)
+            if (i % 2 == 0) _ops.Int(at).Text(" 0 ").Int(bars.Widths[i]).Byte((byte)' ').Number(look.Height + (look.ShowText && bars.IsLong(at) ? BarPattern.Longer * look.ModuleWidth : 0)).Text(" re\n");
+        _ops.Text("f Q\n");
+        foreach (var (shape, line, left, top) in texts) shape.Draw(this, line, Align.Left, x + left, y + top, line.Width);
+    }
+}
+
+internal sealed partial class Resources
+{
+    // Only for documents with drawings: the forms, and where the fonts of the labels are in the file.
+    private Dictionary<Form, int>? _drawings;
+    private Dictionary<FontUse, int>? _written;
+
+    /// <summary>The number of a drawing on the pages, for <c>/D1 Do</c>. Only those that are asked for go into the file.</summary>
+    public int Drawing(Form form) => Number(_drawings ??= [], form);
+
+    public static string State(double opacity) => $"<</ca {PdfFile.Number(opacity, 3)} /CA {PdfFile.Number(opacity, 3)}>>";
+
+    private void WriteDrawings(PdfFile file, System.Text.StringBuilder text)
+    {
+        foreach (var (form, index) in _drawings ?? []) text.Append("/D").Append(index).Append(' ').Append(form.Write(file, _written ?? [], this)).Append(" 0 R ");
+    }
+}
+
+internal sealed partial class Builder
+{
+    private Sketcher? _sketcher;
+
+    private DrawingBox MakeDrawing(Drawing drawing, double width, Around around)
+    {
+        var form = (_sketcher ??= new(shaper, effort)).Make(drawing, around.Style);
+        var (wide, high) = DrawingSize(drawing, width);
+        Check(high, "The height of a drawing");
+        return new(form, wide / drawing.CanvasWidth, high) { Shift = Shift(drawing.Align ?? around.Align, width - wide) };
+    }
+
+    private static (double Width, double Height) DrawingSize(Drawing drawing, double room) =>
+        Fit(Check(drawing.CanvasWidth, "The width of a canvas", 0.01, 1_000_000), Check(drawing.CanvasHeight, "The height of a canvas", 0.01, 1_000_000), drawing.Width, drawing.Height, 1, room, "a drawing");
+
+    private static Need MeasureDrawing(Drawing drawing)
+    {
+        var width = DrawingSize(drawing, double.PositiveInfinity).Width;
+        return new(Math.Min(width, 1), drawing.Width is null && drawing.Height is null ? Math.Min(width, 24) : width, width);
+    }
+
+    /// <summary>Encodes the text and finds out how wide the code is with its quiet zones.</summary>
+    private static (BarPattern Bars, double Width) ReadBarcode(Barcode code)
+    {
+        Check(code.ModuleWidth, nameof(Barcode.ModuleWidth), 0.1, 100);
+        Check(code.Height, "The height of a barcode", 1);
+        if (code.QuietZone is { } quiet) Check(quiet, nameof(Barcode.QuietZone), 0, 1000);
+        var bars = BarPattern.Make(code);
+        return (bars, (bars.Left + bars.Modules + bars.Right) * code.ModuleWidth);
+    }
+
+    private BarcodeBox MakeBarcode(Barcode code, double room, Around around)
+    {
+        var (bars, width) = ReadBarcode(code);
+        effort.Add(bars.Widths.Length);
+        if (width > room + 0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A barcode of {bars.Modules} modules with its quiet zones is {width:0.#} points wide, and there is room for {room:0.#}. With a {nameof(Barcode.ModuleWidth)} of {Math.Floor(room / width * code.ModuleWidth * 1000) / 1000} it would fit."));
+        var (module, texts, height) = (code.ModuleWidth, new List<(TextShape, TextShape.Line, double, double)>(), code.Height);
+        if (code.ShowText && bars.Groups.Length > 0)
+        {
+            var style = Shaper.Combine((code.Style ?? new()) with { Colour = code.Style?.Colour ?? code.Colour }, around.Style);
+            if (bars.IsEan)
+            {
+                // Every digit stands under its seven modules. The mark between them keeps the font from moving them closer together.
+                var font = style.Font!.Pick(style.Bold!.Value, style.Italic!.Value) ?? throw new RefusedException(PdfRejection.MissingFont, "The typeface under a barcode has no such font.");
+                double digit = (double)font.Advance(font.Glyph('0')) / font.UnitsPerEm, cell = BarPattern.Digit * module;
+                var size = code.Style?.Size ?? Math.Max(0.5, Math.Floor(cell * 0.88 / Math.Max(digit, 0.1) * 100) / 100);
+                if (digit * size > cell + 0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Digits of size {size} are wider than their places under the barcode. Leave the size out, or make the {nameof(Barcode.ModuleWidth)} larger."));
+                style = Shaper.Combine(new() { Size = size, LetterSpacing = cell - digit * size, LineHeight = 1 }, style);
+                foreach (var (text, at) in bars.Groups)
+                {
+                    var (shape, line) = shaper.InOneLine(string.Join('\u200B', text.ToCharArray()), style, null);
+                    var top = code.Height + module + (double)font.CapHeight / font.UnitsPerEm * size - line.Above;
+                    texts.Add((shape, line, (bars.Left + at) * module + (cell - digit * size) / 2, top));
+                    height = Math.Max(height, top + line.Above + module);
+                }
+                height = Math.Max(height, code.Height + BarPattern.Longer * module);
+            }
+            else
+            {
+                var wide = bars.Modules * module;
+                var (shape, line) = shaper.InOneLine(bars.Groups[0].Text, style, wide);
+                texts.Add((shape, line, bars.Left * module + (wide - line.Width) / 2, code.Height + 1));
+                height += 1 + line.Height;
+            }
+        }
+        return new(bars, code, width, height, [.. texts]) { Shift = Shift(code.Align ?? around.Align, room - width) };
+    }
+}
+
+internal static class OneLine
+{
+    extension(Shaper shaper)
+    {
+        /// <summary>Text that is not broken into lines, in smaller letters when it would be wider than this.</summary>
+        public (TextShape Shape, TextShape.Line Line) InOneLine(string text, TextStyle style, double? most)
+        {
+            var shape = shaper.Shape([new Text(text)], style);
+            var line = shape.Break(double.PositiveInfinity, 0, false)[0];
+            if (most is not { } room || line.Width <= room) return (shape, line);
+            var share = room / line.Width;
+            style = Shaper.Combine(new() { Size = Math.Floor(style.Size!.Value * share * 100) / 100, LetterSpacing = style.LetterSpacing!.Value * share }, style);
+            shape = shaper.Shape([new Text(text)], style);
+            return (shape, shape.Break(double.PositiveInfinity, 0, false)[0]);
+        }
+    }
+
+    extension(ByteWriter writer)
+    {
+        public ByteWriter Colour(Colour colour) =>
+            writer.Number(colour.Red / 255.0, 3).Byte((byte)' ').Number(colour.Green / 255.0, 3).Byte((byte)' ').Number(colour.Blue / 255.0, 3);
+    }
+}

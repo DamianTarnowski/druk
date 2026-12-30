@@ -163,7 +163,7 @@ public class RefusalTests
 
     private static Block Any(Random random, int depth, Picture picture)
     {
-        var kind = random.Next(depth > 3 ? 5 : 11);
+        var kind = random.Next(depth > 3 ? 5 : 13);
         Block Inside() => Any(random, depth + 1, picture);
         Block[] Some() => [.. Enumerable.Range(0, random.Next(0, 4)).Select(_ => Inside())];
         Width Wide() => random.Next(3) switch { 0 => Width.Auto, 1 => Width.Share(random.Next(1, 4)), _ => random.Next(10, 80) };
@@ -178,7 +178,9 @@ public class RefusalTests
             7 => new Row([.. Some().Select(item => new RowItem(item, Wide()))]) { Gap = random.Next(0, 5), Align = (VerticalAlign)random.Next(3) },
             8 => new Frame(Inside()) { Padding = random.Next(0, 9), Border = random.Next(2) == 0 ? new(1, Colour.Black) : null, CornerRadius = random.Next(0, 9), Background = random.Next(2) == 0 ? Colour.Grey(200) : null, MinHeight = random.Next(0, 40) },
             9 => new List(Some()) { Marker = random.Next(2) == 0 ? List.Numbers : null, Indent = random.Next(0, 20) },
-            _ => MakeTable(),
+            10 => MakeTable(),
+            11 => new Drawing(random.Next(1, 90), random.Next(1, 90), new Shape.Ellipse(5, 5, 5, 5) { Fill = Colour.Black }) { Width = random.Next(3) == 0 ? random.Next(1, 90) : null },
+            _ => new Barcode("1234") { ModuleWidth = 0.5, Height = random.Next(1, 40), ShowText = false },
         };
         return block with { KeepWithNext = random.Next(4) == 0, KeepTogether = random.Next(4) == 0, SpaceBefore = random.Next(3) == 0 ? 5 : 0, SpaceAfter = random.Next(3) == 0 ? 5 : 0 };
 
@@ -228,7 +230,7 @@ public class RefusalTests
         // What a reader of JSON may leave: any one property, or any one entry of a list, that is null although it should not be.
         var style = new TextStyle { Font = Fonts.Liberation.Serif };
         var document = Document(new Heading(1, "a"), new Paragraph("b", new Link("#x", "c"), new Text("d", style)) { Id = "x", Style = style }, new Row(new RowItem("e", 30), new Column("f")), new Frame("g"),
-            new List("h") { Marker = List.Numbers }, new QrCode("i"), new Rule(new(1, Colour.Black)), new Spacer(3), new Image(Picture.Load(PngMaker.Make(2, 8, false, 4, 4, false, new Random(1)).File)),
+            new List("h") { Marker = List.Numbers }, new QrCode("i"), new Rule(new(1, Colour.Black)), new Spacer(3), new Barcode("v") { Style = style }, new Drawing(50, 50, new Shape.Label("w", 5, 20) { Style = style }, new Shape.Group(new Shape.Rectangle(1, 1, 9, 9) { Fill = new Paint.Linear(0, 0, 9, 9, new Paint.Stop(0, Colour.Black), new Paint.Stop(1, Colour.White)), Stroke = new Pen(1, Colour.Black) { Dashes = [2, 1] } }, new Shape.Path(Shape.Step.Move(1, 1), Shape.Step.Line(5, 5)) { Stroke = new Pen(1, Colour.Black) }) { Clip = new Shape.Polyline((1, 1), (20, 20), (1, 20)) }), new Image(Picture.Load(PngMaker.Make(2, 8, false, 4, 4, false, new Random(1)).File)),
             new Table(50, Width.Auto) { Header = [new("j", "k")], Rows = [new("l", new Cell("m") { Style = style })] }, new PageBreak(new() { FirstHeader = "n" }), "o") with
         {
             Fallback = [Fonts.Liberation.Mono], Style = style, Title = "p", Language = "pl", Attachments = [new("q.txt", "text/plain", "r"u8) { Description = "s" }],
