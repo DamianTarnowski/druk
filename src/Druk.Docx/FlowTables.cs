@@ -1,0 +1,315 @@
+using Druk.Layout;
+using static Druk.Layout.RefusedException;
+
+namespace Druk.Docx;
+
+internal sealed partial class Flow
+{
+    private const int MostColumns = 63;
+
+    private static readonly Sides NoSides = new(0);
+
+    private int _tables; // how many tables it is in
+
+    /// <summary>A cell that goes on in the rows below.</summary>
+    private readonly record struct Taken(Cell Cell, int Rows, int? Fill);
+
+    private void Table(Table table, Place place, double before, double after, bool next)
+    {
+        var builder = new TableBuilder(_builder, table, place.Width, place.Around);
+        var (header, body) = builder.Arrange();
+        if (header.Length + body.Length == 0)
+        {
+            _room += before + after;
+            return;
+        }
+        CheckColumns(table.Columns.Count);
+        var widths = Widths([.. table.Columns.Select(column => column.Width)], place.Width, () => builder.Widths(header, body));
+        BeforeTable(place, before);
+        var grid = OpenTable(place.Left, widths, new(Border.Of(table.TopLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), Border.Of(table.BottomLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), null),
+            Border.Of(table.RowLine, _notes), Border.Of(table.ColumnLine, _notes), table.Padding);
+        var line = body.Length > 0 ? table.HeaderLine : null;
+        Rows(table, table.Header, header, grid, place.With(table.HeaderStyle), "Table Heading", null, table.Rows.FirstOrDefault()?.LineAbove ?? line, body.Length > 0 || next);
+        Rows(table, table.Rows, body, grid, place, "Table Text", header.Length > 0 ? line : null, null, next);
+        CloseTable(after);
+    }
+
+    /// <summary>The header or the rest of a table.</summary>
+    /// <param name="table">The table.</param>
+    /// <param name="rows">Its rows.</param>
+    /// <param name="places">Their cells in their places.</param>
+    /// <param name="grid">Widths of the columns.</param>
+    /// <param name="place">What cells take from around them.</param>
+    /// <param name="style">The name for the style of text.</param>
+    /// <param name="above">The line above the first row, unless it has its own.</param>
+    /// <param name="below">The line below the last row.</param>
+    /// <param name="next">Whether the last row stays with what follows.</param>
+    private void Rows(Table table, IReadOnlyList<TableRow> rows, List<TableBuilder.Place>[] places, int[] grid, Place place, string style, Line? above, Line? below, bool next)
+    {
+        var header = ReferenceEquals(rows, table.Header);
+        var name = header ? nameof(Druk.Table.Header) : nameof(Druk.Table.Rows);
+        var taken = new Taken[grid.Length];
+        var group = 0; // the row after the last one that a cell reaches into from here
+        for (var row = 0; row < rows.Count; row++)
+        {
+            foreach (var one in places[row]) group = Math.Max(group, row + one.Cell.Rows);
+            var end = row == rows.Count - 1;
+            var keep = end ? next : place.Together || group > row + 1 || rows[row].KeepWithNext || rows[row + 1].KeepWithPrevious || header;
+            var look = place.With(rows[row].Style);
+            var behind = rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null);
+            var fill = behind is { } colour ? _notes.Solid(colour) : (int?)null;
+            var top = Edge(rows[row].LineAbove ?? (row == 0 ? above : null));
+            var bottom = Edge(end ? below : rows[row + 1].LineAbove);
+            OpenRow(header, whole: true, 0);
+            var at = 0;
+            for (var column = 0; column < grid.Length;)
+            {
+                if (taken[column] is { Rows: > 0 } higher)
+                {
+                    taken[column] = higher with { Rows = higher.Rows - 1 };
+                    Open(higher.Cell, "continue", new(null, null, higher.Rows == 1 ? bottom : null, null, null), higher.Fill);
+                    Cell(null, look.Cell(1, keep), keep);
+                    part.End();
+                    column += higher.Cell.Columns;
+                    continue;
+                }
+                var (_, cell, index) = places[row][at++];
+                _path.Add(new(name, row, nameof(TableRow.Cells), index));
+                var own = cell.Background is { } mine ? _notes.Solid(mine) : fill;
+                Open(cell, cell.Rows > 1 ? "restart" : null, new(top, null, cell.Rows == 1 ? bottom : null, null, null), own);
+                var inside = look.With(cell.Style, cell.Align ?? table.Columns[column].Align).Cell(Sum(column, cell.Columns) / 20.0 - table.Padding.Across, keep);
+                Cell(cell.Content, inside with { Style = shared.Style(style, inside.Around.Style, 0) }, keep);
+                part.End();
+                _path.RemoveAt(_path.Count - 1);
+                if (cell.Rows > 1) taken[column] = new(cell, cell.Rows - 1, own);
+                column += cell.Columns;
+
+                void Open(Cell cell, string? merged, Box borders, int? fill) => OpenCell(Sum(column, cell.Columns), cell.Columns, merged, borders, fill, 0, cell.Vertical);
+            }
+            part.End();
+        }
+
+        int Sum(int from, int count)
+        {
+            var sum = 0;
+            for (var i = from; i < from + count; i++) sum += grid[i];
+            return sum;
+        }
+
+        // One without thickness is there to say that no line is.
+        Border? Edge(Line? line) => line is { Width: 0 } ? new(0, 0, 0) : Border.Of(line, _notes);
+    }
+
+    private void Row(Row row, Place place, double before, double after, bool next)
+    {
+        var count = row.Items.Count;
+        if (count == 0)
+        {
+            _room += before + after;
+            return;
+        }
+        CheckColumns(count);
+        var gap = Check(row.Gap, nameof(Druk.Row.Gap));
+        var widths = Widths([.. row.Items.Select(item => item?.Width ?? Width.Auto)], place.Width - gap * (count - 1), () => _builder.RowWidths(row, place.Width, place.Around));
+        // Word has no room between columns, so it stands in the cells, on the right.
+        gap = Math.Min(gap, place.Width / count);
+        for (var i = 0; i < count - 1; i++) widths[i] += gap;
+        BeforeTable(place, before);
+        var grid = OpenTable(place.Left, widths, new(null, null, null, null, null), null, null, NoSides);
+        OpenRow(header: false, whole: true, 0);
+        next |= place.Together;
+        for (var i = 0; i < count; i++)
+        {
+            _path.Add(new(nameof(Druk.Row.Items), i));
+            var room = i < count - 1 ? gap : 0;
+            OpenCell(grid[i], 1, null, null, null, room, row.Align);
+            Cell(row.Items[i]?.Content, place.Cell(widths[i] - room, next), next);
+            part.End();
+            _path.RemoveAt(_path.Count - 1);
+        }
+        part.End();
+        CloseTable(after);
+    }
+
+    private static void CheckColumns(int count)
+    {
+        if (count > MostColumns) throw new RefusedException(PdfRejection.TooLarge, $"There are {count} columns, and Word can have {MostColumns}.");
+    }
+
+    /// <summary>
+    /// The widths Druk would give the columns on paper. Where words are wider than their columns a PDF is refused, because they would run into one another. Word
+    /// divides such words, and whoever edits the file can mend it, so there the columns are made to fit.
+    /// </summary>
+    private double[] Widths(Width[] asked, double width, Func<double[]> find)
+    {
+        try
+        {
+            return Loosen(asked, find(), width);
+        }
+        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+        {
+            _notes.Add(DocxChangeKind.Width, "The columns together are wider than the room there is, and were made narrower.");
+            width = Math.Max(asked.Length, width);
+            var wants = Array.ConvertAll(asked, one => one.Kind == WidthKind.Points ? Math.Min(one.Value, Lengths.Most) : width / asked.Length);
+            var sum = Math.Max(1, wants.Sum());
+            return Array.ConvertAll(wants, one => one * width / sum);
+        }
+    }
+
+    /// <summary>
+    /// Druk makes a column that follows its contents exactly as wide as they are. Other programs count a little differently, and a hair too much puts the last
+    /// digit of a date on a line of its own, so here such columns are a little wider. The room comes from what is left, or from those that share the rest.
+    /// </summary>
+    private static double[] Loosen(Width[] asked, double[] widths, double room)
+    {
+        double wanted = 0, shares = 0, left = Math.Max(0, room - widths.Sum());
+        for (var i = 0; i < widths.Length; i++)
+            if (asked[i].Kind == WidthKind.Auto) wanted += More(widths[i]);
+            else if (asked[i].Kind == WidthKind.Share) shares += widths[i];
+        if (wanted <= 0) return widths;
+        var taken = Math.Min(Math.Max(0, wanted - left), shares / 10);
+        var part = Math.Min(1, (left + taken) / wanted);
+        return [.. widths.Select((width, i) => asked[i].Kind switch { WidthKind.Auto => width + part * More(width), WidthKind.Share when shares > 0 => width * (1 - taken / shares), _ => width })];
+
+        static double More(double width) => 1 + width / 200;
+    }
+
+    /// <summary>Puts a paragraph before a table when there has to be one: for room, or because Word joins two tables that touch.</summary>
+    private void BeforeTable(Place place, double before)
+    {
+        before = Drop(place, before);
+        if (_last == Written.Table || _room + before > 0) Fill(_room + before);
+    }
+
+    /// <summary>Starts a table and gives the widths of its columns in twentieths of a point.</summary>
+    /// <param name="left">How far it stands from the left edge.</param>
+    /// <param name="widths">Widths of the columns in points.</param>
+    /// <param name="box">The lines around it.</param>
+    /// <param name="across">The lines between rows.</param>
+    /// <param name="down">The lines between columns.</param>
+    /// <param name="padding">Room in the cells.</param>
+    private int[] OpenTable(double left, double[] widths, Box box, Border? across, Border? down, Sides padding)
+    {
+        var grid = new int[widths.Length];
+        double edge = 0;
+        for (var i = 0; i < grid.Length; i++) grid[i] = Math.Max(20, -Lengths.Twips(edge) + Lengths.Twips(edge += widths[i])); // rounded so that the edges stay in place
+        part.Start("tbl");
+        part.Start("tblPr");
+        Twentieths("tblW", grid.Sum());
+        if (Lengths.Twips(left) is not 0 and var indent) Twentieths("tblInd", indent);
+        if ((box.Top ?? box.Left ?? box.Bottom ?? box.Right ?? across ?? down) is not null)
+        {
+            part.Start("tblBorders");
+            Side("top", box.Top);
+            Side("left", box.Left);
+            Side("bottom", box.Bottom);
+            Side("right", box.Right);
+            Side("insideH", across);
+            Side("insideV", down);
+            part.End();
+        }
+        part.Start("tblLayout");
+        part.With("type", "fixed");
+        part.End();
+        part.Start("tblCellMar"); // said even when there is no room, because programs have their own idea of what silence means
+        Twentieths("top", Lengths.Twips(padding.Top));
+        Twentieths("left", Lengths.Twips(padding.Left));
+        Twentieths("bottom", Lengths.Twips(padding.Bottom));
+        Twentieths("right", Lengths.Twips(padding.Right));
+        part.End();
+        part.End();
+        part.Start("tblGrid");
+        foreach (var width in grid)
+        {
+            part.Start("gridCol");
+            part.With("w", width);
+            part.End();
+        }
+        part.End();
+        return grid;
+    }
+
+    private void CloseTable(double after)
+    {
+        part.End();
+        (_last, _lastBox) = (Written.Table, null);
+        _room += after;
+        Forget();
+    }
+
+    private void OpenRow(bool header, bool whole, double height)
+    {
+        part.Start("tr");
+        if (!header && !whole && height <= 0) return;
+        part.Start("trPr");
+        if (whole) part.Empty("cantSplit");
+        if (height > 0)
+        {
+            part.Start("trHeight");
+            part.With("val", Lengths.Twips(height)).With("hRule", "atLeast");
+            part.End();
+        }
+        if (header) part.Empty("tblHeader");
+        part.End();
+    }
+
+    private void OpenCell(int width, int columns, string? merged, Box? borders, int? fill, double right, VerticalAlign align)
+    {
+        part.Start("tc");
+        part.Start("tcPr");
+        Twentieths("tcW", width);
+        if (columns > 1) part.Value("gridSpan", columns);
+        if (merged is not null) part.Value("vMerge", merged);
+        if (borders is not null && (borders.Top ?? borders.Bottom) is not null)
+        {
+            part.Start("tcBorders");
+            Side("top", borders.Top);
+            Side("bottom", borders.Bottom);
+            part.End();
+        }
+        if (fill is { } colour) Shade(colour);
+        if (right > 0)
+        {
+            part.Start("tcMar");
+            Twentieths("right", Lengths.Twips(right));
+            part.End();
+        }
+        if (align != VerticalAlign.Top) part.Value("vAlign", align == VerticalAlign.Middle ? "center" : "bottom");
+        part.End();
+    }
+
+    /// <summary>Writes what stands in a cell, which is a small body of its own.</summary>
+    private void Cell(Block? content, Place place, bool next)
+    {
+        var around = (_last, _room, _asked, _lastBox);
+        (_last, _room, _asked, _lastBox) = (Written.Nothing, 0, false, null);
+        _tables++;
+        if (content is not null) Block(content, place, 0, 0, next, false);
+        Finish(place, next);
+        _tables--;
+        (_last, _room, _asked, _lastBox) = around;
+    }
+
+    private void Twentieths(string name, int value)
+    {
+        part.Start(name);
+        part.With("w", value).With("type", "dxa");
+        part.End();
+    }
+
+    private void Side(string name, Border? border)
+    {
+        if (border is not { } line) return;
+        part.Start(name);
+        if (line.Size == 0) part.With("val", "nil");
+        else part.With("val", "single").With("sz", line.Size).With("space", line.Space).With("color", Styles.Hex(line.Colour));
+        part.End();
+    }
+
+    private void Shade(int colour)
+    {
+        part.Start("shd");
+        part.With("val", "clear").With("color", "auto").With("fill", Styles.Hex(colour));
+        part.End();
+    }
+}

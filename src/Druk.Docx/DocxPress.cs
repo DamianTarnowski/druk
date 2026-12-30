@@ -1,0 +1,309 @@
+using Druk.Layout;
+using Druk.Pdf;
+using Druk.Typography;
+using static Druk.Layout.RefusedException;
+
+namespace Druk.Docx;
+
+/// <summary>Writes a document as a Word file: walks through its sections and puts the parts of the package together.</summary>
+internal sealed class DocxPress
+{
+    private const string Kinds = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
+    private const string Relation = Names.Relation + "/";
+
+    /// <summary>Blocks for one kind of paper: from one place in the body up to another.</summary>
+    private sealed record Section(int From, int To, PageSetup Setup, string Where);
+
+    private readonly Document _document;
+    private readonly Allowance _allowance;
+    private readonly List<Part> _parts = [];
+    private readonly Dictionary<(Block? Block, bool Footer, double Width, double Gap, Watermark? Watermark), string> _edges = [];
+    private readonly List<Step> _path = []; // where in the document the work is
+    private bool _headers, _footers; // whether some section so far has them
+    private readonly Shared _shared;
+    private readonly Builder.Around _around;
+
+    private DocxPress(Document document, DocxOptions options, CancellationToken ct)
+    {
+        _document = document;
+        var pages = Math.Clamp(options.MaxPages, 100, 10_000);
+        _allowance = new(pages * 100_000L); // a page full of a table takes some 80,000 bytes
+        var notes = new Notes(() => Step.Join(_path));
+        var measuring = new Effort(pages, ct);
+        var shaper = new Shaper(document, new Resources(), new(), measuring) { Lenient = true };
+        _shared = new(document, new Builder(document, shaper, measuring), shaper, new Effort(pages, ct), notes, new Faces(document, options, notes), new Styles(), new Numbers(), _path);
+        var style = document.Style ?? new();
+        var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
+        _around = new(Shaper.Combine(style with { Font = font }, Press.Plain), Align.Left);
+    }
+
+    public static DocxResult Write(Document document, DocxOptions options, CancellationToken ct)
+    {
+        DocxPress? press = null;
+        try
+        {
+            press = new(document, options, ct);
+            return press.Write(ct);
+        }
+        catch (RefusedException refusal)
+        {
+            var where = Step.Join([.. press?._path ?? [], .. refusal.Where is null ? (Step[])[] : [new(refusal.Where)]]);
+            return new DocxResult.Rejected(refusal.Reason switch
+            {
+                PdfRejection.MissingFont => DocxRejection.MissingFont,
+                PdfRejection.TooLarge => DocxRejection.TooLarge,
+                PdfRejection.WrongTable => DocxRejection.WrongTable,
+                PdfRejection.WrongLink => DocxRejection.WrongLink,
+                PdfRejection.WrongNumber => DocxRejection.WrongNumber,
+                PdfRejection.TooMuchForQrCode => DocxRejection.TooMuchForQrCode,
+                PdfRejection.TooMuchWork => DocxRejection.TooMuchWork,
+                _ => DocxRejection.Misplaced,
+            }, refusal.Message) { Where = where };
+        }
+        catch (DamagedFontException damage)
+        {
+            return new DocxResult.Rejected(DocxRejection.DamagedFont, damage.Message);
+        }
+    }
+
+    private Part Add(string path, string type)
+    {
+        var part = new Part(path, type, _allowance);
+        _parts.Add(part);
+        return part;
+    }
+
+    private DocxResult.Done Write(CancellationToken ct)
+    {
+        var (styles, notes) = (_shared.Styles, _shared.Notes);
+        _shared.Normal(_around.Style, Check(_document.Gap, nameof(Document.Gap)));
+        string? language = null;
+        if (!string.IsNullOrEmpty(_document.Language) && (language = Words.Language(_document.Language)) is null)
+            notes.Add(DocxChangeKind.Language, "The language is not written like pl-PL, so the file does not say which it is.", placed: false);
+        if (_document.Attachments.Count > 0) notes.Add(DocxChangeKind.Attachment, $"{_document.Attachments.Count} attached files are only in the PDF.", placed: false);
+
+        var main = Add("word/document.xml", Kinds + "document.main+xml");
+        main.Root("document", ("r", Names.Relation), ("wp", Names.InText), ("a", Names.Drawing), ("pic", Names.Picture));
+        main.Start("body");
+        var body = new Flow(_shared, main, footer: null);
+        var sections = Sections();
+        for (var i = 0; i < sections.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (from, to, setup, _) = sections[i];
+            var (width, height) = Paper(setup);
+            var references = Edges(main, sections, i, width);
+            void Settings() => WriteSection(main, setup, references, i == 0 && HasFirst(setup));
+            body.Section(_document.Body, from, to, new(_around, styles.Normal, width, height), _document.Gap, i + 1 < sections.Count ? Settings : null);
+            if (i + 1 == sections.Count) Settings();
+            else if (_document.Body[to].Id is { } id) body.Name(id);
+        }
+        main.End();
+        main.End();
+        _shared.CheckLinks();
+
+        styles.Write(Reach(main, "styles", "styles"), language);
+        _shared.Faces.Write(Reach(main, "fontTable", "fontTable"));
+        if (_shared.Numbers.Any) _shared.Numbers.Write(Reach(main, "numbering", "numbering"));
+        Settings(Reach(main, "settings", "settings"));
+        return new(Pack(main), notes.All);
+    }
+
+    private Part Reach(Part main, string name, string kind)
+    {
+        main.Refer(Relation + kind, name + ".xml");
+        return Add($"word/{name}.xml", Kinds + kind + "+xml");
+    }
+
+    private List<Section> Sections()
+    {
+        var sections = new List<Section>();
+        var (setup, where, from) = (_document.Page ?? new(), nameof(Document.Page), 0);
+        for (var i = 0; i < _document.Body.Count; i++)
+        {
+            if (_document.Body[i] is not PageBreak { Page: { } next }) continue;
+            sections.Add(new(from, i, setup, where));
+            (setup, where, from) = (next, $"{nameof(Document.Body)}[{i}].{nameof(PageBreak.Page)}", i + 1);
+        }
+        sections.Add(new(from, _document.Body.Count, setup, where));
+        return sections;
+    }
+
+    /// <summary>Whether the first page of the document has a header or a footer of its own.</summary>
+    private static bool HasFirst(PageSetup setup) => (setup.FirstHeader ?? setup.FirstFooter) is not null;
+
+    /// <summary>The room for text on this paper.</summary>
+    private static (double Width, double Height) Paper(PageSetup setup)
+    {
+        Check(setup.Width, "The width of the paper", 3);
+        Check(setup.Height, "The height of the paper", 3);
+        Builder.CheckSides(setup.Margins, "The margin of the page");
+        Check(setup.Gap, nameof(PageSetup.Gap));
+        var (width, height) = (setup.Width - setup.Margins.Across, setup.Height - setup.Margins.Down);
+        return width > 0 && height > 0 ? (width, height) : throw new RefusedException(PdfRejection.TooLarge, "The margins leave no room on the page.");
+    }
+
+    /// <summary>Writes the headers and footers of a section and tells the names of their files.</summary>
+    private List<(string Element, string Kind, string Id)> Edges(Part main, List<Section> sections, int index, double width)
+    {
+        var (_, _, setup, where) = sections[index];
+        var found = new List<(string, string, string)>();
+        // The first page of the document has its own when either of the two is set, and then the file has to name both.
+        var first = index == 0 && HasFirst(setup);
+        if (setup.Watermark is { Over: true, Text.Length: > 0 })
+        {
+            _path.Add(new(where));
+            _shared.Notes.Add(DocxChangeKind.Watermark, "The watermark lies under the text, where Word puts all watermarks.");
+            _path.Clear();
+        }
+        Edge(false, "default", setup.Header, nameof(PageSetup.Header));
+        if (first) Edge(false, "first", setup.FirstHeader ?? setup.Header, setup.FirstHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.FirstHeader));
+        Edge(true, "default", setup.Footer, nameof(PageSetup.Footer));
+        if (first) Edge(true, "first", setup.FirstFooter ?? setup.Footer, setup.FirstFooter is null ? nameof(PageSetup.Footer) : nameof(PageSetup.FirstFooter));
+        return found;
+
+        void Edge(bool footer, string kind, Block? block, string name)
+        {
+            var watermark = !footer && setup.Watermark is { Text.Length: > 0 } mark ? mark : null;
+            // A section without a header goes on with the one before it, so after one that has it, it has to be given an empty one.
+            if (block is not null || watermark is not null) _ = footer ? _footers = true : _headers = true;
+            else if (!(footer ? _footers : _headers)) return;
+            var element = footer ? "ftr" : "hdr";
+            if (!_edges.TryGetValue((block, footer, width, setup.Gap, watermark), out var id))
+            {
+                var file = $"{(footer ? "footer" : "header")}{_edges.Count + 1}.xml";
+                var part = Add("word/" + file, Kinds + (footer ? "footer+xml" : "header+xml"));
+                part.Root(element, ("r", Names.Relation), ("wp", Names.InText), ("a", Names.Drawing), ("pic", Names.Picture), ("v", Names.Vml), ("o", Names.Office));
+                _path.Add(new($"{where}.{name}"));
+                var flow = new Flow(_shared, part, footer);
+                flow.Edge(block, new(_around, _shared.Style(footer ? "footer" : "header", _around.Style, 0), width, setup.Height - setup.Margins.Down), setup.Gap, watermark);
+                _path.Clear();
+                part.End();
+                _edges[(block, footer, width, setup.Gap, watermark)] = id = main.Refer(Relation + (footer ? "footer" : "header"), file);
+            }
+            found.Add((footer ? "footerReference" : "headerReference", kind, id));
+        }
+    }
+
+    private void WriteSection(Part part, PageSetup setup, List<(string Element, string Kind, string Id)> references, bool first)
+    {
+        if (setup.Width > Lengths.Most || setup.Height > Lengths.Most) _shared.Notes.Add(DocxChangeKind.Size, "The paper is larger than 22 inches, the most that Word can have.");
+        part.Start("sectPr");
+        foreach (var (element, kind, id) in references)
+        {
+            part.Start(element);
+            part.With("type", kind);
+            part.Xml.WriteAttributeString("r", "id", Names.Relation, id);
+            part.End();
+        }
+        part.Value("type", "nextPage");
+        part.Start("pgSz");
+        part.With("w", Lengths.Twips(setup.Width)).With("h", Lengths.Twips(setup.Height));
+        if (setup.Width > setup.Height) part.With("orient", "landscape");
+        part.End();
+        part.Start("pgMar");
+        // Header and footer start at the margins, as in the PDF, and Word moves the text out of their way by itself.
+        int top = Lengths.Twips(setup.Margins.Top), bottom = Lengths.Twips(setup.Margins.Bottom);
+        part.With("top", top).With("right", Lengths.Twips(setup.Margins.Right)).With("bottom", bottom).With("left", Lengths.Twips(setup.Margins.Left)).With("header", top).With("footer", bottom).With("gutter", 0);
+        part.End();
+        if (first) part.Empty("titlePg");
+        part.End();
+    }
+
+    private static void Settings(Part part)
+    {
+        part.Root("settings");
+        part.Value("defaultTabStop", 720);
+        part.Value("characterSpacingControl", "doNotCompress");
+        part.Start("compat");
+        part.Empty("doNotExpandShiftReturn"); // the line before a forced end is not stretched from edge to edge
+        part.Start("compatSetting"); // without it Word opens the file as one from 2007 and lays tables out by the rules of that time
+        part.With("name", "compatibilityMode").With("uri", "http://schemas.microsoft.com/office/word").With("val", 15);
+        part.End();
+        part.End();
+        part.End();
+    }
+
+    private byte[] Pack(Part main)
+    {
+        var core = Add("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml");
+        Properties(core);
+        var app = Add("docProps/app.xml", "application/vnd.openxmlformats-officedocument.extended-properties+xml");
+        app.Xml.WriteStartElement("Properties", "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties");
+        app.Xml.WriteElementString("Application", Words.InAttribute(_document.Creator) is { Length: > 0 } creator ? creator : Metadata.Producer);
+        app.End();
+
+        var types = new Part("[Content_Types].xml", "", _allowance);
+        types.Xml.WriteStartElement("Types", Names.Types);
+        foreach (var (ending, type) in (ReadOnlySpan<(string, string)>)[("rels", "application/vnd.openxmlformats-package.relationships+xml"), ("xml", "application/xml"), ("png", "image/png"), ("jpeg", "image/jpeg")])
+        {
+            types.Xml.WriteStartElement("Default", Names.Types);
+            types.Xml.WriteAttributeString("Extension", ending);
+            types.Xml.WriteAttributeString("ContentType", type);
+            types.End();
+        }
+        foreach (var part in _parts)
+        {
+            types.Xml.WriteStartElement("Override", Names.Types);
+            types.Xml.WriteAttributeString("PartName", "/" + part.Path);
+            types.Xml.WriteAttributeString("ContentType", part.Type);
+            types.End();
+        }
+        types.End();
+
+        var zip = new ZipFile();
+        zip.Add(types.Path, types.Finish());
+        zip.Add("_rels/.rels", Relations([(Relation + "officeDocument", main.Path, false), ("http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", core.Path, false), (Relation + "extended-properties", app.Path, false)]));
+        foreach (var part in _parts)
+        {
+            zip.Add(part.Path, part.Finish());
+            if (part.Relations.Count > 0) zip.Add(part.Path.Replace("word/", "word/_rels/") + ".rels", Relations(part.Relations));
+        }
+        foreach (var (path, bytes) in _shared.Pictures) zip.Add("word/" + path, bytes, pack: false); // packed already
+        return zip.Finish();
+    }
+
+    private ReadOnlySpan<byte> Relations(IReadOnlyList<(string Kind, string Target, bool Outside)> all)
+    {
+        var part = new Part("", "", _allowance);
+        part.Xml.WriteStartElement("Relationships", Names.Relations);
+        for (var i = 0; i < all.Count; i++)
+        {
+            part.Xml.WriteStartElement("Relationship", Names.Relations);
+            part.Xml.WriteAttributeString("Id", $"rId{i + 1}");
+            part.Xml.WriteAttributeString("Type", all[i].Kind);
+            part.Xml.WriteAttributeString("Target", all[i].Target);
+            if (all[i].Outside) part.Xml.WriteAttributeString("TargetMode", "External");
+            part.End();
+        }
+        part.End();
+        return part.Finish();
+    }
+
+    private void Properties(Part part)
+    {
+        const string Dublin = "http://purl.org/dc/elements/1.1/", Terms = "http://purl.org/dc/terms/", Schema = "http://www.w3.org/2001/XMLSchema-instance";
+        part.Xml.WriteStartElement("cp", "coreProperties", Names.CoreProperties);
+        part.Xml.WriteAttributeString("xmlns", "dc", null, Dublin);
+        part.Xml.WriteAttributeString("xmlns", "dcterms", null, Terms);
+        part.Xml.WriteAttributeString("xmlns", "xsi", null, Schema);
+        Property("dc", "title", Dublin, _document.Title);
+        Property("dc", "subject", Dublin, _document.Subject);
+        Property("dc", "creator", Dublin, _document.Author);
+        Property("cp", "keywords", Names.CoreProperties, _document.Keywords);
+        if (_document.Created is { } created)
+            foreach (var name in (ReadOnlySpan<string>)["created", "modified"])
+            {
+                part.Xml.WriteStartElement("dcterms", name, Terms);
+                part.Xml.WriteAttributeString("xsi", "type", Schema, "dcterms:W3CDTF");
+                part.Xml.WriteString(created.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture));
+                part.End();
+            }
+        part.End();
+
+        void Property(string prefix, string name, string space, string? value)
+        {
+            if (Words.InAttribute(value) is { Length: > 0 } text) part.Xml.WriteElementString(prefix, name, space, text);
+        }
+    }
+}
