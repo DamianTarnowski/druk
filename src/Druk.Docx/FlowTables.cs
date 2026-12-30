@@ -29,7 +29,7 @@ internal sealed partial class Flow
         BeforeTable(place, before);
         var grid = OpenTable(place.Left, widths, new(Border.Of(table.TopLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), Border.Of(table.BottomLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), null),
             Border.Of(table.RowLine, _notes), Border.Of(table.ColumnLine, _notes), table.Padding, names: table.Columns[0].NamesRows, header: header.Length > 0);
-        if (others) _notes.Add(DocxChangeKind.TableFooter, "The footer of a table stands only at its end. Those of the pages before are only in the PDF, because Word does not count what stands on a page.");
+        if (others) _notes.Add(DocxChangeKind.TableFooter, "The footer of a table stands only at its end, and speaks of the whole table as of one page. Those of the pages before are only in the PDF, because Word does not count what stands on a page.");
         var line = body.Length + footer.Length > 0 ? table.HeaderLine : null;
         var lower = foot.FirstOrDefault()?.LineAbove ?? (footer.Length > 0 ? table.FooterLine : null);
         builder.LineUp(body);

@@ -175,7 +175,7 @@ public class JudgeFiles
             {
                 Rows = [.. table.Rows.Select(row => new TableRow([.. row.Cells.Select(cell => cell.Content is Paragraph { MaxLines: not null } text ? cell with { Content = text with { MaxLines = null } } : cell)])
                     { KeepWithNext = row.KeepWithNext, KeepWithPrevious = row.KeepWithPrevious, Style = row.Style, LineAbove = row.LineAbove, Background = row.Background })],
-                Footer = table.Footer is { } footer ? part => part.IsLast ? footer(part) : [] : null,
+                Footer = table.Footer is { } footer ? part => part.IsLast ? footer(part with { First = 0 }) : [] : null,
             },
             _ => block,
         };
