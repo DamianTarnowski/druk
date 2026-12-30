@@ -155,6 +155,39 @@ public sealed class Font
         return tables;
     }
 
+    /// <summary>
+    /// The family as programs list it, such as <c>Liberation Sans</c>: the name in English on Windows, or the first one there is. A bold font of the four usual
+    /// ones has the name of its family here, a heavier or a lighter one has a name of its own. Read again each time.
+    /// </summary>
+    internal string? Family
+    {
+        get
+        {
+            const int Longest = 64;
+            if (!_tables.TryGetValue("name", out var names) || names.Length < 6) return null;
+            string? any = null;
+            try
+            {
+                var strings = names.From(names.U16(4));
+                for (var i = 0; i < names.U16(2); i++)
+                {
+                    var record = 6 + 12 * i;
+                    if (names.U16(record + 6) != 1 || names.U16(record + 8) > 4 * Longest) continue;
+                    var bytes = strings.Slice(names.U16(record + 10), names.U16(record + 8));
+                    var text = (names.U16(record) == 1 ? Encoding.Latin1.GetString(bytes) : Encoding.BigEndianUnicode.GetString(bytes)).Trim();
+                    if (text.Length is 0 or > Longest || text.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch) || ch is ',' or ';' or '"' or '\uFFFE' or '\uFFFF')) continue;
+                    if (names.U16(record) == 3 && names.U16(record + 4) == 0x409) return text;
+                    any ??= text;
+                }
+            }
+            catch (DamagedFontException) { } // names are not needed for printing, so nobody has checked them
+            return any;
+        }
+    }
+
+    /// <summary>Ten numbers that say what kind of letters these are, by which another program can choose similar ones. Empty when the font does not say.</summary>
+    internal ReadOnlySpan<byte> Panose => _tables.TryGetValue("OS/2", out var os2) && os2.Length >= 78 ? os2.Slice(32, 10) : default;
+
     private string? ReadName()
     {
         if (!_tables.TryGetValue("name", out var names) || names.Length < 6) return null;

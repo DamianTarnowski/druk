@@ -88,7 +88,7 @@ internal static class PngFile
             for (var y = 0; y < header.Height; y++) if (rowsData[y * row] > 4) throw new DamagedPictureException("The PNG file is damaged.");
             var dictionary = $"/Width {header.Width} /Height {header.Height} /BitsPerComponent {header.Depth} /Filter /FlateDecode /DecodeParms <</Predictor 15" +
                 $" /Colors {header.Channels} /BitsPerComponent {header.Depth} /Columns {header.Width}>>";
-            return new(header.Width, header.Height, new(dictionary, data.ToArray(), header.Channels, palette, profile));
+            return new(header.Width, header.Height, new(dictionary, data.ToArray(), header.Channels, palette, profile, Depth: header.Depth));
         }
 
         var channels = header.Kind is 2 or 6 ? 3 : 1;
@@ -174,7 +174,7 @@ internal static class PngFile
         }
     }
 
-    private static void Unfilter(byte filter, Span<byte> line, ReadOnlySpan<byte> above, int step)
+    public static void Unfilter(byte filter, Span<byte> line, ReadOnlySpan<byte> above, int step)
     {
         switch (filter)
         {
@@ -258,7 +258,7 @@ internal static class PngFile
         return new(dictionary, bytes, channels, palette, profile, maskDictionary, mask);
     }
 
-    private static (string Dictionary, byte[] Bytes) PackPlane(int width, int height, int channels, byte[] samples, bool plain)
+    public static (string Dictionary, byte[] Bytes) PackPlane(int width, int height, int channels, byte[] samples, bool plain)
     {
         var size = width * channels;
         var filtered = new ByteWriter((int)Math.Min(Array.MaxLength, (size + 1L) * height));
@@ -298,7 +298,7 @@ internal static class PngFile
         return sum;
     }
 
-    private static uint Check(ReadOnlySpan<byte> data)
+    public static uint Check(ReadOnlySpan<byte> data)
     {
         var check = uint.MaxValue;
         foreach (var value in data) check = Checks[(byte)(check ^ value)] ^ check >> 8;

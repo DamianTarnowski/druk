@@ -390,6 +390,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>A target known to lead nowhere, to be refused where it stands.</summary>
     public string? Lost { get; init; }
 
+    /// <summary>For measuring what another program will print: a font or a character that is missing is passed over instead of refused.</summary>
+    public bool Lenient { get; init; }
+
     public TextShape Shape(IReadOnlyList<Inline> content, TextStyle style)
     {
         var (glyphs, runs, hyphens, pieces) = (_glyphs, _runs, _hyphens, _pieces);
@@ -546,7 +549,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     public static RefusedException LeadsNowhere(string target) => new(PdfRejection.WrongLink, $"A link leads to '{target}', and no block has the Id '{target[1..]}'.");
 
-    private string CheckTarget(string target)
+    public string CheckTarget(string target)
     {
         if (target == Lost) throw LeadsNowhere(target);
         if (target.StartsWith('#') && target.Length > 1) return target;
@@ -562,7 +565,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private FontUse[] NewFonts(TextStyle look, bool bold, bool italic)
     {
         if (look.Font!.Regular is null) throw new RefusedException(PdfRejection.MissingFont, "A typeface has no upright font.");
-        var first = look.Font.Pick(bold, italic)
+        var first = look.Font.Pick(bold, italic) ?? (Lenient ? look.Font.Regular : null)
             ?? throw new RefusedException(PdfRejection.MissingFont, $"The typeface of {look.Font.Regular.Name} has no {(bold, italic) switch { (true, false) => "bold", (false, true) => "italic", _ => "bold italic" }} font, and the document uses it.");
         return _fonts[(look.Font!, bold, italic)] = [resources.Use(first), .. document.Fallback.Select((family, i) =>
             resources.Use(family?.Pick(bold, italic) ?? family?.Regular ?? throw new RefusedException(PdfRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.")))];
@@ -593,6 +596,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         // Some fonts have an empty glyph for these, but nobody means to print one.
         if (!half && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value) is var slot and not 0) return (use, slot, kind);
         if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator && first.Font.Glyph(' ') is var space and not 0) return (first, first.Slot(rune.Value, space), kind);
+        if (Lenient) return (first, 0, kind);
         if (options.Replacement is { } replacement && !Rune.IsControl(replacement))
         {
             Replaced.Add(rune);

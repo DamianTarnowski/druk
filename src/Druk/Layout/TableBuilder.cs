@@ -8,16 +8,24 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     private const int MostColumns = 1000;
 
     /// <summary>A cell with the first column it takes, and its place among the cells of its row as they were given.</summary>
-    private readonly record struct Place(int Column, Cell Cell, int Index);
+    internal readonly record struct Place(int Column, Cell Cell, int Index);
 
     private static readonly Cell Empty = new((Block?)null);
 
-    public TableBox Build()
+    /// <summary>The cells in their places.</summary>
+    public (List<Place>[] Header, List<Place>[] Body) Arrange()
     {
         CheckLooks();
-        var header = Arrange(table.Header, "header row");
-        var body = Arrange(table.Rows, "row");
-        var widths = Builder.Widths([.. table.Columns.Select(column => column.Width)], width, Measurer(header, body));
+        return (Arrange(table.Header, "header row"), Arrange(table.Rows, "row"));
+    }
+
+    /// <summary>The widths of the columns.</summary>
+    public double[] Widths(List<Place>[] header, List<Place>[] body) => Builder.Widths([.. table.Columns.Select(column => column.Width)], width, Measurer(header, body));
+
+    public TableBox Build()
+    {
+        var (header, body) = Arrange();
+        var widths = Widths(header, body);
         var edges = new double[widths.Length + 1];
         for (var i = 0; i < widths.Length; i++) edges[i + 1] = edges[i] + widths[i];
 
@@ -29,8 +37,8 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
 
     public Need Measure()
     {
-        CheckLooks();
-        return Builder.Together([.. table.Columns.Select(column => column.Width)], Measurer(Arrange(table.Header, "header row"), Arrange(table.Rows, "row")));
+        var (header, body) = Arrange();
+        return Builder.Together([.. table.Columns.Select(column => column.Width)], Measurer(header, body));
     }
 
     private void CheckLooks()
