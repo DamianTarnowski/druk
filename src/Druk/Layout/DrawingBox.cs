@@ -60,11 +60,21 @@ internal sealed partial class Resources
     // Only for documents with drawings: the forms, and where the fonts of the labels are in the file.
     private Dictionary<Form, int>? _drawings;
     private Dictionary<FontUse, int>? _written;
+    private Dictionary<string, int>? _shadings;
 
     /// <summary>The number of a drawing on the pages, for <c>/D1 Do</c>. Only those that are asked for go into the file.</summary>
     public int Drawing(Form form) => Number(_drawings ??= [], form);
 
     public static string State(double opacity) => $"<</ca {PdfFile.Number(opacity, 3)} /CA {PdfFile.Number(opacity, 3)}>>";
+
+    /// <summary>The number of an object that may have been written before with the same contents.</summary>
+    public int Once(PdfFile file, byte[] contents)
+    {
+        var key = System.Text.Encoding.ASCII.GetString(contents);
+        if ((_shadings ??= []).TryGetValue(key, out var number)) return number;
+        file.Set(number = file.Reserve(), contents);
+        return _shadings[key] = number;
+    }
 
     private void WriteDrawings(PdfFile file, System.Text.StringBuilder text)
     {

@@ -20,7 +20,7 @@ internal sealed partial class Resources
 
     public int Opacity(double opacity) => Number(_opacities, opacity);
 
-    private static int Number<T>(Dictionary<T, int> numbers, T key) where T : notnull
+    internal static int Number<T>(Dictionary<T, int> numbers, T key) where T : notnull
     {
         if (!numbers.TryGetValue(key, out var number)) numbers[key] = number = numbers.Count + 1;
         return number;

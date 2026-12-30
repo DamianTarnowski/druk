@@ -19,8 +19,8 @@ internal sealed class Form(Vector.Bounds box, bool together)
     private readonly List<FontUse> _fonts = [];
     private readonly List<double> _opacities = [];
     private readonly List<Form> _parts = [], _covers = [];
-    private readonly List<(Paint Paint, Transform Transform)> _gradients = [];
-    private readonly List<(Paint Paint, Transform Transform, Vector.Bounds Box)> _masks = [];
+    private readonly Dictionary<(Paint Paint, Transform Transform), int> _gradients = [];
+    private readonly Dictionary<(Paint Paint, Transform Transform, Vector.Bounds Box), int> _masks = [];
 
     public void Uses(FontUse font)
     {
@@ -36,10 +36,10 @@ internal sealed class Form(Vector.Bounds box, bool together)
     public int Part(Form part) => Number(_parts, part);
 
     /// <summary>The number of a gradient, for <c>/P1 scn</c>.</summary>
-    public int Gradient(Paint paint, Transform transform) => Number(_gradients, (paint, transform));
+    public int Gradient(Paint paint, Transform transform) => Resources.Number(_gradients, (paint, transform));
 
     /// <summary>The number of a mask that lets as much through as the opacity of a gradient says, for <c>/M1 gs</c>.</summary>
-    public int Mask(Paint paint, Transform transform, Vector.Bounds area) => Number(_masks, (paint, transform, area));
+    public int Mask(Paint paint, Transform transform, Vector.Bounds area) => Resources.Number(_masks, (paint, transform, area));
 
     /// <summary>The number of a mask that lets through only what this form paints white, for <c>/C1 gs</c>.</summary>
     public int Cover(Form white) => Number(_covers, white);
@@ -63,12 +63,11 @@ internal sealed class Form(Vector.Bounds box, bool together)
         {
             text.Append("/ExtGState <<");
             foreach (var opacity in _opacities) text.Append("/G").Append(resources.Opacity(opacity)).Append(' ').Append(Resources.State(opacity)).Append(' ');
-            for (var i = 0; i < _masks.Count; i++)
+            foreach (var ((paint, transform, area), index) in _masks)
             {
-                var (paint, transform, area) = _masks[i];
-                var shading = Gradients.Shading(file, paint, grey: true);
+                var shading = Gradients.Shading(file, resources, paint, grey: true);
                 var mask = file.AddStream($"/Type /XObject /Subtype /Form /BBox {Box(area)} /Group <</S /Transparency /CS /DeviceGray>> /Resources <</Shading <</S1 {shading} 0 R>>>>", new ByteWriter(64).Matrix(transform).Text(" cm /S1 sh\n").Written);
-                text.Append("/M").Append(i + 1).Append(" <</SMask <</Type /Mask /S /Luminosity /G ").Append(mask).Append(" 0 R>>>> ");
+                text.Append("/M").Append(index).Append(" <</SMask <</Type /Mask /S /Luminosity /G ").Append(mask).Append(" 0 R>>>> ");
             }
             for (var i = 0; i < _covers.Count; i++) text.Append("/C").Append(i + 1).Append(" <</SMask <</Type /Mask /S /Luminosity /G ").Append(_covers[i].Write(file, fonts, resources)).Append(" 0 R>>>> ");
             text.Append(">> ");
@@ -76,10 +75,9 @@ internal sealed class Form(Vector.Bounds box, bool together)
         if (_gradients.Count > 0)
         {
             text.Append("/Pattern <<");
-            for (var i = 0; i < _gradients.Count; i++)
+            foreach (var ((paint, transform), index) in _gradients)
             {
-                var (paint, transform) = _gradients[i];
-                text.Append("/P").Append(i + 1).Append(" <</Type /Pattern /PatternType 2 /Shading ").Append(Gradients.Shading(file, paint, grey: false)).Append(" 0 R /Matrix [")
+                text.Append("/P").Append(index).Append(" <</Type /Pattern /PatternType 2 /Shading ").Append(Gradients.Shading(file, resources, paint, grey: false)).Append(" 0 R /Matrix [")
                     .Append(Encoding.ASCII.GetString(new ByteWriter(64).Matrix(transform).Written)).Append("]>> ");
             }
             text.Append(">> ");
@@ -101,7 +99,7 @@ internal sealed class Form(Vector.Bounds box, bool together)
 internal static class Gradients
 {
     /// <summary>The number of the shading. With <paramref name="grey"/> it says how opaque the colours are rather than which they are.</summary>
-    public static int Shading(PdfFile file, Paint paint, bool grey)
+    public static int Shading(PdfFile file, Resources resources, Paint paint, bool grey)
     {
         var text = new ByteWriter(256).Text("<</ShadingType ");
         // Two colours at the very start or end: the first of them goes on outside. The function then begins a little earlier or ends a little later.
@@ -123,9 +121,7 @@ internal static class Gradients
         }
         text.Text(grey ? "] /ColorSpace /DeviceGray /Extend [true true] /Function " : "] /ColorSpace /DeviceRGB /Extend [true true] /Function ");
         Function(text, stops, from, to, grey);
-        var number = file.Reserve();
-        file.Set(number, text.Text(">>").ToArray());
-        return number;
+        return resources.Once(file, text.Text(">>").ToArray());
     }
 
     /// <summary>One function from each stop to the next, stitched together. Two stops at one place are a sharp edge.</summary>

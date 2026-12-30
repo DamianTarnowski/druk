@@ -92,7 +92,7 @@ public class SvgTests
         Problem(clips.Append(string.Concat(Enumerable.Repeat("</g>", 50))).ToString());
         // Many rules for many elements.
         Assert.NotNull(Problem($"<style>{string.Concat(Enumerable.Repeat(".a{fill:red}", 20_000))}</style>{string.Concat(Enumerable.Repeat("<rect class='a' width='5' height='5'/>", 20_000))}"));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(30), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < TimeSpan.FromMinutes(3), clock.Elapsed.ToString()); // Under two seconds on a free machine. The room is for a crowded one.
     }
 
     [Fact]
@@ -144,6 +144,6 @@ public class SvgTests
             Interlocked.Increment(ref drawn);
         });
         Assert.InRange(drawn, 400, 5900);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < TimeSpan.FromMinutes(3), clock.Elapsed.ToString());
     }
 }

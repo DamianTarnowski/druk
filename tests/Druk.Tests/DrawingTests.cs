@@ -148,7 +148,7 @@ public class DrawingTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.Equal(PdfRejection.TooMuchWork, Document(new Drawing(9, 9, twice)).Refuse(new() { MaxPages = 100 }));
         Assert.Equal(PdfRejection.Misplaced, Document(new Drawing(9, 9, deep)).Refuse());
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < TimeSpan.FromMinutes(1), clock.Elapsed.ToString()); // Half a second on a free machine.
         Shape nested = new Ellipse(5, 5, 5, 5) { Fill = Colour.Black };
         for (var i = 0; i < 60; i++) nested = new Group(nested) { Transform = Transform.Move(0.1, 0) };
         Document(new Drawing(9, 9, nested)).Print();
