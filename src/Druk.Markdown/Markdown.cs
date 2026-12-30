@@ -16,12 +16,20 @@ public static class Markdown
     /// </summary>
     /// <param name="text">The text.</param>
     /// <param name="look">How the blocks look.</param>
-    public static IReadOnlyList<Block> Read(string text, MarkdownLook? look = null)
+    public static IReadOnlyList<Block> Read(string text, MarkdownLook? look = null) => Read(text, look, out _);
+
+    /// <summary>Reads Markdown like <see cref="Read(string, MarkdownLook?)"/>, and tells what of it is not in the blocks.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="look">How the blocks look.</param>
+    /// <param name="losses">One sentence for every link that is only text, every picture of which there is only its description, and every row of a table with cells that
+    /// were left out, with the number of the line. Whoever or whatever wrote the text can mend it.</param>
+    public static IReadOnlyList<Block> Read(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
     {
         ArgumentNullException.ThrowIfNull(text);
         var (root, links) = BlockReader.Read(text, extended: true);
         var writer = new Writer(look ?? new(), links);
         writer.Prepare(root);
+        losses = writer.Losses;
         return writer.Blocks(root);
     }
 
@@ -33,7 +41,12 @@ public static class Markdown
         private readonly Dictionary<string, List<Piece>> _cells = new(StringComparer.Ordinal);
         private readonly Dictionary<Node, string> _names = [];
         private readonly TextStyle?[] _styles = new TextStyle?[8];
+        private int _line; // that is being written
         private readonly Func<int, string> _bullet = _ => look.Bullet;
+
+        public List<string> Losses { get; } = [];
+
+        private void Lose(string what) => Losses.Add(FormattableString.Invariant($"Line {_line}: {what}"));
 
         /// <summary>Reads the text of all leaves, to know which headings links lead to.</summary>
         public void Prepare(Node node)
@@ -80,6 +93,7 @@ public static class Markdown
 
         private Block? Make(Node node)
         {
+            _line = node.Start;
             switch (node.Kind)
             {
                 case Kind.Paragraph:
@@ -90,7 +104,7 @@ public static class Markdown
                     var words = Inlines(node.Pieces);
                     return words.Count == 0 ? null : new Heading(Math.Min(6, level), words) { Id = _names.GetValueOrDefault(node) };
                 case Kind.Code:
-                    return new Frame(new Paragraph(Kept(node.Text.ToString().TrimEnd('\n'))) { Style = Letters(look.Code, false, false) }) { Background = look.CodeBackground, Padding = look.CodeBackground is null ? new Sides() : new Sides(8, 6) };
+                    return new Frame(new Paragraph(Kept(node.Text.ToString().TrimEnd('\n'))) { Style = Letters(look.Code, false, false, false) }) { Background = look.CodeBackground, Padding = look.CodeBackground is null ? new Sides() : new Sides(8, 6) };
                 case Kind.Html:
                     var html = Uncommented(node.Text.ToString()).Trim();
                     return html.Length == 0 ? null : new Paragraph(html);
@@ -102,7 +116,7 @@ public static class Markdown
                 case Kind.List:
                     return new List([.. node.Kids.Select(Item)])
                     {
-                        Marker = !node.Ordered ? _bullet : node.Mark == ')' ? Brackets : List.Numbers,
+                        Marker = Marker(node),
                         Start = node.Ordered ? node.Number : 1,
                         Gap = node.Loose ? look.Gap : Math.Min(2, look.Gap),
                     };
@@ -113,6 +127,20 @@ public static class Markdown
             }
         }
 
+        private Func<int, string> Marker(Node list)
+        {
+            var usual = !list.Ordered ? _bullet : list.Mark == ')' ? Brackets : List.Numbers;
+            if (!list.Kids.Exists(item => item.Done is not null)) return usual;
+            var tasks = list.Kids.ConvertAll(item => item.Done);
+            var first = list.Ordered ? list.Number : 1;
+            return number =>
+            {
+                if (number < first || number - first >= tasks.Count || tasks[number - first] is not { } done) return usual(number);
+                var box = done ? look.Tasks.Done : look.Tasks.Open;
+                return list.Ordered ? $"{usual(number)} {box}" : box;
+            };
+        }
+
         private Block Item(Node item)
         {
             var blocks = Blocks(item);
@@ -121,6 +149,8 @@ public static class Markdown
 
         private Table Table(Node node)
         {
+            var line = node.Start;
+            foreach (var longer in node.Longer) Losses.Add(FormattableString.Invariant($"Line {longer}: The row has more cells than the table has columns, and the last of them are left out."));
             var table = new Table([.. node.Columns.Select(align => new TableColumn(Width.Auto, align ?? Align.Left))])
             {
                 Header = [Row(node.Rows[0])],
@@ -132,6 +162,7 @@ public static class Markdown
 
             TableRow Row(string[] cells)
             {
+                (_line, line) = (line, line + (line == node.Start ? 2 : 1)); // below the header stands the line of dashes
                 var row = new List<Cell>(cells.Length + 1);
                 foreach (var cell in cells) row.Add(new(cell.Length == 0 ? null : Picture(_cells[cell]) ?? new Paragraph(Inlines(_cells[cell]))));
                 if (cells.Length < node.Columns.Length) row.Add(new((Block?)null) { Columns = node.Columns.Length - cells.Length });
@@ -151,7 +182,7 @@ public static class Markdown
             var (all, inside) = (new List<Inline>(), new List<Inline>());
             var into = all;
             var text = new StringBuilder();
-            int bold = 0, italic = 0, struck = 0, pictures = 0;
+            int bold = 0, italic = 0, struck = 0, pictures = 0, links = 0, outer = 0;
             string? target = null;
             foreach (var piece in pieces)
                 switch (piece.Mark)
@@ -165,7 +196,7 @@ public static class Markdown
                         break;
                     case Mark.Code:
                         Say();
-                        if (piece.Value.Length > 0) into.Add(new Text(piece.Value, Letters(look.Code, bold > 0, italic > 0)));
+                        if (piece.Value.Length > 0) into.Add(new Text(piece.Value, Letters(look.Code, bold > 0, italic > 0, struck > 0)));
                         break;
                     case Mark.OpenStrong: Say(); bold++; break;
                     case Mark.CloseStrong: Say(); bold--; break;
@@ -173,17 +204,23 @@ public static class Markdown
                     case Mark.CloseEmphasis: Say(); italic--; break;
                     case Mark.OpenStrike: Say(); struck++; break;
                     case Mark.CloseStrike: Say(); struck--; break;
-                    case Mark.OpenImage: pictures++; break;
+                    case Mark.OpenImage:
+                        if (pictures++ == 0) Lose($"Of the picture '{piece.Value}' there is only its description.");
+                        break;
                     case Mark.CloseImage: pictures--; break;
                     case Mark.OpenLink when pictures == 0:
                         Say();
+                        links++;
+                        if (target is not null) break; // a link in a link is only text
                         target = Reached(piece.Value);
-                        if (target is not null) into = inside = [];
+                        if (target is null) Lose($"The link to '{piece.Value}' is only text. Links lead to addresses with http, https, mailto or tel, and to headings of the same text.");
+                        else (into, outer) = (inside = [], links);
                         break;
                     case Mark.CloseLink when pictures == 0:
                         Say();
-                        if (target is not null && inside.Count > 0) all.Add(new Link(target, [.. inside]) { Style = look.Link });
-                        (into, target) = (all, null);
+                        if (links-- != outer) break;
+                        if (inside.Count > 0) all.Add(new Link(target!, [.. inside]) { Style = look.Link });
+                        (into, target, outer) = (all, null, 0);
                         break;
                 }
             Say();
@@ -206,8 +243,9 @@ public static class Markdown
         }
 
         /// <summary>The look of code, bold or italic only when its typeface is.</summary>
-        private static TextStyle Letters(TextStyle code, bool bold, bool italic)
+        private static TextStyle Letters(TextStyle code, bool bold, bool italic, bool struck)
         {
+            if (struck) code = code with { Strike = code.Strike ?? true };
             if (code.Font is not { } font) return bold || italic ? code with { Bold = code.Bold ?? (bold ? true : null), Italic = code.Italic ?? (italic ? true : null) } : code;
             return code with { Bold = code.Bold ?? (font.Bold is null ? false : bold ? true : null), Italic = code.Italic ?? (font.Italic is null || font.BoldItalic is null ? false : italic ? true : null) };
         }

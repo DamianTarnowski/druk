@@ -9,7 +9,8 @@
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
     Mustang     the electronic invoice, its XML and what the file says about it; MUSTANG says where Mustang-CLI.jar is
     pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
-    HarfBuzz    kerning of every pair of letters
+    HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
+    cmark-gfm   random Markdown, which it turns into the same HTML
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
@@ -19,7 +20,7 @@
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
-Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx.
+Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx cmarkgfm.
 """
 import json
 import os
@@ -521,6 +522,27 @@ def hyphens(listing):
         return [f"hyphens: {listing.stem}: {theirs} became {ours}" for word, ours in pairs if word not in known and (theirs := other.inserted(word)) != ours][:5]
 
 
+def marked(listing):
+    """
+    Markdown that the reader of GitHub takes for something else. Up to one text in fifty is not counted, because these are peculiar to it: a box of a nested list that
+    begins in the line of the outer one is text, a box is checked when [x] stands anywhere in the line, HTML may end a paragraph that goes on lazily, a line under
+    nothing but names of links is text, and struck-out text ends at the nearest tildes even when there are fewer of them.
+    """
+    import cmarkgfm
+    from cmarkgfm.cmark import Options
+
+    def plain(html):
+        html = re.sub(r'<pre lang="(.*?)"><code>', r'<pre><code class="language-\1">', html)
+        html = re.sub(r'<input type="checkbox" (checked="" )?disabled="" /> ', lambda found: "[x] " if found[1] else "[ ] ", html)
+        html = re.sub(r'alt="([^"]*)"', lambda found: 'alt="' + " ".join(re.sub("<.*?>|&lt;.*?&gt;", "", found[1]).split()) + '"', html)
+        return re.sub("\n+", "\n", re.sub(r" *(</li>|\n)", r"\1", html)).strip()
+
+    texts = json.loads(listing.read_text("utf-8"))
+    other = [(said, html) for said, html in texts if plain(cmarkgfm.github_flavored_markdown_to_html(said, options=Options.CMARK_OPT_UNSAFE)) != plain(html)]
+    if len(texts) < 5000 or len(other) * 50 > len(texts):
+        return [f"markdown: {listing.name}: {len(other)} of {len(texts)} texts differ, such as {min(other, key=lambda one: len(one[0]))}"]
+
+
 def main():
     named = [Path(one) for one in sys.argv[1:] if one != "--part"]
     folder, pictures = named[0], named[1] if len(named) > 1 else None
@@ -559,6 +581,9 @@ def main():
         jobs.append(("files with a password", processes.map(locked, closed), len(closed)))
         divided = sorted((folder / "hyphens").glob("*.txt"))
         jobs.append(("languages to divide words in", processes.map(hyphens, divided), len(divided)))
+        if not partial or find_spec("cmarkgfm"):
+            texts = sorted((folder / "markdown").glob("*.json"))
+            jobs.append(("times 5000 texts in Markdown", processes.map(marked, texts), len(texts)))
         listings = sorted((folder / "kerning").glob("*.txt")) if fonts else []
         jobs.append(("fonts", processes.map(kerning, [(listing, fonts) for listing in listings]), len(listings)))
         if pictures is not None:

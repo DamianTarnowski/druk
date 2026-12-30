@@ -1,6 +1,6 @@
 namespace Druk;
 
-/// <summary>How the blocks that <see cref="Markdown.Read"/> makes look. Headings look as <see cref="Document.Headings"/> says, and all other text as <see cref="Document.Style"/>.</summary>
+/// <summary>How the blocks that <see cref="Markdown"/> makes look. Headings look as <see cref="Document.Headings"/> says, and all other text as <see cref="Document.Style"/>.</summary>
 public sealed record MarkdownLook
 {
     /// <summary>The look of code. Give it a font with letters of one width, such as <c>new() { Font = Liberation.Mono, Size = 9 }</c>.</summary>
@@ -23,6 +23,12 @@ public sealed record MarkdownLook
 
     /// <summary>What stands before the items of a list without numbers.</summary>
     public string Bullet { get; init; } = "•";
+
+    /// <summary>
+    /// What stands before the items of a list of things to do, <c>- [ ]</c> and <c>- [x]</c>. Not every font has boxes; for one that does, give
+    /// <c>new("☐", "☑")</c>.
+    /// </summary>
+    public (string Open, string Done) Tasks { get; init; } = ("[ ]", "[x]");
 
     /// <summary>Room between the blocks in a quote or an item of a list, in points. Between the others it is <see cref="Document.Gap"/>.</summary>
     public double Gap { get; init; } = 6;

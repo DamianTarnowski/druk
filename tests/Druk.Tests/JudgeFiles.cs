@@ -413,4 +413,22 @@ public class JudgeFiles
             return digits + (10 - sum % 10) % 10;
         }
     }
+
+    /// <summary>Random Markdown and what it is in HTML, for the reader that GitHub uses.</summary>
+    [Fact]
+    public void Marked()
+    {
+        var folder = In("markdown");
+        string[] parts = ["\n", "\n", "\n\n", "    ", "  ", "\t", " ", "> ", "- ", "+ ", "1. ", "2) ", "# ", "## ", "* ", "*", "**", "***", "_", "__", "`", "``", "```", "~~~", "~~", "[", "]", "(", ")", "![", "](/u)", "](<a b>)", "](/u 'title')", "[a]", "[a]: /url\n", "|", "|-|-|\n", "a|b\n", ":-:", "---\n", "===\n",
+            "<br>", "<!--", "-->", "<div>", "</div>", "<b x='y'>", "\\", "&amp;", "&#65;", "word", "word", "łódź", "a", "http://example.com/a", "www.example.com", "<https://example.com>", "#", "x", ".", ",", "!", "\"", "\u00A0", "- [ ] ", "- [x] "];
+        Parallel.For(0, 4, part =>
+        {
+            var texts = Enumerable.Range(5000 * part, 5000).Select(seed =>
+            {
+                var random = new Random(seed);
+                return string.Concat(Enumerable.Range(0, random.Next(2, 30)).Select(_ => parts[random.Next(parts.Length)]));
+            });
+            File.WriteAllText(Path.Combine(folder, $"{part}.json"), System.Text.Json.JsonSerializer.Serialize(texts.Select(text => new[] { text, MarkdownTests.Html(text, true) })));
+        });
+    }
 }

@@ -16,10 +16,11 @@ var report = new Document
 if (report.ToPdf(new() { Replacement = new('?') }) is PdfResult.Done pdf) File.WriteAllBytes("summary.pdf", pdf.Bytes);
 ```
 
-It understands [CommonMark](https://spec.commonmark.org/0.31.2/) and from GitHub tables, struck-out text and addresses without brackets. The blocks are ordinary blocks of Druk, so you can put others between them, and [Druk.Docx](https://www.nuget.org/packages/Druk.Docx) saves them as a Word file.
+It understands [CommonMark](https://spec.commonmark.org/0.31.2/) and from GitHub tables, lists of things to do, struck-out text and addresses without brackets. The blocks are ordinary blocks of Druk, so you can put others between them, and [Druk.Docx](https://www.nuget.org/packages/Druk.Docx) saves them as a Word file.
 
 - Every text is Markdown, so reading never fails, and text made to be slow is not.
 - Nothing is read from a disk or a network. For pictures, give `MarkdownLook.Picture` a function that finds them; without it their descriptions are printed.
 - Links to addresses and to headings of the same text work. Others, such as `javascript:` or paths of files, are only text.
+- `Markdown.Read(text, look, out var losses)` tells in sentences with line numbers which links, pictures and cells of tables are not in the document. A model can use them to mend its answer.
 - HTML is not understood: its tags are printed as they stand, but for `<br>` and comments.
 - Models like to write emoji. A document with a character that no font has is refused, unless you set `PdfOptions.Replacement` or give a font for them in `Document.Fallback`.

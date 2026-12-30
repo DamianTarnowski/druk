@@ -180,14 +180,14 @@ internal static class HtmlRules
         var closing = line.StartsWith("</");
         var from = closing ? 2 : 1;
         var to = from;
-        while (to < line.Length && char.IsAsciiLetterOrDigit(line[to])) to++;
+        while (to < line.Length && (char.IsAsciiLetterOrDigit(line[to]) || line[to] == '-')) to++;
         var name = line[from..to].ToString();
         var after = line[to..];
         var ends = after.Length == 0 || after[0] is ' ' or '\t' or '>';
         var raw = Raw.Contains(name, StringComparer.OrdinalIgnoreCase);
         if (!closing && raw && ends) return 1;
         if (Blocks.Contains(name) && (ends || after.StartsWith("/>"))) return 6;
-        return alone && !(raw && !closing) && Tag(line, 0) is > 0 and var length && line[length..].IsWhiteSpace() ? 7 : 0;
+        return alone && !(raw && !closing) && Tag(line, 0) is > 0 and var length && line[length..].Trim(" \t").Length == 0 ? 7 : 0;
     }
 
     /// <summary>Whether a block that began in one of the first five ways ends in this line.</summary>

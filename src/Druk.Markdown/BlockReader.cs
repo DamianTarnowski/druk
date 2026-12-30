@@ -10,7 +10,7 @@ internal sealed class BlockReader
 
     private const int MostColumns = 100;
 
-    private readonly bool _tables;
+    private readonly bool _extended; // with what GitHub adds
     private readonly Node _root = new(Kind.Document, null);
     private Node _tip;
     private string _line = "";
@@ -22,7 +22,7 @@ internal sealed class BlockReader
     private int _depth;
     private int _number; // of the line
 
-    private BlockReader(bool tables) => (_tables, _tip) = (tables, _root);
+    private BlockReader(bool extended) => (_extended, _tip) = (extended, _root);
 
     /// <summary>What the names of links stand for.</summary>
     public Dictionary<string, (string Target, string? Title)> Links { get; } = new(StringComparer.Ordinal);
@@ -89,6 +89,8 @@ internal sealed class BlockReader
         (_at, _column, _partly) = (_next, _nextColumn, false);
         Look();
     }
+
+    private bool IsEmpty(int from) => !_line.AsSpan(from).ContainsAnyExcept(' ', '\t');
 
     private bool SpaceAt(int at) => at < _line.Length && _line[at] is ' ' or '\t';
 
@@ -172,7 +174,7 @@ internal sealed class BlockReader
                 Skip(node.Indent, columns: true);
                 return true;
             case Kind.Code when node.Fence is { } fence:
-                if (_indent <= 3 && !_blank && _line[_next] == fence.Mark && Run(_next) is var length && length >= fence.Length && string.IsNullOrWhiteSpace(_line[(_next + length)..]))
+                if (_indent <= 3 && !_blank && _line[_next] == fence.Mark && Run(_next) is var length && length >= fence.Length && IsEmpty(_next + length))
                 {
                     node.End = _number;
                     Close(node);
@@ -251,7 +253,7 @@ internal sealed class BlockReader
             container.HtmlKind = html;
             return new(true, true, false);
         }
-        if (container.Kind == Kind.Paragraph && first is '=' or '-' && _line.AsSpan(_next + Run(_next)).IsWhiteSpace())
+        if (container.Kind == Kind.Paragraph && first is '=' or '-' && IsEmpty(_next + Run(_next)))
         {
             CloseBelow(matched);
             TakeLinks(container);
@@ -261,13 +263,13 @@ internal sealed class BlockReader
                 container.Number = first == '=' ? 1 : 2;
                 container.End = _number;
                 Close(container);
-                    return new(true, true, true);
+                return new(true, true, true);
             }
         }
-        if (_tables && container.Kind == Kind.Paragraph && first is '|' or '-' or ':' && Columns(_line.AsSpan(_next)) is { } columns)
+        if (_extended && container.Kind == Kind.Paragraph && first is '|' or '-' or ':' && Columns(_line.AsSpan(_next)) is { } columns)
         {
             var start = container.LastLine;
-            var header = Cells(container.Text.ToString(start, container.Text.Length - start));
+            var header = Cells(container.Text.ToString(start, container.Text.Length - start), MostColumns);
             if (header.Count == columns.Length)
             {
                 CloseBelow(matched);
@@ -286,7 +288,7 @@ internal sealed class BlockReader
                 table.Columns = columns;
                 table.Rows.Add([.. header]);
                 table.Start--; // with the header
-                    return new(true, true, true);
+                return new(true, true, true);
             }
         }
         if (IsBreak())
@@ -336,7 +338,7 @@ internal sealed class BlockReader
         }
         if (after < _line.Length && !SpaceAt(after)) return null;
         // In the middle of a paragraph only a list that cannot be a number at the start of a line by chance.
-        if (container.Kind == Kind.Paragraph && (_line.AsSpan(after).IsWhiteSpace() || ordered && number != 1)) return null;
+        if (container.Kind == Kind.Paragraph && (IsEmpty(after) || ordered && number != 1)) return null;
         var mark = _line[after - 1];
         var (before, wide) = (_indent, after - _next);
         SkipSpaces();
@@ -388,6 +390,7 @@ internal sealed class BlockReader
         switch (node.Kind)
         {
             case Kind.Paragraph:
+                if (_extended && node.Parent is { Kind: Kind.Item } item && item.Kids[0] == node && item.Start == node.Start) TakeBox(node.Text, item);
                 TakeLinks(node);
                 break;
             case Kind.Code when node.Fence is null:
@@ -429,6 +432,16 @@ internal sealed class BlockReader
         Trim(paragraph.Text);
     }
 
+    /// <summary>Takes the brackets that say whether something is done: <c>[ ]</c> or <c>[x]</c> with a space after them.</summary>
+    private static void TakeBox(StringBuilder text, Node item)
+    {
+        if (text.Length < 4 || text[0] != '[' || text[1] is not (' ' or 'x' or 'X') || text[2] != ']' || text[3] is not (' ' or '\t')) return;
+        var words = 4;
+        while (words < text.Length && text[words] is ' ' or '\t') words++;
+        item.Done = text[1] != ' ';
+        text.Remove(0, words);
+    }
+
     private static void Trim(StringBuilder text)
     {
         while (text.Length > 0 && text[^1] is ' ' or '\t' or '\n') text.Length--;
@@ -436,8 +449,13 @@ internal sealed class BlockReader
 
     private void Row(Node table)
     {
-        var cells = Cells(_line.AsSpan(_next));
-        table.Rows.Add([.. cells.Take(table.Columns.Length)]);
+        var cells = Cells(_line.AsSpan(_next), table.Columns.Length);
+        if (cells.Count > table.Columns.Length)
+        {
+            cells.RemoveAt(table.Columns.Length);
+            table.Longer.Add(_number);
+        }
+        table.Rows.Add([.. cells]);
         table.End = _number;
     }
 
@@ -446,7 +464,7 @@ internal sealed class BlockReader
     {
         var text = line.Trim(" \t");
         if (text.IndexOf('|') < 0 && text.IndexOf(':') < 0 || text.ContainsAnyExcept("|-: \t")) return null;
-        var cells = Cells(text);
+        var cells = Cells(text, MostColumns);
         if (cells.Count is 0 or > MostColumns) return null;
         var columns = new Align?[cells.Count];
         for (var i = 0; i < columns.Length; i++)
@@ -460,15 +478,16 @@ internal sealed class BlockReader
         return columns;
     }
 
-    /// <summary>The cells of a row. A bar after a backslash belongs to the text, even in code.</summary>
-    private static List<string> Cells(ReadOnlySpan<char> line)
+    /// <summary>The cells of a row, and one more when there are more than so many. A bar after a backslash belongs to the text, even in code.</summary>
+    private static List<string> Cells(ReadOnlySpan<char> line, int most)
     {
         var text = line.Trim(" \t\n");
-        if (text.StartsWith("|")) text = text[1..];
         var cells = new List<string>();
+        if (text is "|") return cells;
+        if (text.StartsWith("|")) text = text[1..];
         var cell = new StringBuilder();
         var open = true;
-        for (var i = 0; i < text.Length; i++)
+        for (var i = 0; i < text.Length && cells.Count <= most; i++)
         {
             open = true;
             if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] == '|') cell.Append(text[++i]);

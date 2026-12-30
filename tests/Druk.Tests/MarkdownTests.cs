@@ -35,12 +35,12 @@ public class MarkdownTests
     public void Tables_and_the_like_are_read_as_GitHub_does()
     {
         Assert.SkipWhen(Folder is null, "Set DRUK_MARKDOWN to a folder with spec.json of CommonMark 0.31.2 and the spec.txt of cmark-gfm as gfm.txt.");
-        var examples = Regex.Matches(File.ReadAllText(Path.Combine(Folder!, "gfm.txt")).ReplaceLineEndings("\n"), "^`{32} example (table|strikethrough|autolink)\n(.*?)^\\.\n(.*?)^`{32}$", RegexOptions.Multiline | RegexOptions.Singleline);
+        var examples = Regex.Matches(File.ReadAllText(Path.Combine(Folder!, "gfm.txt")).ReplaceLineEndings("\n"), "^`{32} example (table|strikethrough|autolink|disabled)\n(.*?)^\\.\n(.*?)^`{32}$", RegexOptions.Multiline | RegexOptions.Singleline);
         Assert.InRange(examples.Count, 15, 40);
         var wrong = new List<string>();
         foreach (Match example in examples)
         {
-            var (text, wanted) = (example.Groups[2].Value.Replace('→', '\t'), example.Groups[3].Value.Replace('→', '\t'));
+            var (text, wanted) = (example.Groups[2].Value.Replace('→', '\t'), Regex.Replace(example.Groups[3].Value.Replace('→', '\t'), "<input (checked=\"\" )?disabled=\"\" type=\"checkbox\">", "<input type=\"checkbox\" $1disabled=\"\" />"));
             if (text.Contains('@') || text.Contains("ftp://")) continue; // addresses of letters are links only in <>
             if (Html(text, true) is var found && Same(found) != Same(wanted)) wrong.Add($"{text}\nwanted\n{wanted}\nfound\n{found}");
         }
@@ -116,6 +116,30 @@ public class MarkdownTests
     }
 
     [Fact]
+    public void Things_to_do_have_boxes()
+    {
+        const string text = "- [ ] a\n- [x] b\n- c\n\n3. [X] d\n4. e";
+        Assert.Equal(["[ ]a", "[x]b", "•c", "3. [x]d", "4.e"], Document([.. Markdown.Read(text)]).Read().Lines(1));
+        Assert.Equal("■b", Document([.. Markdown.Read(text, new() { Tasks = ("□", "■") })]).Read().Lines(1)[1]);
+    }
+
+    [Fact]
+    public void What_is_not_in_the_blocks_is_told()
+    {
+        var blocks = Markdown.Read("[a](/b) ![c](d.png)\n\n|a|b|\n|-|-|\n|1|2|\n|3|4|5|\n|[x](y)|\n\n- b\n- [ok](https://example.com) [e](#f)", null, out var losses);
+        Assert.Equal(3, blocks.Count);
+        Assert.Equal(["Line 1: The link to '/b'", "Line 1: Of the picture 'd.png'", "Line 6: The row has more cells", "Line 7: The link to 'y'", "Line 10: The link to '#f'"], losses.Select(loss => string.Join(' ', loss.Split(' ').Take(loss.Contains("row") ? 7 : 6)).Replace(" there", "")).Select(loss => loss.TrimEnd()));
+        Markdown.Read(Answer, new() { Picture = (_, _) => new Spacer(1) }, out losses);
+        Assert.Single(losses); // the picture in the middle of a line
+        // A link in a link is only text, and nothing around it is lost.
+        var link = Assert.IsType<Link>(Assert.Single(((Paragraph)Markdown.Read("[before <https://a.com> after](https://b.com)")[0]).Content));
+        Assert.Equal("before https://a.com after", string.Concat(link.Content.Select(inline => ((Text)inline).Value)));
+        link = Assert.IsType<Link>(((Paragraph)Markdown.Read("[before <https://a.com> after](c)")[0]).Content[1]);
+        Assert.Equal("https://a.com", link.Target);
+        Assert.True(((Text)((Paragraph)Markdown.Read("~~`a`~~")[0]).Content[0]).Style!.Strike);
+    }
+
+    [Fact]
     public void The_look_is_followed()
     {
         var look = new MarkdownLook { FirstLevel = 2, IdPrefix = "x-", Code = new() { Font = new(Liberation.Mono.Regular) }, Table = table => table with { Stripe = Colour.Grey(240) } };
@@ -137,7 +161,7 @@ public class MarkdownTests
             Times("[", Many), Times("]", Many), Times("[a](", Many), Times("[a](<b", Many), Times("![[]()", Many), Times("*a **a ", Many), Times("a**b", Many) + Times("c* ", Many), Times("a_ ", Many), Times("*a_ ", Many),
             Times("`", Many), string.Concat(Enumerable.Range(1, 400).Select(i => "e" + new string('`', i))), Times("<!-- ", Many), Times("<a b='", Many), Times("<?", Many), Times("<![CDATA[", Many), Times("> ", Many), Times(">", 1000) + "\n" + Times("> a\n", Many),
             Times("- ", Many), Times("  - a\n", Many), string.Concat(Enumerable.Range(0, 1000).Select(i => new string(' ', i) + "- a\n")), Times("|-|-|\n|-|\n", Many), "|" + Times("a|", 90) + "\n|" + Times("-|", 90) + "\n" + Times("|\n", Many), Times("[a]: b\n", Many), Times("[a]: b '\n", Many),
-            Times("# a\n", Many), Times("\\", Many), Times("&", Many), Times("&#", Many), Times("&copy;", Many), Times("www.", Many), Times("http://a.b/", Many) + Times(")", Many), Times("(www.", Many), Times("~a ", Many), Times("**a** ", Many) + Times("b* ", Many), Times("\t", Many), Times("a\n", Many), Times("a\n\n", Many), Times("```\n", Many),
+            Times("# a\n", Many), Times("\\", Many), Times("&", Many), Times("&#", Many), Times("&copy;", Many), Times("www.", Many), Times("http://a.b/", Many) + Times(")", Many), Times("(www.", Many), Times("_www.", Many), "a|b\n-|-\n" + Times("|", 20 * Many), Times("~a ", Many), Times("**a** ", Many) + Times("b* ", Many), Times("\t", Many), Times("a\n", Many), Times("a\n\n", Many), Times("```\n", Many),
             Times("[a][", Many), Times("[a]", Many) + "\n\n[a]: b", Times("![a](b", Many), Times("*_~", Many), Times("a *b _c ", Many) + Times("d* ", Many), Times("**x [a*b**c*](d)", Many / 4),
         ];
         var slow = new List<string>();
@@ -167,7 +191,7 @@ public class MarkdownTests
 
     private static string Same(string html) => html.Replace("\r", "").Trim('\n');
 
-    private static string Html(string text, bool extended)
+    internal static string Html(string text, bool extended)
     {
         var (root, links) = BlockReader.Read(text, extended);
         var html = new StringBuilder();
@@ -196,7 +220,7 @@ public class MarkdownTests
                     html.Append(node.Ordered ? node.Number == 1 ? "<ol>\n" : $"<ol start=\"{node.Number}\">\n" : "<ul>\n");
                     foreach (var item in node.Kids)
                     {
-                        html.Append("<li>");
+                        html.Append(item.Done switch { true => "<li><input type=\"checkbox\" checked=\"\" disabled=\"\" /> ", false => "<li><input type=\"checkbox\" disabled=\"\" /> ", _ => "<li>" });
                         foreach (var kid in item.Kids)
                         {
                             if (node.Loose || kid.Kind != Kind.Paragraph) Line();
@@ -213,7 +237,7 @@ public class MarkdownTests
                 case Kind.Heading: Line(); html.Append($"<h{node.Number}>{Inline(node.Text.ToString())}</h{node.Number}>\n"); break;
                 case Kind.Code:
                     Line();
-                    html.Append(node.Info.Length > 0 ? $"<pre><code class=\"language-{Escape(node.Info.Split(' ')[0])}\">" : "<pre><code>").Append(Escape(node.Text.ToString())).Append("</code></pre>\n");
+                    html.Append(node.Info.Length > 0 ? $"<pre><code class=\"language-{Escape(node.Info.Split(' ', '\t')[0])}\">" : "<pre><code>").Append(Escape(node.Text.ToString())).Append("</code></pre>\n");
                     break;
                 case Kind.Html: Line(); html.Append(node.Text); break;
                 case Kind.Break: Line(); html.Append("<hr />\n"); break;

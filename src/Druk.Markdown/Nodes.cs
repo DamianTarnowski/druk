@@ -31,6 +31,9 @@ internal sealed class Node(Kind kind, Node? parent)
     /// <summary>How far the contents of an item stand from where the list does.</summary>
     public int Indent { get; set; }
 
+    /// <summary>Whether an item is something to do, and whether it is done.</summary>
+    public bool? Done { get; set; }
+
     /// <summary>Whether code stands between fences, with how many characters of which kind and how far in they are.</summary>
     public (char Mark, int Length, int Indent)? Fence { get; set; }
 
@@ -55,6 +58,9 @@ internal sealed class Node(Kind kind, Node? parent)
 
     /// <summary>The rows of a table, the header first. The others may have fewer cells.</summary>
     public List<string[]> Rows { get; } = [];
+
+    /// <summary>The lines of the rows that had more cells than the header.</summary>
+    public List<int> Longer { get; } = [];
 
     /// <summary>What <see cref="Text"/> says, once it has been read.</summary>
     public List<Piece> Pieces { get; set; } = [];

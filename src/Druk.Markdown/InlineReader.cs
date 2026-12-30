@@ -15,6 +15,7 @@ internal sealed class InlineReader
     private readonly StringBuilder _plain = new();
     private readonly List<Bracket> _brackets = [];
     private readonly HashSet<string> _missing = []; // ends of HTML that do not come any more
+    private int _noServer; // an underscore, before which no address without brackets begins
     private int _dead; // brackets below this one can no longer begin a link
     private Run? _last; // of the runs of asterisks and the like that may still pair
     private Dictionary<int, Queue<int>>? _ticks;
@@ -34,7 +35,6 @@ internal sealed class InlineReader
     {
         public Piece? Piece;
         public Run? Run;
-        public bool Bare;
     }
 
     /// <summary>Characters like <c>***</c>, of which some may open or close something and the others are text.</summary>
@@ -94,10 +94,10 @@ internal sealed class InlineReader
         _plain.Clear();
     }
 
-    private void Put(Piece piece, bool bare = false)
+    private void Put(Piece piece)
     {
         Flush();
-        _slots.Add(new() { Piece = piece, Bare = bare });
+        _slots.Add(new() { Piece = piece });
     }
 
     private int Break(int at)
@@ -108,6 +108,7 @@ internal sealed class InlineReader
             _plain.Length--;
             spaces++;
         }
+        while (_plain.Length > 0 && _plain[^1] is ' ' or '\t') _plain.Length--;
         Put(new(spaces >= 2 ? Mark.HardBreak : Mark.SoftBreak));
         for (at++; at < _text.Length && _text[at] is ' ' or '\t';) at++;
         return at;
@@ -195,8 +196,7 @@ internal sealed class InlineReader
         Pair(bracket.Last);
         if (!bracket.IsImage)
         {
-            // Links do not stand in links: those that nobody marked give way, and brackets further out are only brackets.
-            for (var i = bracket.Slot + 1; i < _slots.Count; i++) if (_slots[i].Bare) _slots[i].Piece = null;
+            // Links do not stand in links: brackets further out are only brackets.
             _dead = _brackets.Count;
         }
         _slots[bracket.Slot].Piece = new(bracket.IsImage ? Mark.OpenImage : Mark.OpenLink, target, title);
@@ -247,6 +247,7 @@ internal sealed class InlineReader
     }
 
     private static readonly SearchValues<char> Scheme = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-");
+    private static readonly SearchValues<char> Letters = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
     private static readonly SearchValues<char> Mail = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.!#$%&'*+/=?^_`{|}~-");
 
     private static bool IsMail(string text)
@@ -261,11 +262,11 @@ internal sealed class InlineReader
         return true;
     }
 
-    private int Link(string target, string text, int next, bool bare = false)
+    private int Link(string target, string text, int next)
     {
-        Put(new(Mark.OpenLink, target), bare);
+        Put(new(Mark.OpenLink, target));
         Put(new(Mark.Text, text));
-        Put(new(Mark.CloseLink), bare);
+        Put(new(Mark.CloseLink));
         return next;
     }
 
@@ -291,34 +292,42 @@ internal sealed class InlineReader
         }
     }
 
-    /// <summary>An address that nobody marked as one, as GitHub finds them.</summary>
+    /// <summary>An address that nobody marked as one, as GitHub finds them: not after a bracket that is still open.</summary>
     private int Address(int at)
     {
         var rest = _text.AsSpan(at);
         var plain = Say(_text[at].ToString(), at + 1);
         var from = rest.StartsWith("www.") ? 0 : rest.StartsWith("https://") ? 8 : rest.StartsWith("http://") ? 7 : -1;
-        if (from < 0 || at > 0 && _text[at - 1] is not (' ' or '\t' or '\n' or '*' or '_' or '~' or '(')) return plain;
+        if (from < 0 || at > 0 && _text[at - 1] is var before && (from > 0 ? char.IsAsciiLetterOrDigit(before) : before is not (' ' or '\t' or '\n' or '*' or '_' or '~' or '('))) return plain;
+        if (_brackets.Count > 0 || at <= _noServer && _noServer > 0) return plain;
         // The name of the server: parts with points between, without _ in the last two.
-        var (host, points, lined, linedBefore) = (from, 0, false, false);
-        for (; host < rest.Length; host++)
-            if (rest[host] == '.') (points, linedBefore, lined) = (points + 1, lined, false);
-            else if (rest[host] == '_') lined = true;
-            else if (rest[host] != '-' && !char.IsLetterOrDigit(rest[host])) break;
-        if (host == from || points == 0 || lined || linedBefore) return plain;
+        var host = from;
+        while (host < rest.Length && (rest[host] is '.' or '_' or '-' || char.IsLetterOrDigit(rest[host]))) host++;
+        while (host > from && rest[host - 1] == '_') host--;
+        var name = rest[..host];
+        var (line, last) = (name.LastIndexOf('_'), name.LastIndexOf('.'));
+        if (last < from) return plain;
+        if (line >= from && line > name[..last].LastIndexOf('.'))
+        {
+            _noServer = at + line; // it would spoil every address that begins before it
+            return plain;
+        }
         var end = host;
         while (end < rest.Length && rest[end] > ' ' && rest[end] != '<') end++;
         var (opened, closed) = (rest[..end].Count('('), rest[..end].Count(')'));
         while (end > from)
         {
-            var last = rest[end - 1];
-            if (last is '?' or '!' or '.' or ',' or ':' or '*' or '_' or '~' or '\'' or '"') end--;
-            else if (last == ')' && closed > opened) (end, closed) = (end - 1, closed - 1);
-            else if (last == ';' && rest[..(end - 1)].LastIndexOf('&') is >= 0 and var name && end - name > 2 && end - name < 40 && !rest[(name + 1)..(end - 1)].ContainsAnyExcept(Scheme)) end = name;
+            var mark = rest[end - 1];
+            if (mark is '?' or '!' or '.' or ',' or ':' or '*' or '_' or '~' or '\'' or '"') end--;
+            else if (mark == ')' && closed > opened) (end, closed) = (end - 1, closed - 1);
+            else if (mark == ';' && rest[..(end - 1)].LastIndexOf('&') is >= 0 and var entity && end - entity > 2 && end - entity < 40 && !rest[(entity + 1)..(end - 1)].ContainsAnyExcept(Letters)) end = entity;
+            else if (mark == ';') end--;
             else break;
         }
+        if (end <= (from == 0 ? 3 : from)) return plain;
         _plain.Length--; // the first letter belongs to it after all
         var text = rest[..end].ToString();
-        return Link(from == 0 ? "http://" + text : text, text, at + end, bare: true);
+        return Link(from == 0 ? "http://" + text : text, text, at + end);
     }
 
     private static int Floor(Run closer) => (closer.Mark switch { '*' => 0, '_' => 1, _ => 2 }) * 6 + (closer.MayOpen ? 3 : 0) + closer.Length % 3;
