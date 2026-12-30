@@ -475,7 +475,7 @@ public class DocxTests
         Assert.Equal(DocxRejection.WrongTable, Refuse(Document(table with { Footer = _ => [new("a")] })));
         var lined = new Table(50, new TableColumn(100) { LineUpAt = ',' }) { Rows = [new("a", "1,25"), new("b", "10,5")], Footer = _ => [new("c", "11,75"), new("d", "1,23456")] };
         var tabs = Body(Word(Document(lined))).Descendants(W + "tr").Select(row => Tabs(row).Single().Place).ToArray();
-        Assert.Equal(1, tabs.Distinct().Count()); // also the last one, which has more behind the comma than the rows
+        Assert.Single(tabs.Distinct()); // also the last one, which has more behind the comma than the rows
     }
 
     [Fact]

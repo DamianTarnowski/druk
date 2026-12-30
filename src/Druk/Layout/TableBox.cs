@@ -22,6 +22,12 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
 
     public int End { get; init; }
 
+    /// <summary>Of which level the group is that this row is the heading of, or 0.</summary>
+    public int Level { get; init; }
+
+    /// <summary>Whether it is only a part of a row, which would say nothing on the next page.</summary>
+    public bool Parted { get; init; }
+
     private readonly PlacedCell[] _cells = cells;
     private readonly RowLook[] _looks = looks;
 
@@ -75,7 +81,7 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
             var room = height - tops[cell.Row] - padding.Down;
             return cell.Row + cell.Rows == Rows && cell.Content is { } content && content.Height > room ? cell with { Content = content.Shorten(room) } : cell;
         });
-        return new([.. tops.AsSpan(0, Rows), height], cells, _looks, KeepWithNext) { Begin = Begin, End = End };
+        return new([.. tops.AsSpan(0, Rows), height], cells, _looks, KeepWithNext) { Begin = Begin, End = End, Level = Level, Parted = Parted };
     }
 
     /// <summary>
@@ -115,8 +121,8 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
         var looks = _looks.AsSpan(row).ToArray();
         if (within) looks[0] = looks[0] with { LineAbove = null };
         var middle = Math.Max(Begin, End - Rows + row + (within ? 1 : 0));
-        return (new(within ? [.. tops.AsSpan(0, row + 1), room] : tops[..(row + 1)], [.. first], _looks[..(within ? row + 1 : row)], false) { Begin = Begin, End = middle },
-            new(TopsFor(rest, looks.Length, padding), [.. rest], looks, KeepWithNext) { Begin = middle, End = End });
+        return (new(within ? [.. tops.AsSpan(0, row + 1), room] : tops[..(row + 1)], [.. first], _looks[..(within ? row + 1 : row)], false) { Begin = Begin, End = middle, Level = Level, Parted = true },
+            new(TopsFor(rest, looks.Length, padding), [.. rest], looks, KeepWithNext) { Begin = middle, End = End, Level = Level, Parted = true });
 
         // Whether the page may end inside the row, although it could end above it: when nothing that starts in the row suffers.
         bool Fits()
@@ -157,22 +163,26 @@ internal sealed record TableLook(Table Table, double[] Edges, RowGroup? Header, 
 {
     /// <summary>Whether the header has been drawn already, so that from now on it only comes back.</summary>
     public bool Shown { get; set; }
+
+    /// <summary>Whether some rows are headings of groups.</summary>
+    public bool Grouped { get; init; }
 }
 
 internal sealed class TableBox : Box
 {
     private readonly TableLook _look;
     private readonly Parts<RowGroup> _groups;
+    private readonly RowGroup[] _again; // the headings of the groups that began on a page before
     private readonly double[] _tops; // of every group in the full list, and the end of the last
     private readonly bool _ends; // whether the table ends here
     private readonly RowGroup? _footer;
     private readonly Tag? _footerTag;
 
-    public TableBox(TableLook look, RowGroup[] groups) : this(look, new(groups, 0, groups.Length), Tops(groups), true) { }
+    public TableBox(TableLook look, RowGroup[] groups) : this(look, new(groups, 0, groups.Length), Tops(groups), true, []) { }
 
-    private TableBox(TableLook look, Parts<RowGroup> groups, double[] tops, bool ends)
+    private TableBox(TableLook look, Parts<RowGroup> groups, double[] tops, bool ends, RowGroup[] again)
     {
-        (_look, _groups, _tops, _ends) = (look, groups, tops, ends);
+        (_look, _groups, _tops, _ends, _again) = (look, groups, tops, ends, again);
         if (look.Footer?.Invoke(PartOf(groups, ends)) is var (footer, tag)) (_footer, _footerTag) = (footer, tag);
         var (start, end) = groups.Whole;
         Height = HeaderHeight + (groups.First?.Height ?? 0) + tops[end] - tops[start] + (groups.Last?.Height ?? 0) + FooterHeight;
@@ -180,7 +190,15 @@ internal sealed class TableBox : Box
 
     private static TablePart PartOf(Parts<RowGroup> groups, bool ends) => groups.Count == 0 ? new(0, 0, ends) : new(groups[0].Begin, groups[groups.Count - 1].End, ends);
 
-    private double HeaderHeight => _look.Header?.Height ?? 0;
+    private double HeaderHeight
+    {
+        get
+        {
+            var height = _look.Header?.Height ?? 0;
+            foreach (var heading in _again) height += heading.Height;
+            return height;
+        }
+    }
 
     private double FooterHeight => _footer?.Height ?? 0;
 
@@ -192,6 +210,15 @@ internal sealed class TableBox : Box
     }
 
     protected override Cut? Divide(double room, bool force)
+    {
+        if (!force || _again.Length == 0) return DivideBelow(room, force);
+        // Rows matter more than headings that come back: those are left out before a row is divided for them.
+        var without = new TableBox(_look, _groups, _tops, _ends, []) { Shift = Shift };
+        if (without.Height <= room) return new(without, new ColumnBox([], 0));
+        return without.DivideBelow(room, false) ?? DivideBelow(room, true) ?? without.DivideBelow(room, true);
+    }
+
+    private Cut? DivideBelow(double room, bool force)
     {
         if (_look.Footer is null || _groups.Count == 0) return DivideRows(room, force);
         // How high the footer is may depend on the rows above it, and how many of those there are on how high it is. Below one row it may be higher than below
@@ -272,13 +299,31 @@ internal sealed class TableBox : Box
     {
         see(this);
         if (_look.Header is { } header) foreach (var cell in header.Cells) cell.Content?.Visit(see);
+        foreach (var heading in _again) foreach (var cell in heading.Cells) cell.Content?.Visit(see);
         for (var i = 0; i < _groups.Count; i++) foreach (var cell in _groups[i].Cells) cell.Content?.Visit(see);
         if (_footer is not null) foreach (var cell in _footer.Cells) cell.Content?.Visit(see);
     }
 
-    private Cut Halves(Parts<RowGroup> above, Parts<RowGroup> below) => new(Part(above, false), Part(below, _ends));
+    private Cut Halves(Parts<RowGroup> above, Parts<RowGroup> below) => new(Part(above, false), new TableBox(_look, below, _tops, _ends, _look.Grouped ? GoingOn(above, below) : []) { Shift = Shift });
 
-    private TableBox Part(Parts<RowGroup> groups, bool ends) => new(_look, groups, _tops, ends) { Shift = Shift };
+    private TableBox Part(Parts<RowGroup> groups, bool ends) => new(_look, groups, _tops, ends, _again) { Shift = Shift };
+
+    /// <summary>The headings of the groups that do not end with these rows.</summary>
+    private RowGroup[] GoingOn(Parts<RowGroup> above, Parts<RowGroup> below)
+    {
+        var open = _again.ToList();
+        for (var i = 0; i < above.Count; i++) See(above[i]);
+        if (below.Count > 0) See(below[0]);
+        if (open.Count > 0 && below.Count > 0 && open[^1] == below[0]) open.RemoveAt(open.Count - 1);
+        return [.. open];
+
+        void See(RowGroup row)
+        {
+            if (row.Level == 0) return;
+            while (open.Count > 0 && open[^1].Level >= row.Level) open.RemoveAt(open.Count - 1);
+            if (!row.Parted) open.Add(row);
+        }
+    }
 
     public override void Draw(Painter painter, double x, double y)
     {
@@ -289,7 +334,8 @@ internal sealed class TableBox : Box
         var across = new List<(double Y, double From, double To, Line Line)>();
         var above = new List<(double Y, double From, double To, Line Line)>(); // asked for by single rows, instead of those between all rows
         var down = new List<(double X, double From, double To, Line Line)>();
-        var body = _groups.Count + (_look.Header is null ? 0 : 1);
+        var start = _look.Header is null ? 0 : 1;
+        var body = start + _again.Length + _groups.Count;
         var count = body + (_footer is null ? 0 : 1);
         for (var i = 0; i < count; i++)
         {
@@ -332,7 +378,7 @@ internal sealed class TableBox : Box
         }
         DrawContents(painter, x, top);
 
-        RowGroup Group(int index) => index == body ? _footer! : _look.Header is { } header ? index == 0 ? header : _groups[index - 1] : _groups[index];
+        RowGroup Group(int index) => index == body ? _footer! : index < start ? _look.Header! : index - start is var row && row < _again.Length ? _again[row] : _groups[row - _again.Length];
     }
 
     /// <summary>Joins a piece of line with the one before when they meet, so a line across the table is one line in the file.</summary>
@@ -351,6 +397,7 @@ internal sealed class TableBox : Box
             else DrawContents(header);
             _look.Shown = true;
         }
+        if (_again.Length > 0) painter.Aside(Painter.Repeated, () => Array.ForEach(_again, DrawContents));
         for (var i = 0; i < _groups.Count; i++) DrawContents(_groups[i]);
         if (_footer is not null && !_ends) painter.Aside(Painter.Repeated, () => DrawContents(_footer));
         else if (_footer is not null)

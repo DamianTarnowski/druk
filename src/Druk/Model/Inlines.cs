@@ -57,6 +57,19 @@ public sealed record PageCount(TextStyle? Style = null) : Inline;
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageOf(string Id, TextStyle? Style = null) : Inline;
 
+/// <summary>The number of a heading, as in "see section 2.3". A full stop at its end is left out.</summary>
+/// <param name="Id">The <see cref="Block.Id"/> of the heading, whose level has to be among <see cref="Document.HeadingNumbers"/>.</param>
+/// <param name="Style">What differs from the paragraph.</param>
+public sealed record NumberOf(string Id, TextStyle? Style = null) : Inline;
+
+/// <summary>
+/// The heading that the page is about: the first of its level on the page, or else the last one before, as long as no more important heading has come since. Works in
+/// headers and footers. Headings whose <see cref="Heading.Bookmark"/> is off do not count.
+/// </summary>
+/// <param name="Level">The level of the heading, from 1 to 6.</param>
+/// <param name="Style">What differs from the paragraph.</param>
+public sealed record RunningTitle(int Level = 1, TextStyle? Style = null) : Inline;
+
 /// <summary>
 /// Takes all the room that is left in its line and fills it with a character: dots up to a page number, or a line to sign on. What stands after it ends at the right
 /// edge. With a space nothing is seen but a gap, or with <see cref="TextStyle.Underline"/> a line.

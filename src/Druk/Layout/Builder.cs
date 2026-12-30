@@ -6,12 +6,11 @@ namespace Druk.Layout;
 /// <summary>Lays blocks out for the width they have: turns what was asked for into boxes with places and sizes.</summary>
 internal sealed partial class Builder(Document document, Shaper shaper, Effort effort)
 {
-    private const int Deepest = 64;
+    public const int Deepest = 64;
 
     private readonly TextStyle[] _headings = [.. document.Headings];
-    private readonly Dictionary<Block, (TextStyle Style, (int, int)? Page, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Block, (TextStyle Style, OnPage? Page, string? Number, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
     private readonly Stack<int> _above = []; // levels of the headings that the next one may stand under
-    private List<(int Number, int Level, string Text)>? _contents; // the headings a list of contents shows
     private int _depth;
 
     /// <summary>What a block takes from around it.</summary>
@@ -112,10 +111,11 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether, Parent is { TakesText: true } ? Parent : Under("P"), paragraph.MaxLines);
             case Heading heading:
                 var level = HeadingLook(heading, around);
-                var shape = Shape(heading, heading.Content, level.Style, keep: false);
-                var box = Lines(shape, width, level.Align, 0, 1, shape.HasInk ? UnderHeadings(heading.Level) : Under("P")); // nobody hears an empty heading, so the ones under it may not count on it
                 if (Headings >= 0) Headings++;
-                box.Marks = new(null, width, heading.Bookmark ? (heading.Level, Plain(heading.Content)) : null, Math.Max(0, Headings));
+                var number = shaper.Chapters.Number(Headings);
+                var shape = Shape(heading, Numbered(heading, number, level.Style), level.Style, keep: false, number);
+                var box = Lines(shape, width, level.Align, 0, 1, shape.HasInk ? UnderHeadings(heading.Level) : Under("P")); // nobody hears an empty heading, so the ones under it may not count on it
+                box.Marks = new(null, width, heading.Bookmark ? (heading.Level, Chapters.Title(heading, number)) : null, Math.Max(0, Headings));
                 return box;
             case Contents contents:
                 return MakeContents(contents, width, around);
@@ -165,12 +165,12 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     }
 
     /// <summary>The glyphs of a block. What was needed to find the width of a column is kept until the block itself is laid out.</summary>
-    private TextShape Shape(Block block, IReadOnlyList<Inline> content, TextStyle style, bool keep)
+    private TextShape Shape(Block block, IReadOnlyList<Inline> content, TextStyle style, bool keep, string? number = null)
     {
-        var known = _measured.TryGetValue(block, out var found) && found.Style == style && found.Page == shaper.Page;
+        var known = _measured.TryGetValue(block, out var found) && found.Style == style && found.Page == shaper.Page && found.Number == number;
         var shape = known ? found.Shape : shaper.Shape(content, style, block is Paragraph { MaxLines: not null });
         if (!keep) _measured.Remove(block);
-        else if (!known) _measured[block] = (style, shaper.Page, shape);
+        else if (!known) _measured[block] = (style, shaper.Page, number, shape);
         return shape;
     }
 
@@ -203,6 +203,10 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         var look = _headings.Length == 0 ? around : around.With(_headings[Math.Min(heading.Level, _headings.Length) - 1]);
         return look.With(heading.Style, heading.Align);
     }
+
+    /// <summary>What a heading says, with its number in front. One space that does not break is between them, wider than others.</summary>
+    private static IReadOnlyList<Inline> Numbered(Heading heading, string? number, TextStyle style) =>
+        string.IsNullOrEmpty(number) ? heading.Content : [new Text(number), new Text("\u00A0", new() { LetterSpacing = style.LetterSpacing + style.Size * 0.25 }), .. heading.Content];
 
     /// <summary>
     /// The element of a heading. Levels in it never leave one out, because people jump from one to the next: a heading counts as one below the nearest more
@@ -283,14 +287,9 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         Check(contents.Levels, nameof(Contents.Levels), 1, 1000);
         Check(contents.Indent, nameof(Contents.Indent));
-        if (_contents is null)
-        {
-            _contents = [];
-            var number = 0;
-            foreach (var block in document.Body) Collect(block, 0, ref number);
-        }
-        var first = _contents.Count == 0 ? 1 : _contents.Min(heading => heading.Level);
-        return (first, _contents.FindAll(heading => heading.Level - first < contents.Levels));
+        var all = shaper.Chapters.Listed;
+        var first = all.Count == 0 ? 1 : all.Min(heading => heading.Level);
+        return (first, all.FindAll(heading => heading.Level - first < contents.Levels));
     }
 
     /// <summary>The lines of a list of contents.</summary>
@@ -302,36 +301,6 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             {
                 Style = contents.Styles.Count == 0 ? null : contents.Styles[Math.Min(heading.Level - first, contents.Styles.Count - 1)],
             }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0) })];
-    }
-
-    /// <summary>Finds the headings in a block in the order in which they are laid out.</summary>
-    private void Collect(Block? block, int depth, ref int number)
-    {
-        if (block is null || depth > Deepest) return; // too deep is refused when it comes to that
-        effort.Add(1);
-        switch (block)
-        {
-            case Heading heading:
-                number++;
-                if (heading.Bookmark && Plain(heading.Content) is { Length: > 0 } text) _contents!.Add((number, heading.Level, text));
-                break;
-            case Column column:
-                foreach (var inside in column.Blocks) Collect(inside, depth + 1, ref number);
-                break;
-            case Row row:
-                foreach (var item in row.Items) Collect(item?.Content, depth + 1, ref number);
-                break;
-            case Frame frame:
-                Collect(frame.Content, depth + 1, ref number);
-                break;
-            case List list:
-                foreach (var item in list.Items) Collect(item, depth + 1, ref number);
-                break;
-            case Table table:
-                foreach (var line in table.Header.Concat(table.Rows))
-                    if (line is not null) foreach (var cell in line.Cells) Collect(cell?.Content, depth + 1, ref number);
-                break;
-        }
     }
 
     private RowBox MakeRow(Row row, double width, Around around)
@@ -507,7 +476,8 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             case Paragraph paragraph:
                 return Shape(paragraph, paragraph.Content, around.With(paragraph.Style).Style, keep: true).Widths(paragraph.FirstLineIndent);
             case Heading heading:
-                return Shape(heading, heading.Content, HeadingLook(heading, around).Style, keep: true).Widths(0);
+                var (style, counted) = (HeadingLook(heading, around).Style, Headings < 0 ? null : shaper.Chapters.Number(heading));
+                return Shape(heading, Numbered(heading, counted, style), style, keep: true, counted).Widths(0);
             case FirstThatFits choice:
                 CheckVariants(choice);
                 Need widest = Measure(choice.Variants[0], around), least = widest;

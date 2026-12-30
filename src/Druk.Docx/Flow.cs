@@ -125,7 +125,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     /// <summary>Writes a header or a footer, with the room between it and the text.</summary>
     public void Edge(Block? block, Place place, double gap, Watermark? watermark)
     {
-        shared.Shaper.Page = (88, 88);
+        shared.Shaper.Page = new(88, 88, new string[6]);
         _watermark = watermark;
         if (watermark is not null && (block is null || StartsWithTable(block))) Fill(1);
         if (block is not null) Block(block, place, footer == true ? gap : 0, footer == true ? 0 : gap, false, false);
