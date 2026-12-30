@@ -37,10 +37,12 @@ internal sealed partial class Binder
         else if (note.Kind == "FileAttachment") part.Lost.Add(PagesLoss.Attachments);
         if (hidden) return null;
         var place = Dictionary(part, about["AP"])?["N"] ?? default;
-        if (Shown(place) is not { } look)
+        var shown = Shown(place);
+        // Many programs that fill in a field leave its old, empty look and ask the viewer to make a new one.
+        if (note.IsField && (shown is null || IsSilent(shown.Value)) && Handed(part, about, "FT") is var field && (field.Is("Tx") || field.Is("Ch"))
+            && Handed(part, about, "V") is { Kind: Kind.Text or Kind.Array or Kind.Name or Kind.Dictionary } said && said.AsText is not []) part.Lost.Add(PagesLoss.UnseenFields);
+        if (shown is not { } look)
         {
-            if (note.IsField && Handed(part, about, "FT") is var field && (field.Is("Tx") || field.Is("Ch")) && Handed(part, about, "V") is { Kind: Kind.Text or Kind.Array or Kind.Name or Kind.Dictionary } said && said.AsText is not [])
-                part.Lost.Add(PagesLoss.UnseenFields);
             if (!note.IsField) part.Lost.Add(PagesLoss.UnseenNotes);
             return null;
         }
@@ -62,6 +64,9 @@ internal sealed partial class Binder
         if (!look.Stream.Has("Resources") && Dictionary(part, part.Source.Root["AcroForm"])?["DR"] is { IsNull: false } fonts) Write(said1.Text(" /Resources "), part, fonts);
         Stream(part, look, number, Latin(said1), key => key is "Type" or "Subtype" || layer > 0 && key == "OC");
         return new(number, way);
+
+        // Neither writes text nor draws something that may.
+        bool IsSilent(Item item) => part.Source.Data(item, _work) is { } data && data.AsSpan().IndexOf("Tj"u8) < 0 && data.AsSpan().IndexOf("TJ"u8) < 0 && data.AsSpan().IndexOf("Do"u8) < 0;
 
         // One look, or one for each state the field can be in.
         Item? Shown(Value value)

@@ -262,6 +262,16 @@ public class PagesTests
         Assert.True(Dictionary(made[0], "Resources", "XObject", "Druk0").Has("Resources"));
     }
 
+    [Theory]
+    [InlineData("(written)", "BT (written) Tj ET", false)]
+    [InlineData("(written)", "0 0 9 9 re f", true)]
+    [InlineData("()", "0 0 9 9 re f", false)]
+    public void A_field_whose_look_does_not_show_its_text_is_told_of(string value, string look, bool lost)
+    {
+        var file = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /Annots [<</Subtype /Widget /FT /Tx /V {value} /Rect [0 0 9 9] /AP <</N 8 0 R>>>>]>> endobj 8 0 obj <</BBox [0 0 9 9] /Length {look.Length}>> stream\n{look}\nendstream endobj ");
+        Assert.Equal(lost ? [PagesLoss.Fields, PagesLoss.UnseenFields] : [PagesLoss.Fields], Write(file.Pages).Lost);
+    }
+
     [Fact]
     public void Layers_that_were_hidden_stay_hidden()
     {
