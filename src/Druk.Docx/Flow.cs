@@ -22,6 +22,9 @@ internal readonly record struct Place(Builder.Around Around, ParagraphStyle Styl
     /// <summary>Whether all of it has to stay on one page.</summary>
     public bool Together { get; init; }
 
+    /// <summary>For a cell with a number: where the character stands that all numbers of the column have one under another.</summary>
+    public double? LineUp { get; init; }
+
     /// <summary>The frame around the paragraphs here.</summary>
     public Box? Box { get; init; }
 
@@ -87,6 +90,8 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private readonly List<string> _names = []; // bookmarks for the next paragraph
 
     private int _depth;
+    private int _choices;  // how many blocks it is in that are one of several
+    private int _headings; // passed so far, counted as the list of contents counts them
     private Written _last; // in this cell, or in the body when not in a table
     private double _room;  // what the next paragraph has to leave above itself
     private bool _asked;   // whether that room has to be there even when no paragraph comes
@@ -162,6 +167,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
         Check(block.SpaceBefore, nameof(Druk.Block.SpaceBefore));
         Check(block.SpaceAfter, nameof(Druk.Block.SpaceAfter));
+        if (Check(block.LinesBefore, nameof(Druk.Block.LinesBefore), 0, 1000) > 2) _notes.Add(DocxChangeKind.LinesTogether, "More than two lines were to go to the next page together with what stands under them. Word takes two.");
         if (block.Id is { } id) Name(id);
         next |= block.KeepWithNext;
         if (block.KeepTogether) place = place with { Together = true };
@@ -173,8 +179,20 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 break;
             case Heading heading:
                 var level = _builder.HeadingLook(heading, place.Around);
-                (look.Align, look.Level) = (level.Align, heading.Bookmark && footer is null ? heading.Level : 10);
-                Paragraph(place with { Style = shared.Heading(heading.Level) }, look, heading.Content, level.Style);
+                var listed = heading.Bookmark && footer is null;
+                (look.Align, look.Level) = (level.Align, listed ? heading.Level : 10);
+                if (footer is null && _choices == 0)
+                {
+                    _headings++;
+                    if (shared.Lists && listed) _names.Add(Shared.BookmarkOf(_headings));
+                }
+                Paragraph(place with { Style = shared.Heading(heading.Level, listed) }, look, heading.Content, level.Style);
+                break;
+            case Contents contents:
+                Contents(contents, place, look);
+                break;
+            case FirstThatFits choice:
+                Choice(choice, place, before, after, next, last);
                 break;
             case Column column:
                 Stack(column.Blocks, nameof(Column.Blocks), 0, column.Blocks.Count, place.With(column.Style), before, after, Check(column.Gap, nameof(Column.Gap)), next, last);
@@ -234,7 +252,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 // brings the room for both.
                 var table = following < to && StartsWithTable(blocks[following]);
                 var below = following == to ? after : gap + block.SpaceAfter + (table ? blocks[following].SpaceBefore : 0);
-                Block(block, place, above, below, following == to ? next : place.Together, last && following == to);
+                Block(block, place, above, below, following == to ? next : place.Together || WantsLines(blocks[following]), last && following == to);
                 above = following == to || table ? 0 : blocks[following].SpaceBefore;
             }
             _path.RemoveAt(_path.Count - 1);
@@ -248,6 +266,18 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         }
     }
 
+    /// <summary>Whether what stands above a block is to go to the next page with it.</summary>
+    private static bool WantsLines(Block block)
+    {
+        for (var i = 0; i < Deepest; i++)
+        {
+            if (block.LinesBefore > 0) return true;
+            if (block is not Column column || column.Blocks.FirstOrDefault(one => one is not null) is not { } first) return false;
+            block = first;
+        }
+        return false;
+    }
+
     private static bool StartsWithTable(Block block)
     {
         for (var i = 0; i < Deepest; i++)
@@ -259,6 +289,9 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                     return !IsText(frame);
                 case Column column when column.Blocks.FirstOrDefault(one => one is not null) is { } first:
                     block = first;
+                    break;
+                case FirstThatFits { Variants: [{ } variant, ..] }: // whichever it will be, they mostly start alike
+                    block = variant;
                     break;
                 default:
                     return false;
@@ -277,7 +310,96 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             _notes.Add(DocxChangeKind.Indent, _mark is not null ? "The first line of an item of a list does not start further in." : "The first line of a paragraph does not start further in, because there is no room for it.");
             look.First = 0;
         }
+        if (paragraph.MaxLines is { } most && Lines(paragraph.Content, around.Style, place.Width, look.First) is var (_, lines)
+            && lines.Count > Check(most, nameof(Druk.Paragraph.MaxLines), 1, int.MaxValue)) _notes.Add(DocxChangeKind.MaxLines, "A paragraph is longer than it may be, and all of it is there. Word does not cut text off.");
         Paragraph(place, look, paragraph.Content, around.Style);
+    }
+
+    /// <summary>The lines a text has on paper, or nothing when it has no room there.</summary>
+    private (TextShape Shape, List<TextShape.Line> Lines)? Lines(IReadOnlyList<Inline> content, TextStyle style, double width, double first)
+    {
+        try
+        {
+            var shape = shared.Shaper.Shape(content, style);
+            return (shape, shape.Break(width, first, even: false));
+        }
+        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Writes the variant that Druk would print.</summary>
+    private void Choice(FirstThatFits choice, Place place, double before, double after, bool next, bool last)
+    {
+        Builder.CheckVariants(choice);
+        for (var i = 0; ; i++)
+        {
+            _path.Add(new(nameof(FirstThatFits.Variants), i));
+            var chosen = i == choice.Variants.Count - 1 || Fits(choice.Variants[i]);
+            if (chosen)
+            {
+                _choices++;
+                Block(choice.Variants[i], place, before, after, next, last);
+                _choices--;
+            }
+            _path.RemoveAt(_path.Count - 1);
+            if (chosen) return;
+        }
+
+        bool Fits(Block variant)
+        {
+            var trial = shared.Trial();
+            try
+            {
+                return trial.Measure(variant, place.Around).Least <= place.Width + 0.01 && (choice.MaxHeight is not { } most || trial.Build(variant, place.Width, place.Around).Height <= most + 0.01);
+            }
+            catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Writes a list of contents as Word has them: a field with the finished lines in it, which Word makes anew when it is asked to. It looks for headings by their
+    /// styles and gives the lines the styles <c>toc 1</c> to <c>toc 6</c>.
+    /// </summary>
+    private void Contents(Contents contents, Place place, Look look)
+    {
+        var (first, headings) = _builder.Listed(contents);
+        var gap = Check(contents.Gap, nameof(Druk.Contents.Gap));
+        look.Before = Drop(place, look.Before);
+        if (headings.Count == 0)
+        {
+            _room += look.Before + look.After;
+            return;
+        }
+        var leader = Leader(contents.Leader);
+        var end = Lengths.Twips(place.Left + place.Width);
+        for (var i = 0; i < headings.Count; i++)
+        {
+            shared.Effort.Add(Effort.Block);
+            var (number, level, text) = headings[i];
+            var style = contents.Styles.Count == 0 ? place.Around.Style : place.With(contents.Styles[Math.Min(level - first, contents.Styles.Count - 1)]).Around.Style;
+            var line = place.Inside(contents.Indent * (level - first), 0);
+            var entry = new Entry(Lengths.Twips(line.Left), end, leader);
+            line = line with { Style = shared.Entry(level, style, gap, entry) };
+            _pieces.Clear();
+            var target = Shared.BookmarkOf(number);
+            _pieces.Add(new(text, style, target) { IsInside = true });
+            _pieces.Add(new(" ", style, target) { IsInside = true, Leads = true });
+            _pieces.Add(new(Number(Builder.NameOf(number)), style, target) { IsInside = true, Field = $"PAGEREF {target} \\h" });
+            var last = i == headings.Count - 1;
+            Write(line, new() { Before = i == 0 ? look.Before : 0, After = last ? 0 : gap, Next = look.Next && last || look.Whole, Whole = look.Whole, Tabs = line.Style.Entry == entry ? [] : [("right", end, leader)] }, style,
+                i == 0 ? () => Turn("begin", $"TOC \\o \"{first}-{Math.Min(9L, (long)first + contents.Levels - 1)}\" \\h \\z \\u") : null);
+        }
+        // The field ends in a paragraph of its own, as in Word, or the last line would lose its style when the list is made anew.
+        look.Exact = 1;
+        (look.Before, look.After) = (0, Math.Max(0, look.After - 1));
+        Open(shared.Styles.Normal, look, place);
+        Turn("end", null);
+        Close();
     }
 
     private void List(List list, Place place, double before, double after, bool next, bool last)

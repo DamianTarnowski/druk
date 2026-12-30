@@ -38,6 +38,12 @@ internal sealed class Look
 
     /// <summary>The height of its one line in points, whatever stands in it.</summary>
     public double? Exact { get; set; }
+
+    /// <summary>Its tab stops: the kind, the place in twentieths of a point, and what fills the room before it.</summary>
+    public IReadOnlyList<(string Kind, int Place, string? Leader)> Tabs { get; set; } = [];
+
+    /// <summary>Whether long words are divided at the ends of lines. Left out, it is as the style says.</summary>
+    public bool? Divides { get; set; }
 }
 
 internal sealed partial class Flow
@@ -46,8 +52,17 @@ internal sealed partial class Flow
     /// <param name="Text">The text.</param>
     /// <param name="Look">Its complete look.</param>
     /// <param name="Target">Where it leads.</param>
-    /// <param name="Field">The number Word puts there.</param>
-    private readonly record struct Piece(string Text, TextStyle Look, string? Target, string? Field);
+    private readonly record struct Piece(string Text, TextStyle Look, string? Target)
+    {
+        /// <summary>What Word is asked for to put there instead of the text.</summary>
+        public string? Field { get; init; }
+
+        /// <summary>Whether it takes all the room that is left in the line.</summary>
+        public bool Leads { get; init; }
+
+        /// <summary>Whether the target is the name of a bookmark.</summary>
+        public bool IsInside { get; init; }
+    }
 
     // Kept from one paragraph to the next.
     private readonly List<Piece> _pieces = [];
@@ -58,14 +73,130 @@ internal sealed partial class Flow
 
     private void Paragraph(Place place, Look look, IReadOnlyList<Inline> content, TextStyle style)
     {
-        look.Line ??= Styles.Line(style);
-        // Word gives a number the look of the end of the paragraph. Druk gives it the look of the list, which is the style.
-        Open(place.Style, look, place, _mark?.Number is null ? shared.Letters(style) : null);
-        Say(place);
         _pieces.Clear();
         Flatten(content, style, null, 0);
-        Write(style, place.Style.Letters);
+        if (_pieces.Exists(piece => piece.Leads)) Lead(place, look, content, style);
+        else if (place.LineUp is { } at) look.Tabs = [("decimal", Lengths.Twips(place.Left + at), null)]; // in a cell Word needs no tab to go there
+        Write(place, look, style, null);
+    }
+
+    /// <summary>Writes a paragraph of the pieces found before.</summary>
+    /// <param name="place">Where it stands.</param>
+    /// <param name="look">What it is like.</param>
+    /// <param name="style">The look of its text.</param>
+    /// <param name="start">Writes what comes first in it.</param>
+    private void Write(Place place, Look look, TextStyle style, Action? start)
+    {
+        look.Line ??= Styles.Line(style);
+        look.Divides = style.Hyphenation is not null;
+        shared.Divides |= look.Divides.Value;
+        // Word gives a number the look of the end of the paragraph. Druk gives it the look of the list, which is the style.
+        Open(place.Style, look, place, _mark?.Number is null ? shared.Letters(style) : null);
+        start?.Invoke();
+        Say(place);
+        Write(_pieces, style, place.Style.Letters);
         Close();
+    }
+
+    /// <summary>
+    /// Finds the tab stops for a paragraph with something in it that takes the room left in its line. The last of them in a line ends at the right edge. Before it
+    /// there may be others, as in "Date ....... Signature .......", and those end where Druk would put them.
+    /// </summary>
+    private void Lead(Place place, Look look, IReadOnlyList<Inline> content, TextStyle style)
+    {
+        var marks = _pieces.Where(piece => piece.Leads).Select(piece => Leader(piece.Text[0])).ToArray();
+        var stops = new List<(string, int, string?)>();
+        var end = marks[^1];
+        var same = true;
+        var printed = Lines(content, style, place.Width, look.First);
+        if (printed is var (shape, lines) && Count(shape.Glyphs) == marks.Length) // fewer when no font has the character
+        {
+            var (before, chosen) = (0, false);
+            foreach (var line in lines)
+            {
+                var glyphs = shape.Glyphs[line.Start..line.End];
+                var count = Count(glyphs);
+                if (count == 0) continue;
+                var here = new List<(string, int, string?)>();
+                var each = Math.Max(0, place.Width - line.Indent - line.Width) / count;
+                var x = place.Left + line.Indent;
+                foreach (var glyph in glyphs)
+                {
+                    x += glyph.Advance + glyph.Kern;
+                    if (glyph.Kind != GlyphKind.Leader) continue;
+                    x += each;
+                    if (here.Count < count - 1) here.Add(("left", Lengths.Twips(x), marks[before + here.Count]));
+                }
+                before += count;
+                if (!chosen) (stops, end, chosen) = (here, marks[before - 1], true);
+                else same &= stops.SequenceEqual(here) && end == marks[before - 1];
+            }
+        }
+        if (look.Align is Align.Centre or Align.Right)
+        {
+            same &= printed?.Lines.Count == 1;
+            look.Align = Align.Left; // the line is full, and Word would count from the middle of it
+        }
+        if (!same) _notes.Add(DocxChangeKind.Leader, "The lines of a paragraph with something that fills them were to have it in different places, and in Word they share their tab stops.");
+        stops.Add(("right", Lengths.Twips(place.Left + place.Width), end));
+        look.Tabs = stops;
+
+        static int Count(ReadOnlySpan<Glyph> glyphs)
+        {
+            var count = 0;
+            foreach (ref readonly var glyph in glyphs) if (glyph.Kind == GlyphKind.Leader) count++;
+            return count;
+        }
+    }
+
+    /// <summary>What Word has to fill a line with that is most like this character.</summary>
+    private string Leader(char mark)
+    {
+        var (name, own) = mark switch
+        {
+            '.' => ("dot", true),
+            '-' => ("hyphen", true),
+            '_' => ("underscore", true),
+            '\u00B7' => ("middleDot", true),
+            _ when char.IsWhiteSpace(mark) || char.IsControl(mark) => ("none", true),
+            '\u00AD' or (>= '\u2010' and <= '\u2015') or '\u2212' or '~' or '=' => ("hyphen", false),
+            '\u2022' or '\u2219' or '\u22C5' or '*' => ("middleDot", false),
+            '\u2017' => ("underscore", false),
+            _ => ("dot", false),
+        };
+        if (!own) _notes.Add(DocxChangeKind.Leader, $"A line is filled with another character than U+{(int)mark:X4}, because Word has only dots, hyphens and underscores for that.");
+        return name;
+    }
+
+    /// <summary>The page on which a block starts, as Word shows it until it counts the pages itself.</summary>
+    private string Number(string id) => (shared.PageOf(id) ?? 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Starts a field, with everything up to what it shows, or ends one.</summary>
+    private void Turn(string step, string? code)
+    {
+        Character(step);
+        if (code is null) return;
+        part.Start("r");
+        Code(code);
+        part.End();
+        Character("separate");
+
+        void Character(string type)
+        {
+            part.Start("r");
+            part.Start("fldChar");
+            part.With("fldCharType", type);
+            part.End();
+            part.End();
+        }
+    }
+
+    private void Code(string code)
+    {
+        part.Start("instrText");
+        part.Xml.WriteAttributeString("xml", "space", null, "preserve");
+        part.Xml.WriteString($" {code} ");
+        part.End();
     }
 
     /// <summary>Starts a paragraph, with everything that has been waiting for one.</summary>
@@ -105,14 +236,14 @@ internal sealed partial class Flow
             }
             if (box.Fill is { } fill) Shade(fill);
         }
-        if (_mark is { Number: null })
+        if (_mark is { Number: null } || look.Tabs.Count > 0)
         {
             part.Start("tabs");
-            part.Start("tab");
-            part.With("val", "left").With("pos", Lengths.Twips(place.Left));
-            part.End();
+            if (_mark is { Number: null }) Tab("left", Lengths.Twips(place.Left), null);
+            foreach (var (kind, at, leader) in look.Tabs) Tab(kind, at, leader);
             part.End();
         }
+        if (look.Divides is { } divides && divides != style.Divides) part.Switch("suppressAutoHyphens", !divides);
         Spacing();
         Indent();
         if (look.Align != Align.Left) part.Value("jc", look.Align switch { Align.Centre => "center", Align.Right => "right", _ => "both" });
@@ -142,6 +273,15 @@ internal sealed partial class Flow
             Draw(watermark);
         }
 
+        void Tab(string kind, int at, string? leader)
+        {
+            part.Start("tab");
+            part.With("val", kind);
+            if (leader is not null) part.With("leader", leader);
+            part.With("pos", at);
+            part.End();
+        }
+
         void Spacing()
         {
             var after = Lengths.Twips(look.After);
@@ -160,9 +300,10 @@ internal sealed partial class Flow
             int left = Lengths.Twips(place.Left), right = Lengths.Twips(place.Right), first = Lengths.Twips(look.First);
             var hanging = _mark is { Number: null } text ? Lengths.Twips(text.Indent) : 0;
             if (_mark is { Number: not null }) left = 0; // the numbering says it
-            if (left == 0 && right == 0 && first == 0 && hanging == 0) return;
+            var usual = style.Entry?.Left ?? 0;
+            if (left == usual && right == 0 && first == 0 && hanging == 0) return;
             part.Start("ind");
-            if (left != 0) part.With("left", left);
+            if (left != usual) part.With("left", left);
             if (right != 0) part.With("right", right);
             if (hanging != 0) part.With("hanging", hanging);
             else if (first != 0) part.With("firstLine", first);
@@ -187,9 +328,7 @@ internal sealed partial class Flow
         if (_mark is not { } mark) return;
         _mark = null;
         if (mark.Number is not null) return;
-        _pieces.Clear();
-        if (mark.Text.Length > 0) _pieces.Add(new(mark.Text, mark.Look, null, null));
-        Write(mark.Look, place.Style.Letters);
+        if (mark.Text.Length > 0) Write([new(mark.Text, mark.Look, null)], mark.Look, place.Style.Letters);
         part.Start("r");
         part.Empty("tab");
         part.End();
@@ -205,7 +344,7 @@ internal sealed partial class Flow
             switch (inline)
             {
                 case Text text:
-                    if (!string.IsNullOrEmpty(text.Value)) _pieces.Add(new(Accents.Compose(text.Value), Shaper.Combine(text.Style, style), target, null));
+                    if (!string.IsNullOrEmpty(text.Value)) _pieces.Add(new(Accents.Compose(text.Value), Shaper.Combine(text.Style, style), target));
                     break;
                 case Link link:
                     var to = shared.Shaper.CheckTarget(link.Target);
@@ -218,6 +357,14 @@ internal sealed partial class Flow
                 case PageCount count:
                     Field("NUMPAGES", count.Style);
                     break;
+                case PageOf place:
+                    if (string.IsNullOrEmpty(place.Id)) throw Shaper.LeadsNowhere("#");
+                    shared.Want(place.Id);
+                    _pieces.Add(new(Number(place.Id), Shaper.Combine(place.Style, style), target) { Field = "PAGEREF " + shared.Bookmark(place.Id) });
+                    break;
+                case Leader leader:
+                    _pieces.Add(new(char.IsWhiteSpace(leader.Mark) || char.IsControl(leader.Mark) ? " " : leader.Mark.ToString(), Shaper.Combine(leader.Style, style), target) { Leads = true });
+                    break;
                 case null:
                     break;
                 default:
@@ -228,15 +375,15 @@ internal sealed partial class Flow
         void Field(string name, TextStyle? own)
         {
             if (footer is null) throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
-            _pieces.Add(new("1", Shaper.Combine(own, style), target, name));
+            _pieces.Add(new("1", Shaper.Combine(own, style), target) { Field = name }); // until Word counts
         }
     }
 
     /// <summary>Writes the pieces of a paragraph, with the spaces that hold words together by the custom of the language made into no-break spaces.</summary>
-    private void Write(TextStyle style, Letters under)
+    private void Write(List<Piece> pieces, TextStyle style, Letters under)
     {
-        if (_pieces.Count == 0) return;
-        var all = _pieces.Count == 1 ? _pieces[0].Text : string.Concat(_pieces.Select(piece => piece.Text));
+        if (pieces.Count == 0) return;
+        var all = pieces.Count == 1 ? pieces[0].Text : string.Concat(pieces.Select(piece => piece.Text));
         if (_held.Length < all.Length) _held = new bool[Math.Max(256, all.Length)];
         var held = _held.AsSpan(0, all.Length);
         held.Clear();
@@ -244,25 +391,27 @@ internal sealed partial class Flow
 
         string? target = null;
         var place = 0;
-        foreach (var piece in _pieces)
+        foreach (var piece in pieces)
         {
             if (piece.Target != target)
             {
                 if (target is not null) part.End();
                 target = piece.Target;
-                if (target is not null) OpenLink(target);
+                if (target is not null) OpenLink(target, piece.IsInside);
             }
             if (piece.Look.LineHeight != style.LineHeight) _notes.Add(DocxChangeKind.LineHeight, "Part of a paragraph has a height of lines of its own, and in Word all of it has one.");
+            if (piece.Look.Hyphenation is not null && style.Hyphenation is null) _notes.Add(DocxChangeKind.Hyphenation, "Only a part of a paragraph was to have its words divided. Word divides those of a whole paragraph or none.");
             Write(piece, held.Slice(place, piece.Text.Length), under);
             place += piece.Text.Length;
         }
         if (target is not null) part.End();
     }
 
-    private void OpenLink(string target)
+    private void OpenLink(string target, bool inside)
     {
         part.Start("hyperlink");
-        if (target[0] == '#') part.With("anchor", shared.Bookmark(target[1..]));
+        if (inside) part.With("anchor", target);
+        else if (target[0] == '#') part.With("anchor", shared.Bookmark(target[1..]));
         else part.Xml.WriteAttributeString("r", "id", Names.Relation, part.Refer(Names.Relation + "/hyperlink", target, outside: true));
     }
 
@@ -271,6 +420,14 @@ internal sealed partial class Flow
         var look = piece.Look;
         var fonts = shared.Faces.Of(look.Font!, look.Bold!.Value, look.Italic!.Value);
         var link = piece.Target is null ? null : Styles.Link;
+        if (piece.Leads)
+        {
+            part.Start("r");
+            Styles.Write(part, shared.Letters(look, fonts[0]), under, link);
+            part.Empty("tab");
+            part.End();
+            return;
+        }
         if (piece.Field is { } field)
         {
             var letters = shared.Letters(look, fonts[0]);
@@ -278,14 +435,8 @@ internal sealed partial class Flow
             {
                 part.Start("r");
                 Styles.Write(part, letters, under, link);
-                if (step == "")
-                {
-                    part.Start("instrText");
-                    part.Xml.WriteAttributeString("xml", "space", null, "preserve");
-                    part.Xml.WriteString($" {field} ");
-                    part.End();
-                }
-                else if (step == "1") part.Xml.WriteElementString("w", "t", Names.Word, "1"); // until Word counts
+                if (step == "") Code(field);
+                else if (step == "1") part.Xml.WriteElementString("w", "t", Names.Word, piece.Text);
                 else
                 {
                     part.Start("fldChar");
@@ -297,13 +448,14 @@ internal sealed partial class Flow
             return;
         }
 
-        var (current, at) = (0, 0);
+        var (current, at, whole) = (0, 0, look.Unbroken == true);
         Span<char> pair = stackalloc char[2];
         foreach (var rune in piece.Text.EnumerateRunes())
         {
             var here = at;
             at += rune.Utf16SequenceLength;
             if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF) continue; // say nothing in the scripts Druk sets
+            if (whole && rune.Value is 0xAD or 0x200B) continue; // places to end a line at, and there is to be none
             var said = rune;
             if (rune.Value is '\n' or 0x2028 or 0x2029) said = new('\n');
             else if (rune.Value == '\t') said = new(' ');
@@ -312,7 +464,8 @@ internal sealed partial class Flow
                 _notes.Add(DocxChangeKind.Character, rune == Rune.ReplacementChar ? "The text has half of a character in it, written as U+FFFD." : $"The character U+{rune.Value:X4} was left out, because no Word file can hold it.");
                 if (rune != Rune.ReplacementChar) continue;
             }
-            if (said.Value == ' ' && held[here]) said = new(0xA0);
+            if (said.Value == ' ' && (whole || held[here])) said = new(0xA0);
+            if (whole && said.Value is '-' or 0x2010) said = new(0x2011);
             if (!Rune.IsWhiteSpace(said) && said.Value is not (0xAD or 0x200B or 0x2011))
             {
                 var font = fonts.Find(said);

@@ -60,6 +60,24 @@ internal sealed class Press
         static PdfResult.Rejected Say(RefusedException refusal) => new(refusal.Reason, refusal.Message) { Where = refusal.Where };
     }
 
+    /// <summary>
+    /// The pages that every <see cref="PageOf"/> and every list of contents speak of, for whoever writes the document as something else than a PDF. A character that
+    /// no font has does not stand in the way. Nothing when the document cannot be printed.
+    /// </summary>
+    public static Dictionary<string, (int Page, int Length)>? PagesOf(Document document, int most, CancellationToken ct)
+    {
+        try
+        {
+            var press = new Press(document, new() { MaxPages = most, Replacement = new('?') }, ct);
+            press.Settle(ct);
+            return press._shaper.Places;
+        }
+        catch (Exception problem) when (problem is RefusedException or DamagedFontException)
+        {
+            return null;
+        }
+    }
+
     private PdfResult.Done Print(CancellationToken ct)
     {
         if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no standard {_options.Standard}.");

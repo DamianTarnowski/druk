@@ -64,7 +64,7 @@ public sealed record Document
     /// <summary>Lays the document out and writes it as a PDF.</summary>
     /// <param name="options">Kind of PDF and limits.</param>
     /// <param name="ct">Stops the work.</param>
-    /// <returns>The file, or the reason there is none. What a document says never causes an exception; only a <see cref="List.Marker"/> of yours can.</returns>
+    /// <returns>The file, or the reason there is none. What a document says never causes an exception; only what you gave it to call can: a <see cref="List.Marker"/>, a <see cref="Table.Footer"/> or a <see cref="Canvas"/> of yours.</returns>
     public PdfResult ToPdf(PdfOptions? options = null, CancellationToken ct = default) => Layout.Press.Print(this, options ?? new(), ct);
 }
 

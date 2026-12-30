@@ -139,8 +139,8 @@ def office(files):
 
 
 def letters(said):
-    """Text without spaces and hyphens, which fall differently when lines do."""
-    return re.sub(r"[\s\u00ad\u2010\u2011\ufffe-]", "", said)
+    """Text without spaces and hyphens, which fall differently when lines do, and without the dots that fill a line, of which there are more or fewer."""
+    return re.sub(r"[.\s\u00ad\u2010\u2011\ufffe-]", "", said)
 
 
 def word(file):

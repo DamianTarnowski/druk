@@ -18,7 +18,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     private List<(IReadOnlyList<TableRow> Rows, List<Place>[] Places)>? _samples; // of the rows in the footer
     private double[] _behind = []; // how much there is at the most behind the character that the numbers of a column stand with
 
-    private enum Zone { Header, Body, Footer }
+    public enum Zone { Header, Body, Footer }
 
     /// <summary>The cells in their places.</summary>
     public (List<Place>[] Header, List<Place>[] Body) Arrange()
@@ -86,7 +86,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     /// The rows below the table as if it had just one page, and as if one row were left for the next. There may be other words in the footers of pages in the
     /// middle, but nobody knows where those end before the columns have their widths.
     /// </summary>
-    private IEnumerable<(IReadOnlyList<TableRow> Rows, List<Place>[] Places)> FooterSamples()
+    private List<(IReadOnlyList<TableRow> Rows, List<Place>[] Places)> FooterSamples()
     {
         if (table.Footer is null) return [];
         if (_samples is not null) return _samples;
@@ -100,6 +100,15 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             var rows = FooterRows(part);
             _samples!.Add((rows, Arrange(rows, "footer row")));
         }
+    }
+
+    /// <summary>The rows under the last one of the table, and their cells in their places.</summary>
+    /// <param name="others">Whether there would be a footer on a page before.</param>
+    public (IReadOnlyList<TableRow> Rows, List<Place>[] Places) LastFooter(out bool others)
+    {
+        var samples = FooterSamples();
+        others = samples.Count > 1 && samples[1].Rows.Count > 0;
+        return samples.Count > 0 ? samples[0] : ([], []);
     }
 
     private IReadOnlyList<TableRow> FooterRows(TablePart part)
@@ -166,7 +175,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     }
 
     /// <summary>Finds how much is behind the character that the numbers of a column stand with, and what each lacks of the most.</summary>
-    private void LineUp(List<Place>[] body)
+    public void LineUp(List<Place>[] body)
     {
         if (_lacks is not null || !table.Columns.Any(column => column.LineUpAt is not null)) return;
         _lacks = [];
@@ -185,6 +194,14 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     if (Behind(place, CellLook(around.With(table.FooterStyle), Zone.Footer, rows[row], place), known) is { } own) most[place.Column] = Math.Max(most[place.Column], own);
         foreach (var (place, own) in _lacks) _lacks[place] = most[place.Column] - own;
         _behind = most;
+    }
+
+    /// <summary>How far before the edge of its cell a number has the character that its column lines numbers up at, or nothing when it is not one of those numbers.</summary>
+    public double? Behind(Zone zone, TableRow row, int number, Place place)
+    {
+        if (_lacks is null || zone == Zone.Header) return null;
+        if (zone == Zone.Body) return _lacks.ContainsKey((number, place.Column)) ? _behind[place.Column] : null;
+        return Behind(place, CellLook(around.With(table.FooterStyle), zone, row, place), []) is { } own ? Math.Max(own, _behind[place.Column]) : null;
     }
 
     /// <summary>How much of a cell stands behind the character that its column lines numbers up at, or nothing when it is not one of those numbers.</summary>

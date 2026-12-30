@@ -114,7 +114,7 @@ internal sealed partial class Flow
         var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
         shared.Effort.Add(matrix.Size * matrix.Size / 8);
         look.Align = code.Align ?? place.Around.Align;
-        Figure(place, look, shared.File(code, matrix), code.Size, code.Size, text, 1);
+        Figure(place, look, shared.File(code, matrix), code.Size, code.Size, code.Description ?? text, 1);
     }
 
     /// <summary>A paragraph with nothing but a picture.</summary>
@@ -153,6 +153,7 @@ internal sealed partial class Flow
         part.End();
         InText("docPr");
         About();
+        if (description is not null && words.Trim().Length == 0) Decoration();
         part.End();
         Drawing("graphic");
         Drawing("graphicData");
@@ -203,6 +204,19 @@ internal sealed partial class Flow
         void Pic(string name) => xml.WriteStartElement("pic", name, Names.Picture);
 
         void Number(string name, long value) => xml.WriteAttributeString(name, value.ToString(CultureInfo.InvariantCulture));
+
+        // Says that there is nothing to tell to those who cannot see it, instead of leaving them to wonder.
+        void Decoration()
+        {
+            Drawing("extLst");
+            Drawing("ext");
+            xml.WriteAttributeString("uri", "{C183D7F6-B498-43B3-948B-1728B52AA6E4}");
+            xml.WriteStartElement("adec", "decorative", "http://schemas.microsoft.com/office/drawing/2017/decorative");
+            Number("val", 1);
+            part.End();
+            part.End();
+            part.End();
+        }
 
         void About()
         {

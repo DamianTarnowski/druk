@@ -30,6 +30,10 @@ if (contract.ToDocx() is DocxResult.Done word)
 ```
 
 - **A real Word document, not a picture of the page.** Headings, paragraphs, lists and cells have named styles, so changing a style changes them all, and Word can make a table of contents. Lists are numbered by Word. Tables have their merged cells and a header that comes back on every page. Page numbers are fields, links lead to bookmarks, and each change of paper is a section with its own headers and footers.
+- **A list of contents is Word's own**, with its lines finished, so Word can make it anew after changes. It and `PageOf` say the pages of the PDF until Word counts them itself: Ctrl+A and F9. When there can be no PDF of the document, Word is told to count as it opens the file, and asks before it does.
+- **What fills a line is a tab stop**: dots, hyphens, a line to sign on. Numbers with a comma or a full stop stand one under another by a decimal tab stop; Word takes the decimal sign from the settings of the computer. Long words are divided where the style says so, by the rules Word has for the language.
+- **Of the variants in `FirstThatFits`** the file has the one that Druk would print.
+- **Pictures keep their descriptions**, and those that are there only to look nice say so.
 - **Word divides it into pages itself**, so they may end elsewhere than in the PDF.
 - **What Word shows otherwise is told**, with its place: square corners instead of round ones, a character no font has, columns made narrower to fit. A document that makes no sense, such as one with a table that does not add up or a link to nowhere, is refused with a reason.
 - **The same document gives the same bytes** on every machine. No dependencies but Druk.
@@ -40,4 +44,4 @@ Fonts are not in the file, only their names. On a computer without Liberation Sa
 contract.ToDocx(new() { FontNames = new Dictionary<string, string> { ["Liberation Serif"] = "Times New Roman" } });
 ```
 
-What stays only in the PDF: attached files, a watermark over the text (it goes under it) and more than two lines kept together at the end of a page.
+What stays only in the PDF: attached files, a watermark over the text (it goes under it), more than two lines kept together at the end of a page, `MaxLines` (all the text is there), and the footers of a table on the pages before its last one, because Word does not count what stands on a page.

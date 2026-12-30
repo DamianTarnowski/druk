@@ -14,7 +14,7 @@ public static class DocxExport
     /// <param name="ct">Stops the work.</param>
     /// <returns>
     /// The file with a list of what it shows otherwise than the document asks, or the reason there is none. What a document says never causes an exception; only a
-    /// <see cref="List.Marker"/> of yours can.
+    /// <see cref="List.Marker"/> or a <see cref="Table.Footer"/> of yours can.
     /// </returns>
     public static DocxResult ToDocx(this Document document, DocxOptions? options = null, CancellationToken ct = default)
     {
@@ -115,6 +115,21 @@ public enum DocxChangeKind
 
     /// <summary>Attached files are not in the Word file.</summary>
     Attachment,
+
+    /// <summary>What fills a line is another character than was asked for, or it ends elsewhere, because the lines of a paragraph share their tab stops.</summary>
+    Leader,
+
+    /// <summary>A paragraph is longer than <see cref="Paragraph.MaxLines"/>. All of it is there.</summary>
+    MaxLines,
+
+    /// <summary>Numbers stand at the right edge instead of one under another. Word lines them up only with a comma or a full stop.</summary>
+    LineUp,
+
+    /// <summary>Words were to be divided in a part of a paragraph, where Word has one answer for all of it.</summary>
+    Hyphenation,
+
+    /// <summary>A table has its footer only at its end. On the other pages it is only in the PDF, because Word does not count what stands on a page.</summary>
+    TableFooter,
 }
 
 /// <summary>Something the file shows otherwise than the document asks.</summary>
