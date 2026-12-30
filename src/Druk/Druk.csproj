@@ -14,5 +14,6 @@
     <None Include="UNICODE-LICENSE.txt" Pack="true" PackagePath="/" />
     <InternalsVisibleTo Include="Druk.Tests" />
     <InternalsVisibleTo Include="Druk.Bench" />
+    <InternalsVisibleTo Include="Druk.Pages" />
   </ItemGroup>
 </Project>
