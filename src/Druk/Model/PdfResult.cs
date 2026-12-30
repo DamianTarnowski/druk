@@ -55,6 +55,16 @@ public sealed record PdfOptions
 
     /// <summary>Whether the reader opens the file with the list of its bookmarks beside the page.</summary>
     public bool ShowBookmarks { get; init; }
+
+    /// <summary>
+    /// Without this password nobody opens the file: it is encrypted with AES-256, which every program of the last ten years reads. A short password can be guessed by a
+    /// machine that tries them all; twelve letters picked by chance cannot. PDF/A does not allow one.
+    /// </summary>
+    public string? Password { get; init; }
+
+    /// <summary>Everything but the password, so that it does not get into a log.</summary>
+    public override string ToString() =>
+        $"{nameof(PdfOptions)} {{ {nameof(Standard)} = {Standard}, {nameof(Accessible)} = {Accessible}, {nameof(Replacement)} = {Replacement}, {nameof(MaxPages)} = {MaxPages}, {nameof(ShowBlocks)} = {ShowBlocks}, {nameof(ShowBookmarks)} = {ShowBookmarks}, {nameof(Password)} = {(Password is null ? "" : "***")} }}";
 }
 
 /// <summary>Why a document was refused.</summary>
@@ -95,6 +105,9 @@ public enum PdfRejection
 
     /// <summary>An attached file has no proper name or type, two have the same name, or the kind of PDF does not allow it.</summary>
     WrongAttachment,
+
+    /// <summary>The <see cref="PdfOptions.Password"/> is empty, too long or hard to type, or the kind of PDF does not allow one.</summary>
+    WrongPassword,
 
     /// <summary>Something is missing that people who cannot see the page need: a title, a language or what a picture shows. Only when the file is to be <see cref="PdfOptions.Accessible"/>.</summary>
     NotAccessible,

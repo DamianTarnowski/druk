@@ -62,9 +62,15 @@ internal sealed class Press
     private PdfResult.Done Print(CancellationToken ct)
     {
         if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no standard {_options.Standard}.");
+        if (_options.Password is { } password)
+        {
+            if (_options.Standard != PdfStandard.Pdf17) throw new RefusedException(PdfRejection.WrongPassword, $"{_options.Standard} is meant to be read for ever, so it allows no password. Leave out {nameof(PdfOptions)}.{nameof(PdfOptions.Password)} or the standard.");
+            if (Encryption.Refuses(password) is { } reason) throw new RefusedException(PdfRejection.WrongPassword, reason);
+            if (OperatingSystem.IsBrowser()) throw new RefusedException(PdfRejection.WrongPassword, "A browser gives programs no AES, so a file with a password cannot be made there.");
+        }
         if (_structure is not null) CheckAccessible();
         var pages = Settle(ct);
-        var file = new PdfFile();
+        var file = new PdfFile(_options.Password);
         int catalogue = file.Reserve(), tree = file.Reserve(), resources = file.Reserve();
         var numbers = new int[pages.Count];
         for (var i = 0; i < numbers.Length; i++) numbers[i] = file.Reserve();
@@ -119,6 +125,7 @@ internal sealed class Press
         }
         if (_structure is not null) root.Append(_structure.Write(file, numbers, ct));
         root.Append(Attachments.Write(file, _document, _options.Standard));
+        if (file.IsProtected) root.Append(" /Extensions <</ADBE <</BaseVersion /1.7 /ExtensionLevel 8>>>>"); // what programs from before PDF 2.0 call this encryption
         root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options), pack: false)).Append(" 0 R>>");
         file.Set(catalogue, root.ToString());
         return new(file.Finish(catalogue, file.Add(Metadata.Info(_document))), pages.Count, places, [.. _shaper.Replaced]) { Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal) };

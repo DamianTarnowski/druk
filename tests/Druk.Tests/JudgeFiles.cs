@@ -61,6 +61,29 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>Files with a password, and beside each the password and the same file without one.</summary>
+    [Fact]
+    public void Locked()
+    {
+        var folder = In("locked");
+        var samples = FileTests.Samples().ToArray();
+        string[] passwords = ["a", "zażółć GĘŚLĄ jaźń", new('x', 127), "Привет, мир", "パスワード漢字", "  (\\ \"'/%<>)  ", "Ünïcödé€", "80010112345", "ελλάδα", new('ł', 63)];
+        for (var i = 0; i < Math.Max(samples.Length, passwords.Length); i++)
+        {
+            var (document, password) = (samples[i % samples.Length].Document, passwords[i % passwords.Length]);
+            foreach (var accessible in document.Title is not null && document.Language is not null ? new[] { false, true } : [false])
+            {
+                var options = new PdfOptions { Accessible = accessible };
+                if (document.ToPdf(options) is not PdfResult.Done open) continue;
+                var name = Path.Combine(folder, $"{i}-{accessible}");
+                File.WriteAllBytes(name + ".open", open.Bytes);
+                File.WriteAllBytes(name + ".pdf", document.Print(options with { Password = password }).Bytes);
+                File.WriteAllText(name + ".txt", password);
+            }
+        }
+        Done(folder);
+    }
+
     /// <summary>Documents of anything in anything for those who hear them, and beside each the words in the order to read them.</summary>
     [Fact]
     public void Tagged()

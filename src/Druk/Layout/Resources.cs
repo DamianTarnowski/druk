@@ -65,6 +65,7 @@ internal sealed class Resources
         var colours = data.Channels == 3 || data.Palette is not null ? "/DeviceRGB" : "/DeviceGray";
         if (data.Profile is { } profile) colours = $"[/ICCBased {file.AddStream($"/N {(colours == "/DeviceRGB" ? 3 : 1)}", profile)} 0 R]";
         if (data.Palette is { } palette) colours = $"[/Indexed {colours} {palette.Length / 3 - 1} <{Convert.ToHexString(palette)}>]";
+        if (data.Palette is not null && file.IsProtected) colours = $"{file.Add(colours)} 0 R"; // text in the dictionary of a stream is not encrypted with the stream
         var mask = data.Mask is null ? "" : $" /SMask {file.AddStream(Kind + data.MaskDictionary + " /ColorSpace /DeviceGray", data.Mask, pack: false)} 0 R";
         return file.AddStream(Kind + data.Dictionary + " /ColorSpace " + colours + mask, data.Bytes, pack: false);
     }

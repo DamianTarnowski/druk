@@ -8,6 +8,7 @@
     veraPDF     PDF/A-2b, 2u, 2a, 3b, 3u and 3a, for files named so and for every file with a picture; PDF/UA-1 for all 2a and 3a
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
     Mustang     the electronic invoice, its XML and what the file says about it; MUSTANG says where Mustang-CLI.jar is
+    pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
     HarfBuzz    kerning of every pair of letters
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
@@ -259,7 +260,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "text", "kerning", "codes", "pictures"):
+    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -278,6 +279,38 @@ def missing(folder, pictures, fonts):
     else:
         problems += [f"missing: font: {one.name}" for one in sorted(fonts.iterdir()) if one.suffix in (".ttf", ".otf") and not (folder / "kerning" / f"{one.name}.txt").exists()]
         problems += [f"missing: font: none of the kind {kind}" for kind in (".ttf", ".otf") if not any(fonts.glob("*" + kind))]
+    return problems
+
+
+def locked(file):
+    """A file with a password must not open without it, and with it hold what the open one does. OpenSSL, GnuTLS, Poppler's own code and PDFium's do the deciphering."""
+    import pikepdf
+    import pypdfium2
+
+    password, problems = file.with_suffix(".txt").read_text("utf-8-sig"), []
+    for wrong in ("", password + "x" if len(password.encode()) < 127 else "x"):
+        try:
+            pikepdf.open(file, password=wrong)
+            problems.append(f"password: {file.name}: opens with {wrong!r}")
+        except pikepdf.PasswordError:
+            pass
+    with pikepdf.open(file, password=password) as ours, pikepdf.open(file.with_suffix(".open")) as plain:
+        if ours.encryption.R != 6 or "aesv3" not in str(ours.encryption.stream_method).lower():
+            problems.append(f"password: {file.name}: {ours.encryption}")
+
+        def contents(pdf):
+            return [one.read_raw_bytes() for one in pdf.objects if isinstance(one, pikepdf.Stream) and one.get("/Type") not in ("/ObjStm", "/XRef", "/Metadata")]
+
+        if sorted(contents(ours)) != sorted(contents(plain)) or str(ours.docinfo.get("/Title")) != str(plain.docinfo.get("/Title")):
+            problems.append(f"password: {file.name}: is not what the open one is")
+        if ours.check():
+            problems.append(f"password: {file.name}: {ours.check()[:3]}")
+    texts = [subprocess.run(["pdftotext", "-upw", password, str(one), "-"], capture_output=True) for one in (file, file.with_suffix(".open"))]
+    if texts[0].returncode or texts[0].stderr or texts[0].stdout != texts[1].stdout:
+        problems.append(f"password: {file.name}: Poppler: {texts[0].stderr[:200]}")
+    drawn = [pypdfium2.PdfDocument(str(one), password=key)[0].render(scale=0.5).to_numpy().tobytes() for one, key in ((file, password), (file.with_suffix(".open"), None))]
+    if drawn[0] != drawn[1]:
+        problems.append(f"password: {file.name}: PDFium draws something else")
     return problems
 
 
@@ -301,7 +334,7 @@ def main():
     fonts = Path(os.environ["DRUK_FONTS"]) if os.environ.get("DRUK_FONTS") else None
     partial = "--part" in sys.argv
     problems = [] if partial else missing(folder, pictures, fonts)
-    every = sorted(folder.rglob("*.pdf"))
+    every = sorted(file for file in folder.rglob("*.pdf") if file.parent.name != "locked")
     with ThreadPoolExecutor(WORKERS) as threads, ProcessPoolExecutor(WORKERS, get_context("spawn")) as processes:
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
         texts = sorted((folder / "text").glob("*.pdf"))
@@ -317,6 +350,8 @@ def main():
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
+        closed = sorted((folder / "locked").glob("*.pdf"))
+        jobs.append(("files with a password", processes.map(locked, closed), len(closed)))
         divided = sorted((folder / "hyphens").glob("*.txt"))
         jobs.append(("languages to divide words in", processes.map(hyphens, divided), len(divided)))
         listings = sorted((folder / "kerning").glob("*.txt")) if fonts else []

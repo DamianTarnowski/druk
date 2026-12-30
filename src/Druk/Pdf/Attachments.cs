@@ -35,8 +35,9 @@ internal static class Attachments
                 }
                 else if (invoice && Invoices.Contains(attachment.FileName)) throw Wrong($"A program could take '{attachment.FileName}' for the data of the invoice, which the document already carries.");
                 var time = attachment.Modified ?? document.Created;
-                var content = file.AddStream($"/Type /EmbeddedFile /Subtype /{attachment.MediaType.Replace("/", "#2F")} /Params <</Size {attachment.Content.Length}" +
-                    $"{(time is { } modified ? $" /ModDate {PdfFile.TextString(Metadata.Stamp(modified))}" : "")}>>", attachment.Content);
+                var about = $"<</Size {attachment.Content.Length}{(time is { } modified ? $" /ModDate {PdfFile.TextString(Metadata.Stamp(modified))}" : "")}>>";
+                if (file.IsProtected) about = $"{file.Add(about)} 0 R"; // where its text is encrypted with everything around it
+                var content = file.AddStream($"/Type /EmbeddedFile /Subtype /{attachment.MediaType.Replace("/", "#2F")} /Params {about}", attachment.Content);
                 var name = PdfFile.TextString(attachment.FileName);
                 var number = file.Add($"<</Type /Filespec /F {name} /UF {name} /EF <</F {content} 0 R /UF {content} 0 R>> /AFRelationship /{attachment.Role}" +
                     $"{(string.IsNullOrEmpty(attachment.Description) ? "" : $" /Desc {PdfFile.TextString(attachment.Description)}")}>>");
