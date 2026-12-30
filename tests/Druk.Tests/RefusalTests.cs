@@ -192,13 +192,14 @@ public class RefusalTests
             9 => new List(Some()) { Marker = random.Next(2) == 0 ? List.Numbers : null, Indent = random.Next(0, 20) },
             _ => MakeTable(),
         };
-        return block with { KeepWithNext = random.Next(4) == 0, KeepTogether = random.Next(4) == 0, SpaceBefore = random.Next(3) == 0 ? 5 : 0, SpaceAfter = random.Next(3) == 0 ? 5 : 0 };
+        if (random.Next(15) == 0) block = new FirstThatFits(block with { KeepTogether = true }, block, block) { MaxHeight = random.Next(2) == 0 ? random.Next(0, 90) : null };
+        return block with { LinesBefore = random.Next(6) == 0 ? random.Next(1, 4) : 0, KeepWithNext = random.Next(4) == 0, KeepTogether = random.Next(4) == 0, SpaceBefore = random.Next(3) == 0 ? 5 : 0, SpaceAfter = random.Next(3) == 0 ? 5 : 0 };
 
         Table MakeTable()
         {
             int columns = random.Next(1, 4), rows = random.Next(0, 5);
             var joined = columns > 1 && random.Next(3) == 0; // two rows each, in the first column
-            return new(Enumerable.Range(0, columns).Select(_ => new TableColumn(Wide(), (Align)random.Next(4))).ToArray())
+            return new(Enumerable.Range(0, columns).Select(_ => new TableColumn(Wide(), (Align)random.Next(4)) { LineUpAt = random.Next(4) == 0 ? '1' : null }).ToArray())
             {
                 Padding = random.Next(0, 5),
                 Header = random.Next(2) == 0 ? [new([.. Enumerable.Range(0, columns).Select(_ => (Cell)"H")])] : [],

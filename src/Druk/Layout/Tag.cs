@@ -51,6 +51,9 @@ internal sealed class Tag
 
     public void Add(int page, int number, bool isObject) => _kids.Add(new(null, page, number, isObject));
 
+    /// <summary>Drops the elements after the first so many, because what they were made for is not going to be printed.</summary>
+    public void Forget(int from) => _kids.RemoveRange(from, _kids.Count - from);
+
     /// <summary>The element of a link in this one: the last one when that is the same link, going on in the next line.</summary>
     public Tag Link(Lead lead) => _kids.Count > 0 && _kids[^1].Element is { Lead: { } last } link && last == lead ? link : new("Link", this) { Lead = lead };
 

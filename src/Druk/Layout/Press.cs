@@ -34,7 +34,7 @@ internal sealed class Press
         var effort = _effort = new Effort(options.MaxPages, ct);
         if (options.IsAccessible) _structure = new();
         _shaper = new(document, _resources, options, effort, _structure is not null) { Lost = lost };
-        _builder = new(document, _shaper, effort);
+        _builder = new(document, _shaper, effort) { ShowBlocks = options.ShowBlocks };
         // A program that filled the document in may have left out what should always be there.
         var style = document.Style ?? new();
         var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
@@ -71,6 +71,7 @@ internal sealed class Press
 
         var places = new Dictionary<string, int>(StringComparer.Ordinal);
         var repeated = new Dictionary<string, int>(StringComparer.Ordinal); // blocks of headers and footers and the page where each was seen first
+        var stands = new Dictionary<string, List<Area>>(StringComparer.Ordinal);
         var targets = new Dictionary<string, string>(StringComparer.Ordinal);
         var drawn = new HashSet<Box>(ReferenceEqualityComparer.Instance); // the header of a table comes back on every page, and starts where it is seen first
         var bookmarks = new List<(int Level, string Title, string Target)>();
@@ -81,17 +82,24 @@ internal sealed class Press
             var page = pages[i];
             var (painter, edges) = Draw(page);
             var content = file.AddStream("", painter.Operations);
-            for (var j = 0; j < painter.Starts.Count; j++)
+            for (var j = 0; j < painter.Marked.Count; j++)
             {
-                var (box, top) = painter.Starts[j];
+                var (box, left, top) = painter.Marked[j];
+                var marks = box.Marks!;
                 if (j >= edges && !drawn.Add(box)) continue;
+                if (marks.GoesOn)
+                {
+                    if (marks.Id is not null && stands.TryGetValue(marks.Id, out var pieces)) pieces.Add(new(i + 1, left, top, marks.Width, box.Height));
+                    continue;
+                }
                 var target = $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]";
-                if (box.Heading > 0 && _shaper.Places.Count > 0) targets[Builder.NameOf(box.Heading)] = target;
-                if (box.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
-                if (box.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
+                if (marks.Heading > 0 && _shaper.Places.Count > 0) targets[Builder.NameOf(marks.Heading)] = target;
+                if (marks.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
+                if (marks.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
                 if (j < edges) repeated[id] = i;
                 if (!places.TryAdd(id, i + 1)) throw new RefusedException(PdfRejection.WrongLink, $"Two blocks have the Id '{id}'.");
                 targets[id] = target;
+                stands[id] = [new(i + 1, left, top, marks.Width, box.Height)];
             }
             links.Add((i, painter.Links, $"<</Type /Page /Parent {tree} 0 R /MediaBox [0 0 {PdfFile.Number(page.Setup.Width)} {PdfFile.Number(page.Setup.Height)}] /Resources {resources} 0 R /Contents {content} 0 R" +
                 (painter.Transparent ? " /Group <</S /Transparency /CS /DeviceRGB>>" : "") + (_structure is null ? "" : $" /StructParents {i} /Tabs /S")));
@@ -113,7 +121,7 @@ internal sealed class Press
         root.Append(Attachments.Write(file, _document, _options.Standard));
         root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options), pack: false)).Append(" 0 R>>");
         file.Set(catalogue, root.ToString());
-        return new(file.Finish(catalogue, file.Add(Metadata.Info(_document))), pages.Count, places, [.. _shaper.Replaced]);
+        return new(file.Finish(catalogue, file.Add(Metadata.Info(_document))), pages.Count, places, [.. _shaper.Replaced]) { Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal) };
     }
 
     /// <summary>What a document has to say about itself before anybody can hear it.</summary>
@@ -166,7 +174,7 @@ internal sealed class Press
                 void See(Box box)
                 {
                     if (box.Id is { } id) found.TryAdd(id, i + 1);
-                    if (box.Heading > 0) found.TryAdd(Builder.NameOf(box.Heading), i + 1);
+                    if (box.Marks is { Heading: > 0 and var heading }) found.TryAdd(Builder.NameOf(heading), i + 1);
                 }
             }
             var settled = true;
@@ -241,7 +249,7 @@ internal sealed class Press
             var to = from;
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
             var body = _builder.Stack(_document.Body, nameof(Document.Body), from, to, width, _around, Check(_document.Gap, nameof(Document.Gap)));
-            body.Id = id;
+            if (id is not null) body.Marks = new(id, width);
             sections.Add(new(setup, where, body));
             if (to == _document.Body.Count) return sections;
             var next = (PageBreak)_document.Body[to];
@@ -306,11 +314,11 @@ internal sealed class Press
         var setup = page.Setup;
         _operations.Clear();
         _structure?.StartPage();
-        var painter = new Painter(_resources, setup.Height, _operations, _structure);
+        var painter = new Painter(_resources, setup.Height, _operations, _structure) { ShowBlocks = _options.ShowBlocks };
         if (setup.Watermark is { Over: false } under) DrawWatermark(painter, setup, under);
         if (page.Header is { } header) painter.Aside(Painter.Header, () => painter.Place(header, setup.Margins.Left, setup.Margins.Top));
         if (page.Footer is { } footer) painter.Aside(Painter.Footer, () => painter.Place(footer, setup.Margins.Left, setup.Height - setup.Margins.Bottom - footer.Height));
-        var edges = painter.Starts.Count;
+        var edges = painter.Marked.Count;
         painter.Place(page.Body, setup.Margins.Left, page.Top);
         if (setup.Watermark is { Over: true } over) DrawWatermark(painter, setup, over);
         painter.Finish();

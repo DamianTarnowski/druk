@@ -50,6 +50,9 @@ public sealed record PdfOptions
     /// <summary>The most pages a document may have.</summary>
     public int MaxPages { get; init; } = 10_000;
 
+    /// <summary>Draws a thin line around every block, to see while a template is being made why the page looks as it does.</summary>
+    public bool ShowBlocks { get; init; }
+
     /// <summary>Whether the reader opens the file with the list of its bookmarks beside the page.</summary>
     public bool ShowBookmarks { get; init; }
 }
@@ -97,6 +100,14 @@ public enum PdfRejection
     NotAccessible,
 }
 
+/// <summary>Where something stands on the paper, in points from the left and the top edge.</summary>
+/// <param name="Page">The page, counted from 1.</param>
+/// <param name="Left">How far from the left edge of the paper it starts.</param>
+/// <param name="Top">How far from the top edge of the paper it starts.</param>
+/// <param name="Width">How wide its place is. What is in it may be narrower.</param>
+/// <param name="Height">How high it is.</param>
+public readonly record struct Area(int Page, double Left, double Top, double Width, double Height);
+
 /// <summary>A finished PDF or the reason there is none. A document that cannot be printed is an ordinary outcome here, not an exception.</summary>
 public abstract record PdfResult
 {
@@ -107,7 +118,14 @@ public abstract record PdfResult
     /// <param name="Pages">How many pages it has.</param>
     /// <param name="Places">The page, counted from 1, on which each block with an <see cref="Block.Id"/> starts.</param>
     /// <param name="Replaced">Characters no font had, printed as <see cref="PdfOptions.Replacement"/>.</param>
-    public sealed record Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<System.Text.Rune> Replaced) : PdfResult;
+    public sealed record Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<System.Text.Rune> Replaced) : PdfResult
+    {
+        /// <summary>
+        /// Where each block with an <see cref="Block.Id"/> stands: one area on every page it reaches, in their order. With it a test can say that the total is on
+        /// the page of the last item, and a program can put a stamp or a signature where the document left room for it.
+        /// </summary>
+        public IReadOnlyDictionary<string, IReadOnlyList<Area>> Areas { get; init; } = new Dictionary<string, IReadOnlyList<Area>>();
+    }
 
     /// <summary>The document was refused.</summary>
     /// <param name="Reason">Why, for the program.</param>

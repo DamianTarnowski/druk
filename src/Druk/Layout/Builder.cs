@@ -47,6 +47,9 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     /// <summary>The element of the structure that blocks laid out now belong to, or nothing when they are not to be read.</summary>
     public Tag? Parent { get; set; }
 
+    /// <summary>Whether every block has to know how wide its place is, because a line is drawn around it.</summary>
+    public bool ShowBlocks { get; init; }
+
     /// <summary>How many headings of the body have been laid out, or less than 0 in headers and footers, where they do not count.</summary>
     public int Headings { get; set; } = -1;
 
@@ -87,8 +90,10 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             return new SpaceBox(0);
         }
         box.KeepWithNext = block.KeepWithNext || block is Heading || box is ColumnBox { EndKeeps: true };
+        Check(block.LinesBefore, nameof(Block.LinesBefore), 0, 1000);
+        box.LinesBefore = Math.Max(block.LinesBefore, box is ColumnBox start ? start.StartWants : 0);
         box.Solid = block.KeepTogether || block is Heading;
-        box.Id = block.Id;
+        if (block.Id is not null || ShowBlocks) box.Marks = (box.Marks ?? new(null, width)) with { Id = block.Id };
         _depth--;
         return box;
     }
@@ -106,11 +111,13 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 var level = HeadingLook(heading, around);
                 var shape = Shape(heading, heading.Content, level.Style, keep: false);
                 var box = Lines(shape, width, level.Align, 0, 1, shape.HasInk ? UnderHeadings(heading.Level) : Under("P")); // nobody hears an empty heading, so the ones under it may not count on it
-                if (Headings >= 0) box.Heading = ++Headings;
-                if (heading.Bookmark) box.Bookmark = (heading.Level, Plain(heading.Content));
+                if (Headings >= 0) Headings++;
+                box.Marks = new(null, width, heading.Bookmark ? (heading.Level, Plain(heading.Content)) : null, Math.Max(0, Headings));
                 return box;
             case Contents contents:
                 return MakeContents(contents, width, around);
+            case FirstThatFits choice:
+                return Choose(choice, width, around);
             case Column column:
                 return Stack(column.Blocks, nameof(Column.Blocks), 0, column.Blocks.Count, width, around.With(column.Style), Check(column.Gap, nameof(Column.Gap)));
             case Row row:
@@ -212,6 +219,38 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
     public static string Plain(IReadOnlyList<Inline> content, int depth = 0) => depth > Shaper.Deepest ? "" :
         string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+
+    private static void CheckVariants(FirstThatFits choice)
+    {
+        Check(choice.MaxHeight ?? 1, nameof(FirstThatFits.MaxHeight));
+        if (choice.Variants.Count == 0 || choice.Variants.Contains(null!)) throw new RefusedException(PdfRejection.Misplaced, "There is nothing to choose the first that fits from.");
+    }
+
+    /// <summary>Lays out one variant after another until one fits. The last one stays, whether it does or not.</summary>
+    private ColumnBox Choose(FirstThatFits choice, double width, Around around)
+    {
+        CheckVariants(choice);
+        var (length, headings) = (Way.Length, Headings);
+        Headings = -1; // nobody knows beforehand which of them will be printed, so a list of contents cannot count on them
+        for (var i = 0; ; i++)
+        {
+            var last = i == choice.Variants.Count - 1;
+            Way.Enter(nameof(FirstThatFits.Variants), i);
+            if (last || Measure(choice.Variants[i], around).Least <= width + 0.01)
+            {
+                var elements = Parent?.Kids.Count ?? 0;
+                var box = Build(choice.Variants[i], width, around);
+                if (last || choice.MaxHeight is not { } most || box.Height <= most + 0.01)
+                {
+                    Headings = headings;
+                    Way.Back(length);
+                    return new([box], 0);
+                }
+                Parent?.Forget(elements);
+            }
+            Way.Back(length);
+        }
+    }
 
     private ColumnBox MakeContents(Contents contents, double width, Around around)
     {
@@ -439,6 +478,15 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return Shape(paragraph, paragraph.Content, around.With(paragraph.Style).Style, keep: true).Widths(paragraph.FirstLineIndent);
             case Heading heading:
                 return Shape(heading, heading.Content, HeadingLook(heading, around).Style, keep: true).Widths(0);
+            case FirstThatFits choice:
+                CheckVariants(choice);
+                Need widest = Measure(choice.Variants[0], around), least = widest;
+                for (var i = 1; i < choice.Variants.Count; i++)
+                {
+                    var need = Measure(choice.Variants[i], around);
+                    least = new(Math.Min(least.Must, need.Must), Math.Min(least.Least, need.Least), widest.Most);
+                }
+                return least;
             case Contents contents:
                 return Widest(Entries(contents), nameof(Contents), around);
             case Column column:
@@ -625,7 +673,9 @@ internal sealed class ListItemBox : Box
         return new(new ListItemBox(markAbove, above ?? new SpaceBox(0), _indent), new ListItemBox(markBelow, below ?? new SpaceBox(0), _indent));
     }
 
-    protected override Cut? DivideEnd() => Halves(_content.SplitEnd());
+    protected override Cut? DivideEnd(int lines) => Halves(_content.SplitEnd(lines));
+
+    public override int Lines(int most) => Math.Min(most, Math.Max(1, _content.Lines(most)));
 
     private Cut? Halves(Cut? cut) => cut is { } parts ? new(new ListItemBox(_marker, parts.First, _indent), new ListItemBox(null, parts.Rest, _indent)) : null;
 }

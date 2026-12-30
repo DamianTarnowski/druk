@@ -13,9 +13,12 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     private static readonly State Fresh = new(null, null, 1, null, 0, 1);
 
+    private static readonly Colour[] Shades = [new(214, 40, 57), new(25, 103, 210), new(24, 128, 56), new(196, 98, 0)];
+
     private readonly ByteWriter _ops = operations;
     private readonly Stack<State> _saved = [];
     private State _state = Fresh;
+    private int _depth; // how many blocks what is being drawn stands in
     private Tag? _tag; // whose the text is that is being drawn
     private string? _aside; // or why it is nobody's
     private object? _open; // what the last marked piece of the page belongs to: a tag or a reason
@@ -23,8 +26,11 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
     /// <summary>Areas that open something, as left, top, right and bottom, and the element of the link when the file has tags.</summary>
     public List<(Sides Area, Lead Lead, Tag? Tag)> Links { get; } = [];
 
-    /// <summary>Blocks that start on this page and have a name or a bookmark, with their distance from the top.</summary>
-    public List<(Box Box, double Top)> Starts { get; } = [];
+    /// <summary>Blocks on this page that have a name or a bookmark, and where they stand.</summary>
+    public List<(Box Box, double Left, double Top)> Marked { get; } = [];
+
+    /// <summary>Whether a line goes around every block.</summary>
+    public bool ShowBlocks { get; init; }
 
     /// <summary>Whether something on the page can be seen through.</summary>
     public bool Transparent { get; private set; }
@@ -36,11 +42,14 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     public void Place(Box box, double x, double y)
     {
-        if (box.Id is not null || box.Bookmark is not null || box.Heading > 0) Starts.Add((box, y));
+        if (box.Marks is not null) Marked.Add((box, x, y));
         var before = _tag;
         _tag = box.Tag ?? before;
+        _depth++;
         box.Draw(this, x + box.Shift, y);
+        _depth--;
         _tag = before;
+        if (ShowBlocks && box.Marks is { } marks) Aside(Looks, () => Panel(x, y, marks.Width, box.Height, 0, null, new(0.35, Shades[_depth % Shades.Length]), false, false));
     }
 
     /// <summary>Draws something that is not part of what the document says, such as what comes back on every page.</summary>

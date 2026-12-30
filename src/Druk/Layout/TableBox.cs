@@ -192,9 +192,17 @@ internal sealed class TableBox : Box
         return force && _groups[0].Split(room - HeaderHeight, padding) is { } cut ? new(Part(_groups.Before(0, cut.First)), Part(_groups.After(1, cut.After))) : null;
     }
 
-    protected override Cut? DivideEnd()
+    public override int Lines(int most)
+    {
+        var rows = 0;
+        for (var i = 0; i < _groups.Count && rows < most; i++) rows += _groups[i].Rows;
+        return Math.Min(most, rows);
+    }
+
+    protected override Cut? DivideEnd(int lines)
     {
         var at = _groups.Count - 1;
+        for (var rows = at < 0 ? 0 : _groups[at].Rows; rows < lines && at > 0; rows += _groups[at].Rows) at--;
         while (at > 0 && _groups[at - 1].KeepWithNext) at--;
         return at > 0 ? new(Part(_groups.Before(at)), Part(_groups.After(at))) : null;
     }

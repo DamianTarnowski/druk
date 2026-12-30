@@ -12,6 +12,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
 
     private static readonly Cell Empty = new((Block?)null);
 
+    /// <summary>By how much a cell ends before the edge of its column, so that its number stands under the others.</summary>
+    private Dictionary<(int Row, int Column), double>? _lacks;
+
     public TableBox Build()
     {
         CheckLooks();
@@ -21,6 +24,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         var edges = new double[widths.Length + 1];
         for (var i = 0; i < widths.Length; i++) edges[i + 1] = edges[i] + widths[i];
 
+        LineUp(body);
         var headerAround = around.With(table.HeaderStyle);
         var outside = builder.Parent;
         var whole = builder.Parent = builder.Under("Table");
@@ -91,8 +95,38 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         };
     }
 
+    /// <summary>Finds how much is behind the character that the numbers of a column stand with, and what each lacks of the most.</summary>
+    private void LineUp(List<Place>[] body)
+    {
+        if (_lacks is not null || !table.Columns.Any(column => column.LineUpAt is not null)) return;
+        _lacks = [];
+        var most = new double[table.Columns.Count];
+        var known = new Dictionary<(string, TextStyle), double>(); // most of them end alike
+        for (var row = 0; row < body.Length; row++)
+            foreach (var place in body[row])
+                if (table.Columns[place.Column].LineUpAt is { } mark && place.Cell is { Columns: 1, Align: null, Content: Paragraph { Align: null } text } && Tail(text, mark) is { } tail)
+                {
+                    var look = CellLook(around, false, row, place);
+                    var only = text.Content is [Text { Style: { } own }] ? new Text(tail, own) : new Text(tail);
+                    var key = (tail, look.With(text.Style).With(only.Style).Style);
+                    if (tail.Length > 0 && !known.ContainsKey(key)) known[key] = builder.Measure(new Paragraph(only) { Style = text.Style }, look).Most;
+                    _lacks[(row, place.Column)] = tail.Length > 0 ? known[key] : 0;
+                    most[place.Column] = Math.Max(most[place.Column], _lacks[(row, place.Column)]);
+                }
+        foreach (var (place, own) in _lacks) _lacks[place] = most[place.Column] - own;
+
+        static string? Tail(Paragraph paragraph, char mark)
+        {
+            var text = Builder.Plain(paragraph.Content);
+            var at = text.LastIndexOf(mark);
+            if (at < 0) at = text.AsSpan().LastIndexOfAnyInRange('0', '9') is >= 0 and var digit ? digit + 1 : -1;
+            return at < 0 ? null : text[at..];
+        }
+    }
+
     private Need[] MeasureAll(List<Place>[] header, List<Place>[] body)
     {
+        LineUp(body);
         var found = new Need[table.Columns.Count];
         Array.Fill(found, new(0, table.Padding.Across, table.Padding.Across));
         var wide = new List<(Place Place, Need Need)>();
@@ -104,8 +138,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 {
                     if (place.Cell.Columns == 1 && table.Columns[place.Column].Width.Kind == WidthKind.Points) continue;
                     Enter(part == 0, row, place.Index);
-                    var need = builder.Measure(place.Cell.Content, ColumnLook(look, part == 0, place.Column).With(rows[row].Style).With(place.Cell.Style));
+                    var need = builder.Measure(place.Cell.Content, CellLook(look, part == 0, row, place));
                     Leave();
+                    if (part == 1 && _lacks?.GetValueOrDefault((row, place.Column)) is > 0 and var lack) need += lack;
                     need = place.Cell.Content is null ? new(0, table.Padding.Across, table.Padding.Across) : need + table.Padding.Across;
                     if (place.Cell.Columns > 1) wide.Add((place, need));
                     else found[place.Column] = found[place.Column].Or(need);
@@ -183,8 +218,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 looks[row - start] = new(rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null), rows[row].LineAbove);
                 builder.Parent = part;
                 var line = builder.Under("TR");
-                foreach (var (column, cell, index) in places[row])
+                foreach (var place in places[row])
                 {
+                    var (column, cell, index) = place;
                     var room = edges[column + cell.Columns] - edges[column] - table.Padding.Across;
                     Box? content = null;
                     if (line is not null)
@@ -195,7 +231,13 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     if (cell.Content is { } block)
                     {
                         Enter(header, row, index);
-                        content = builder.Build(block, room, ColumnLook(under, header, column).With(rows[row].Style).With(cell.Style, cell.Align ?? table.Columns[column].Align));
+                        var look = CellLook(under, header, row, place) with { Align = cell.Align ?? table.Columns[column].Align };
+                        if (!header && _lacks is not null && _lacks.TryGetValue((row, column), out var lack))
+                        {
+                            look = look with { Align = Align.Right };
+                            room -= Math.Min(lack, Math.Max(0, room - builder.Measure(block, look).Least)); // but no number is broken for it
+                        }
+                        content = builder.Build(block, room, look);
                         Leave();
                     }
                     cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical));
@@ -208,8 +250,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         return groups;
     }
 
-    /// <summary>The look of a cell before its row and the cell itself have their say.</summary>
-    private Builder.Around ColumnLook(Builder.Around look, bool header, int column) => header || table.Columns[column].Style is not { } style ? look : look.With(style);
+    /// <summary>The look of a cell: what its column says, then its row, and then the cell itself.</summary>
+    private Builder.Around CellLook(Builder.Around look, bool header, int row, Place place) =>
+        (header || table.Columns[place.Column].Style is not { } style ? look : look.With(style)).With((header ? table.Header : table.Rows)[row].Style).With(place.Cell.Style);
 
     private Tag? CellTag(Cell cell, bool header, int column)
     {

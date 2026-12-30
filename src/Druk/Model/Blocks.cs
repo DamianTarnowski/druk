@@ -20,6 +20,12 @@ public abstract record Block
     /// <summary>Never the last thing on a page: its last lines go to the next page together with what follows.</summary>
     public bool KeepWithNext { get; init; }
 
+    /// <summary>
+    /// How many lines of text, or rows of a table, right above this block have to stand on the same page with it. With 2 a signature is never alone on the last
+    /// page: the end of the letter goes with it.
+    /// </summary>
+    public int LinesBefore { get; init; }
+
     /// <summary>Moves to the next page rather than being divided, as long as it fits on one page.</summary>
     public bool KeepTogether { get; init; }
 
@@ -105,6 +111,25 @@ public sealed record Contents : Block
 
     /// <summary>What leads from a heading to the number of its page. A space for nothing.</summary>
     public char Leader { get; init; } = '.';
+}
+
+/// <summary>
+/// One of several ways to print the same thing: the first that fits, or the last when none does. A table of nine columns can be given once in letters of 9 points,
+/// once in 8 and once in 7. A variant fits when no word or <see cref="TextStyle.Unbroken"/> text in it is wider than its place.
+/// </summary>
+public sealed record FirstThatFits : Block
+{
+    /// <summary>Chooses from these, the best first.</summary>
+    public FirstThatFits(params IReadOnlyList<Block> variants)
+    {
+        Variants = Fixed<Block>.Of(variants);
+    }
+
+    /// <summary>The variants, the best first. Headings in them are not in <see cref="Contents"/>.</summary>
+    public IReadOnlyList<Block> Variants { get; }
+
+    /// <summary>How high it may be, in points, to fit. Left out, only the width counts.</summary>
+    public double? MaxHeight { get; init; }
 }
 
 /// <summary>Blocks one under another.</summary>

@@ -5,6 +5,14 @@ namespace Druk.Layout;
 /// <summary>Two parts of a box that a page ends in the middle of.</summary>
 internal readonly record struct Cut(Box First, Box Rest);
 
+/// <summary>What is known about a box that somebody points to or asks for. Most boxes have none of it.</summary>
+/// <param name="Id">Its name.</param>
+/// <param name="Width">How wide its place is.</param>
+/// <param name="Bookmark">Its entry in the list of bookmarks.</param>
+/// <param name="Heading">Which of the headings of the document it is, counted from 1, or 0.</param>
+/// <param name="GoesOn">Whether it is not the beginning of the block, which is on a page before.</param>
+internal sealed record Marks(string? Id, double Width, (int Level, string Title)? Bookmark = null, int Heading = 0, bool GoesOn = false);
+
 /// <summary>Something with its size already known: a block that has been laid out for a certain width.</summary>
 internal abstract class Box
 {
@@ -27,12 +35,13 @@ internal abstract class Box
     /// <summary>Not to be divided as long as it fits on a page.</summary>
     public bool Solid { get; set; }
 
-    public string? Id { get; set; }
+    /// <summary>How many lines right above it have to stay with it.</summary>
+    public int LinesBefore { get; set; }
 
-    public (int Level, string Title)? Bookmark { get; set; }
+    public Marks? Marks { get; set; }
 
-    /// <summary>Which of the headings of the document it is, counted from 1, or 0.</summary>
-    public int Heading { get; set; }
+    /// <summary>Its name, unless it is only the rest of a block that has begun already.</summary>
+    public string? Id => Marks is { GoesOn: false, Id: var id } ? id : null;
 
     /// <summary>The element of the structure that its text or picture belongs to. Without one it is the one around it.</summary>
     public Tag? Tag { get; set; }
@@ -56,14 +65,18 @@ internal abstract class Box
     public bool Idle => Nothing && Least <= 0;
 
     /// <summary>Takes the shortest possible part off the end, to go along with what follows.</summary>
-    public Cut? SplitEnd() => Solid ? null : Finish(DivideEnd());
+    /// <param name="lines">How many lines there have to be in it at least.</param>
+    public Cut? SplitEnd(int lines = 1) => Solid ? null : Finish(DivideEnd(lines));
+
+    /// <summary>How many lines of text, rows of a table or pictures there are one under another, counted no further than this.</summary>
+    public virtual int Lines(int most) => 0;
 
     /// <summary>The same with less empty room at its end, so that it is no higher than this. It never gets lower than <see cref="Least"/>.</summary>
     public Box Shorten(double height)
     {
         if (Least >= Height || height >= Height) return this;
         var box = Shortened(Math.Max(height, Least));
-        (box.Before, box.After, box.KeepWithNext, box.Solid, box.Id, box.Bookmark, box.Heading, box.Tag) = (Before, After, KeepWithNext, Solid, Id, Bookmark, Heading, Tag);
+        (box.Before, box.After, box.KeepWithNext, box.LinesBefore, box.Solid, box.Marks, box.Tag) = (Before, After, KeepWithNext, LinesBefore, Solid, Marks, Tag);
         return box;
     }
 
@@ -74,13 +87,14 @@ internal abstract class Box
 
     protected virtual Cut? Divide(double room, bool force) => null;
 
-    protected virtual Cut? DivideEnd() => null;
+    protected virtual Cut? DivideEnd(int lines) => null;
 
     private Cut? Finish(Cut? cut)
     {
         if (cut is not { } parts) return null;
-        (parts.First.Before, parts.First.Id, parts.First.Bookmark, parts.First.Heading, parts.First.Solid, parts.First.Tag) = (Before, Id, Bookmark, Heading, Solid, Tag);
+        (parts.First.Before, parts.First.LinesBefore, parts.First.Marks, parts.First.Solid, parts.First.Tag) = (Before, LinesBefore, Marks, Solid, Tag);
         (parts.Rest.After, parts.Rest.KeepWithNext, parts.Rest.Solid, parts.Rest.Tag) = (After, KeepWithNext, Solid, Tag);
+        if (Marks is not null) parts.Rest.Marks = Marks.GoesOn ? Marks : new(Marks.Id, Marks.Width, GoesOn: true);
         return cut;
     }
 }
@@ -125,7 +139,9 @@ internal sealed class TextBox : Box
         return fits - _start < (force ? 1 : _together) || fits == _end ? null : At(fits);
     }
 
-    protected override Cut? DivideEnd() => _end - _start >= 2 * _together ? At(_end - _together) : null;
+    protected override Cut? DivideEnd(int lines) => Math.Max(lines, _together) is var end && _end - _start >= end + _together ? At(_end - end) : null;
+
+    public override int Lines(int most) => Math.Min(most, _end - _start);
 
     private Cut At(int line)
     {
@@ -144,13 +160,14 @@ internal sealed class ColumnBox : Box
     private readonly Parts<Box> _parts;
     private readonly double _gap;
     private readonly double[] _tops; // of every box in the full list, as if it were never divided
+    private readonly int _wants; // the most lines any box wants to have before it
     private readonly (int Seen, int Needed) _ends; // from the first place on the full list has nothing to print, from the second on it is idle
 
-    public ColumnBox(Box[] boxes, double gap) : this(new(boxes, 0, boxes.Length), gap, Tops(boxes, gap), Ends(boxes)) { }
+    public ColumnBox(Box[] boxes, double gap) : this(new(boxes, 0, boxes.Length), gap, Tops(boxes, gap), Ends(boxes), boxes.Length == 0 ? 0 : boxes.Max(box => box.LinesBefore)) { }
 
-    private ColumnBox(Parts<Box> parts, double gap, double[] tops, (int Seen, int Needed) ends)
+    private ColumnBox(Parts<Box> parts, double gap, double[] tops, (int Seen, int Needed) ends, int wants)
     {
-        (_parts, _gap, _tops, _ends) = (parts, gap, tops, ends);
+        (_parts, _gap, _tops, _ends, _wants) = (parts, gap, tops, ends, wants);
         var (start, end) = parts.Whole;
         double height = 0;
         if (parts.First is { } first) height += first.Height + (parts.Count > 1 ? Between(first, parts[1]) : 0);
@@ -163,6 +180,23 @@ internal sealed class ColumnBox : Box
 
     /// <summary>Whether the last box wants to stay with whatever comes after this column.</summary>
     public bool EndKeeps => Printing is > 0 and var count && _parts[count - 1].KeepWithNext;
+
+    /// <summary>How many lines from above this column its first box wants to have with it.</summary>
+    public int StartWants
+    {
+        get
+        {
+            for (var i = 0; i < _parts.Count; i++) if (!_parts[i].Nothing) return _parts[i].LinesBefore;
+            return 0;
+        }
+    }
+
+    public override int Lines(int most)
+    {
+        var lines = 0;
+        for (var i = 0; i < _parts.Count && lines < most; i++) lines += _parts[i].Lines(most - lines);
+        return lines;
+    }
 
     /// <summary>How many boxes there are up to the last one that prints something.</summary>
     private int Printing
@@ -263,7 +297,12 @@ internal sealed class ColumnBox : Box
                 var shorter = Part(_parts.Before(i, box.Shorten(room - y)));
                 return EndBefore(i + 1, shorter) ?? (force ? new(shorter, Part(_parts.After(i + 1))) : null);
             }
-            if (box.Split(room - y, force && i == 0) is { } cut) return At(i, cut);
+            if (box.Split(room - y, force && i == 0) is { } cut)
+            {
+                // What follows may want more lines with it than would be left on the next page.
+                if (Wanted(i + 1) is > 0 and var lines && cut.Rest.Lines(lines) < lines) return (box.SplitEnd(lines) is { } less && less.First.Height <= cut.First.Height ? At(i, less) : EndBefore(i)) ?? At(i, cut);
+                return At(i, cut);
+            }
             if (EndBefore(i) is { } before) return before;
             if (!force) return null;
             // Everything here wants to stay together and does not fit on a page, so it cannot have its way.
@@ -273,11 +312,24 @@ internal sealed class ColumnBox : Box
         return null;
     }
 
-    protected override Cut? DivideEnd()
+    protected override Cut? DivideEnd(int lines)
     {
         var last = Printing - 1; // empty room alone is no company
         if (last < 0) return null;
-        return _parts[last].SplitEnd() is { } cut ? At(last, cut) : EndBefore(last);
+        return _parts[last].SplitEnd(lines) is { } cut ? At(last, cut) : EndBefore(last, null, lines - _parts[last].Lines(lines));
+    }
+
+    /// <summary>How many lines from above a box have to go to the next page with it, so that every box from there on has as many before it as it wants.</summary>
+    private int Wanted(int index)
+    {
+        var (lines, wanted) = (0, 0);
+        for (; index < _parts.Count && lines < _wants; index++)
+        {
+            if (_parts[index].Nothing) continue;
+            wanted = Math.Max(wanted, _parts[index].LinesBefore - lines);
+            lines += _parts[index].Lines(_wants - lines);
+        }
+        return wanted;
     }
 
     /// <summary>
@@ -286,16 +338,19 @@ internal sealed class ColumnBox : Box
     /// </summary>
     /// <param name="index">Which box.</param>
     /// <param name="above">What the page holds when it ends right there, if that is not simply all the boxes above.</param>
-    private Cut? EndBefore(int index, ColumnBox? above = null)
+    /// <param name="lines">How many lines more have to go with the box.</param>
+    private Cut? EndBefore(int index, ColumnBox? above = null, int lines = 0)
     {
         var at = index;
+        lines = Math.Max(lines, Wanted(index));
         for (var i = index; i > 0; i--)
         {
             var box = _parts[i - 1];
-            if (box.KeepWithNext)
+            if (box.KeepWithNext || lines > 0 && !box.Nothing)
             {
-                if (box.SplitEnd() is { } end) return At(i - 1, end);
+                if (box.SplitEnd(Math.Max(1, lines)) is { } end) return At(i - 1, end);
                 at = i - 1;
+                lines = Math.Max(lines - box.Lines(Math.Max(0, lines)), box.LinesBefore);
             }
             else if (!box.Nothing) break;
         }
@@ -304,7 +359,7 @@ internal sealed class ColumnBox : Box
 
     private Cut At(int index, Cut cut) => new(Part(_parts.Before(index, cut.First)), Part(_parts.After(index + 1, cut.Rest.Idle ? null : cut.Rest)));
 
-    private ColumnBox Part(Parts<Box> parts) => new(parts, _gap, _tops, _ends) { Shift = Shift };
+    private ColumnBox Part(Parts<Box> parts) => new(parts, _gap, _tops, _ends, _wants) { Shift = Shift };
 }
 
 /// <summary>Boxes side by side.</summary>
@@ -331,6 +386,8 @@ internal sealed class RowBox : Box
     }
 
     public override bool Nothing => Id is null && _parts.All(part => part.Box is null or { Nothing: true });
+
+    public override int Lines(int most) => _parts.Length == 0 ? 0 : _parts.Max(part => part.Box?.Lines(most) ?? 0);
 
     protected override double LeastHeight() => _parts.Length == 0 ? 0 : _parts.Max(part => part.Box?.Least ?? 0);
 
@@ -413,7 +470,9 @@ internal sealed class FrameBox : Box
         return Halves(_inside.SplitEnd()) ?? (force ? Halves(_inside.Split(_inside.Least - 0.01, true)) : null);
     }
 
-    protected override Cut? DivideEnd() => Roomy ? null : Halves(_inside.SplitEnd());
+    protected override Cut? DivideEnd(int lines) => Roomy ? null : Halves(_inside.SplitEnd(lines));
+
+    public override int Lines(int most) => _inside.Lines(most);
 
     /// <summary>Two frames for two parts of the content. What the first lacks of the height that was asked for goes to the second.</summary>
     private Cut? Halves(Cut? cut, double height = 0)
@@ -435,6 +494,8 @@ internal sealed class PictureBox : Box
 
     public PictureBox(Picture picture, double width, double height) => (_picture, _width, Height) = (picture, width, height);
 
+    public override int Lines(int most) => 1;
+
     public override void Draw(Painter painter, double x, double y) => painter.Picture(_picture, x, y, _width, Height);
 }
 
@@ -444,6 +505,8 @@ internal sealed class CodeBox : Box
     private readonly QrCode _look;
 
     public CodeBox(QrMatrix code, QrCode look) => (_code, _look, Height) = (code, look, look.Size);
+
+    public override int Lines(int most) => 1;
 
     public override void Draw(Painter painter, double x, double y) => painter.Code(_code, x, y, _look.Size, _look.QuietZone, _look.Colour, _look.Background);
 }
