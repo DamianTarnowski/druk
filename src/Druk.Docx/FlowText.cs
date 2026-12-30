@@ -593,7 +593,7 @@ internal sealed partial class Flow
         void Plain(string text)
         {
             part.Start("t");
-            part.Xml.WriteAttributeString("xml", "space", null, "preserve");
+            if (text.StartsWith(' ') || text.EndsWith(' ')) part.Xml.WriteAttributeString("xml", "space", null, "preserve");
             part.Xml.WriteString(Words.InAttribute(text));
             part.End();
         }
