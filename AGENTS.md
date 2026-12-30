@@ -1,0 +1,28 @@
+# Rules for contributors and coding agents
+
+Druk is a small library that lays out documents and writes them as PDF, in plain C#. State and order of work: `docs/roadmap.md`.
+
+1. **Write from specifications** (ISO 32000, ISO 19005-2, OpenType, RFC 1951, W3C PNG, ITU-T T.81, ISO/IEC 18004). Do not copy or port code from other libraries. If anything ever comes from somewhere else, say so in `NOTICE`.
+2. **No `unsafe`, `Unsafe.*` or `MemoryMarshal.GetReference`.** What a document says never causes an exception: the answer is a file or a refusal with a reason. The same holds for damaged fonts and pictures.
+3. **Every loop and buffer has a bound.** Fonts and pictures come from users, and many entries of a font may point to one place. The same block may stand in a document any number of times, so work is counted in `Effort`.
+4. **The library depends on nothing**, at run time or when built.
+5. **The same document gives the same bytes everywhere.** No clock, no randomness, no order of a hash table, no `ZLibStream` for writing (its output differs between systems). `tests/Druk.Tests/Files/golden.txt` holds the sums. Change them only on purpose and say why in the commit.
+6. **Something new enters only after** programs that owe us nothing agree with it (`eng/judge.py`), it survives broken input, and it is measured. Write the result into the roadmap even when it is bad.
+7. The scope is narrow: no reading of PDF files, no HTML, no forms.
+8. No personal data and no photos of real people in the repository. Names in samples are made up.
+
+## Tests
+
+`dotnet run --project tests/Druk.Tests -c Release -f net11.0`, and the same with `net10.0`.
+
+After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of golden.txt>` writes the new sums.
+
+The judges need Linux with qpdf, veraPDF and Poppler, some Python packages and a folder of TrueType fonts; the list is at the top of `eng/judge.py`:
+
+1. Unpack [PngSuite](http://www.schaik.com/pngsuite/) into a folder and run `python eng/make_pictures.py folder` to add JPEG files to it.
+2. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>` and `DRUK_PICTURES=<pictures>`.
+3. `python eng/judge.py <folder with the output> <pictures>`
+
+Samples: `dotnet run --project samples/Druk.Samples -c Release -f net11.0 -- <folder>`. Look at them after every change in the layout; no test notices that a page is ugly.
+
+Benchmark: `dotnet run --project bench/Druk.Bench -c Release`. It uses QuestPDF under its Community licence; check that you may use it too.

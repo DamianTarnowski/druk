@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Globalization;
 using Bench;
 
 // dotnet run -c Release --project bench/Druk.Bench [folder for the files]
 // Every measurement is a process of its own, so none of them warms the others up and the memory is that of one library.
+CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 (string Name, Func<byte[]> Make)[] makers =
 [
     ("Druk invoice", DrukFiles.Invoice), ("QuestPDF invoice", QuestFiles.Invoice), ("MigraDoc invoice", MigraFiles.Invoice),

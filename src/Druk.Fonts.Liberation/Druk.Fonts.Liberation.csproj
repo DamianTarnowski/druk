@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks> <!-- data only, the same for every version -->
     <Description>The Liberation Sans, Serif and Mono fonts for Druk. They have the widths of Arial, Times New Roman and Courier New.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>

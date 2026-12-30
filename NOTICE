@@ -1,0 +1,17 @@
+Druk
+Copyright 2026 Damian Tarnowski
+
+The library in src/Druk was written from the specifications of the formats and
+contains no code from other projects.
+
+Liberation fonts
+----------------
+src/Druk.Fonts.Liberation contains the Liberation fonts 2.1.5, unmodified.
+
+Digitized data copyright (c) 2010 Google Corporation
+with Reserved Font Arimo, Tinos and Cousine.
+Copyright (c) 2012 Red Hat, Inc.
+with Reserved Font Name Liberation.
+
+They are licensed under the SIL Open Font License, Version 1.1, which is in
+src/Druk.Fonts.Liberation/Fonts/OFL.txt.

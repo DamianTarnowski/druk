@@ -1,1 +1,59 @@
 # Druk
+
+Invoices, letters and reports as PDF and PDF/A, for .NET 10 and 11. *Druk* is Polish for "print".
+
+```csharp
+using Druk;
+using Druk.Fonts;
+
+var invoice = new Document
+{
+    Font = Liberation.Sans,
+    Title = "Invoice 2026/147",
+    Language = "en-GB",
+    Page = new() { Footer = new Paragraph("Page ", new PageNumber(), " of ", new PageCount()) { Align = Align.Right } },
+    Body =
+    [
+        new Heading(1, "Invoice 2026/147"),
+        new Row("Signpost Ltd\n12 Mill Lane, York", "Upper Springs Council\n1 Church Square"),
+        new Table(Width.Share(), Width.Auto, new(Width.Auto, Align.Right))
+        {
+            Header = [new("Item", "Quantity", "Price")],
+            Rows = [new("Road sign", "8", "£1,498.72"), new("Fitting", "22", "£10,164.88")],
+            RowLine = new(0.5, Colour.Grey(200)),
+        },
+        new Paragraph("To pay: ", new Text("£11,663.60", TextStyle.Strong)) { Align = Align.Right },
+        new QrCode("https://example.com/pay/147"),
+    ],
+};
+
+if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf) File.WriteAllBytes("invoice.pdf", pdf.Bytes);
+```
+
+![An invoice, a letter and a page of a report](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/samples.png)
+
+- **A document is plain data**: a tree of immutable records that you can build, compare and test like any other value.
+- **The same document gives the same bytes** on Windows, Linux and macOS, x64 and ARM. Nothing comes from a clock, a random number or the fonts of the system.
+- **Nothing goes wrong quietly.** A character that no font has, a table that does not add up or a link to nowhere is a refusal with a reason, not a question mark on the paper and not an exception.
+
+## What it does
+
+| | |
+|---|---|
+| Layout | columns, rows, frames, lists, tables with merged cells and a header on every page, headers and footers with page numbers, watermarks |
+| Text | TrueType fonts cut down to what is used, kerning, fallback fonts, justified text with line breaks chosen for the whole paragraph, no single lines left at the end or top of a page |
+| Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, dates and references such as *art. 15* stay in one piece |
+| Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels; QR codes as shapes |
+| File | PDF 1.7, PDF/A-2b and PDF/A-2u, bookmarks, links, metadata |
+
+It does not read PDF files, turn HTML into PDF or make forms. Scripts whose letters join or change places, such as Arabic and Devanagari, are not supported, nor are fonts with PostScript outlines (`.otf`).
+
+## Nothing underneath
+
+Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 16 ms. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
+
+`Druk.Fonts.Liberation` is a separate package with the Liberation fonts, which take the same room as Arial, Times New Roman and Courier New. Any other TrueType font works through `Font.Load`.
+
+## Status
+
+Early development. No package on NuGet yet, and the API may change.
