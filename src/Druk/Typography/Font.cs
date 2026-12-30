@@ -7,7 +7,7 @@ using Druk.Typography;
 namespace Druk;
 
 /// <summary>
-/// One font read from a TrueType file. It can be shared by any number of documents and threads. Only the characters a document uses are put into the PDF.
+/// One font read from a TrueType or OpenType file. It can be shared by any number of documents and threads. Only the characters a document uses are put into the PDF.
 /// </summary>
 public sealed class Font
 {
@@ -15,6 +15,7 @@ public sealed class Font
 
     private readonly FontTable _glyf, _loca, _hmtx, _cmap;
     private readonly Dictionary<string, FontTable> _tables;
+    private readonly CompactFont? _compact; // outlines of an .otf; those of a .ttf are in the two tables above
     private readonly Kerning _kerning;
     private readonly bool _longOffsets, _wideMap;
     private readonly int _metrics;
@@ -35,9 +36,10 @@ public sealed class Font
         _metrics = hhea.U16(34);
         _hmtx = Table("hmtx");
         if (_metrics == 0 || _metrics > GlyphCount || _hmtx.Length < 4 * _metrics + 2 * (GlyphCount - _metrics)) throw new DamagedFontException("The font has too few glyph widths.");
-        _glyf = Table("glyf");
-        _loca = Table("loca");
-        if (_loca.Length < (GlyphCount + 1) * (_longOffsets ? 4 : 2)) throw new DamagedFontException("The font has too few glyph positions.");
+        if (!_tables.ContainsKey("glyf") && _tables.ContainsKey("CFF2")) throw new DamagedFontException("Variable fonts with PostScript outlines are not supported, only those with one weight (.otf).");
+        if (!_tables.ContainsKey("glyf") && _tables.ContainsKey("CFF ")) _compact = new(Table("CFF "), GlyphCount, UnitsPerEm);
+        else (_glyf, _loca) = (Table("glyf"), Table("loca"));
+        if (_compact is null && _loca.Length < (GlyphCount + 1) * (_longOffsets ? 4 : 2)) throw new DamagedFontException("The font has too few glyph positions.");
 
         CapHeight = Ascender * 7 / 10;
         if (_tables.TryGetValue("OS/2", out var os2) && os2.Length >= 78)
@@ -62,7 +64,8 @@ public sealed class Font
         Name = ReadName() ?? "Font";
         (_cmap, _wideMap) = ReadMap();
         _kerning = new(_tables.GetValueOrDefault("GPOS"), _tables.GetValueOrDefault("kern"));
-        for (var glyph = 0; glyph < GlyphCount; glyph++) GlyphData((ushort)glyph); // every outline has to lie inside the file
+        if (_compact is null)
+            for (var glyph = 0; glyph < GlyphCount; glyph++) GlyphData((ushort)glyph); // every outline has to lie inside the file
     }
 
     /// <summary>PostScript name, such as <c>LiberationSans-Bold</c>.</summary>
@@ -73,6 +76,9 @@ public sealed class Font
 
     /// <summary>Whether the font calls itself italic.</summary>
     public bool IsItalic { get; }
+
+    /// <summary>Whether the outlines are PostScript ones, which a PDF holds in another way.</summary>
+    internal bool IsCompact => _compact is not null;
 
     internal bool IsFixedPitch { get; }
     internal int UnitsPerEm { get; }
@@ -86,11 +92,11 @@ public sealed class Font
     internal double ItalicAngle { get; }
     internal (int Left, int Bottom, int Right, int Top) Box { get; }
 
-    /// <summary>Reads a TrueType font (.ttf).</summary>
+    /// <summary>Reads a font: TrueType (.ttf) or OpenType with PostScript outlines (.otf). Variable fonts of the second kind and collections (.ttc) are refused.</summary>
     /// <exception cref="InvalidDataException">The file is damaged, of another kind, or does not allow embedding.</exception>
     public static Font Load(ReadOnlySpan<byte> data) => TryLoad(data, out var font, out var problem) ? font : throw new InvalidDataException(problem);
 
-    /// <summary>Reads a TrueType font (.ttf) that may be anything, for example one uploaded by a user.</summary>
+    /// <summary>Reads a font (.ttf, .otf) that may be anything, for example one uploaded by a user.</summary>
     /// <param name="data">The file.</param>
     /// <param name="font">The font, if it can be used.</param>
     /// <param name="problem">What is wrong with it, if it cannot.</param>
@@ -137,11 +143,10 @@ public sealed class Font
         if (data.Length < 12) throw new DamagedFontException("Not a font file.");
         _ = file.U32(0) switch
         {
-            0x00010000 or 0x74727565 => true,
-            0x4F54544F => throw new DamagedFontException("Fonts with PostScript outlines (.otf) are not supported yet, only TrueType ones (.ttf)."),
-            0x74746366 => throw new DamagedFontException("Font collections (.ttc) are not supported, only single fonts (.ttf)."),
-            0x774F4646 or 0x774F4632 => throw new DamagedFontException("Web fonts (.woff, .woff2) are not supported, only TrueType ones (.ttf)."),
-            _ => throw new DamagedFontException("Not a TrueType font."),
+            0x00010000 or 0x74727565 or 0x4F54544F => true,
+            0x74746366 => throw new DamagedFontException("Font collections (.ttc) are not supported, only single fonts (.ttf, .otf)."),
+            0x774F4646 or 0x774F4632 => throw new DamagedFontException("Web fonts (.woff, .woff2) are not supported, only the files they are made from (.ttf, .otf)."),
+            _ => throw new DamagedFontException("Not a TrueType or OpenType font."),
         };
         var tables = new Dictionary<string, FontTable>(StringComparer.Ordinal);
         for (var i = 0; i < file.U16(4); i++)
@@ -244,13 +249,14 @@ public sealed class Font
     }
 
     /// <summary>
-    /// A font file with only these glyphs, numbered in this order after the empty box that every font starts with. Hinting stays out: it is more than half of
-    /// many fonts and matters only on screens with large pixels. Tables a PDF reader does not look at stay out as well.
+    /// A font with only these glyphs, numbered in this order after the empty box that every font starts with. Hinting stays out: it is more than half of
+    /// many fonts and matters only on screens with large pixels. Tables a PDF reader does not look at stay out as well; of an .otf only the outlines are left.
     /// </summary>
     internal byte[] Subset(IReadOnlyList<ushort> glyphs)
     {
         var order = new List<ushort>(glyphs.Count + 16) { 0 };
         order.AddRange(glyphs);
+        if (_compact is not null) return _compact.Subset(order, Advance, Name, Box, MostBytes);
         var parts = new Dictionary<ushort, ushort>(); // where a part of a composed glyph, such as an accent, will be
         for (var i = order.Count - 1; i >= 0; i--) parts[order[i]] = (ushort)i;
 

@@ -10,7 +10,7 @@ namespace Druk.Tests;
 
 /// <summary>
 /// Writes what outside programs judge in eng/judge.py. Runs only with DRUK_JUDGE set to a folder. DRUK_FONTS and DRUK_PICTURES may name folders with more
-/// fonts (.ttf) and pictures (.png, .jpg).
+/// fonts (.ttf, .otf) and pictures (.png, .jpg).
 /// </summary>
 public class JudgeFiles
 {
@@ -79,12 +79,15 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>Every character up to U+2FFF that stands on its own and is written from the left.</summary>
+    private static string Characters() => string.Concat(Enumerable.Range(0x21, 0x2FFF).Where(code => code is not (0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5) && char.GetUnicodeCategory((char)code) is not (UnicodeCategory.Control or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Format
+            or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark) && code is < 0x590 or > 0x8FF).Select(code => (char)code));
+
     [Fact]
     public void Text()
     {
         var folder = In("text");
-        var characters = string.Concat(Enumerable.Range(0x21, 0x2FFF).Where(code => code is not (0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5) && char.GetUnicodeCategory((char)code) is not (UnicodeCategory.Control or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Format
-            or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark) && code is < 0x590 or > 0x8FF).Select(code => (char)code));
+        var characters = Characters();
         foreach (var (family, name) in new[] { (Liberation.Sans, "sans"), (Liberation.Serif, "serif"), (Liberation.Mono, "mono") })
         {
             var known = characters.Where(ch => family.Regular.Has(new(ch))).Chunk(24).Select(part => new string(part)).ToArray();
@@ -113,18 +116,26 @@ public class JudgeFiles
             (Typography.Script.Cyrillic, "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя"),
             (Typography.Script.Greek, "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωάέήίόύώ"),
         };
-        foreach (var path in Given("DRUK_FONTS", ".ttf"))
+        // Two made by hand have what others seldom do, such as a letter that says which two it is made of.
+        string[] made = [Path.Combine(folder, "made-names.otf"), Path.Combine(folder, "made-numbers.otf")];
+        for (var i = 0; i < 2; i++) File.WriteAllBytes(made[i], OutlineTests.CapitalsFile(numbered: i == 1));
+        foreach (var path in Given("DRUK_FONTS", ".ttf", ".otf").Concat(made))
         {
+            var name = Path.GetFileName(path);
             var font = Font.Load(File.ReadAllBytes(path));
             var lines = new StringBuilder();
             foreach (var (script, letters) in scripts)
                 foreach (var left in letters)
                     foreach (var right in letters)
                         if (font.Glyph(left) != 0 && font.Glyph(right) != 0) lines.Append(CultureInfo.InvariantCulture, $"{script} {(int)left} {(int)right} {Kern(font, script, left, right)}\n");
-            File.WriteAllText(Path.Combine(folder, Path.GetFileNameWithoutExtension(path) + ".txt"), lines.ToString());
+            File.WriteAllText(Path.Combine(folder, name + ".txt"), lines.ToString());
             // The same letters printed, for looking into the part of the font that is in the file.
             var known = string.Concat(scripts[0].Item2.Where(letter => font.Glyph(letter) != 0));
-            File.WriteAllBytes(Path.Combine(folder, Path.GetFileNameWithoutExtension(path) + ".pdf"), (Document(known) with { Font = new(font) }).Print().Bytes);
+            File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), (Document(known) with { Font = new(font) }).Print().Bytes);
+            if (!font.IsCompact) continue;
+            // PostScript outlines are written anew, one by one, so more of them are looked at, and by those who know the rules of archives.
+            var many = Document([.. (Characters() + string.Concat(Enumerable.Range(0x4E00, 2000).Select(code => (char)code))).Where(letter => font.Has(new(letter))).Chunk(40).Select(part => (Block)new string(part))]) with { Font = new(font) };
+            foreach (var standard in new[] { PdfStandard.PdfA2b, PdfStandard.PdfA2u }) File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), many.Print(new() { Standard = standard }).Bytes);
         }
         Done(folder);
 
