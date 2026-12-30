@@ -11,14 +11,14 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 | PDF 1.7, PDF/A-2b, PDF/A-2u, bookmarks, links, metadata | done |
 | PDF/A-3 with attached files, invoices with their data as XML (Factur-X, ZUGFeRD 2) | done |
 | Own compression, so that files are the same everywhere | done |
+| Package on NuGet | previews |
 | Use in real programs | under way |
 
 ## Order
 
 1. First users: letters and invoices of real programs move over, and what they miss comes first.
-2. First package on NuGet.
-3. Tagged PDF (PDF/UA), so that a screen reader knows a heading from a table. Much of what it needs is in the model; what an image or a merged cell means is not.
-4. Text cut to a number of lines, hyphenation, fonts with PostScript outlines, digital signatures.
+2. Tagged PDF (PDF/UA), so that a screen reader knows a heading from a table. Much of what it needs is in the model; what an image or a merged cell means is not.
+3. Text cut to a number of lines, hyphenation, fonts with PostScript outlines, digital signatures.
 
 ## Who checks the files
 

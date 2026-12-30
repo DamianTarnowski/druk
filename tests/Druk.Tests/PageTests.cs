@@ -278,6 +278,87 @@ public class PageTests
         }
     }
 
+    [Fact]
+    public void A_table_without_rows_may_end_where_the_page_does()
+    {
+        var table = new Table(200) { Padding = 0, Header = [new("H")] };
+        foreach (var less in new[] { 0, 0.004, 0.009 })
+        {
+            var document = Document(table, new Spacer(30)) with { Page = new() { Width = 200, Height = LineHeight - less, Margins = 0 }, Gap = 0 };
+            Assert.Equal(["H"], document.Read().Lines(1));
+        }
+    }
+
+    [Fact]
+    public void A_frame_nobody_can_see_takes_as_much_room_as_one_with_a_background()
+    {
+        var page = new PageSetup { Width = 200, Height = 100, Margins = 0 };
+        Frame high = new("a") { MinHeight = 150 }, empty = new(new Spacer(0)) { MinHeight = 40 };
+        foreach (var blocks in new Block[][]
+        {
+            [high, "b"], [new Column(high), "b"], [new Frame(high), "b"], [new Row(high), "b"], [new List(high), "b"], [new Frame("a") { MinHeight = 80 }, empty, "b"],
+            [new Column(new Frame("a") { MinHeight = 80 }, empty), "b"], [new Row(new Column(new Frame("a") { MinHeight = 80 }, empty) { Gap = 0 }), "b"],
+        })
+        {
+            double[] tops = [.. new[] { false, true }.Select(seen => (Document([.. blocks.Select(block => Seen(block, seen))]) with { Page = page, Gap = 0 }).Read().Text(2)[^1].Top)];
+            Assert.Equal(tops[1], tops[0], 0.02);
+            Assert.True(tops[0] > 40, $"{tops[0]}");
+        }
+
+        static Block Seen(Block block, bool seen) => block switch
+        {
+            Frame frame => frame with { Content = Seen(frame.Content, seen), Background = seen ? Colour.Grey(200) : null },
+            Column column => new Column([.. column.Blocks.Select(inside => Seen(inside, seen))]) { Gap = column.Gap },
+            Row row => new Row([.. row.Items.Select(item => item with { Content = Seen(item.Content, seen) })]),
+            List list => new List([.. list.Items.Select(item => Seen(item, seen))]),
+            _ => block,
+        };
+    }
+
+    [Fact]
+    public void Pages_that_end_just_where_a_block_does_are_like_any_other()
+    {
+        // All heights are whole tens, give or take what rounding may do, so blocks and pages end together all the time.
+        var several = 0;
+        for (var seed = 0; seed < 3000; seed++)
+        {
+            double[] off = [0, 0, 0.004, -0.004, 1e-13, -1e-13];
+            var pages = new List<string>();
+            foreach (var seen in new[] { false, true })
+            {
+                var random = new Random(seed);
+                var names = 0;
+                var document = Document(Some(0)) with { Page = new() { Width = 200, Height = random.Next(3, 12) * 10 + off[random.Next(6)], Margins = 0 }, Gap = 0 };
+                var done = document.ToPdf() as PdfResult.Done;
+                Assert.True(done is not null, $"{seed} was refused");
+                if (seen && done.Pages > 1) several++;
+                // A frame has the same height whether it can be seen or not, so all that follows stands on the same page.
+                pages.Add(string.Join(' ', done.Places.OrderBy(place => place.Key, StringComparer.Ordinal)));
+
+                Block Any(int depth) => random.Next(depth > 3 ? 4 : 9) switch
+                {
+                    0 => Named(),
+                    1 => new Spacer(Tens(6)),
+                    2 => new Table(Width.Share()) { Padding = 0, Header = [new(Named(false))] },
+                    3 => new Table(Width.Share()) { Padding = 0 },
+                    4 => new Frame(Some(depth)) { MinHeight = Tens(20), Background = seen ? Colour.Grey(200) : null },
+                    5 => new Row(Some(depth), Some(depth)),
+                    6 => new List(Some(depth)) { Indent = 0 },
+                    7 => new Table(Width.Share()) { Padding = 0, Rows = [new(Some(depth)), new(Some(depth))] },
+                    _ => Some(depth),
+                };
+
+                Column Some(int depth) => new([Named(), .. Enumerable.Range(0, random.Next(0, 4)).Select(_ => Any(depth + 1))]);
+
+                Frame Named(bool id = true) => new("a") { MinHeight = 10, Width = 20, Style = new() { Size = 8 }, Id = id ? $"n{names++}" : null };
+
+                double Tens(int most) => random.Next(1, most) * 10 + off[random.Next(6)];
+            }
+            Assert.True(pages[0] == pages[1], $"{seed}: {pages[0]} but {pages[1]}");
+        }
+        Assert.True(several > 1000, $"Only {several} had more than one page.");
+    }
+
     /// <summary>The heights of all rectangles that are filled, page after page.</summary>
     private static double[] Heights(PrintedFile file) =>
         [.. file.Pages.SelectMany(page => System.Text.Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(page), "Contents"))).Split('\n'))

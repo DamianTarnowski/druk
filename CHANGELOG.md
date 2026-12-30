@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-preview.2
+
+- A table with a header and no rows no longer throws an exception when it ends just where the page does and empty room follows.
+- A frame with a `MinHeight` takes the same room whether it has a background or not. Before, the part of it that went to the next page was left out when nobody could see it, and what followed stood too high.
+
 ## 0.1.0-preview.1 (2026-12-30)
 
 First package.

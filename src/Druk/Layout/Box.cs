@@ -43,20 +43,24 @@ internal abstract class Box
     /// <summary>Whether there is nothing left to print, so that no page has to be started for it.</summary>
     public virtual bool Nothing => false;
 
+    /// <summary>Whether what follows can do without it: there is nothing to print, and nobody asked for the room it takes.</summary>
+    public bool Idle => Nothing && Least <= 0;
+
     /// <summary>Takes the shortest possible part off the end, to go along with what follows.</summary>
     public Cut? SplitEnd() => Solid ? null : Finish(DivideEnd());
 
-    /// <summary>The same with less empty room at its end, so that it is no higher than this. That has to be enough for <see cref="Least"/>.</summary>
+    /// <summary>The same with less empty room at its end, so that it is no higher than this. It never gets lower than <see cref="Least"/>.</summary>
     public Box Shorten(double height)
     {
-        var box = Shortened(height);
+        if (Least >= Height || height >= Height) return this;
+        var box = Shortened(Math.Max(height, Least));
         (box.Before, box.After, box.KeepWithNext, box.Solid, box.Id, box.Bookmark) = (Before, After, KeepWithNext, Solid, Id, Bookmark);
         return box;
     }
 
     protected virtual double LeastHeight() => Height;
 
-    /// <summary>Only asked for when <see cref="Least"/> is less than the height.</summary>
+    /// <summary>Only asked for when <see cref="Least"/> is less than the height, and never for less than that.</summary>
     protected virtual Box Shortened(double height) => this;
 
     protected virtual Cut? Divide(double room, bool force) => null;
@@ -131,13 +135,13 @@ internal sealed class ColumnBox : Box
     private readonly Parts<Box> _parts;
     private readonly double _gap;
     private readonly double[] _tops; // of every box in the full list, as if it were never divided
-    private readonly int _seen; // from this place on the full list has nothing to print
+    private readonly (int Seen, int Needed) _ends; // from the first place on the full list has nothing to print, from the second on it is idle
 
-    public ColumnBox(Box[] boxes, double gap) : this(new(boxes, 0, boxes.Length), gap, Tops(boxes, gap), Seen(boxes)) { }
+    public ColumnBox(Box[] boxes, double gap) : this(new(boxes, 0, boxes.Length), gap, Tops(boxes, gap), Ends(boxes)) { }
 
-    private ColumnBox(Parts<Box> parts, double gap, double[] tops, int seen)
+    private ColumnBox(Parts<Box> parts, double gap, double[] tops, (int Seen, int Needed) ends)
     {
-        (_parts, _gap, _tops, _seen) = (parts, gap, tops, seen);
+        (_parts, _gap, _tops, _ends) = (parts, gap, tops, ends);
         var (start, end) = parts.Whole;
         double height = 0;
         if (parts.First is { } first) height += first.Height + (parts.Count > 1 ? Between(first, parts[1]) : 0);
@@ -156,19 +160,37 @@ internal sealed class ColumnBox : Box
     {
         get
         {
-            var count = _parts.Count;
-            var (start, end) = _parts.Whole;
-            if (_parts.Last is null) count -= Math.Max(0, end - Math.Max(start, _seen));
+            var count = Without(_ends.Seen);
             while (count > 0 && _parts[count - 1].Nothing) count--;
             return count;
         }
     }
 
-    private static int Seen(Box[] boxes)
+    /// <summary>How many there are up to the last one that is not idle.</summary>
+    private int Needed
     {
-        var count = boxes.Length;
-        while (count > 0 && boxes[count - 1].Nothing) count--;
-        return count;
+        get
+        {
+            var count = Without(_ends.Needed);
+            while (count > 0 && _parts[count - 1].Idle) count--;
+            return count;
+        }
+    }
+
+    /// <summary>How many boxes there are, without those that stand in the full list from this place on.</summary>
+    private int Without(int place)
+    {
+        var (start, end) = _parts.Whole;
+        return _parts.Last is null ? _parts.Count - Math.Max(0, end - Math.Max(start, place)) : _parts.Count;
+    }
+
+    private static (int Seen, int Needed) Ends(Box[] boxes)
+    {
+        var needed = boxes.Length;
+        while (needed > 0 && boxes[needed - 1].Idle) needed--;
+        var seen = needed;
+        while (seen > 0 && boxes[seen - 1].Nothing) seen--;
+        return (seen, needed);
     }
 
     private static double[] Tops(Box[] boxes, double gap)
@@ -189,11 +211,11 @@ internal sealed class ColumnBox : Box
         return _parts.First is { } first ? first.Height + Between(first, _parts.All[start]) + _tops[start + index - 1] - _tops[start] : _tops[start + index] - _tops[start];
     }
 
-    protected override double LeastHeight() => Printing is > 0 and var count ? Top(count - 1) + _parts[count - 1].Least : 0;
+    protected override double LeastHeight() => Needed is > 0 and var count ? Top(count - 1) + _parts[count - 1].Least : 0;
 
     protected override Box Shortened(double height)
     {
-        var count = Printing;
+        var count = Needed;
         if (count == 0) return Part(_parts.Before(0));
         double room = height - Top(count - 1);
         return Part(_parts[count - 1] is var last && last.Height <= room ? _parts.Before(count) : _parts.Before(count - 1, last.Shorten(room)));
@@ -265,9 +287,9 @@ internal sealed class ColumnBox : Box
         return at == 0 ? null : new(at == index && above is not null ? above : Part(_parts.Before(at)), Part(_parts.After(at)));
     }
 
-    private Cut At(int index, Cut cut) => new(Part(_parts.Before(index, cut.First)), Part(_parts.After(index + 1, cut.Rest.Nothing ? null : cut.Rest)));
+    private Cut At(int index, Cut cut) => new(Part(_parts.Before(index, cut.First)), Part(_parts.After(index + 1, cut.Rest.Idle ? null : cut.Rest)));
 
-    private ColumnBox Part(Parts<Box> parts) => new(parts, _gap, _tops, _seen) { Shift = Shift };
+    private ColumnBox Part(Parts<Box> parts) => new(parts, _gap, _tops, _ends) { Shift = Shift };
 }
 
 /// <summary>Boxes side by side.</summary>
