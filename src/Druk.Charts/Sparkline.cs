@@ -32,7 +32,7 @@ public sealed record Sparkline : Canvas
         foreach (var value in Values) if (!(Math.Abs(value) <= Scale.Most) && !double.IsNaN(value)) throw space.Refuse(FormattableString.Invariant($"A number of a small line is {value}."));
         var known = Values.Where(double.IsFinite).ToArray();
         if (known.Length == 0) return new(space.Width, Height) { Description = "" };
-        double dot = LineWidth * 1.6, low = known.Min(), high = known.Max(), width = space.Width - 2 * dot, height = Height - 2 * dot;
+        double dot = Math.Min(LineWidth * 1.6, Height / 4), low = known.Min(), high = known.Max(), width = space.Width - 2 * dot, height = Height - 2 * dot;
         if (!(width > 0)) throw space.Refuse("There is no room for a small line.");
         Shape.Point At(int i) => new(dot + (Values.Count == 1 ? width : width * i / (Values.Count - 1)), dot + (high > low ? (high - Values[i]) / (high - low) * height : height / 2));
         var shapes = new List<Shape>();
@@ -41,6 +41,7 @@ public sealed record Sparkline : Canvas
         {
             for (end = start; end < Values.Count && !double.IsNaN(Values[end]); end++) last = end;
             if (end - start > 1) shapes.Add(new Shape.Polyline([.. Enumerable.Range(start, end - start).Select(At)]) { Stroke = new Pen(LineWidth, Colour) { Join = LineJoin.Round, Cap = LineCap.Round } });
+            else if (end - start == 1) shapes.Add(new Shape.Ellipse(At(start).X, At(start).Y, Math.Min(LineWidth, dot)) { Fill = Colour });
         }
         shapes.Add(new Shape.Ellipse(At(last).X, At(last).Y, dot) { Fill = Colour });
         var places = Scale.Places(known);

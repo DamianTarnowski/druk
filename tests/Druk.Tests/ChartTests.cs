@@ -158,6 +158,44 @@ public class ChartTests
     }
 
     [Fact]
+    public void Axes_that_were_asked_for_have_numbers_on_them()
+    {
+        static string[] Said(Chart chart) => [.. Draw(chart).Shapes.OfType<Shape.Label>().Select(label => label.Text)];
+        // Two values alike, and an axis that ends at them.
+        Assert.Contains("100", Said(new Chart(["a", "b"], new Trend("t", [100, 100])) { Axis = new() { To = 100 }, Labels = Labels.None }));
+        Assert.Contains("99", Said(new Chart(["a", "b"], new Trend("t", [99, 99])) { Axis = new() { To = 99 } }));
+        // An axis that starts below all values, but not at zero, and its mirror.
+        Said(new Chart(["a", "b", "c"], new Trend("t", [10, 20, 30])) { Axis = new() { From = 5 } });
+        Said(new Chart(["a", "b", "c"], new Trend("t", [-30, -20, -10]) { Filled = true }) { Axis = new() { To = -5 } });
+        // Between such ends, a number is found even where the usual step would jump over.
+        Assert.Contains("1,6", Said(new Chart(["a", "b"], new Trend("t", [1.3, 1.7])) { Axis = new() { From = 1.2, To = 1.8 }, Height = 40, Labels = Labels.None }));
+        Assert.Equal(PdfRejection.CannotDraw, Document(new Chart(["a", "b"], new Trend("t", [1.2, 1.8])) { Axis = new() { From = 1.1, To = 1.9, Step = 5 } }).Refuse());
+        Assert.Contains("0,000002", Said(new Chart(["a", "b"], new Trend("t", [0, 0.000005])) { Axis = new() { Step = 1e-6 } }));
+    }
+
+    [Fact]
+    public void Values_stand_over_their_own_bars()
+    {
+        // On a wide chart the bars are as thick as they may be, and close together.
+        var labels = Draw(new Chart(["a", "b"], new Bars("x", [100, 120]) { BelowZero = Colour.Black }, new Bars("y", [110, -140])) { Labels = Labels.All, Axis = new() { Hidden = true } }).Shapes.OfType<Shape.Label>();
+        var values = new[] { "100", "110", "120", "\u2212140" }.Select(text => labels.Single(label => label.Text == text).X).ToArray();
+        Assert.Equal((19, 19), (Math.Round(values[1] - values[0], 1), Math.Round(values[3] - values[2], 1)));
+        // A stack with bars on both sides of zero has a sum on each.
+        var stack = Draw(new Chart(["a"], new Bars("x", [100]), new Bars("y", [-80]), new Bars("z", [7])) { Stacked = true, Labels = Labels.All, Axis = new() { Hidden = true } }).Shapes.OfType<Shape.Label>().Select(label => label.Text).ToArray();
+        Assert.Contains("107", stack);
+        Assert.Contains("\u221280", stack);
+    }
+
+    [Fact]
+    public void What_a_program_leaves_out_is_as_usual()
+    {
+        var chart = new Chart(["a", null!], new Bars("x", [1, 2])) { Look = new() { Small = null!, Value = null!, Colours = null! }, Axis = null!, Limits = null! };
+        Document(chart, chart with { Look = null! }, new Shares(new Part("a", 1), new(null!, 2)) { Look = null!, Middle = "a\nb" }, new Sparkline([100, double.NaN, 10, 20]) { LineWidth = 4 }).Print();
+        Assert.Equal(PdfRejection.CannotDraw, Document(new Chart(["a"], new Bars("x", [1]) { Highlight = 1 })).Refuse());
+        Assert.Equal(PdfRejection.CannotDraw, Document(new Shares(new Part("a", 1)) { Size = 40, Middle = "far too many words for a small ring" }).Refuse());
+    }
+
+    [Fact]
     public void Any_chart_ends_in_a_file_or_a_refusal()
     {
         int drawn = 0, refused = 0;

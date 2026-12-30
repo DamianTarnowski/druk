@@ -22,7 +22,7 @@ public sealed record Shares : Canvas
     /// <summary>How wide and high the ring is, in points.</summary>
     public double Size { get; init; } = 110;
 
-    /// <summary>Words inside the ring, such as the sum.</summary>
+    /// <summary>Words inside the ring, such as the sum. <c>\n</c> starts a new line. They are made smaller when they need it.</summary>
     public string? Middle { get; init; }
 
     /// <summary>Leaves the amounts out and the percentages in.</summary>
@@ -32,13 +32,13 @@ public sealed record Shares : Canvas
     public Func<double, string>? Format { get; init; }
 
     /// <summary>Colours and letters.</summary>
-    public Look Look { get; init; } = new();
+    public Look Look { get; init => field = value ?? new(); } = new();
 
     /// <inheritdoc/>
     protected override Drawing Draw(CanvasSpace space)
     {
         ArgumentNullException.ThrowIfNull(space);
-        if (Parts.Count == 0) throw space.Refuse("A ring has no parts to show.");
+        if (Parts.Count is 0 or > 1000) throw space.Refuse($"A ring has {Parts.Count} parts; it can show from 1 to 1000.");
         if (!(Size >= 20 && Size <= 10_000)) throw space.Refuse(FormattableString.Invariant($"A ring is {Size} points wide; it has to be from 20 to 10000."));
         var sum = 0.0;
         for (var i = 0; i < Parts.Count; i++)
@@ -52,7 +52,8 @@ public sealed record Shares : Canvas
 
         var percents = Percents([.. Parts.Select(part => part.Value / sum * 100)]);
         var places = Scale.Places(Parts.Select(part => part.Value));
-        var amounts = Parts.Select(part => OnlyPercent ? "" : Format is { } format ? format(part.Value) ?? "" : Scale.Write(part.Value, places, space.Language, Parts.Max(other => other.Value) >= 10_000)).ToArray();
+        var largest = Parts.Max(part => part.Value);
+        var amounts = Parts.Select(part => OnlyPercent ? "" : Format is { } format ? format(part.Value) ?? "" : Scale.Write(part.Value, places, space.Language, largest >= 10_000)).ToArray();
 
         TextStyle plain = Look.Value with { Bold = false }, small = Look.Small with { Size = Look.Value.Size };
         double names = Parts.Max(part => space.Measure(part.Name ?? "", plain)), most = amounts.Max(amount => space.Measure(amount, small)), percent = percents.Max(text => space.Measure(text, Look.Value));
@@ -80,9 +81,18 @@ public sealed record Shares : Canvas
             if (amounts[i].Length > 0) shapes.Add(new Shape.Label(amounts[i], left + wide - percent - Apart, middle) { Style = small, Anchor = Druk.Align.Right, Vertical = VerticalAlign.Middle });
             shapes.Add(new Shape.Label(percents[i], left + wide, middle) { Style = Look.Value, Anchor = Druk.Align.Right, Vertical = VerticalAlign.Middle });
         }
-        if (!string.IsNullOrEmpty(Middle)) shapes.Add(new Shape.Label(Middle, x, y) { Style = Look.Value with { Size = Size * 0.13 }, Anchor = Druk.Align.Centre, Vertical = VerticalAlign.Middle, MaxWidth = inner * 1.7 });
+        if (!string.IsNullOrEmpty(Middle))
+        {
+            var lines = Middle.ReplaceLineEndings("\n").Split('\n');
+            var style = Look.Value with { Size = Size * 0.13 };
+            // Lines above and below the middle have less room, because the ring is round there.
+            var fits = lines.Select((line, i) => space.Measure(line, style) is var length && Math.Abs(i - (lines.Length - 1) / 2.0) * 1.25 + 0.4 is var far ? inner * 0.92 / Math.Sqrt(length * length / 4 + far * far * style.Size!.Value * style.Size.Value) : 1).Min();
+            if (fits * style.Size < Math.Min(5, Size * 0.13)) throw space.Refuse($"'{Middle}' does not fit inside the ring. Make the ring larger, or divide the words into lines.");
+            if (fits < 1) style = style with { Size = Math.Floor(style.Size!.Value * fits * 100) / 100 };
+            for (var i = 0; i < lines.Length; i++) shapes.Add(new Shape.Label(lines[i], x, y + (i - (lines.Length - 1) / 2.0) * 1.25 * style.Size!.Value) { Style = style, Anchor = Druk.Align.Centre, Vertical = VerticalAlign.Middle });
+        }
         var words = string.Join(", ", Parts.Select((part, i) => string.Join(' ', new[] { part.Name, amounts[i], percents[i] }.Where(word => !string.IsNullOrEmpty(word)))));
-        return new(Math.Max(left + wide, Size), height, shapes) { Description = string.IsNullOrEmpty(Middle) ? words : $"{Middle}: {words}" };
+        return new(Math.Max(left + wide, Size), height, shapes) { Description = string.IsNullOrEmpty(Middle) ? words : $"{Middle.ReplaceLineEndings(" ")}: {words}" };
     }
 
     /// <summary>Whole percentages that make a hundred together: those that lost most by rounding down get one more.</summary>

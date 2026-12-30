@@ -25,14 +25,29 @@ internal sealed record Scale(double From, double To, double[] Ticks, int Decimal
     {
         (low, high) = (axis.From ?? low, axis.To ?? high);
         if (high - low <= Math.Max(Math.Abs(low), Math.Abs(high)) * 1e-9) (low, high) = (axis.From ?? (axis.To is null && low > 0 ? 0 : low), axis.To ?? (high < 0 ? 0 : high == low && low == 0 ? 1 : high));
-        if (high - low <= 1e-9) high = low + Math.Max(1, Math.Abs(low));
+        if (high - low <= 1e-9)
+        {
+            var more = Math.Max(1, Math.Abs(low));
+            if (axis.To is null) high = low + more;
+            else low = high - more;
+        }
+        // Between two ends that were asked for, there may be no multiple of a large step.
+        while (axis.Step is null && Inside((high - low) / parts) < 2 && parts < 100) parts++;
         var (step, decimals) = axis.Step is { } asked ? (asked, Places([asked])) : Round((high - low) / parts, whole);
         double first = Math.Floor(low / step + 1e-9), last = Math.Ceiling(high / step - 1e-9);
         if (axis.From is not null) first = Math.Ceiling(low / step - 1e-9);
         if (axis.To is not null) last = Math.Floor(high / step + 1e-9);
         var ticks = new double[Math.Max(0, (int)(last - first) + 1)];
         for (var i = 0; i < ticks.Length; i++) ticks[i] = Math.Round((first + i) * step, decimals);
-        return new(axis.From ?? ticks[0], axis.To ?? ticks[^1], ticks, decimals);
+        ticks = Array.FindAll(ticks, tick => tick >= (axis.From ?? tick) - (high - low) * 1e-9 && tick <= (axis.To ?? tick) + (high - low) * 1e-9);
+        return new(axis.From ?? (ticks.Length > 0 ? ticks[0] : low), axis.To ?? (ticks.Length > 0 ? ticks[^1] : high), ticks, decimals);
+
+        int Inside(double least)
+        {
+            if (axis.From is null || axis.To is null) return 2;
+            var one = Round(least, whole).Step;
+            return (int)Math.Min(2, Math.Floor(high / one + 1e-9) - Math.Ceiling(low / one - 1e-9) + 1);
+        }
     }
 
     /// <summary>The next step of 1, 2, 2.5 or 5 with zeros, and how many decimal places its multiples need.</summary>
@@ -64,7 +79,7 @@ internal sealed record Scale(double From, double To, double[] Ticks, int Decimal
     {
         var places = 0;
         foreach (var value in values)
-            while (places < 6 && Math.Abs(value * Ten(places) - Math.Round(value * Ten(places))) > 1e-6 * Math.Max(1, Math.Abs(value * Ten(places)) * 1e-6)) places++;
+            while (places < 6 && Math.Abs(value * Ten(places) - Math.Round(value * Ten(places))) > 1e-7 * Math.Max(1, Math.Abs(value * Ten(places)) * 1e-6)) places++;
         return places;
     }
 
