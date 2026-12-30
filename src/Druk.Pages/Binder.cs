@@ -29,6 +29,12 @@ internal sealed partial class Binder
 
         public Dictionary<int, Drawing> Drawings { get; } = [];
 
+        /// <summary>The pages that come along, by themselves or drawn on others.</summary>
+        public HashSet<int> Used { get; } = [];
+
+        /// <summary>For what pages have in common, how many of those use it.</summary>
+        public Dictionary<object, int>? Users { get; set; }
+
         /// <summary>Layers that can be switched on and off, there and here.</summary>
         public List<(int Old, int New)> Layers { get; } = [];
 
@@ -41,6 +47,9 @@ internal sealed partial class Binder
     private sealed record Drawing(List<int> Streams)
     {
         public Flow? Flow { get; set; }
+
+        /// <summary>Whether all of it could be read.</summary>
+        public bool IsWhole { get; set; } = true;
 
         /// <summary>The number of its mended copy.</summary>
         public int Mended { get; set; }
@@ -78,6 +87,7 @@ internal sealed partial class Binder
         {
             if (!met.Add(page)) return;
             if (!_partOf.ContainsKey(page.Source)) _parts.Add(_partOf[page.Source] = new(page.Source));
+            _partOf[page.Source].Used.Add(page.Index);
             foreach (var layer in page.Under) Meet(layer.Page);
             foreach (var layer in page.Over) Meet(layer.Page);
         }
@@ -138,7 +148,7 @@ internal sealed partial class Binder
             streams.Add(Small(after));
         }
         else streams.AddRange(drawing.Streams.Select(stream => Number(part, stream)));
-        Resources(to.Text(" /Resources "), part, leaf.Resources, names);
+        Resources(to.Text(" /Resources "), part, page.Index, names);
         if (streams.Count > 0)
         {
             to.Text(" /Contents ");
@@ -155,7 +165,7 @@ internal sealed partial class Binder
     {
         List<Stamp> under = [.. page.Under.Select(layer => new Stamp(Form(layer.Page), Way(page, layer)))], over = [];
         foreach (var note in notes)
-            if ((note.IsField || !fieldsOnly) && Look(part, note) is { } look) over.Add(look);
+            if ((note.IsField || !fieldsOnly) && Look(part, note, page.Leaf.Turn) is { } look) over.Add(look);
         over.AddRange(page.Over.Select(layer => new Stamp(Form(layer.Page), Way(page, layer))));
         return (under, over);
     }
@@ -208,7 +218,7 @@ internal sealed partial class Binder
         var to = new ByteWriter(512).Text("/Type /XObject /Subtype /Form /BBox ");
         Write(to, leaf.Crop);
         if (part.Source.Resolve(leaf.Own["Group"], _work).AsDictionary is not null) Write(to.Text(" /Group "), part, leaf.Own["Group"]);
-        Resources(to.Text(" /Resources "), part, leaf.Resources, names);
+        Resources(to.Text(" /Resources "), part, page.Index, names);
         var number = _out.Reserve();
         if (drawing.Streams.Count == 1 && before.Length == 0 && !flow.Mended)
         {
@@ -216,7 +226,7 @@ internal sealed partial class Binder
             foreach (var key in (ReadOnlySpan<string>)["Filter", "DecodeParms", "DP"]) if (item.Stream!.Has(key)) Write(to.Text($" /{key} "), part, item.Stream[key]);
             _out.SetStream(number, Latin(to), part.Source.Raw(item, _work).Span, pack: false);
         }
-        else _out.SetStream(number, Latin(to), (byte[])[.. Encoding.Latin1.GetBytes(before), .. flow.Data, .. Encoding.Latin1.GetBytes(after)]);
+        else _out.SetStream(number, Latin(to), (byte[])[.. Encoding.Latin1.GetBytes(before), .. Flowing(part, drawing, withData: true).Data, .. Encoding.Latin1.GetBytes(after)]);
         if (plain) part.Forms[page.Index] = number;
         else _forms[page] = number;
         return number;
@@ -237,16 +247,21 @@ internal sealed partial class Binder
         }
     }
 
-    private Flow Flowing(Part part, Drawing drawing)
+    /// <summary>Reads a drawing. Its data are kept only when they had to be mended; otherwise they are where they were.</summary>
+    private Flow Flowing(Part part, Drawing drawing, bool withData = false)
     {
-        if (drawing.Flow is not null) return drawing.Flow;
+        if (drawing.Flow is { } known && (known.Mended || !withData)) return known;
         var all = new ByteWriter(4096);
         foreach (var stream in drawing.Streams)
         {
             if (all.Length > 0) all.Byte((byte)'\n');
-            all.Bytes(part.Source.Data(part.Source.Get(stream, _work), _work));
+            var data = part.Source.Data(part.Source.Get(stream, _work), _work);
+            drawing.IsWhole &= data is not null;
+            all.Bytes(data);
         }
-        return drawing.Flow = Flow.Read(all.ToArray(), _work);
+        var flow = Flow.Read(all.ToArray(), _work);
+        drawing.Flow = flow.Mended ? flow : flow with { Data = [] };
+        return flow;
     }
 
     /// <summary>A few operators, which often are the same for all pages.</summary>
@@ -256,28 +271,68 @@ internal sealed partial class Binder
         return number;
     }
 
-    private void Resources(ByteWriter to, Part part, Value resources, List<(string Name, int Form)> names)
+    /// <summary>
+    /// What a page draws with. Many programs, Druk among them, give all pages of a file the same fonts and pictures. When only some of those pages come along,
+    /// each takes what its drawing calls by name, or one page of a thousand would weigh as much as all.
+    /// </summary>
+    private void Resources(ByteWriter to, Part part, int index, List<(string Name, int Form)> names)
     {
+        var resources = part.Source.Pages[index].Resources;
         if (Dictionary(part, resources) is not { } all)
         {
             all = new();
             resources = default;
         }
-        if (names.Count == 0 && !resources.IsNull)
+        var called = resources.IsNull ? null : Called(part, index, all);
+        if (names.Count == 0 && called is null && !resources.IsNull)
         {
             Write(to, part, resources);
             return;
         }
         to.Text("<<");
-        for (var i = 0; i < all.Count; i++) if (all[i].Key != "XObject") Entry(to, part, all[i]);
-        if (names.Count > 0)
+        for (var i = 0; i < all.Count; i++)
+        {
+            var (key, value) = all[i];
+            if (key == "XObject") continue;
+            if (called is not null && Dictionary(part, value) is { } some)
+            {
+                Name(to, key);
+                to.Text("<<");
+                for (var j = 0; j < some.Count; j++) if (called.Contains(some[j].Key) || some[j].Key.StartsWith("Default", StringComparison.Ordinal)) Entry(to, part, some[j]);
+                to.Text(">>");
+            }
+            else Entry(to, part, all[i]);
+        }
+        if (names.Count > 0 || all.Has("XObject"))
         {
             to.Text("/XObject <<");
-            if (Dictionary(part, all["XObject"]) is { } drawn) for (var i = 0; i < drawn.Count; i++) Entry(to, part, drawn[i]);
+            if (Dictionary(part, all["XObject"]) is { } drawn) for (var i = 0; i < drawn.Count; i++) if (called?.Contains(drawn[i].Key) ?? true) Entry(to, part, drawn[i]);
             foreach (var (name, form) in names) to.Text($"/{name} {form} 0 R");
             to.Text(">>");
         }
         to.Text(">>");
+    }
+
+    /// <summary>What a page calls by name, when it shares its resources with pages that stay behind. Null when they may as well come along whole.</summary>
+    private HashSet<string>? Called(Part part, int index, Entries resources)
+    {
+        if (part.Used.Count == part.Source.Pages.Count) return null;
+        if (part.Users is null)
+        {
+            part.Users = [];
+            foreach (var page in part.Used) foreach (var one in part.Source.Shared(part.Source.Pages[page], _work)) part.Users[one] = part.Users.GetValueOrDefault(one) + 1;
+        }
+        var all = part.Source.Users(_work);
+        if (part.Source.Shared(part.Source.Pages[index], _work).All(one => all[one] == part.Users[one])) return null;
+        var drawing = Draw(part, index);
+        var flow = Flowing(part, drawing);
+        if (flow.Mended || !drawing.IsWhole) return null; // it may call for more than could be read
+        // Drawing within the drawing that names nothing of its own calls for what the page has.
+        foreach (var kind in (ReadOnlySpan<string>)["XObject", "Font"])
+            if (Dictionary(part, resources[kind]) is { } some)
+                for (var i = 0; i < some.Count; i++)
+                    if (flow.Names.Contains(some[i].Key) && Dictionary(part, some[i].Value) is { } one && (one["Subtype"].Is("Form") || one["Subtype"].Is("Type3")) && !one.Has("Resources")) return null;
+        return flow.Names;
     }
 
     private Entries? Dictionary(Part part, Value value) => part.Source.Resolve(value, _work).AsDictionary;

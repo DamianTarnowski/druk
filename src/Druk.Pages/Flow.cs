@@ -4,7 +4,7 @@ namespace Druk.Pages;
 /// What drawing leaves open at its end (ISO 32000-1, 7.8.2). Something drawn after it has to be drawn as if it had not been there, whatever the program that
 /// wrote it forgot to put back.
 /// </summary>
-internal sealed record Flow(byte[] Data, bool Mended, string Closing)
+internal sealed record Flow(byte[] Data, bool Mended, string Closing, HashSet<string> Names)
 {
     public static Flow Read(byte[] data, Work work)
     {
@@ -12,6 +12,9 @@ internal sealed record Flow(byte[] Data, bool Mended, string Closing)
         int depth = 0, marks = 0, at = 0, picture = -1, brackets = 0, bracket = 0;
         var inText = false;
         var end = data.Length;
+        var names = new HashSet<string>(); // everything that is called by a name, and some more
+        var known = names.GetAlternateLookup<ReadOnlySpan<char>>();
+        Span<char> name = stackalloc char[128];
         var loose = new List<int>(); // where more is put back than was kept
         while (at < data.Length)
         {
@@ -49,6 +52,9 @@ internal sealed record Flow(byte[] Data, bool Mended, string Closing)
                     continue;
                 case (byte)'/':
                     while (at < data.Length && !Reader.IsSpace(data[at]) && !Reader.IsDelimiter(data[at])) at++;
+                    var called = data.AsSpan(start + 1, at - start - 1);
+                    if (called.Length > 128 || called.Contains((byte)'#')) names.Add(new Reader(data, start, work).Next().AsName!);
+                    else known.Add(name[..System.Text.Encoding.Latin1.GetChars(called, name)]);
                     continue;
                 case (byte)')' or (byte)'{' or (byte)'}':
                     continue;
@@ -83,10 +89,10 @@ internal sealed record Flow(byte[] Data, bool Mended, string Closing)
         if (inText) closing.Append("ET ");
         for (; marks > 0 && closing.Length < 4000; marks--) closing.Append("EMC ");
         for (; depth > 0 && closing.Length < 8000; depth--) closing.Append("Q ");
-        if (loose.Count == 0 && end == data.Length) return new(data, false, closing.ToString());
+        if (loose.Count == 0 && end == data.Length) return new(data, false, closing.ToString(), names);
         data = data[..end];
         foreach (var place in loose) if (place < end) data[place] = (byte)' ';
-        return new(data, true, closing.ToString());
+        return new(data, true, closing.ToString(), names);
     }
 
     /// <summary>The place after a picture that stands among the drawing, or -1 when it does not end.</summary>
@@ -106,24 +112,30 @@ internal sealed record Flow(byte[] Data, bool Mended, string Closing)
             {
                 var after = at + (int)size;
                 while (after < data.Length && after < at + size + 4 && Reader.IsSpace(data[after])) after++;
-                if (IsEnd(data, after)) return after + 2;
+                if (IsWord(data, after)) return after + 2;
             }
         }
+        var perhaps = -1;
         for (var from = at; ;)
         {
             var next = data.AsSpan(Math.Min(from, data.Length)).IndexOf("EI"u8);
             work.Add((next < 0 ? data.Length : next) / 8 + 4);
-            if (next < 0) return -1;
+            if (next < 0) return perhaps;
             from += next;
-            if (Reader.IsSpace(data[from - 1]) && IsEnd(data, from)) return from + 2;
+            if (Reader.IsSpace(data[from - 1]) && IsWord(data, from))
+            {
+                if (IsEnd(data, from)) return from + 2;
+                if (perhaps < 0) perhaps = from + 2; // better than none
+            }
             from += 2;
         }
     }
 
-    /// <summary>Whether the word for the end of a picture is here and what follows reads as drawing, not as more of the picture.</summary>
+    private static bool IsWord(byte[] data, int at) => at + 2 <= data.Length && data[at] == 'E' && data[at + 1] == 'I' && (at + 2 == data.Length || Reader.IsSpace(data[at + 2]));
+
+    /// <summary>Whether what comes after the word for the end of a picture reads as drawing, not as more of the picture.</summary>
     private static bool IsEnd(byte[] data, int at)
     {
-        if (at + 2 > data.Length || data[at] != 'E' || data[at + 1] != 'I' || at + 2 < data.Length && !Reader.IsSpace(data[at + 2])) return false;
         for (var i = at + 2; i < data.Length && i < at + 14; i++) if (data[i] is not (>= 32 and < 127) && !Reader.IsSpace(data[i]) || data[i] == 0) return false;
         return true;
     }

@@ -22,23 +22,26 @@ internal sealed partial class Binder
     }
 
     /// <summary>What a field or a note looks like, as something to draw on its page (ISO 32000-1, 12.5.5), or null when there is nothing to see.</summary>
-    private Stamp? Look(Part part, Note note)
+    private Stamp? Look(Part part, Note note, int turn)
     {
         if (note.Kind is "Link" or "Popup") return null;
         var about = note.About;
-        var hidden = ((part.Source.Resolve(about["F"], _work).AsInteger ?? 0) & (2 | 32)) != 0;
+        var flags = part.Source.Resolve(about["F"], _work).AsInteger ?? 0;
+        var hidden = (flags & (2 | 32)) != 0;
         if (note.IsField)
         {
             part.Lost.Add(PagesLoss.Fields);
             if (Handed(part, about, "FT").Is("Sig") && Handed(part, about, "V").AsDictionary is not null) part.Lost.Add(PagesLoss.Signatures);
             if (about.Has("A") || about.Has("AA")) part.Lost.Add(PagesLoss.Actions);
         }
+        else if (note.Kind == "FileAttachment") part.Lost.Add(PagesLoss.Attachments);
         if (hidden) return null;
         var place = Dictionary(part, about["AP"])?["N"] ?? default;
         if (Shown(place) is not { } look)
         {
             if (note.IsField && Handed(part, about, "FT") is var field && (field.Is("Tx") || field.Is("Ch")) && Handed(part, about, "V") is { Kind: Kind.Text or Kind.Array or Kind.Name or Kind.Dictionary } said && said.AsText is not [])
                 part.Lost.Add(PagesLoss.UnseenFields);
+            if (!note.IsField) part.Lost.Add(PagesLoss.UnseenNotes);
             return null;
         }
         if (part.Source.Rectangle(about["Rect"], _work) is not { } target || part.Source.Rectangle(look.Stream!["BBox"], _work) is not { } box) return null;
@@ -47,6 +50,9 @@ internal sealed partial class Binder
         if (!(drawn.Width > 1e-9 && drawn.Height > 1e-9)) return null;
         var (across, up) = (target.Width / drawn.Width, target.Height / drawn.Height);
         var way = new Matrix(across, 0, 0, up, target.Left - drawn.Left * across, target.Bottom - drawn.Bottom * up);
+        // Some stay upright on a page that is turned, and hang on their upper left corner. Notes that are but a sign always do.
+        if (turn != 0 && ((flags & 16) != 0 || note.Kind == "Text"))
+            way = way.Then(Matrix.Move(-target.Left, -target.Top)).Then(turn switch { 90 => new(0, 1, -1, 0, 0, 0), 180 => new(-1, 0, 0, -1, 0, 0), _ => new(0, -1, 1, 0, 0, 0) }).Then(Matrix.Move(target.Left, target.Top));
         var layer = about["OC"].Kind == Kind.Reference ? about["OC"].Target : 0;
         if (part.Looks.TryGetValue((look.Number, layer), out var number)) return new(number, way);
         part.Looks[(look.Number, layer)] = number = _out.Reserve();

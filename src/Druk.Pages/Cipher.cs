@@ -96,6 +96,7 @@ internal sealed class Cipher
         {
             throw new StoppedException(PagesRejection.UnknownEncryption, "This system lacks what it takes to open a locked file.");
         }
+        if (texts == Method.None && streams == Method.None) return new([], texts, streams, Forbids(allowed), openMetadata); // only attached files are locked
         throw new StoppedException(PagesRejection.NeedsPassword, password is null ? "The file asks for a password." : "The password is not the right one.");
     }
 
@@ -133,10 +134,15 @@ internal sealed class Cipher
             yield break;
         }
         yield return Short(password);
+        // As RFC 4013 wants it: characters that cannot be seen go, all spaces are one, and letters that look the same become the same.
+        var letters = new StringBuilder(password.Length);
+        foreach (var letter in password)
+            if (letter is not ('\u00AD' or '\u034F' or '\u1806' or >= '\u180B' and <= '\u180D' or >= '\u200B' and <= '\u200D' or '\u2060' or >= '\uFE00' and <= '\uFE0F' or '\uFEFF'))
+                letters.Append(char.GetUnicodeCategory(letter) == System.Globalization.UnicodeCategory.SpaceSeparator ? ' ' : letter);
         string plain;
         try
         {
-            plain = password.Normalize(NormalizationForm.FormKC);
+            plain = letters.ToString().Normalize(NormalizationForm.FormKC);
         }
         catch (Exception problem) when (problem is ArgumentException or PlatformNotSupportedException)
         {
@@ -170,7 +176,7 @@ internal sealed class Cipher
         var key = SHA256.HashData((byte[])[.. word, .. salt, .. user]);
         if (revision == 5) return key;
         using var aes = Aes.Create();
-        for (var round = 0; ; round++)
+        for (var round = 1; ; round++)
         {
             byte[] once = [.. word, .. key, .. user];
             var many = new byte[once.Length * 64];
@@ -180,7 +186,7 @@ internal sealed class Cipher
             var sum = 0;
             for (var i = 0; i < 16; i++) sum += locked[i];
             key = (sum % 3) switch { 0 => SHA256.HashData(locked), 1 => SHA384.HashData(locked), _ => SHA512.HashData(locked) };
-            if (round >= 63 && locked[^1] <= round - 32) return key[..32];
+            if (round >= 64 && locked[^1] <= round - 32) return key[..32];
         }
     }
 

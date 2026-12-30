@@ -37,6 +37,9 @@ public enum PagesLoss
     /// <summary>Text in fields to fill in for which the file does not say how it looks, so it is not on the page. Some viewers make up a look; open such a file in one and print it.</summary>
     UnseenFields,
 
+    /// <summary>Notes and marks, such as a line under a text, for which the file does not say how they look, on a page that is drawn on another. On pages of their own they stay as they are.</summary>
+    UnseenNotes,
+
     /// <summary>Files attached to the document, such as the data of an electronic invoice. Those attached to a place on a page stay.</summary>
     Attachments,
 

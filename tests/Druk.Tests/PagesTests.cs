@@ -1,0 +1,467 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Druk.Pages;
+using Druk.Samples;
+using static Druk.Tests.Printing;
+
+namespace Druk.Tests;
+
+/// <summary>Whole pages of PDF files: opening, joining, taking apart, turning, and one drawn on another.</summary>
+public class PagesTests
+{
+    internal static OpenResult.Opened Open(byte[] file, string? password = null) => PdfPages.Open(file, new() { Password = password }) as OpenResult.Opened ?? throw new Xunit.Sdk.XunitException($"Refused: {PdfPages.Open(file, new() { Password = password })}");
+
+    private static OpenResult.Opened Open(string file) => Open(Encoding.Latin1.GetBytes(file));
+
+    internal static PagesResult.Done Write(PdfPages pages) => pages.ToPdf() as PagesResult.Done ?? throw new Xunit.Sdk.XunitException($"Refused: {pages.ToPdf()}");
+
+    private static PagesRejection Refuse(byte[] file, string? password = null) => Assert.IsType<OpenResult.Rejected>(PdfPages.Open(file, new() { Password = password })).Reason;
+
+    /// <summary>A file with this drawing and these pages, without a table, which nobody misses.</summary>
+    private static string Plain(string pages, string rest = "", string drawing = "0 0 10 10 re f") =>
+        $"%PDF-1.4\n1 0 obj <</Type /Catalog /Pages 2 0 R {rest}>> endobj\n2 0 obj <</Type /Pages {pages}>> endobj\n9 0 obj <</Length {drawing.Length}>> stream\n{drawing}\nendstream endobj\ntrailer <</Root 1 0 R>>\n";
+
+    private static string Drawing(PdfPages pages, int page = 0)
+    {
+        var (source, leaf) = (pages[page].Source, pages[page].Leaf);
+        var contents = source.Resolve(leaf.Own["Contents"], PagesFiltersTests.Work());
+        return string.Join('|', (contents.AsArray ?? [leaf.Own["Contents"]]).Select(stream => Encoding.Latin1.GetString(source.Data(source.Get(stream.Target, PagesFiltersTests.Work()), PagesFiltersTests.Work())!)));
+    }
+
+    private static Entries Dictionary(PdfPage page, params string[] way)
+    {
+        var at = page.Leaf.Own;
+        foreach (var key in way) at = page.Source.Resolve(at[key], PagesFiltersTests.Work()).AsDictionary!;
+        return at;
+    }
+
+    [Fact]
+    public void Pages_of_Druk_come_back_as_they_were()
+    {
+        foreach (var standard in new[] { PdfStandard.Pdf17, PdfStandard.PdfA2a })
+        {
+            var opened = Open(Report.Make(3, 80).Print(new() { Standard = standard }).Bytes);
+            Assert.Equal((false, false, false), (opened.Repaired, opened.Encrypted, opened.Restricted));
+            var again = Write(opened.Pages);
+            Assert.Equal(standard == PdfStandard.Pdf17 ? [] : [PagesLoss.Structure, PagesLoss.Standard], again.Lost);
+            var pages = Open(again.Bytes).Pages;
+            Assert.Equal((opened.Pages.Count, opened.Pages.Count), (pages.Count, again.Pages));
+            for (var i = 0; i < pages.Count; i++)
+            {
+                Assert.Equal(opened.Pages[i].Size, pages[i].Size);
+                Assert.Equal(Drawing(opened.Pages, i), Drawing(pages, i));
+            }
+            Assert.Equal(again.Bytes, Write(pages).Bytes); // nothing is left to lose
+        }
+    }
+
+    [Fact]
+    public void Lists_of_pages_are_put_together_as_any_others()
+    {
+        var (invoice, letter) = (Open(Invoice.Make().Print().Bytes).Pages, Open(Letter.Make().Print().Bytes).Pages);
+        PdfPages all = [.. invoice, .. letter[1..], letter[0].Turned(90)];
+        Assert.Equal(invoice.Count + letter.Count, all.Count);
+        Assert.Equal(new PageSize(letter[0].Size.Height, letter[0].Size.Width), all[^1].Size);
+        Assert.Equal(all.Count, Open(Write(all).Bytes).Pages.Count);
+        Assert.Equal(Write([.. invoice, .. letter, letter[0]]).Bytes, Write(PdfPages.Join(invoice, letter, letter[0])).Bytes);
+        Assert.Equal(PagesRejection.NoPages, Assert.IsType<PagesResult.Rejected>(new PdfPages[] { [] }[0].ToPdf()).Reason);
+        Assert.Throws<ArgumentOutOfRangeException>(() => letter[0].Turned(45));
+        Assert.Throws<ArgumentNullException>(() => PdfPages.Of(letter[0], null!));
+    }
+
+    [Fact]
+    public void Only_what_a_page_needs_comes_along()
+    {
+        var file = Specimen.Make([Picture.FromPixels(200, 200, Noise())]).Print().Bytes;
+        static byte[] Noise()
+        {
+            var noise = new byte[160_000];
+            new Random(1).NextBytes(noise);
+            return noise;
+        }
+        var pages = Open(file).Pages;
+        var sizes = pages.Select(page => Write(page).Bytes.Length).ToArray();
+        Assert.True(sizes.Min() < file.Length / 3, $"{sizes.Min()} of {file.Length}");
+        var twice = Write([.. pages, .. pages]).Bytes.Length;
+        Assert.True(twice < Write(pages).Bytes.Length * 1.1 + 2000 * pages.Count, "The same objects were copied twice.");
+    }
+
+    [Fact]
+    public void Links_and_bookmarks_follow_their_pages()
+    {
+        var file = Document(new Heading(1, "One"), new Paragraph(new Link("#three", "to three"), " ", new Link("https://example.com/a", "out")), new PageBreak(), new Heading(1, "Two"), new Heading(2, "Below"),
+            new PageBreak(), new Heading(1, "Three") { Id = "three" }, new Paragraph(new Link("#three", "here"))).Print().Bytes;
+        var pages = Open(file).Pages;
+        Assert.Equal("One Two(Below) Three 1>3 1>https://example.com/a 3>3", Ways(pages));
+        Assert.Equal("One Three 1>1 2>1 2>https://example.com/a", Ways([pages[2], pages[0]], PagesLoss.Bookmarks));
+        Assert.Equal("One Two(Below) 1>https://example.com/a", Ways(pages[..2], PagesLoss.Links, PagesLoss.Bookmarks));
+        // In two copies of a file each link stays in its own.
+        Assert.Equal("One Two(Below) Three 1>3 1>https://example.com/a 3>3 4>6 4>https://example.com/a 6>6", Ways([.. pages, .. pages]));
+
+        static string Ways(PdfPages some, params PagesLoss[] lost)
+        {
+            var done = Write(some);
+            Assert.Equal(lost, done.Lost);
+            var made = Open(done.Bytes).Pages;
+            var source = made[0].Source;
+            var said = new List<string>(Titles(source.Root["Outlines"]));
+            for (var i = 0; i < made.Count; i++)
+                foreach (var note in source.Resolve(made[i].Leaf.Own["Annots"], PagesFiltersTests.Work()).AsArray ?? [])
+                {
+                    var about = source.Resolve(note, PagesFiltersTests.Work()).AsDictionary!;
+                    said.Add($"{i + 1}>{(about["Dest"].AsArray is { } way ? source.PageOf[way[0].Target] + 1 : Encoding.Latin1.GetString(about["A"].AsDictionary!["URI"].AsText!))}");
+                }
+            return string.Join(' ', said);
+
+            IEnumerable<string> Titles(Value parent)
+            {
+                if (source.Resolve(parent, PagesFiltersTests.Work()).AsDictionary is not { } about) yield break;
+                for (var next = about["First"]; source.Resolve(next, PagesFiltersTests.Work()).AsDictionary is { } item; next = item["Next"])
+                {
+                    var kids = string.Join(' ', Titles(next));
+                    yield return Encoding.Latin1.GetString(item["Title"].AsText!) + (kids.Length > 0 ? $"({kids})" : "");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Links_to_places_with_names_work_and_scripts_go()
+    {
+        var file = Open(Plain("/Kids [3 0 R 4 0 R] /Count 2", "/Dests <</old [4 0 R /Fit]>> /Names <</Dests 5 0 R /EmbeddedFiles <<>>>> /OpenAction <</S /JavaScript /JS (x)>>") +
+            "3 0 obj <</Type /Page /Annots [<</Subtype /Link /Dest /old>> <</Subtype /Link /A <</S /GoTo /D (new)>>>> <</Subtype /Link /A <</S /Launch /F (x.exe)>>>> <</Subtype /Link /A <</S /URI /URI (u) /Next <</S /JavaScript>>>>>>]>> endobj " +
+            "4 0 obj <</Type /Page /AA <</O <<>>>>>> endobj 5 0 obj <</Kids [6 0 R 5 0 R]>> endobj 6 0 obj <</Names [(new) <</D [4 0 R /XYZ 1 2 null]>>]>> endobj ");
+        var done = Write(file.Pages);
+        Assert.Equal([PagesLoss.Attachments, PagesLoss.Actions], done.Lost);
+        var text = string.Concat(Everything(done.Bytes));
+        Assert.Equal(["/Fit", "/XYZ 1 2 null"], Regex.Matches(text, @"/Dest \[\d+ 0 R ([^\]]*)\]").Select(match => match.Groups[1].Value));
+        Assert.Contains("/URI (u)", text);
+        Assert.DoesNotContain("JavaScript", text);
+        Assert.DoesNotContain("x.exe", text);
+    }
+
+    /// <summary>All objects of a file that Druk wrote, as text.</summary>
+    private static IEnumerable<string> Everything(byte[] file) => new PrintedFile(file) is var printed ? printed.Numbers.Select(printed.Object) : [];
+
+    [Fact]
+    public void Trees_of_the_other_file_stay_there()
+    {
+        // Everything here leads to the second page, which nobody asked for.
+        var file = Plain("/Kids [3 0 R 4 0 R] /Count 2", "/StructTreeRoot 7 0 R") + "3 0 obj <</Type /Page /Parent 2 0 R /StructParents 0 /Contents 9 0 R /Resources <</Properties <</A 7 0 R /B 4 0 R /C 2 0 R /D 1 0 R>>>> " +
+            "/Annots [5 0 R 6 0 R]>> endobj 4 0 obj <</Type /Page /Contents 8 0 R /Secret true>> endobj 5 0 obj <</Subtype /Highlight /P 4 0 R /Popup 6 0 R /IRT 5 0 R /StructParent 1 /Parent 4 0 R>> endobj " +
+            "6 0 obj <</Subtype /Popup /Parent 5 0 R>> endobj 7 0 obj <</Type /StructTreeRoot /K 4 0 R>> endobj 8 0 obj <</Length 6>> stream\nsecret\nendstream endobj ";
+        var text = string.Concat(Everything(Write(Open(file).Pages[0]).Bytes));
+        Assert.DoesNotContain("Secret", text);
+        Assert.DoesNotContain("StructTreeRoot", text);
+        Assert.DoesNotContain("StructParent", text);
+        Assert.Matches(@"/Subtype /Highlight/Popup (\d+) 0 R/IRT \d+ 0 R", text);
+        Assert.Matches(@"/Subtype /Popup/Parent \d+ 0 R", text);
+        Assert.Single(Regex.Matches(text, @"/Type /Page\b"));
+    }
+
+    [Fact]
+    public void Sizes_and_turns_come_from_the_nodes_above()
+    {
+        var file = Open(Plain("/Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 /MediaBox [0 0 100 200] /Rotate 90 /Resources <</A /B>>") +
+            "3 0 obj <</Type /Page /Parent 2 0 R>> endobj 4 0 obj <</Type /Page /MediaBox [60 50 10 20] /CropBox [0 30 30 90] /Rotate -180 /UserUnit 2>> endobj " +
+            "5 0 obj <</Type /Page /CropBox [500 500 600 600] /Rotate 0>> endobj 6 0 obj <</Type /Page /MediaBox [0 0 0 0] /Rotate (x)>> endobj ");
+        Assert.True(file.Repaired);
+        PageSize[] sizes = [new(200, 100), new(40, 40), new(100, 200), new(612, 792)];
+        Assert.Equal(sizes, file.Pages.Select(page => page.Size));
+        var made = Open(Write(file.Pages).Bytes).Pages;
+        Assert.Equal(sizes, made.Select(page => page.Size));
+        Assert.Equal([90, 180, 0, 0], made.Select(page => page.Turn));
+        Assert.True(Dictionary(made[0], "Resources")["A"].Is("B"));
+        Assert.Equal([0, 90], Open(Write(file.Pages[..2].Turned(-90).Turned(360)).Bytes).Pages.Select(page => page.Turn).Order());
+    }
+
+    [Fact]
+    public void Upper_left_corners_come_together_however_pages_are_turned()
+    {
+        foreach (var below in new[] { 0, 90, 180, 270 })
+            foreach (var above in new[] { 0, 90, 180, 270 })
+                foreach (var later in new[] { 0, 90 })
+                {
+                    var paper = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /MediaBox [-50 -50 900 900] /CropBox [10 20 310 420] /Rotate {below} /UserUnit 2 /Contents 9 0 R>> endobj ").Pages[0];
+                    var stamp = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /MediaBox [5 7 65 47] /Rotate {above} /Contents 9 0 R>> endobj ").Pages[0];
+                    var both = paper.With(over: stamp).Turned(later);
+                    var made = Open(Write(both).Bytes).Pages[0];
+                    Assert.Equal((below + later) % 360, made.Turn);
+                    var match = Regex.Match(Drawing(made), @"q (\S+) (\S+) (\S+) (\S+) (\S+) (\S+) cm /Druk0 Do Q\n$");
+                    var numbers = match.Groups.Values.Skip(1).Select(group => double.Parse(group.Value, CultureInfo.InvariantCulture)).ToArray();
+                    var way = new Matrix(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4], numbers[5]);
+                    // Where the stamp lands on the paper as one sees it before it is turned once more.
+                    var seen = way.Then(Matrix.Seen(paper.Leaf.Crop, below, 2)).Around(stamp.Leaf.Crop);
+                    var (width, height) = above % 180 == 0 ? (60, 40) : (40, 60);
+                    Assert.Equal((0, paper.Size.Height - height, width, paper.Size.Height), (Math.Round(seen.Left, 3), Math.Round(seen.Bottom, 3), Math.Round(seen.Right, 3), Math.Round(seen.Top, 3)));
+                }
+    }
+
+    [Fact]
+    public void Drawing_that_does_not_clean_up_harms_nothing_drawn_after_it()
+    {
+        var stamp = Open(Document("Copy").Print().Bytes).Pages[0];
+        Assert.Equal("q\n|q 5 0 0 5 0 0 cm|\nQ Q\nq 1 0 0 1 0 -49.89 cm /Druk0 Do Q\n", With("q 5 0 0 5 0 0 cm"));
+        Assert.Equal("q\n|  5 0 0 5 0 0 cm  |\nQ\nq 1 0 0 1 0 -49.89 cm /Druk0 Do Q\n", With("Q 5 0 0 5 0 0 cm Q"));
+
+        string With(string drawing)
+        {
+            var page = Open(Plain("/Kids [3 0 R]", drawing: drawing) + "3 0 obj <</Type /Page /Contents 9 0 R /Resources <</XObject <</X 9 0 R>> /Font 8 0 R>>>> endobj 8 0 obj <</F 9 0 R>> endobj ").Pages[0];
+            var made = Open(Write(page.With(over: stamp)).Bytes).Pages;
+            Assert.Equal(["X", "Druk0"], Enumerable.Range(0, 2).Select(i => Dictionary(made[0], "Resources", "XObject")[i].Key));
+            Assert.True(Dictionary(made[0], "Resources", "Font").Has("F"));
+            return Drawing(made);
+        }
+    }
+
+    [Fact]
+    public void One_stamp_serves_all_pages_and_a_letterhead_its_sheets()
+    {
+        var letter = Open(Report.Make(1, 80).Print().Bytes).Pages;
+        var paper = Open((Document("First sheet", new PageBreak(), "Next sheet") with { Page = PageSetup.A4 }).Print().Bytes).Pages;
+        Assert.True(letter.Count > 3);
+        var made = Open(Write(letter.With(over: paper[0], under: paper)).Bytes).Pages;
+        var forms = made.Select(page => (Under: Dictionary(page, "Resources", "XObject")["Druk0"].Target, Over: Dictionary(page, "Resources", "XObject")["Druk1"].Target)).ToArray();
+        Assert.Equal(2, forms.Select(form => form.Under).Distinct().Count());
+        Assert.Single(forms.Skip(1).Select(form => form.Under).Distinct());
+        Assert.All(forms, form => Assert.Equal(forms[0].Under, form.Over));
+        Assert.StartsWith("q 1 0 0 1 0 0 cm /Druk0 Do Q\nq\n|", Drawing(made));
+        Assert.Equal(Write(letter).Bytes, Write(letter.With(over: [], under: null)).Bytes);
+        // A page with a stamp can be a stamp itself.
+        var deep = letter[0];
+        for (var i = 0; i < 100; i++) deep = paper[0].With(over: deep);
+        Assert.Single(Open(Write(deep).Bytes).Pages);
+        Assert.Throws<ArgumentException>(() => paper[0].With(over: paper[0].With(under: deep)));
+    }
+
+    [Fact]
+    public void Links_of_a_page_drawn_on_another_work_where_they_are_seen()
+    {
+        var stamp = Open((Document(new Paragraph(new Link("https://example.com/x", "here"))) with { Page = new() { Width = 100, Height = 50, Margins = 10 } }).Print().Bytes).Pages[0];
+        var made = Open(Write(Open(Document("a").Print().Bytes).Pages[0].With(over: stamp)).Bytes).Pages[0];
+        var link = made.Source.Resolve(made.Source.Resolve(made.Leaf.Own["Annots"], PagesFiltersTests.Work()).AsArray![0], PagesFiltersTests.Work()).AsDictionary!;
+        var area = made.Source.Rectangle(link["Rect"], PagesFiltersTests.Work())!.Value;
+        Assert.Equal((10.0, true), (area.Left, area.Top <= made.Size.Height - 9.9 && area.Top > made.Size.Height - 15));
+    }
+
+    [Fact]
+    public void Fields_become_part_of_the_page()
+    {
+        var file = Open(Plain("/Kids [3 0 R]", "/AcroForm <</Fields [4 0 R 5 0 R 6 0 R 7 0 R] /DR <</Font <<>>>> /SigFlags 3>>") +
+            "3 0 obj <</Type /Page /Annots [4 0 R 5 0 R 6 0 R 7 0 R]>> endobj 4 0 obj <</Subtype /Widget /FT /Tx /V (seen) /Rect [10 10 110 30] /AP <</N 8 0 R>>>> endobj " +
+            "5 0 obj <</Subtype /Widget /FT /Btn /AS /On /Rect [0 0 10 10] /AP <</N <</On 8 0 R /Off 9 0 R>>>>>> endobj 6 0 obj <</Subtype /Widget /Parent <</FT /Tx /V (unseen)>> /Rect [0 0 1 1]>> endobj " +
+            "7 0 obj <</Subtype /Widget /F 2 /FT /Sig /V <<>> /Rect [10 10 110 30] /AP <</N 8 0 R>>>> endobj 8 0 obj <</BBox [0 0 50 20] /Matrix [0 1 -1 0 0 0] /Length 3>> stream\n1 g\nendstream endobj ");
+        var done = Write(file.Pages);
+        Assert.Equal([PagesLoss.Signatures, PagesLoss.Fields, PagesLoss.UnseenFields], done.Lost);
+        var made = Open(done.Bytes).Pages;
+        // The look lies on its side, 20 wide and 50 high, and is stretched to its place.
+        Assert.Equal("q\n|\nQ\nq 5 0 0 0.4 110 10 cm /Druk0 Do Q\nq 0.5 0 0 0.2 10 0 cm /Druk1 Do Q\n", Drawing(made));
+        Assert.False(made[0].Leaf.Own.Has("Annots"));
+        Assert.True(Dictionary(made[0], "Resources", "XObject", "Druk0").Has("Resources"));
+    }
+
+    [Fact]
+    public void Layers_that_were_hidden_stay_hidden()
+    {
+        var file = Plain("/Kids [3 0 R]", "/OCProperties <</OCGs [4 0 R 5 0 R 6 0 R] /D <</BaseState /OFF /ON [5 0 R] /AS [<</Event /Print /Category [/Print] /OCGs [4 0 R 6 0 R]>>]>>>>") +
+            "3 0 obj <</Type /Page /Resources <</Properties <</A 4 0 R /B 5 0 R>>>>>> endobj 4 0 obj <</Type /OCG /Name (a)>> endobj 5 0 obj <</Type /OCG /Name (b)>> endobj 6 0 obj <</Type /OCG /Name (c)>> endobj ";
+        var pages = Open(Write(Open(file).Pages).Bytes).Pages;
+        var properties = Dictionary(pages[0], "Resources", "Properties");
+        var about = pages[0].Source.Root["OCProperties"].AsDictionary!;
+        Assert.Equal([properties["A"].Target, properties["B"].Target], about["OCGs"].AsArray!.Select(layer => layer.Target));
+        Assert.Equal([properties["A"].Target], about["D"].AsDictionary!["OFF"].AsArray!.Select(layer => layer.Target));
+        Assert.Equal([properties["A"].Target], about["D"].AsDictionary!["AS"].AsArray![0].AsDictionary!["OCGs"].AsArray!.Select(layer => layer.Target));
+    }
+
+    [Theory]
+    [InlineData("locked-rc4-40")]
+    [InlineData("locked-rc4-128")]
+    [InlineData("locked-rc4-128-v4")]
+    [InlineData("locked-aes-128")]
+    [InlineData("locked-aes-128-plain", "")]
+    [InlineData("locked-aes-256-r5")]
+    [InlineData("locked-aes-256-r6")]
+    [InlineData("locked-aes-256-r6-long")]
+    [InlineData("locked-aes-256-word", "zażółć")]
+    public void Locked_files_open_with_either_password(string name, string password = "reader")
+    {
+        var file = PictureTests.File(name + ".pdf"); // locked by qpdf
+        var expected = Write(Open(PictureTests.File("open.pdf")).Pages).Bytes;
+        var opened = Open(file, password);
+        Assert.Equal((true, true, false), (opened.Encrypted, opened.Restricted, opened.Repaired));
+        Assert.Equal(expected, Write(opened.Pages).Bytes);
+        Assert.Contains("Locked, but not from you", Drawing(opened.Pages));
+        opened = Open(file, "writer");
+        Assert.Equal((true, false), (opened.Encrypted, opened.Restricted));
+        Assert.Equal(expected, Write(opened.Pages).Bytes);
+        if (password.Length > 0) Assert.Equal(PagesRejection.NeedsPassword, Refuse(file));
+        Assert.Equal(PagesRejection.NeedsPassword, Refuse(file, "guess"));
+        // Without its table as well.
+        var cut = file.AsSpan(0, file.AsSpan().LastIndexOf("startxref"u8)).ToArray();
+        Assert.Equal(expected, Write(Open(cut, password).Pages).Bytes);
+        if (!name.Contains("256")) return;
+        // A password written with an accent apart is the same one.
+        if (name.EndsWith("word", StringComparison.Ordinal)) Assert.Equal(expected, Write(Open(file, password.Normalize(NormalizationForm.FormD)).Pages).Bytes);
+    }
+
+    [Fact]
+    public void Damaged_files_open_as_far_as_pages_can_be_found()
+    {
+        var good = Letter.Make().Print().Bytes;
+        var expected = Write(Open(good).Pages).Bytes;
+        var table = good.AsSpan().LastIndexOf("startxref"u8);
+        byte[][] damaged =
+        [
+            [.. good, .. new byte[5000]],                                                                    // rubbish after the end
+            [.. "HTTP/1.1 200 OK\r\n\r\n"u8, .. good],                                                      // and before the start
+            [.. good.AsSpan(0, table)],                                                                       // no way to the table
+            [.. good.AsSpan(0, table), .. "startxref\n12\n%%EOF"u8],                                         // a wrong one
+            [.. good.AsSpan(0, table), .. "startxref\n99999999999999\n%%EOF"u8],
+            [.. good.AsSpan(0, 15), .. "% one line more\n"u8, .. good.AsSpan(15)],                           // everything lies elsewhere
+        ];
+        for (var i = 0; i < damaged.Length; i++)
+        {
+            var opened = Open(damaged[i]);
+            Assert.Equal((i, i > 1), (i, opened.Repaired));
+            Assert.Equal(expected, Write(opened.Pages).Bytes);
+        }
+        Assert.Equal(PagesRejection.NotPdf, Refuse([]));
+        Assert.Equal(PagesRejection.NotPdf, Refuse(PictureTests.File("plain.jpg")));
+        Assert.Equal(PagesRejection.Damaged, Refuse(good[..200]));
+    }
+
+    [Fact]
+    public void Old_tables_are_followed_with_what_was_changed_later()
+    {
+        // A table, a change after it, and a stream beside that one which only new programs read.
+        var file = new StringBuilder("%PDF-1.5\n");
+        var places = new Dictionary<string, int>();
+        void Object(string name, string text)
+        {
+            places[name] = file.Length;
+            file.Append(text).Append('\n');
+        }
+        string Row(string name, char kind = 'n') => $"{(kind == 'n' ? places[name] : 0):0000000000} 00000 {kind} \n";
+        Object("1", "1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj");
+        Object("2", "2 0 obj <</Type /Pages /Kids [3 0 R] /Count 1>> endobj");
+        Object("3", "3 0 obj <</Type /Page /MediaBox [0 0 1 1]>> endobj");
+        Object("first", "xref\n0 4\n" + Row("", 'f') + Row("1") + Row("2") + Row("3") + "trailer <</Root 1 0 R /Size 4>>");
+        Object("3b", "3 0 obj <</Type /Page /MediaBox 4 0 R /Contents 5 0 R>> endobj");
+        Object("4", "4 0 obj [0 0 70 80] endobj");
+        var at = places["4"];
+        Object("beside", $"6 0 obj <</Type /XRef /W [1 2 1] /Index [4 1] /Size 7 /Length 9 /Filter /ASCIIHexDecode>> stream\n01{at:X4}00>\nendstream endobj");
+        Object("second", $"xref\n3 1\n{Row("3b")}4 2\n{Row("", 'f')}{Row("", 'f')}trailer <</Root 1 0 R /Size 7 /Prev {places["first"]} /XRefStm {places["beside"]}>>");
+        file.Append($"startxref\n{places["second"]}\n%%EOF");
+        var opened = Open(file.ToString());
+        Assert.Equal((false, new PageSize(70, 80)), (opened.Repaired, Assert.Single(opened.Pages).Size));
+    }
+
+    [Fact]
+    public void Tables_that_count_from_the_wrong_number_are_understood()
+    {
+        var file = "%PDF-1.3\n1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj\n2 0 obj <</Kids [3 0 R]>> endobj\n3 0 obj <</Type /Page /MediaBox [0 0 7 8]>> endobj\n";
+        var table = "xref\n1 4\n0000000000 65535 f \n" + string.Concat(Enumerable.Range(1, 3).Select(i => $"{file.IndexOf($"{i} 0 obj", StringComparison.Ordinal):0000000000} 00000 n \n"));
+        var opened = Open($"{file}{table}trailer <</Root 1 0 R /Size 4>>\nstartxref\n{file.Length}\n%%EOF");
+        Assert.Equal((false, new PageSize(7, 8)), (opened.Repaired, Assert.Single(opened.Pages).Size));
+    }
+
+    [Fact]
+    public void Notes_on_a_page_drawn_on_another_are_drawn_too()
+    {
+        // The first note stays upright on the turned page, hanging on its upper left corner; for the second nobody says how it looks.
+        var stamp = Open(Plain("/Kids [3 0 R]") + "3 0 obj <</Type /Page /MediaBox [0 0 100 100] /Rotate 90 /Annots [<</Subtype /Square /F 16 /Rect [10 20 40 80] /AP <</N 8 0 R>>>> <</Subtype /Underline /Rect [0 0 9 9]>> " +
+            "<</Subtype /FileAttachment /Rect [0 0 9 9] /AP <</N 8 0 R>>>>]>> endobj 8 0 obj <</BBox [0 0 30 60] /Length 3>> stream\n1 g\nendstream endobj ").Pages;
+        var made = Write(Open(Document("a").Print().Bytes).Pages.With(over: stamp));
+        Assert.Equal([PagesLoss.UnseenNotes, PagesLoss.Attachments], made.Lost);
+        var page = Open(made.Bytes).Pages[0];
+        var form = page.Source.Get(Dictionary(page, "Resources", "XObject")["Druk0"].Target, PagesFiltersTests.Work());
+        Assert.Contains("q 0 1 -1 0 70 80 cm /Druk0 Do Q", Encoding.Latin1.GetString(page.Source.Data(form, PagesFiltersTests.Work())!));
+        Assert.Empty(Write(stamp).Lost); // on its own page everything stays
+    }
+
+    [Theory]
+    [InlineData("/Kids [2 0 R 3 0 R 2 0 R]", "3 0 obj <</Type /Page>> endobj ", 1)]
+    [InlineData("/Kids [4 0 R]", "4 0 obj <</Kids [5 0 R]>> endobj 5 0 obj <</Kids [4 0 R 2 0 R 3 0 R 3 0 R]>> endobj 3 0 obj <<>> endobj ", 2)]
+    [InlineData("/Kids 4 0 R", "4 0 obj 4 0 R endobj 3 0 obj <</Type /Page /Contents 3 0 R /Resources 3 0 R>> endobj ", 1)]
+    public void Pages_that_go_round_in_circles_are_met_once(string pages, string rest, int count)
+    {
+        var opened = Open(Plain(pages) + rest);
+        Assert.Equal(count, opened.Pages.Count);
+        Assert.Equal(count, Open(Write(opened.Pages).Bytes).Pages.Count);
+    }
+
+    [Fact]
+    public void Files_made_to_ask_for_endless_work_are_given_up()
+    {
+        // Each node has the next one twice.
+        var doubled = Plain("/Kids [10 0 R 10 0 R]") + string.Concat(Enumerable.Range(10, 60).Select(i => $"{i} 0 obj <</Kids [{i + 1} 0 R {i + 1} 0 R]>> endobj ")) + "70 0 obj <</Type /Page>> endobj ";
+        Assert.Equal(PagesRejection.TooMuchWork, Refuse(Encoding.Latin1.GetBytes(doubled)));
+        // A page whose drawing opens up to 100 MB a hundred times.
+        var bomb = Encoding.Latin1.GetString(Druk.Pdf.Deflate.Zlib(new byte[100_000_000]));
+        var page = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /Contents [{string.Concat(Enumerable.Repeat("4 0 R ", 100))}]>> endobj 4 0 obj <</Length {bomb.Length} /Filter /FlateDecode>> stream\n{bomb}\nendstream endobj ").Pages;
+        Write(page); // nobody has to look into it
+        Assert.Equal(PagesRejection.TooMuchWork, Assert.IsType<PagesResult.Rejected>(page.With(over: page).ToPdf()).Reason);
+    }
+
+    [Fact]
+    public void Work_can_be_called_off()
+    {
+        var file = Invoice.Make().Print().Bytes;
+        var stopped = new CancellationToken(true);
+        Assert.Throws<OperationCanceledException>(() => PdfPages.Open(file, ct: stopped));
+        Assert.Throws<OperationCanceledException>(() => Open(file).Pages.ToPdf(ct: stopped));
+    }
+
+    [Fact]
+    public void Broken_files_never_cause_an_exception()
+    {
+        var hand = Plain("/Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 100 100]", "/Names <</Dests <</Names [(a) [3 0 R /Fit]]>>>> /Outlines <</First 5 0 R>> /AcroForm <</DR <<>>>> /OCProperties <</D <</OFF [6 0 R]>>>>", "q Q Q BT (x) Tj") +
+            "3 0 obj <</Type /Page /Contents [9 0 R 9 0 R] /Annots [<</Subtype /Link /Dest (a)>> 7 0 R] /Resources <</Properties <</A 6 0 R>>>>>> endobj 4 0 obj <</Type /Page /Rotate 90 /Contents 9 0 R>> endobj " +
+            "5 0 obj <</Title (t) /Dest (a) /Next 5 0 R /First 5 0 R>> endobj 6 0 obj <</Type /OCG>> endobj 7 0 obj <</Subtype /Widget /Rect [0 0 9 9] /AP <</N 8 0 R>>>> endobj 8 0 obj <</BBox [0 0 5 5] /Length 1>> stream\nq\nendstream endobj ";
+        byte[][] files = [Letter.Make().Print().Bytes, Handbook.Make().Print(new() { Standard = PdfStandard.PdfA2a }).Bytes, Encoding.Latin1.GetBytes(hand), .. new[] { "locked-rc4-40", "locked-aes-128", "locked-aes-256-r6" }.Select(name => PictureTests.File(name + ".pdf"))];
+        var stamp = Open(Document("Copy").Print().Bytes).Pages;
+        var random = new Random(11);
+        var (open, refused) = (0, 0);
+        for (var i = 0; i < 6000; i++)
+        {
+            var broken = files[i % files.Length].ToArray();
+            for (var j = random.Next(1, 12); j > 0; j--)
+            {
+                var at = random.Next(broken.Length);
+                switch (random.Next(17) / 4)
+                {
+                    case 4: broken = broken[..Math.Max(at, 20)]; break; // seldom, for little is left
+                    case 0: broken.AsSpan(at, Math.Min(random.Next(40), broken.Length - at)).Fill((byte)"0 <[(/"[random.Next(6)]); break;
+                    case 1: broken.AsSpan(random.Next(broken.Length / 2), 30).CopyTo(broken.AsSpan(Math.Min(at, broken.Length - 30))); break;
+                    case 2:
+                        // Numbers are what leads elsewhere.
+                        var digit = broken.AsSpan(at).IndexOfAnyInRange((byte)'0', (byte)'9');
+                        if (digit >= 0) broken[at + digit] = (byte)('0' + random.Next(10));
+                        break;
+                    default: broken[at] = (byte)random.Next(256); break;
+                }
+                if (broken.Length < 100) break;
+            }
+            if (PdfPages.Open(broken, new() { Password = "reader" }) is not OpenResult.Opened { Pages: var pages })
+            {
+                refused++;
+                continue;
+            }
+            open++;
+            foreach (var some in new[] { pages, pages.With(over: stamp), stamp.With(under: pages) }) if (some.ToPdf() is PagesResult.Done done) Assert.Equal(some.Count, Open(done.Bytes).Pages.Count);
+        }
+        Assert.True(open > 2000 && refused > 100, $"{open} open, {refused} refused");
+    }
+
+    [Fact]
+    public void The_same_pages_are_the_same_file_everywhere_and_for_everybody_at_once()
+    {
+        var (invoice, letter) = (Open(Invoice.Make().Print().Bytes).Pages, Open(Letter.Make().Print().Bytes).Pages);
+        var files = new byte[16][];
+        Parallel.For(0, files.Length, i => files[i] = Write([.. invoice.With(over: letter), .. letter[1..].Turned(180).With(under: invoice)]).Bytes);
+        Assert.All(files, file => Assert.Equal(files[0], file));
+        Assert.Equal("658bd5f4cf6d39b75ffc51a18a39c67b10ad67f1a6c260cbbdb286ed0c612c6c", Convert.ToHexStringLower(SHA256.HashData(files[0])));
+    }
+}

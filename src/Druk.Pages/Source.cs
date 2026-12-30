@@ -147,6 +147,7 @@ internal sealed class Source
                     _torn = true;
                     break;
                 }
+                if (number == 1 && kind == "f" && offset == 0 && generation.AsInteger == 65535) number = 0; // the first entry of all is of object 0, whatever a careless program counts from
                 if (kind == "n" && offset > 0) Learn(number, new(Place.Alone, (int)Math.Min(offset, int.MaxValue), 0));
                 else if (kind == "f") Learn(number, default);
             }
@@ -486,6 +487,27 @@ internal sealed class Source
         var unit = Resolve(own["UserUnit"], work).AsNumber is > 0 and <= 1e6 and var given1 ? given1 : 1;
         if (number > 0) PageOf.TryAdd(number, Pages.Count);
         Pages.Add(new(number, own, given["Resources"], media, crop, turn, unit));
+    }
+
+    private Dictionary<object, int>? _users;
+
+    /// <summary>For what pages may have in common - their resources and the pictures in them - how many pages use it.</summary>
+    public Dictionary<object, int> Users(Work work)
+    {
+        lock (_gate)
+        {
+            if (_users is not null) return _users;
+            var users = new Dictionary<object, int>();
+            foreach (var page in Pages) foreach (var one in Shared(page, work)) users[one] = users.GetValueOrDefault(one) + 1;
+            return _users = users;
+        }
+    }
+
+    public IEnumerable<object> Shared(Leaf page, Work work)
+    {
+        if (Resolve(page.Resources, work).AsDictionary is not { } resources) yield break;
+        yield return page.Resources.Kind == Kind.Reference ? page.Resources.Target : resources;
+        if (resources["XObject"].Kind == Kind.Reference) yield return resources["XObject"].Target;
     }
 
     /// <summary>A rectangle from any two of its corners, or null when it is none or has no room.</summary>

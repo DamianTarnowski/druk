@@ -113,7 +113,7 @@ internal ref struct Reader(ReadOnlySpan<byte> data, int at, Work work)
     {
         work.Add(60);
         var entries = new Entries();
-        if (depth >= Deepest) throw new StoppedException(PagesRejection.TooMuchWork, "Objects of the file lie in one another too deep.");
+        if (depth >= Deepest) return default; // nobody writes such a thing in earnest
         while (true)
         {
             var before = At;
@@ -138,7 +138,7 @@ internal ref struct Reader(ReadOnlySpan<byte> data, int at, Work work)
     private Value Array(int depth)
     {
         work.Add(60);
-        if (depth >= Deepest) throw new StoppedException(PagesRejection.TooMuchWork, "Objects of the file lie in one another too deep.");
+        if (depth >= Deepest) return default; // nobody writes such a thing in earnest
         var values = new List<Value>();
         while (true)
         {
