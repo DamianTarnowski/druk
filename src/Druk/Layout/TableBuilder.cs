@@ -15,6 +15,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     /// <summary>By how much a cell ends before the edge of its column, so that its number stands under the others.</summary>
     private Dictionary<(int Row, int Column), double>? _lacks;
 
+    private List<(IReadOnlyList<TableRow> Rows, List<Place>[] Places)>? _samples; // of the rows in the footer
     private double[] _behind = []; // how much there is at the most behind the character that the numbers of a column stand with
 
     private enum Zone { Header, Body, Footer }
@@ -40,7 +41,8 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         var headerAround = around.With(table.HeaderStyle);
         var outside = builder.Parent;
         var whole = builder.Parent = builder.Under("Table");
-        var parted = table.Header.Count > 0 && table.Rows.Count > 0 || table.Footer is not null; // the standard has no header without a body
+        // The standard has no header without a body. When there are no rows, those that end the table are the body.
+        var parted = table.Rows.Count > 0 ? table.Header.Count > 0 || table.Footer is not null : whole is not null && table.Footer is not null && FooterRows(new(0, 0, true)).Count > 0;
         if (parted && table.Header.Count > 0) builder.Parent = builder.Under("THead");
         var headerGroups = Groups(table.Header, header, edges, headerAround, Zone.Header);
         builder.Parent = whole;
@@ -77,6 +79,26 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         static void Unname(Box box)
         {
             if (box.Marks is { } marks) box.Marks = new(null, marks.Width);
+        }
+    }
+
+    /// <summary>
+    /// The rows below the table as if it had just one page, and as if one row were left for the next. There may be other words in the footers of pages in the
+    /// middle, but nobody knows where those end before the columns have their widths.
+    /// </summary>
+    private IEnumerable<(IReadOnlyList<TableRow> Rows, List<Place>[] Places)> FooterSamples()
+    {
+        if (table.Footer is null) return [];
+        if (_samples is not null) return _samples;
+        _samples = [];
+        Sample(new(0, table.Rows.Count, true));
+        if (table.Rows.Count > 1) Sample(new(0, table.Rows.Count - 1, false));
+        return _samples;
+
+        void Sample(TablePart part)
+        {
+            var rows = FooterRows(part);
+            _samples!.Add((rows, Arrange(rows, "footer row")));
         }
     }
 
@@ -157,6 +179,10 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     _lacks[(row, place.Column)] = own;
                     most[place.Column] = Math.Max(most[place.Column], own);
                 }
+        foreach (var (rows, places) in FooterSamples())
+            for (var row = 0; row < places.Length; row++)
+                foreach (var place in places[row])
+                    if (Behind(place, CellLook(around.With(table.FooterStyle), Zone.Footer, rows[row], place), known) is { } own) most[place.Column] = Math.Max(most[place.Column], own);
         foreach (var (place, own) in _lacks) _lacks[place] = most[place.Column] - own;
         _behind = most;
     }
@@ -187,18 +213,8 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         Array.Fill(found, new(0, table.Padding.Across, table.Padding.Across));
         var wide = new List<(Place Place, Need Need)>();
         var parts = new List<(Zone Zone, IReadOnlyList<TableRow> Rows, List<Place>[] Places, Builder.Around Look)> { (Zone.Header, table.Header, header, around.With(table.HeaderStyle)), (Zone.Body, table.Rows, body, around) };
-        if (table.Footer is not null)
-        {
-            // There may be other words in the footers of pages in the middle, and nobody knows yet where those end.
-            Foot(new(0, table.Rows.Count, true));
-            if (table.Rows.Count > 1) Foot(new(0, table.Rows.Count - 1, false));
-
-            void Foot(TablePart part)
-            {
-                var rows = FooterRows(part);
-                parts.Add((Zone.Footer, rows, Arrange(rows, "footer row"), around.With(table.FooterStyle)));
-            }
-        }
+        foreach (var (rows, places) in FooterSamples()) parts.Add((Zone.Footer, rows, places, around.With(table.FooterStyle)));
+        var known = new Dictionary<(string, TextStyle), double>();
         foreach (var (zone, rows, places, look) in parts)
         {
             for (var row = 0; row < places.Length; row++)
@@ -209,6 +225,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     var need = builder.Measure(place.Cell.Content, CellLook(look, zone, rows[row], place));
                     Leave();
                     if (zone == Zone.Body && _lacks?.GetValueOrDefault((row, place.Column)) is > 0 and var lack) need += lack;
+                    else if (zone == Zone.Footer && _lacks is not null && Behind(place, CellLook(look, zone, rows[row], place), known) is { } own) need += Math.Max(0, _behind[place.Column] - own);
                     need = place.Cell.Content is null ? new(0, table.Padding.Across, table.Padding.Across) : need + table.Padding.Across;
                     if (place.Cell.Columns > 1) wide.Add((place, need));
                     else found[place.Column] = found[place.Column].Or(need);

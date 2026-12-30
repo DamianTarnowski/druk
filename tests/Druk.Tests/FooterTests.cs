@@ -150,4 +150,48 @@ public class FooterTests
             Assert.Equal(string.Join(' ', Enumerable.Range(0, rows).Select(i => $"r{i}").Order(StringComparer.Ordinal)), said);
         }
     }
+
+    [Fact]
+    public void One_high_row_is_divided_when_only_the_end_of_the_table_lacks_room()
+    {
+        var table = new Table(Width.Share()) { Padding = 0, Rows = [new(string.Join('\n', Enumerable.Range(1, 12).Select(i => $"line{i}")))], Footer = part => part.IsLast ? [new("a"), new("b"), new("c"), new("d")] : [new("on")] };
+        var pages = Pages(Document(table) with { Page = Small(14) });
+        Assert.Equal(["on"], pages[0].Where(line => !line.StartsWith("line", StringComparison.Ordinal)));
+        Assert.Equal(["a", "b", "c", "d"], pages[^1].Where(line => !line.StartsWith("line", StringComparison.Ordinal)));
+        Assert.Equal(Enumerable.Range(1, 12).Select(i => $"line{i}"), pages.SelectMany(page => page).Where(line => line.StartsWith("line", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_footer_may_be_higher_below_one_row_than_below_several()
+    {
+        var table = new Table(Width.Share()) { Padding = 0, Rows = [new("r1"), new("r2"), new("r3"), new("r4")], Footer = part => [.. Enumerable.Repeat(new TableRow("f"), part.End == 1 ? 9 : 1)] };
+        Assert.Equal(["r1", "r2", "f"], Pages(Document(table) with { Page = Small(3) })[0]);
+    }
+
+    [Fact]
+    public void A_footer_inside_a_header_that_comes_back_is_read_once()
+    {
+        var inside = new Table(Width.Share()) { Rows = [new("in")], Footer = _ => [new("sum")] };
+        var file = new PrintedFile((Document(new Table(Width.Share()) { Header = [new(inside)], Rows = [.. Enumerable.Range(1, 60).Select(i => new TableRow($"r{i}"))] }) with { Title = "t", Language = "en", Page = Small(20) }).Print(new() { Accessible = true }).Bytes);
+        Assert.True(file.Pages.Count > 2);
+        Assert.Equal(1, file.Structure().Text.Split("sum").Length - 1);
+    }
+
+    [Fact]
+    public void Nothing_at_all_is_no_body()
+    {
+        var file = new PrintedFile((Document("a", new Table(Width.Share()) { Header = [new("H")], Footer = _ => [] }) with { Title = "t", Language = "en" }).Print(new() { Accessible = true }).Bytes);
+        Assert.DoesNotContain(file.Structure().All, element => element.Kind == "THead");
+    }
+
+    [Theory]
+    [InlineData("1,5", "1,500")]
+    [InlineData("1,12345", "100000")]
+    public void Numbers_of_the_rows_make_room_for_those_of_the_footer(string row, string footer)
+    {
+        var file = Document(new Row(new RowItem(new Table(new TableColumn(Width.Auto) { LineUpAt = ',' }) { Padding = 0, FooterStyle = new(), Rows = [new(row)], Footer = _ => [new(footer)] }, Width.Auto), "")).Read();
+        double Whole(string number) => file.Text(1).Single(piece => piece.Text == number) is var piece ? piece.X + (number + ",").IndexOf(',') * 0.556 * piece.Size : 0;
+        Assert.Equal(2, file.Lines(1).Count);
+        Assert.Equal(Whole(row), Whole(footer), 0.05);
+    }
 }

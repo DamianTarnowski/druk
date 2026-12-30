@@ -482,7 +482,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     public Dictionary<string, (int Page, int Length)> Places { get; } = new(StringComparer.Ordinal);
 
     // Short texts said lately, because tables say the same things over and over. A new one takes the place of another.
-    private readonly (string Text, TextStyle Style, TextShape Shape)[] _said = new (string, TextStyle, TextShape)[128];
+    private readonly (string Text, TextStyle Style, TextShape Shape, int Effort)[] _said = new (string, TextStyle, TextShape, int)[128];
 
     /// <param name="content">What it says.</param>
     /// <param name="style">The look of the paragraph, complete.</param>
@@ -491,8 +491,12 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     {
         if (limited || content.Count != 1 || content[0] is not Text { Value: { Length: > 0 and <= 24 } text, Style: null }) return New(content, style, limited);
         ref var said = ref _said[(text.GetHashCode() ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(style)) & 127];
-        if (said.Style == (object)style && said.Text == text) effort.Add(Effort.Inline + text.Length); // as much as if it were done again
-        else said = (text, style, New(content, style, limited));
+        if (said.Style == (object)style && said.Text == text) effort.Add(said.Effort); // as much as if it were done again: what is remembered differs from one run to another
+        else
+        {
+            var left = effort.Left;
+            said = (text, style, New(content, style, limited), (int)(left - effort.Left));
+        }
         return said.Shape;
     }
 

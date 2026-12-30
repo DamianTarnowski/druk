@@ -194,8 +194,15 @@ internal sealed class TableBox : Box
     protected override Cut? Divide(double room, bool force)
     {
         if (_look.Footer is null || _groups.Count == 0) return DivideRows(room, force);
-        // How high the footer is may depend on the rows above it, and how many of those there are on how high it is.
-        var taken = _look.Footer(PartOf(_groups.Before(1), false))?.Rows.Height ?? 0;
+        // How high the footer is may depend on the rows above it, and how many of those there are on how high it is. Below one row it may be higher than below
+        // several, so when that leaves no room it is tried without.
+        var one = _look.Footer(PartOf(_groups.Before(1), false))?.Rows.Height ?? 0;
+        return DivideAbove(one, room, force) ?? (one > 0 ? DivideAbove(0, room, force) : null);
+    }
+
+    /// <summary>Divides the table above a footer that is thought to be so high.</summary>
+    private Cut? DivideAbove(double taken, double room, bool force)
+    {
         for (var i = 0; i < 6; i++)
         {
             if (taken >= room || DivideRows(room - taken, force) is not { } cut) return null;
@@ -210,15 +217,17 @@ internal sealed class TableBox : Box
     /// <param name="force">Whether a row may be divided.</param>
     private Cut? DivideRows(double room, bool force)
     {
+        var padding = _look.Table.Padding;
         var y = HeaderHeight;
         var fits = 0;
         while (fits < _groups.Count && y + _groups[fits].Height <= room) y += _groups[fits++].Height;
         if (fits == _groups.Count)
         {
-            if (_look.Footer is null || fits <= 1) return null;
-            y -= _groups[--fits].Height; // all rows fit, but not with the footer that ends the table
+            // All rows fit, but not with the footer that ends the table.
+            if (_look.Footer is null || fits == 0) return null;
+            if (fits == 1) return force && _groups[0].Split(_groups[0].Least(padding) - 0.01, padding) is { } two ? Halves(_groups.Before(0, two.First), _groups.After(1, two.After)) : null;
+            y -= _groups[--fits].Height;
         }
-        var padding = _look.Table.Padding;
         var shorter = fits + 1 < _groups.Count && y + _groups[fits].Least(padding) <= room ? _groups[fits].Shorten(room - y, padding) : null; // the page ends in the empty room at the end of it
         var end = shorter is null ? fits : fits + 1;
         var at = end;
@@ -346,7 +355,7 @@ internal sealed class TableBox : Box
         if (_footer is not null && !_ends) painter.Aside(Painter.Repeated, () => DrawContents(_footer));
         else if (_footer is not null)
         {
-            if (_footerTag is not null) _look.Tag!.Adopt(_footerTag);
+            if (_footerTag is { Parent: null }) _look.Tag!.Adopt(_footerTag); // once, though a table in the header of another is drawn on every page
             DrawContents(_footer);
         }
 

@@ -20,7 +20,7 @@ public class MarkdownTests
     [Fact]
     public void Every_example_of_CommonMark_is_read_as_it_says()
     {
-        Assert.SkipWhen(Folder is null, "Set DRUK_MARKDOWN to a folder with spec.json of CommonMark 0.31.2 and spec.txt of cmark-gfm.");
+        Assert.SkipWhen(Folder is null, "Set DRUK_MARKDOWN to a folder with spec.json of CommonMark 0.31.2 and the spec.txt of cmark-gfm as gfm.txt.");
         using var examples = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Folder!, "spec.json")));
         var wrong = new List<string>();
         foreach (var example in examples.RootElement.EnumerateArray())
@@ -34,7 +34,7 @@ public class MarkdownTests
     [Fact]
     public void Tables_and_the_like_are_read_as_GitHub_does()
     {
-        Assert.SkipWhen(Folder is null, "Set DRUK_MARKDOWN to a folder with spec.json of CommonMark 0.31.2 and spec.txt of cmark-gfm.");
+        Assert.SkipWhen(Folder is null, "Set DRUK_MARKDOWN to a folder with spec.json of CommonMark 0.31.2 and the spec.txt of cmark-gfm as gfm.txt.");
         var examples = Regex.Matches(File.ReadAllText(Path.Combine(Folder!, "gfm.txt")).ReplaceLineEndings("\n"), "^`{32} example (table|strikethrough|autolink)\n(.*?)^\\.\n(.*?)^`{32}$", RegexOptions.Multiline | RegexOptions.Singleline);
         Assert.InRange(examples.Count, 15, 40);
         var wrong = new List<string>();
