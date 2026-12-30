@@ -1,6 +1,6 @@
 """Looks into the packages before they go out: what has to be there is there, and nothing tells about the machine that built them.
 
-    dotnet pack src/Druk -c Release -o folder && dotnet pack src/Druk.Fonts.Liberation -c Release -o folder
+    dotnet pack src/Druk -c Release -o folder && dotnet pack src/Druk.Docx -c Release -o folder && dotnet pack src/Druk.Fonts.Liberation -c Release -o folder
     python eng/check_packages.py folder
 """
 import re
@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 COMMON = {"README.md", "LICENSE", "NOTICE", "icon.png"}
 WANTED = {
     "Druk": COMMON | {"UNICODE-LICENSE.txt"} | {f"lib/{net}/Druk.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Docx": COMMON | {f"lib/{net}/Druk.Docx.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Fonts.Liberation": COMMON | {"OFL.txt"} | {f"lib/net10.0/Druk.Fonts.Liberation.{kind}" for kind in ("dll", "xml")},
 }
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt"}
@@ -37,7 +38,8 @@ def check(folder, name):
         if not commit:
             problems.append("does not say which commit it was built from")
         for dependency, wanted in re.findall(r'<dependency id="([^"]+)" version="([^"]+)"', about):
-            if (dependency, wanted) != ("Druk", version):
+            # Druk.Docx uses parts of Druk that are not public, so it needs the very same version.
+            if (dependency, wanted) != ("Druk", f"[{version}]" if name == "Druk.Docx" else version):
                 problems.append(f"depends on {dependency} {wanted}")
         problems += folders(package)
     symbols = found[0].with_suffix(".snupkg")
