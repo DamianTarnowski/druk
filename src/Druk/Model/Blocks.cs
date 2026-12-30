@@ -1,0 +1,270 @@
+namespace Druk;
+
+/// <summary>Something that takes up room on the page. A plain string works as one too: it becomes a paragraph.</summary>
+public abstract record Block
+{
+    private protected Block() { }
+
+    /// <summary>A name that <see cref="Link"/> can lead to and <see cref="PdfResult.Done.Places"/> gives the page of.</summary>
+    public string? Id { get; init; }
+
+    /// <summary>Empty room above, in points. Left out at the top of a page.</summary>
+    public double SpaceBefore { get; init; }
+
+    /// <summary>Empty room below, in points. Left out at the bottom of a page.</summary>
+    public double SpaceAfter { get; init; }
+
+    /// <summary>Never the last thing on a page: its last lines go to the next page together with what follows.</summary>
+    public bool KeepWithNext { get; init; }
+
+    /// <summary>Moves to the next page rather than being divided, as long as it fits on one page.</summary>
+    public bool KeepTogether { get; init; }
+
+    /// <summary>A paragraph in the style around it.</summary>
+    public static implicit operator Block(string text) => new Paragraph(text);
+}
+
+/// <summary>Text broken into lines.</summary>
+public sealed record Paragraph : Block
+{
+    /// <summary>Makes a paragraph.</summary>
+    /// <param name="content">Strings, <see cref="Text"/>, <see cref="Link"/> and the like, one after another.</param>
+    public Paragraph(params IReadOnlyList<Inline> content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        Content = content;
+    }
+
+    /// <summary>What it says.</summary>
+    public IReadOnlyList<Inline> Content { get; }
+
+    /// <summary>What differs from the text around it.</summary>
+    public TextStyle? Style { get; init; }
+
+    /// <summary>Where lines stand. Left out, it comes from the column of the table, and elsewhere it is the left.</summary>
+    public Align? Align { get; init; }
+
+    /// <summary>How far the first line starts from the left edge, in points.</summary>
+    public double FirstLineIndent { get; init; }
+
+    /// <summary>The fewest lines that may stay at the bottom of a page or go over to the top of the next one.</summary>
+    public int LinesTogether { get; init; } = 2;
+}
+
+/// <summary>A heading. It stays with what follows and becomes a bookmark in the file.</summary>
+public sealed record Heading : Block
+{
+    /// <summary>Makes a heading.</summary>
+    /// <param name="level">From 1, the most important, to 6.</param>
+    /// <param name="content">What it says.</param>
+    public Heading(int level, params IReadOnlyList<Inline> content)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(level, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(level, 6);
+        ArgumentNullException.ThrowIfNull(content);
+        (Level, Content) = (level, content);
+    }
+
+    /// <summary>From 1, the most important, to 6.</summary>
+    public int Level { get; }
+
+    /// <summary>What it says.</summary>
+    public IReadOnlyList<Inline> Content { get; }
+
+    /// <summary>What differs from <see cref="Document.Headings"/>.</summary>
+    public TextStyle? Style { get; init; }
+
+    /// <summary>Where lines stand.</summary>
+    public Align? Align { get; init; }
+
+    /// <summary>Whether it becomes a bookmark.</summary>
+    public bool Bookmark { get; init; } = true;
+}
+
+/// <summary>Blocks one under another.</summary>
+public sealed record Column : Block
+{
+    /// <summary>Puts blocks one under another.</summary>
+    public Column(params IReadOnlyList<Block> blocks)
+    {
+        ArgumentNullException.ThrowIfNull(blocks);
+        Blocks = blocks;
+    }
+
+    /// <summary>The blocks, from the top.</summary>
+    public IReadOnlyList<Block> Blocks { get; }
+
+    /// <summary>Room between them, in points.</summary>
+    public double Gap { get; init; }
+
+    /// <summary>The look of text inside, where it says nothing itself.</summary>
+    public TextStyle? Style { get; init; }
+}
+
+/// <summary>Blocks side by side. A row is divided between pages only when it is higher than a page.</summary>
+public sealed record Row : Block
+{
+    /// <summary>Puts blocks side by side.</summary>
+    public Row(params IReadOnlyList<RowItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        Items = items;
+    }
+
+    /// <summary>The parts, from the left.</summary>
+    public IReadOnlyList<RowItem> Items { get; }
+
+    /// <summary>Room between them, in points.</summary>
+    public double Gap { get; init; }
+
+    /// <summary>Where lower parts stand next to the highest one.</summary>
+    public VerticalAlign Align { get; init; }
+}
+
+/// <summary>One part of a <see cref="Row"/>. A plain block takes an equal share of the width.</summary>
+/// <param name="Content">What stands there.</param>
+/// <param name="Width">How wide it is.</param>
+public sealed record RowItem(Block Content, Width Width)
+{
+    /// <summary>A part with an equal share of the width.</summary>
+    public static implicit operator RowItem(Block content) => new(content, Width.Share());
+
+    /// <summary>A paragraph with an equal share of the width.</summary>
+    public static implicit operator RowItem(string text) => new(text, Width.Share());
+}
+
+/// <summary>A block with padding, a background and a border.</summary>
+/// <param name="Content">What stands inside.</param>
+public sealed record Frame(Block Content) : Block
+{
+    /// <summary>Room between the border and the contents.</summary>
+    public Sides Padding { get; init; }
+
+    /// <summary>The colour behind the contents.</summary>
+    public Colour? Background { get; init; }
+
+    /// <summary>A line all the way round.</summary>
+    public Line? Border { get; init; }
+
+    /// <summary>A line on the left only, as beside a quotation.</summary>
+    public Line? LeftBar { get; init; }
+
+    /// <summary>Radius of rounded corners, in points.</summary>
+    public double CornerRadius { get; init; }
+
+    /// <summary>Width in points, or the whole width there is.</summary>
+    public double? Width { get; init; }
+
+    /// <summary>The least height in points.</summary>
+    public double MinHeight { get; init; }
+
+    /// <summary>Where a frame narrower than its place stands, and where text inside stands unless it says otherwise.</summary>
+    public Align? Align { get; init; }
+
+    /// <summary>The look of text inside, where it says nothing itself.</summary>
+    public TextStyle? Style { get; init; }
+}
+
+/// <summary>A list with a mark or a number before every item.</summary>
+public sealed record List : Block
+{
+    /// <summary>Makes a list.</summary>
+    public List(params IReadOnlyList<Block> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        Items = items;
+    }
+
+    /// <summary>The items.</summary>
+    public IReadOnlyList<Block> Items { get; }
+
+    /// <summary>What stands before an item, given its number, which starts with <see cref="Start"/>. Left out, it is a dash.</summary>
+    public Func<int, string>? Marker { get; init; }
+
+    /// <summary>The number of the first item.</summary>
+    public int Start { get; init; } = 1;
+
+    /// <summary>How far the items stand from the left edge, in points.</summary>
+    public double Indent { get; init; } = 18;
+
+    /// <summary>Room between items, in points.</summary>
+    public double Gap { get; init; } = 3;
+
+    /// <summary>For <see cref="Marker"/>: 1., 2., 3.</summary>
+    public static string Numbers(int number) => number.ToString(System.Globalization.CultureInfo.InvariantCulture) + ".";
+
+    /// <summary>For <see cref="Marker"/>: a), b), c), and after z) numbers.</summary>
+    public static string Letters(int number) => number is >= 1 and <= 26 ? (char)('a' + number - 1) + ")" : number.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+}
+
+/// <summary>A picture on the page.</summary>
+/// <param name="Picture">What to show.</param>
+public sealed record Image(Picture Picture) : Block
+{
+    /// <summary>Width in points. With neither width nor height the picture is shown at 96 pixels to an inch, made smaller when there is no room.</summary>
+    public double? Width { get; init; }
+
+    /// <summary>Height in points. When only one of the two is given, the other follows from the proportions; with both, the picture fits inside.</summary>
+    public double? Height { get; init; }
+
+    /// <summary>Where it stands.</summary>
+    public Align? Align { get; init; }
+
+    /// <summary>What it shows, in words, for people who cannot see it.</summary>
+    public string? Description { get; init; }
+}
+
+/// <summary>A QR code, drawn as shapes, so it stays sharp at any size.</summary>
+/// <param name="Text">What it says when read.</param>
+public sealed record QrCode(string Text) : Block
+{
+    /// <summary>Side of the square in points, with the quiet zone.</summary>
+    public double Size { get; init; } = 85;
+
+    /// <summary>How much of it may be dirty or torn and still be read.</summary>
+    public QrCorrection Correction { get; init; } = QrCorrection.Medium;
+
+    /// <summary>Empty modules around the code. The standard asks for four; readers need them.</summary>
+    public int QuietZone { get; init; } = 4;
+
+    /// <summary>Colour of the dark modules.</summary>
+    public Colour Colour { get; init; } = Colour.Black;
+
+    /// <summary>Where it stands.</summary>
+    public Align? Align { get; init; }
+}
+
+/// <summary>How much of a QR code can be lost.</summary>
+public enum QrCorrection
+{
+    /// <summary>About 7 in 100.</summary>
+    Low,
+
+    /// <summary>About 15 in 100.</summary>
+    Medium,
+
+    /// <summary>About 25 in 100.</summary>
+    Quartile,
+
+    /// <summary>About 30 in 100.</summary>
+    High,
+}
+
+/// <summary>A line across.</summary>
+/// <param name="Line">Its look.</param>
+public sealed record Rule(Line Line) : Block
+{
+    /// <summary>Length in points, or the whole width there is.</summary>
+    public double? Width { get; init; }
+
+    /// <summary>Where a line shorter than its place stands.</summary>
+    public Align? Align { get; init; }
+}
+
+/// <summary>Empty room. Unlike <see cref="Block.SpaceBefore"/> it stays at the top of a page as well.</summary>
+/// <param name="Height">Height in points.</param>
+public sealed record Spacer(double Height) : Block;
+
+/// <summary>Ends the page. It may stand only directly in <see cref="Document.Body"/>.</summary>
+/// <param name="Page">How the pages from here on look, if they change.</param>
+public sealed record PageBreak(PageSetup? Page = null) : Block;

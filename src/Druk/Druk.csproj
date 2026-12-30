@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Invoices, letters and reports as PDF and PDF/A for .NET, in plain C#: page layout, tables, embedded fonts, pictures and QR codes. No native code, no dependencies, the same bytes on every machine.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <InternalsVisibleTo Include="Druk.Tests" />
+    <InternalsVisibleTo Include="Druk.Bench" />
+  </ItemGroup>
+</Project>

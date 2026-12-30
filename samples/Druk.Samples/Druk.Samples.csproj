@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Druk/Druk.csproj" />
+    <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,381 @@
+using System.Globalization;
+using System.Text;
+using Druk.Typography;
+
+namespace Druk.Layout;
+
+internal enum GlyphKind : byte
+{
+    /// <summary>Drawn.</summary>
+    Visible,
+
+    /// <summary>A space, which grows in justified lines. A line may end here unless <see cref="Held"/>.</summary>
+    Space,
+
+    /// <summary>A space that grows as well, but holds the words around it together.</summary>
+    Held,
+
+    /// <summary>Nothing to see, but a line may end here.</summary>
+    MayBreak,
+
+    /// <summary>A word may be divided here, with a hyphen.</summary>
+    SoftHyphen,
+
+    /// <summary>The line ends here.</summary>
+    NewLine,
+}
+
+/// <param name="Slot">The number of the character in its font in this document, 0 when nothing is drawn.</param>
+/// <param name="Run">Which run it belongs to.</param>
+/// <param name="Kind">What it does to the line.</param>
+/// <param name="Advance">Width in points.</param>
+/// <param name="Kern">How much further the next glyph of the run stands, in points.</param>
+internal readonly record struct Glyph(ushort Slot, ushort Run, GlyphKind Kind, double Advance, double Kern);
+
+/// <summary>Text with one font and one look.</summary>
+internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise, bool Underline, bool Strike, string? Target, double Above, double Below);
+
+/// <summary>A paragraph as glyphs, not yet broken into lines.</summary>
+internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, double emptyAbove, double emptyBelow)
+{
+    /// <summary>A justified line whose spaces would have to grow by more than this many times stays ragged; a river of white looks worse than an uneven edge.</summary>
+    private const double MostGrowth = 1.5;
+
+    public ReadOnlySpan<Glyph> Glyphs => glyphs;
+
+    public ReadOnlySpan<Run> Runs => runs;
+
+    public Glyph? Hyphen(int run) => hyphens[run];
+
+    /// <summary>One line: which glyphs, how wide they are and how much room the line takes.</summary>
+    /// <param name="Start">The first glyph.</param>
+    /// <param name="End">After the last glyph that is seen.</param>
+    /// <param name="Hyphen">Whether a word is divided at the end.</param>
+    /// <param name="Last">Whether the paragraph or a forced line ends here, so it is not justified.</param>
+    /// <param name="Width">Width in points.</param>
+    /// <param name="Indent">Where it starts.</param>
+    /// <param name="Above">Room above the baseline.</param>
+    /// <param name="Below">Room below it.</param>
+    public readonly record struct Line(int Start, int End, bool Hyphen, bool Last, double Width, double Indent, double Above, double Below)
+    {
+        public double Height => Above + Below;
+    }
+
+    public List<Line> Break(double width, double firstIndent)
+    {
+        var lines = new List<Line>();
+        var start = 0;
+        const double Tolerance = 0.01;
+        while (true)
+        {
+            var indent = lines.Count == 0 ? firstIndent : 0;
+            var room = width - indent + Tolerance;
+            double used = 0, seen = 0; // seen leaves out spaces at the end
+            int end = start, next = -1, at = start;
+            (int End, int Next, double Width, bool Hyphen)? last = null;
+            var forced = false;
+            for (; at < glyphs.Length; at++)
+            {
+                ref readonly var glyph = ref glyphs[at];
+                if (glyph.Kind == GlyphKind.NewLine)
+                {
+                    (next, forced) = (at + 1, true);
+                    break;
+                }
+                if (glyph.Kind is GlyphKind.Space or GlyphKind.MayBreak) last = (end, at + 1, seen, false);
+                if (glyph.Kind == GlyphKind.SoftHyphen && hyphens[glyph.Run] is { } hyphen && at > start && seen + hyphen.Advance <= room) last = (at, at + 1, seen + hyphen.Advance, true);
+                if (glyph.Kind is GlyphKind.Visible or GlyphKind.Held)
+                {
+                    if (used + glyph.Advance > room && end > start) break;
+                    end = at + 1;
+                    seen = used + glyph.Advance;
+                }
+                used += glyph.Advance + glyph.Kern;
+            }
+            if (forced || at == glyphs.Length)
+            {
+                lines.Add(Measure(start, end, false, true, seen, indent));
+                if (!forced) return lines;
+                start = next;
+                continue;
+            }
+            if (last is { } place && place.End > start) lines.Add(Measure(start, place.End, place.Hyphen, false, place.Width, indent));
+            else
+            {
+                // One word is wider than the line, such as an account number in a narrow column: it is cut where the line ends.
+                last = (at, at, seen, false);
+                lines.Add(Measure(start, at, false, false, seen, indent));
+            }
+            start = last.Value.Next;
+            while (start < glyphs.Length && glyphs[start].Kind == GlyphKind.Space) start++;
+        }
+    }
+
+    private Line Measure(int start, int end, bool hyphen, bool last, double width, double indent)
+    {
+        double above = 0, below = 0;
+        for (int i = start, run = -1; i < end; i++)
+        {
+            if (glyphs[i].Run == run) continue;
+            run = glyphs[i].Run;
+            above = Math.Max(above, runs[run].Above + runs[run].Rise);
+            below = Math.Max(below, runs[run].Below - runs[run].Rise);
+        }
+        return above + below > 0 ? new(start, end, hyphen, last, width, indent, above, below) : new(start, end, hyphen, last, width, indent, emptyAbove, emptyBelow);
+    }
+
+    /// <summary>The widest thing that cannot be broken, and the width with no breaks but forced ones.</summary>
+    public (double Least, double Most) Widths(double firstIndent)
+    {
+        double least = 0, most = 0, word = 0, line = firstIndent, seen = 0;
+        foreach (ref readonly var glyph in glyphs.AsSpan())
+        {
+            switch (glyph.Kind)
+            {
+                case GlyphKind.NewLine:
+                    (least, most) = (Math.Max(least, word), Math.Max(most, seen));
+                    (word, line, seen) = (0, 0, 0);
+                    break;
+                case GlyphKind.Space or GlyphKind.MayBreak or GlyphKind.SoftHyphen:
+                    least = Math.Max(least, word + (glyph.Kind == GlyphKind.SoftHyphen ? hyphens[glyph.Run]?.Advance ?? 0 : 0));
+                    word = 0;
+                    line += glyph.Advance + glyph.Kern;
+                    break;
+                default:
+                    word += glyph.Advance;
+                    seen = line + glyph.Advance;
+                    word += glyph.Kern;
+                    line += glyph.Advance + glyph.Kern;
+                    break;
+            }
+        }
+        return (Math.Max(least, word), Math.Max(most, seen));
+    }
+
+    public void Draw(Painter painter, Line line, Align align, double x, double y, double width)
+    {
+        var baseline = y + line.Above;
+        double perSpace = 0;
+        if (align == Align.Justify && !line.Last)
+        {
+            int spaces = 0;
+            double normal = 0;
+            for (var i = line.Start; i < line.End; i++)
+                if (glyphs[i].Kind is GlyphKind.Space or GlyphKind.Held)
+                {
+                    spaces++;
+                    normal += glyphs[i].Advance;
+                }
+            var free = width - line.Indent - line.Width;
+            if (spaces > 0 && free > 0 && free <= normal * MostGrowth) perSpace = free / spaces;
+        }
+        x += align switch
+        {
+            Align.Right => width - line.Width,
+            Align.Centre => (width - line.Width + line.Indent) / 2,
+            _ => line.Indent,
+        };
+        for (int from = line.Start, to; from < line.End; from = to)
+        {
+            var run = runs[glyphs[from].Run];
+            var start = x;
+            for (to = from; to < line.End && glyphs[to].Run == glyphs[from].Run; to++)
+                x += glyphs[to].Advance + glyphs[to].Kern + (glyphs[to].Kind is GlyphKind.Space or GlyphKind.Held ? perSpace : 0);
+            ReadOnlySpan<Glyph> glyphsOfRun = glyphs.AsSpan(from, to - from);
+            var end = x - glyphs[to - 1].Kern;
+            if (to == line.End && line.Hyphen && hyphens[glyphs[from].Run] is { } hyphen)
+            {
+                glyphsOfRun = (Glyph[])[.. glyphsOfRun, hyphen];
+                end += hyphen.Advance;
+            }
+            painter.Glyphs(run.Font, run.Size, run.Colour, start, baseline - run.Rise, glyphsOfRun, perSpace);
+            var font = run.Font.Font;
+            var thickness = run.Size * font.UnderlineThickness / font.UnitsPerEm;
+            if (run.Underline) painter.Rectangle(start, baseline - run.Rise - run.Size * font.UnderlinePosition / font.UnitsPerEm, end - start, thickness, run.Colour);
+            if (run.Strike) painter.Rectangle(start, baseline - run.Rise - run.Size * font.CapHeight * 0.38 / font.UnitsPerEm, end - start, thickness, run.Colour);
+            if (run.Target is { } target) painter.Links.Add((new(start, y, end, y + line.Height), target));
+        }
+    }
+}
+
+/// <summary>Turns the contents of a paragraph into glyphs.</summary>
+internal sealed class Shaper(Document document, Resources resources, PdfOptions options)
+{
+    /// <summary>Characters printed as something else because no font had them.</summary>
+    public SortedSet<Rune> Replaced { get; } = [];
+
+    /// <summary>What <see cref="PageNumber"/> and <see cref="PageCount"/> say here, or nothing outside headers and footers.</summary>
+    public (int Number, int Count)? Page { get; set; }
+
+    public TextShape Shape(IReadOnlyList<Inline> content, TextStyle style)
+    {
+        var pieces = new List<(string Text, TextStyle Style, string? Target)>();
+        Flatten(content, style, null, pieces, 0);
+        var all = pieces.Count == 1 ? pieces[0].Text : string.Concat(pieces.Select(piece => piece.Text));
+        var held = new bool[all.Length];
+        Typography.LineRules.Hold(all, document.Language, held);
+
+        var glyphs = new List<Glyph>(all.Length);
+        var runs = new List<Run>();
+        var hyphens = new List<Glyph?>();
+        var place = 0;
+        var divided = all.Contains('\u00AD');
+        foreach (var (text, look, target) in pieces)
+        {
+            var fonts = Fonts(look);
+            FontUse? current = null;
+            ushort lastGlyph = 0;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var here = place;
+                place += rune.Utf16SequenceLength;
+                if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF) continue; // say nothing in the scripts Druk sets
+                var (font, slot, kind) = Find(fonts, rune, held[here]);
+                if (font != current)
+                {
+                    current = font;
+                    lastGlyph = 0;
+                    var number = Number(runs);
+                    runs.Add(MakeRun(font, look, target));
+                    var hyphen = divided ? font.Slot('-') : (ushort)0;
+                    hyphens.Add(hyphen == 0 ? null : new(hyphen, number, GlyphKind.Visible, Advance(font, hyphen, look), 0));
+                }
+                if (slot == 0)
+                {
+                    glyphs.Add(new(0, (ushort)(runs.Count - 1), kind, 0, 0));
+                    if (kind != GlyphKind.SoftHyphen) lastGlyph = 0;
+                    continue;
+                }
+                var glyph = font.Glyph(slot);
+                if (lastGlyph != 0 && font.Font.Kern(lastGlyph, glyph) is var kern and not 0)
+                {
+                    var before = glyphs.Count - 1;
+                    while (glyphs[before].Slot == 0) before--; // over soft hyphens
+                    glyphs[before] = glyphs[before] with { Kern = glyphs[before].Kern + kern * look.Size!.Value / font.Font.UnitsPerEm };
+                }
+                glyphs.Add(new(slot, (ushort)(runs.Count - 1), kind, Advance(font, slot, look), look.LetterSpacing!.Value));
+                lastGlyph = glyph;
+            }
+        }
+        var empty = MakeRun(resources.Use(Fonts(style)[0]), style, null);
+        return new([.. glyphs], [.. runs], [.. hyphens], empty.Above, empty.Below);
+    }
+
+    private static double Advance(FontUse font, ushort slot, TextStyle look) => font.Font.Advance(font.Glyph(slot)) * look.Size!.Value / font.Font.UnitsPerEm;
+
+    private static ushort Number(List<Run> runs) =>
+        runs.Count < ushort.MaxValue ? (ushort)runs.Count : throw new RefusedException(PdfRejection.TooLarge, "A paragraph changes its look over 65,000 times.");
+
+    private static Run MakeRun(FontUse font, TextStyle look, string? target)
+    {
+        var size = look.Size!.Value;
+        var face = font.Font;
+        double ascent = size * face.Ascender / face.UnitsPerEm, descent = -size * face.Descender / face.UnitsPerEm, gap = size * face.LineGap / face.UnitsPerEm;
+        var spare = ((ascent + descent + gap) * look.LineHeight!.Value - ascent - descent) / 2; // shared out above and below the letters
+        return new(font, size, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, target, ascent + spare, descent + spare);
+    }
+
+    private void Flatten(IReadOnlyList<Inline> content, TextStyle style, string? target, List<(string, TextStyle, string?)> pieces, int depth)
+    {
+        if (depth > 32) throw new RefusedException(PdfRejection.Misplaced, "Links stand inside links over 32 deep.");
+        foreach (var inline in content)
+        {
+            switch (inline)
+            {
+                case Text text:
+                    if (!string.IsNullOrEmpty(text.Value)) pieces.Add((Compose(text.Value), Checked(text.Style, style), target));
+                    break;
+                case Link link:
+                    Flatten(link.Content, Checked(link.Style, style), CheckTarget(link.Target), pieces, depth + 1);
+                    break;
+                case PageNumber number:
+                    pieces.Add((OnPage().Number.ToString(CultureInfo.InvariantCulture), Checked(number.Style, style), target));
+                    break;
+                case PageCount count:
+                    pieces.Add((OnPage().Count.ToString(CultureInfo.InvariantCulture), Checked(count.Style, style), target));
+                    break;
+                case null:
+                    break;
+                default:
+                    throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
+            }
+        }
+    }
+
+    private (int Number, int Count) OnPage() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
+
+    /// <summary>Letters typed as a letter and a separate accent become one letter, the only form most fonts have.</summary>
+    private static string Compose(string text)
+    {
+        foreach (var ch in text) if (ch is >= '\u0300' and <= '\u036F') return Safe(text).Normalize(NormalizationForm.FormC);
+        return text;
+
+        static string Safe(string text) => string.Concat(text.EnumerateRunes()); // normalising throws on half a surrogate pair
+    }
+
+    private static TextStyle Checked(TextStyle? style, TextStyle under)
+    {
+        if (style is null) return under;
+        var full = style.Over(under);
+        RefusedException.Check(full.Size!.Value, "A font size", 0.5, 2000);
+        RefusedException.Check(full.LineHeight!.Value, "A line height", 0.1, 20);
+        RefusedException.Check(full.LetterSpacing!.Value, "Letter spacing", -100, 1000);
+        RefusedException.Check(full.Rise!.Value, "The rise of text", -2000, 2000);
+        return full;
+    }
+
+    public static TextStyle Combine(TextStyle? style, TextStyle under) => Checked(style, under);
+
+    private static string CheckTarget(string target)
+    {
+        if (target.StartsWith('#') && target.Length > 1) return target;
+        if (Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto" or "tel") return uri!.AbsoluteUri;
+        throw new RefusedException(PdfRejection.WrongLink, $"'{target}' is not an address to link to. Use http, https, mailto, tel or # and the Id of a block.");
+    }
+
+    private List<Font> Fonts(TextStyle look)
+    {
+        var (bold, italic) = (look.Bold!.Value, look.Italic!.Value);
+        var first = look.Font!.Pick(bold, italic)
+            ?? throw new RefusedException(PdfRejection.MissingFont, $"The typeface of {look.Font.Regular.Name} has no {(bold, italic) switch { (true, false) => "bold", (false, true) => "italic", _ => "bold italic" }} font, and the document uses it.");
+        var fonts = new List<Font>(1 + document.Fallback.Count) { first };
+        foreach (var family in document.Fallback) fonts.Add(family.Pick(bold, italic) ?? family.Regular);
+        return fonts;
+    }
+
+    private (FontUse Font, ushort Slot, GlyphKind Kind) Find(List<Font> fonts, Rune rune, bool held)
+    {
+        var first = resources.Use(fonts[0]);
+        switch (rune.Value)
+        {
+            case '\n' or 0x2028 or 0x2029:
+                return (first, 0, GlyphKind.NewLine);
+            case 0xAD:
+                return (first, 0, GlyphKind.SoftHyphen);
+            case 0x200B:
+                return (first, 0, GlyphKind.MayBreak);
+            case '\t':
+                rune = new(' ');
+                break;
+        }
+        var kind = rune.Value switch
+        {
+            ' ' => held ? GlyphKind.Held : GlyphKind.Space,
+            0xA0 or 0x2007 or 0x202F => GlyphKind.Visible, // spaces that stay as wide as they are and hold words together
+            _ => Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator ? GlyphKind.Space : GlyphKind.Visible,
+        };
+        foreach (var font in fonts)
+        {
+            var use = resources.Use(font);
+            if (use.Slot(rune.Value) is var slot and not 0) return (use, slot, kind);
+        }
+        if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator && first.Font.Glyph(' ') is var space and not 0) return (first, first.Slot(rune.Value, space), kind);
+        if (options.Replacement is { } replacement && rune.Value != replacement && Rune.TryCreate(replacement, out var other))
+        {
+            Replaced.Add(rune);
+            return Find(fonts, other, false);
+        }
+        throw new RefusedException(PdfRejection.MissingCharacter,
+            $"No font has the character U+{rune.Value:X4}{(Rune.IsControl(rune) ? "" : $" ({rune})")}. Add a typeface that has it to {nameof(Document)}.{nameof(Document.Fallback)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
+    }
+}

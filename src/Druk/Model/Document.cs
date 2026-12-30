@@ -1,0 +1,116 @@
+namespace Druk;
+
+/// <summary>
+/// A document: what it says and how it looks. The same document gives the same bytes on every machine, because nothing in the file comes from a clock, a
+/// random number or the fonts of the system.
+/// </summary>
+public sealed record Document
+{
+    /// <summary>The typeface of everything that does not name another.</summary>
+    public required FontFamily Font { get; init; }
+
+    /// <summary>What the document says, from the top.</summary>
+    public required IReadOnlyList<Block> Body { get; init; }
+
+    /// <summary>Typefaces to look in, in this order, for characters the chosen one does not have.</summary>
+    public IReadOnlyList<FontFamily> Fallback { get; init; } = [];
+
+    /// <summary>The look of text that says nothing itself. Size 10, black and line height 1.15 unless set.</summary>
+    public TextStyle Style { get; init; } = new();
+
+    /// <summary>The look of headings, level 1 first. Levels without an entry use the last one.</summary>
+    public IReadOnlyList<TextStyle> Headings { get; init; } = [new() { Size = 18, Bold = true }, new() { Size = 14, Bold = true }, new() { Size = 11.5, Bold = true }];
+
+    /// <summary>Room between the blocks of the body, in points.</summary>
+    public double Gap { get; init; } = 6;
+
+    /// <summary>Paper, margins, header and footer.</summary>
+    public PageSetup Page { get; init; } = new();
+
+    /// <summary>Title, shown in the window of the reader.</summary>
+    public string? Title { get; init; }
+
+    /// <summary>Who wrote it.</summary>
+    public string? Author { get; init; }
+
+    /// <summary>What it is about.</summary>
+    public string? Subject { get; init; }
+
+    /// <summary>Words to find it by.</summary>
+    public string? Keywords { get; init; }
+
+    /// <summary>The program that made it: yours.</summary>
+    public string? Creator { get; init; }
+
+    /// <summary>When it was made. Left out, the file does not say, because Druk never looks at the clock.</summary>
+    public DateTimeOffset? Created { get; init; }
+
+    /// <summary>
+    /// Language, such as <c>pl-PL</c>, for reading aloud and for line breaks. In Polish, Czech and Slovak a line never ends with a one-letter word, and in
+    /// Polish amounts, dates and references such as <c>art. 15</c> are not torn apart either.
+    /// </summary>
+    public string? Language { get; init; }
+
+    /// <summary>Lays the document out and writes it as a PDF.</summary>
+    /// <param name="options">Kind of PDF and limits.</param>
+    /// <param name="ct">Stops the work; checked at every page.</param>
+    /// <returns>The file, or the reason there is none. What a document says never causes an exception.</returns>
+    public PdfResult ToPdf(PdfOptions? options = null, CancellationToken ct = default) => Layout.Press.Print(this, options ?? new(), ct);
+}
+
+/// <summary>Paper, margins and what repeats on every page.</summary>
+public sealed record PageSetup
+{
+    /// <summary>Width of the paper in points. A4 unless set.</summary>
+    public double Width { get; init; } = Units.Mm(210);
+
+    /// <summary>Height of the paper in points. A4 unless set.</summary>
+    public double Height { get; init; } = Units.Mm(297);
+
+    /// <summary>Empty edges. Header and footer stand inside them.</summary>
+    public Sides Margins { get; init; } = Units.Mm(20);
+
+    /// <summary>At the top of every page.</summary>
+    public Block? Header { get; init; }
+
+    /// <summary>At the bottom of every page.</summary>
+    public Block? Footer { get; init; }
+
+    /// <summary>At the top of the first page instead of <see cref="Header"/>. Use an empty <see cref="Column"/> for nothing at all.</summary>
+    public Block? FirstHeader { get; init; }
+
+    /// <summary>At the bottom of the first page instead of <see cref="Footer"/>.</summary>
+    public Block? FirstFooter { get; init; }
+
+    /// <summary>Room between the header, the text and the footer, in points.</summary>
+    public double Gap { get; init; } = 12;
+
+    /// <summary>Large text across every page.</summary>
+    public Watermark? Watermark { get; init; }
+
+    /// <summary>A4, upright.</summary>
+    public static PageSetup A4 { get; } = new();
+
+    /// <summary>A5, upright.</summary>
+    public static PageSetup A5 { get; } = new() { Width = Units.Mm(148), Height = Units.Mm(210) };
+
+    /// <summary>US Letter, upright.</summary>
+    public static PageSetup Letter { get; } = new() { Width = 612, Height = 792 };
+
+    /// <summary>The same paper on its side.</summary>
+    public PageSetup Turned() => this with { Width = Height, Height = Width };
+}
+
+/// <summary>Large text across the page, such as DRAFT.</summary>
+/// <param name="Text">What it says, in one line.</param>
+public sealed record Watermark(string Text)
+{
+    /// <summary>Its look. Size 60, bold and pale grey unless set.</summary>
+    public TextStyle Style { get; init; } = new();
+
+    /// <summary>How far it is turned, in degrees, against the clock.</summary>
+    public double Angle { get; init; } = 35;
+
+    /// <summary>Whether it lies over the contents of the page rather than under them. Over them it needs a colour with little opacity.</summary>
+    public bool Over { get; init; }
+}

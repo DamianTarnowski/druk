@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Druk/Druk.csproj" />
+  <Project Path="src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
+  <Project Path="samples/Druk.Samples/Druk.Samples.csproj" />
+  <Project Path="tests/Druk.Tests/Druk.Tests.csproj" />
+</Solution>

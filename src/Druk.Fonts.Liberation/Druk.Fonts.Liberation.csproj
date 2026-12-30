@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>The Liberation Sans, Serif and Mono fonts for Druk. They have the widths of Arial, Times New Roman and Courier New.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageLicenseExpression>Apache-2.0 AND OFL-1.1</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <EmbeddedResource Include="Fonts/*.ttf" LogicalName="%(Filename)" />
+    <None Include="Fonts/OFL.txt" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

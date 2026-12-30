@@ -1,0 +1,244 @@
+using Druk.Codes;
+using Druk.Pdf;
+
+namespace Druk.Layout;
+
+/// <summary>Draws one page. Places are counted from the top left corner; the file counts from the bottom, and only this class knows.</summary>
+internal sealed class Painter(Resources resources, double pageHeight)
+{
+    private readonly record struct State(Colour? Fill, Colour? Stroke, double LineWidth, FontUse? Font, double Size, double Opacity);
+
+    private static readonly State Fresh = new(null, null, 1, null, 0, 1);
+
+    private readonly ByteWriter _ops = new(4096);
+    private readonly Stack<State> _saved = [];
+    private State _state = Fresh;
+
+    /// <summary>Areas that open something, as left, top, right and bottom.</summary>
+    public List<(Sides Area, string Target)> Links { get; } = [];
+
+    /// <summary>Blocks that start on this page and have a name or a bookmark, with their distance from the top.</summary>
+    public List<(Box Box, double Top)> Starts { get; } = [];
+
+    /// <summary>Whether something on the page can be seen through.</summary>
+    public bool Transparent { get; private set; }
+
+    public ReadOnlySpan<byte> Operations => _ops.Written;
+
+    public void Place(Box box, double x, double y)
+    {
+        if (box.Id is not null || box.Bookmark is not null) Starts.Add((box, y));
+        box.Draw(this, x + box.Shift, y);
+    }
+
+    /// <summary>One run of glyphs in one line. The place of each is worked out in full, so rounding in the file never adds up along the line.</summary>
+    public void Glyphs(FontUse font, double size, Colour colour, double x, double baseline, ReadOnlySpan<Glyph> glyphs, double perSpace)
+    {
+        var any = false;
+        foreach (ref readonly var glyph in glyphs) any |= glyph.Slot != 0;
+        if (!any) return;
+        Fill(colour);
+        if (_state.Font != font || _state.Size != size)
+        {
+            _ops.Text("/F").Int(font.Index).Byte((byte)' ').Number(size).Text(" Tf\n");
+            _state = _state with { Font = font, Size = size };
+        }
+        _ops.Text("BT ").Number(x).Byte((byte)' ').Number(pageHeight - baseline).Text(" Td [<");
+        double wanted = 0, pen = 0;
+        foreach (ref readonly var glyph in glyphs)
+        {
+            if (glyph.Slot == 0) continue;
+            var drift = Math.Round((pen - wanted) * 1000 / size);
+            if (drift != 0)
+            {
+                _ops.Byte((byte)'>').Number(drift, 0).Byte((byte)'<');
+                pen -= drift * size / 1000;
+            }
+            _ops.Hex(glyph.Slot);
+            pen += font.Width(glyph.Slot) * size / 1000;
+            wanted += glyph.Advance + glyph.Kern + (glyph.Kind is GlyphKind.Space or GlyphKind.Held ? perSpace : 0);
+        }
+        _ops.Text(">] TJ ET\n");
+    }
+
+    public void Rectangle(double x, double y, double width, double height, Colour colour)
+    {
+        if (width <= 0 || height <= 0) return;
+        Fill(colour);
+        Point(x, y + height).Byte((byte)' ').Number(width).Byte((byte)' ').Number(height).Text(" re f\n");
+    }
+
+    public void Stroke(double x1, double y1, double x2, double y2, Line line)
+    {
+        if (line.Width <= 0) return;
+        Pen(line);
+        Point(x1, y1).Text(" m ");
+        Point(x2, y2).Text(" l S\n");
+    }
+
+    /// <summary>A box with an optional background and border. A side that goes on on another page stays open.</summary>
+    public void Panel(double x, double y, double width, double height, double radius, Colour? background, Line? border, bool openTop, bool openBottom)
+    {
+        radius = Math.Min(radius, Math.Min(width, height) / 2);
+        if (background is { } colour)
+        {
+            if (radius <= 0) Rectangle(x, y, width, height, colour);
+            else
+            {
+                Fill(colour);
+                Outline(x, y, width, height, openTop ? 0 : radius, openBottom ? 0 : radius);
+                _ops.Text("h f\n");
+            }
+        }
+        if (border is not { Width: > 0 } line) return;
+        Pen(line);
+        var half = line.Width / 2;
+        (x, y, width, height, radius) = (x + half, y + (openTop ? 0 : half), width - line.Width, height - (openTop ? 0 : half) - (openBottom ? 0 : half), Math.Max(0, radius - half));
+        if (!openTop && !openBottom)
+        {
+            if (radius <= 0) Point(x, y + height).Byte((byte)' ').Number(width).Byte((byte)' ').Number(height).Text(" re S\n");
+            else
+            {
+                Outline(x, y, width, height, radius, radius);
+                _ops.Text("s\n");
+            }
+            return;
+        }
+        double top = y, bottom = y + height, right = x + width;
+        if (openTop && openBottom)
+        {
+            Stroke(x, top, x, bottom, line);
+            Stroke(right, top, right, bottom, line);
+        }
+        else if (openBottom)
+        {
+            Point(x, bottom).Text(" m ");
+            Point(x, top + radius).Text(" l ");
+            if (radius > 0) Curve(x, top + radius, x, top, x + radius, top);
+            else Point(x, top).Text(" l ");
+            Point(right - radius, top).Text(" l ");
+            if (radius > 0) Curve(right - radius, top, right, top, right, top + radius);
+            Point(right, bottom).Text(" l S\n");
+        }
+        else
+        {
+            Point(x, top).Text(" m ");
+            Point(x, bottom - radius).Text(" l ");
+            if (radius > 0) Curve(x, bottom - radius, x, bottom, x + radius, bottom);
+            else Point(x, bottom).Text(" l ");
+            Point(right - radius, bottom).Text(" l ");
+            if (radius > 0) Curve(right - radius, bottom, right, bottom, right, bottom - radius);
+            Point(right, top).Text(" l S\n");
+        }
+    }
+
+    public void Picture(Picture picture, double x, double y, double width, double height)
+    {
+        if (picture.Data.Mask is not null) Transparent = true;
+        Opacity(1);
+        double left = x, bottom = pageHeight - y - height, right = x + width, top = pageHeight - y;
+        // The file has the picture as the camera stored it; the matrix turns it the way EXIF says.
+        var (a, b, c, d, e, f) = picture.Turn switch
+        {
+            2 => (-width, 0.0, 0.0, height, right, bottom),
+            3 => (-width, 0.0, 0.0, -height, right, top),
+            4 => (width, 0.0, 0.0, -height, left, top),
+            5 => (0.0, -height, -width, 0.0, right, top),
+            6 => (0.0, -height, width, 0.0, left, top),
+            7 => (0.0, height, width, 0.0, left, bottom),
+            8 => (0.0, height, -width, 0.0, right, bottom),
+            _ => (width, 0.0, 0.0, height, left, bottom),
+        };
+        _ops.Text("q ");
+        Matrix(a, b, c, d, e, f).Text(" /P").Int(resources.Picture(picture)).Text(" Do Q\n");
+    }
+
+    public void Code(QrMatrix code, double x, double y, double side, int quiet, Colour colour)
+    {
+        Fill(colour);
+        var module = side / (code.Size + 2 * quiet);
+        _ops.Text("q ");
+        Matrix(module, 0, 0, -module, x + quiet * module, pageHeight - y - quiet * module).Byte((byte)'\n');
+        foreach (var outline in code.Outlines())
+        {
+            for (var i = 0; i < outline.Count; i++) _ops.Int(outline[i].X).Byte((byte)' ').Int(outline[i].Y).Text(i == 0 ? " m " : " l ");
+            _ops.Text("h\n");
+        }
+        _ops.Text("f Q\n");
+    }
+
+    /// <summary>Draws with the paper turned around a point, in degrees against the clock.</summary>
+    public void Turned(double x, double y, double degrees, Action draw)
+    {
+        var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
+        (sin, cos) = (Math.Round(sin, 5), Math.Round(cos, 5)); // sine and cosine may differ in the last digit from one processor to another
+        double px = x, py = pageHeight - y;
+        _saved.Push(_state);
+        _ops.Text("q ");
+        Matrix(cos, sin, -sin, cos, px - px * cos + py * sin, py - px * sin - py * cos).Byte((byte)'\n');
+        draw();
+        _ops.Text("Q\n");
+        _state = _saved.Pop();
+    }
+
+    private void Outline(double x, double y, double width, double height, double top, double bottom)
+    {
+        double right = x + width, low = y + height;
+        Point(x + top, y).Text(" m ");
+        Point(right - top, y).Text(" l ");
+        if (top > 0) Curve(right - top, y, right, y, right, y + top);
+        Point(right, low - bottom).Text(" l ");
+        if (bottom > 0) Curve(right, low - bottom, right, low, right - bottom, low);
+        Point(x + bottom, low).Text(" l ");
+        if (bottom > 0) Curve(x + bottom, low, x, low, x, low - bottom);
+        Point(x, y + top).Text(" l ");
+        if (top > 0) Curve(x, y + top, x, y, x + top, y);
+    }
+
+    /// <summary>A quarter of a circle from one point to another, round a corner.</summary>
+    private void Curve(double fromX, double fromY, double cornerX, double cornerY, double toX, double toY)
+    {
+        const double Round = 0.5523;
+        Point(fromX + (cornerX - fromX) * Round, fromY + (cornerY - fromY) * Round).Byte((byte)' ');
+        Point(toX + (cornerX - toX) * Round, toY + (cornerY - toY) * Round).Byte((byte)' ');
+        Point(toX, toY).Text(" c ");
+    }
+
+    private ByteWriter Point(double x, double y) => _ops.Number(x).Byte((byte)' ').Number(pageHeight - y);
+
+    private ByteWriter Matrix(double a, double b, double c, double d, double e, double f) =>
+        _ops.Number(a, 4).Byte((byte)' ').Number(b, 4).Byte((byte)' ').Number(c, 4).Byte((byte)' ').Number(d, 4).Byte((byte)' ').Number(e).Byte((byte)' ').Number(f).Text(" cm");
+
+    private void Fill(Colour colour)
+    {
+        Opacity(colour.Opacity);
+        colour = colour with { Opacity = 1 };
+        if (_state.Fill == colour) return;
+        Paint(colour, 'g');
+        _state = _state with { Fill = colour };
+    }
+
+    private void Pen(Line line)
+    {
+        Opacity(line.Colour.Opacity);
+        var colour = line.Colour with { Opacity = 1 };
+        if (_state.Stroke != colour) Paint(colour, 'G');
+        if (_state.LineWidth != line.Width) _ops.Number(line.Width).Text(" w\n");
+        _state = _state with { Stroke = colour, LineWidth = line.Width };
+    }
+
+    private void Paint(Colour colour, char operation)
+    {
+        // Always in RGB, black too: some printers give a separate grey a different shade than the grey next to it.
+        _ops.Number(colour.Red / 255.0, 3).Byte((byte)' ').Number(colour.Green / 255.0, 3).Byte((byte)' ').Number(colour.Blue / 255.0, 3).Text(operation == 'g' ? " rg\n" : " RG\n");
+    }
+
+    private void Opacity(double opacity)
+    {
+        opacity = Math.Round(RefusedException.Check(opacity, "The opacity of a colour", 0, 1), 3);
+        if (opacity < 1) Transparent = true;
+        if (_state.Opacity == opacity) return;
+        _ops.Text("/G").Int(resources.Opacity(opacity)).Text(" gs\n");
+        _state = _state with { Opacity = opacity };
+    }
+}

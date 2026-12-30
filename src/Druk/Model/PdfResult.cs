@@ -1,0 +1,82 @@
+namespace Druk;
+
+/// <summary>What kind of PDF to write.</summary>
+public enum PdfStandard
+{
+    /// <summary>Plain PDF 1.7.</summary>
+    Pdf17,
+
+    /// <summary>PDF/A-2b (ISO 19005-2), for archives: looks the same in fifty years.</summary>
+    PdfA2b,
+
+    /// <summary>PDF/A-2u: as PDF/A-2b, and all text can be found and copied.</summary>
+    PdfA2u,
+}
+
+/// <summary>How to write the file.</summary>
+public sealed record PdfOptions
+{
+    /// <summary>The kind of PDF.</summary>
+    public PdfStandard Standard { get; init; }
+
+    /// <summary>
+    /// Character printed in place of one that no font has. Left out, such a document is refused, so that a name never loses a letter without anybody knowing.
+    /// What was replaced is in <see cref="PdfResult.Done.Replaced"/>.
+    /// </summary>
+    public char? Replacement { get; init; }
+
+    /// <summary>The most pages a document may have.</summary>
+    public int MaxPages { get; init; } = 10_000;
+}
+
+/// <summary>Why a document was refused.</summary>
+public enum PdfRejection
+{
+    /// <summary>No font has one of the characters.</summary>
+    MissingCharacter,
+
+    /// <summary>A typeface has no bold or italic font, and the text asks for it.</summary>
+    MissingFont,
+
+    /// <summary>A font turned out to be damaged.</summary>
+    DamagedFont,
+
+    /// <summary>Something that cannot be divided is higher or wider than the page has room for.</summary>
+    TooLarge,
+
+    /// <summary>The cells of a table do not fit its columns.</summary>
+    WrongTable,
+
+    /// <summary>A link leads nowhere, or two blocks have the same <see cref="Block.Id"/>.</summary>
+    WrongLink,
+
+    /// <summary>Something stands where it may not, such as a page number outside a header or footer.</summary>
+    Misplaced,
+
+    /// <summary>A size, a width or an opacity that makes no sense.</summary>
+    WrongNumber,
+
+    /// <summary>The text is too long for a QR code.</summary>
+    TooMuchForQrCode,
+
+    /// <summary>More pages than <see cref="PdfOptions.MaxPages"/>.</summary>
+    TooManyPages,
+}
+
+/// <summary>A finished PDF or the reason there is none. A document that cannot be printed is an ordinary outcome here, not an exception.</summary>
+public abstract record PdfResult
+{
+    private PdfResult() { }
+
+    /// <summary>The finished PDF.</summary>
+    /// <param name="Bytes">The file.</param>
+    /// <param name="Pages">How many pages it has.</param>
+    /// <param name="Places">The page, counted from 1, on which each block with an <see cref="Block.Id"/> starts.</param>
+    /// <param name="Replaced">Characters no font had, printed as <see cref="PdfOptions.Replacement"/>.</param>
+    public sealed record Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<System.Text.Rune> Replaced) : PdfResult;
+
+    /// <summary>The document was refused.</summary>
+    /// <param name="Reason">Why, for the program.</param>
+    /// <param name="Message">Why, for the log.</param>
+    public sealed record Rejected(PdfRejection Reason, string Message) : PdfResult;
+}

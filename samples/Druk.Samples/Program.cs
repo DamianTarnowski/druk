@@ -1,0 +1,28 @@
+using System.Diagnostics;
+using Druk;
+using Druk.Samples;
+
+// Writes the sample documents to a folder: dotnet run -c Release --project samples/Druk.Samples -- folder [pictures...]
+var folder = args.Length > 0 ? args[0] : "artifacts/samples";
+Directory.CreateDirectory(folder);
+var pictures = args.Skip(1).Select(path => Picture.Load(File.ReadAllBytes(path))).ToArray();
+(string Name, Func<Document> Make)[] samples = [("invoice", () => Invoice.Make()), ("invoice-long", () => Invoice.Make(90)), ("letter", Letter.Make), ("report", () => Report.Make()), ("specimen", () => Specimen.Make(pictures))];
+var failed = 0;
+foreach (var (name, make) in samples)
+    foreach (var standard in new[] { PdfStandard.Pdf17, PdfStandard.PdfA2b, PdfStandard.PdfA2u })
+    {
+        var clock = Stopwatch.GetTimestamp();
+        switch (make().ToPdf(new() { Standard = standard }))
+        {
+            case PdfResult.Done done:
+                var time = Stopwatch.GetElapsedTime(clock);
+                File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), done.Bytes);
+                Console.WriteLine($"{name}-{standard}: {done.Pages} pages, {done.Bytes.Length:N0} bytes, {time.TotalMilliseconds:0} ms");
+                break;
+            case PdfResult.Rejected rejected:
+                failed++;
+                Console.WriteLine($"{name}-{standard}: {rejected.Reason}: {rejected.Message}");
+                break;
+        }
+    }
+return failed;
