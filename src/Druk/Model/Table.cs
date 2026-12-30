@@ -20,6 +20,16 @@ public sealed record Table : Block
     /// <summary>The rows.</summary>
     public IReadOnlyList<TableRow> Rows { get; init => field = Fixed<TableRow>.Of(value); } = Fixed<TableRow>.Empty;
 
+    /// <summary>
+    /// Makes the rows at the bottom of every page the table is on, such as the sum of the page, what is carried from the pages before and the total. It is told which
+    /// rows are on the page, and may give others for the last one:
+    /// <code>
+    /// Footer = part => [new(part.IsLast ? "Total" : "Carried forward", Money(items[part.SoFar].Sum(item => item.Price)))]
+    /// </code>
+    /// It is called several times for a page, so it must give the same for the same part.
+    /// </summary>
+    public Func<TablePart, IReadOnlyList<TableRow>>? Footer { get; init; }
+
     /// <summary>Room around the contents of a cell.</summary>
     public Sides Padding { get; init; } = new(4, 3);
 
@@ -35,6 +45,9 @@ public sealed record Table : Block
     /// <summary>A line under the header.</summary>
     public Line? HeaderLine { get; init; }
 
+    /// <summary>A line above the footer.</summary>
+    public Line? FooterLine { get; init; }
+
     /// <summary>A line above the table, and again at the top of every page it goes over to.</summary>
     public Line? TopLine { get; init; }
 
@@ -46,6 +59,12 @@ public sealed record Table : Block
 
     /// <summary>The look of text in the header. Bold unless set.</summary>
     public TextStyle HeaderStyle { get; init; } = TextStyle.Strong;
+
+    /// <summary>The colour behind the footer.</summary>
+    public Colour? FooterBackground { get; init; }
+
+    /// <summary>The look of text in the footer. Bold unless set.</summary>
+    public TextStyle FooterStyle { get; init; } = TextStyle.Strong;
 
     /// <summary>The colour behind every second row.</summary>
     public Colour? Stripe { get; init; }
