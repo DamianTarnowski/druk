@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Whole pages of PDF files for Druk: join, split, reorder and turn them, put a stamp or page numbers on them, or print on somebody's letterhead. Opens damaged and encrypted files too. No native code.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageTags>pdf;merge;join;split;stamp;letterhead;pages;nativeaot</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <InternalsVisibleTo Include="Druk.Tests" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+  <!-- It uses parts of Druk that are not public, so it goes only with the very Druk it was built with. -->
+  <Target Name="ExactlyThisDruk" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(ProjectVersion)]" />
+    </ItemGroup>
+  </Target>
+</Project>

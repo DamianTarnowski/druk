@@ -225,7 +225,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             if (line == count) return free > Room(line) * 0.85 ? 1 : 0; // a word alone in the last line is not nice, but only just
             var spaces = white[places[at].End - start] - white[places[before].Next - start];
             var growth = free < Tolerance ? 0 : spaces > 0 ? free / spaces : MostGrowth + 1;
-            if (growth > MostGrowth) return 10_000 + free;
+            if (growth > MostGrowth) return 10_000 + free * free; // it stays ragged, so it had better be nearly full
             var badness = 0.1 + 8 * growth * growth * growth;
             return badness * badness + (places[at].Hyphen > 0 ? 0.25 : 0);
         }

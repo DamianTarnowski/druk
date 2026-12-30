@@ -30,6 +30,7 @@ public class FileTests
         yield return ("outlines", Document([.. new[] { 48, 24, 12 }.SelectMany(size => new[] { false, true }.Select(numbered =>
             (Block)new Paragraph("LOT VIA AVIÓN, NOVI LATINO") { Style = new() { Size = size, Font = new(OutlineTests.Capitals(numbered)) } }))]) with { Fallback = [Fonts.Liberation.Sans], Title = "Outlines", Language = "pl" });
         yield return ("graphics", Graphics.Make());
+        yield return ("charts", Druk.Samples.Charts.Make());
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>
@@ -47,6 +48,7 @@ public class FileTests
             foreach (var standard in Standards(document))
                 sums.Append(name).Append('-').Append(standard).Append(' ').Append(Convert.ToHexStringLower(SHA256.HashData(document.Print(new() { Standard = standard }).Bytes))).Append('\n');
         foreach (var (name, document) in Samples()) sums.Append(name).Append("-docx ").Append(Convert.ToHexStringLower(SHA256.HashData(Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes))).Append('\n');
+        sums.Append("pages ").Append(Convert.ToHexStringLower(SHA256.HashData(PagesTests.Stamped()))).Append('\n');
         if (Environment.GetEnvironmentVariable("DRUK_GOLDEN") is { Length: > 0 } path) File.WriteAllText(path, sums.ToString());
         else Assert.Equal(Encoding.UTF8.GetString(PictureTests.File("golden.txt")).ReplaceLineEndings("\n"), sums.ToString());
     }

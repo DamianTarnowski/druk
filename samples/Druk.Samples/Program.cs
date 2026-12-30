@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Druk;
+using Druk.Pages;
 using Druk.Samples;
 
 // Writes the sample documents to a folder: dotnet run -c Release --project samples/Druk.Samples -- folder [pictures...]
@@ -39,4 +40,15 @@ foreach (var (name, make) in samples)
                 break;
         }
     }
+foreach (var (name, make) in new (string, Func<PagesResult>)[] { ("letterhead", Together.Letterhead), ("stamped", Together.Stamped) })
+{
+    var clock = Stopwatch.GetTimestamp();
+    if (make() is PagesResult.Done done)
+    {
+        var time = Stopwatch.GetElapsedTime(clock);
+        File.WriteAllBytes(Path.Combine(folder, $"{name}.pdf"), done.Bytes);
+        Console.WriteLine($"{name}: {done.Pages} pages, {done.Bytes.Length:N0} bytes, {time.TotalMilliseconds:0} ms");
+    }
+    else failed++;
+}
 return failed;

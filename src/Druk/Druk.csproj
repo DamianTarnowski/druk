@@ -15,5 +15,6 @@
     <InternalsVisibleTo Include="Druk.Docx" />
     <InternalsVisibleTo Include="Druk.Tests" />
     <InternalsVisibleTo Include="Druk.Bench" />
+    <InternalsVisibleTo Include="Druk.Pages" />
   </ItemGroup>
 </Project>

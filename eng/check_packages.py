@@ -1,6 +1,6 @@
 """Looks into the packages before they go out: what has to be there is there, and nothing tells about the machine that built them.
 
-    dotnet pack src/Druk -c Release -o folder && dotnet pack src/Druk.Docx -c Release -o folder && dotnet pack src/Druk.Fonts.Liberation -c Release -o folder
+    for one in src/*/; do dotnet pack $one -c Release -o folder; done
     python eng/check_packages.py folder
 """
 import re
@@ -15,7 +15,11 @@ WANTED = {
     "Druk.Hyphenation": COMMON | {"LICENSES.txt"} | {f"lib/net10.0/Druk.Hyphenation.{kind}" for kind in ("dll", "xml")},
     "Druk.Docx": COMMON | {f"lib/{net}/Druk.Docx.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Fonts.Liberation": COMMON | {"OFL.txt"} | {f"lib/net10.0/Druk.Fonts.Liberation.{kind}" for kind in ("dll", "xml")},
+    "Druk.Pages": COMMON | {f"lib/{net}/Druk.Pages.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Markdown": COMMON | {f"lib/{net}/Druk.Markdown.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Charts": COMMON | {f"lib/{net}/Druk.Charts.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
 }
+EXACTLY = {"Druk.Docx", "Druk.Pages"}  # they use parts of Druk that are not public, so no other version will do
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt",
         "LICENSES.txt": "src/Druk.Hyphenation/Patterns/LICENSES.txt"}
 
@@ -40,8 +44,7 @@ def check(folder, name):
         if not commit:
             problems.append("does not say which commit it was built from")
         for dependency, wanted in re.findall(r'<dependency id="([^"]+)" version="([^"]+)"', about):
-            # Druk.Docx uses parts of Druk that are not public, so it needs the very same version.
-            if (dependency, wanted) != ("Druk", f"[{version}]" if name == "Druk.Docx" else version):
+            if (dependency, wanted) != ("Druk", f"[{version}]" if name in EXACTLY else version):
                 problems.append(f"depends on {dependency} {wanted}")
         problems += folders(package)
     symbols = found[0].with_suffix(".snupkg")
