@@ -24,6 +24,9 @@ public class JudgeFiles
         return folder;
     }
 
+    /// <summary>Says that all is written and how many PDF files that is, so that the judges notice when some are missing.</summary>
+    private static void Done(string folder) => File.WriteAllText(folder + ".done", Directory.EnumerateFiles(folder, "*.pdf").Count().ToString(CultureInfo.InvariantCulture));
+
     private static IEnumerable<string> Given(string variable, params string[] kinds) =>
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } folder ? Directory.EnumerateFiles(folder).Where(path => kinds.Contains(Path.GetExtension(path))).Order(StringComparer.Ordinal) : [];
 
@@ -34,6 +37,7 @@ public class JudgeFiles
         foreach (var (name, document) in FileTests.Samples())
             foreach (var standard in FileTests.Standards(document)) File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), document.Print(new() { Standard = standard }).Bytes);
         File.WriteAllBytes(Path.Combine(folder, "srgb.icc"), SrgbProfile.Bytes);
+        Done(folder);
     }
 
     /// <summary>Files with others inside, and beside each a folder with what has to come out.</summary>
@@ -46,13 +50,15 @@ public class JudgeFiles
         {
             var content = new byte[i == 0 ? 0 : random.Next(1, 90_000)];
             if (i % 2 == 0) random.NextBytes(content);
-            return new Attachment($"{(char)('a' + i * 7 % 26)}{(i % 3 == 0 ? "żółć " : "")}{(i % 5 == 0 ? "(1)" : "")}{i}.bin", "application/octet-stream", content) { Role = (AttachmentRole)(i % 5), Description = i % 4 == 0 ? $"№ {i}" : null };
+            var name = i == 1 ? new string('ą', 125) : $"{(char)('a' + i * 7 % 26)}{(i % 3 == 0 ? "żółć " : "")}{(i % 5 == 0 ? "(1)" : "")}{i}"; // one as long as a name may be
+            return new Attachment(name + ".bin", i % 7 == 0 ? "application/vnd.a-b.c_d+xml" : "application/octet-stream", content) { Role = (AttachmentRole)(i % 5), Description = i % 4 == 0 ? $"№ {i}" : null };
         });
         foreach (var (name, document) in new[] { ("electronic", Druk.Samples.ElectronicInvoice.Make()), ("many", Document("Forty files") with { Attachments = [.. many] }) })
         {
             File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA3b.pdf"), document.Print(new() { Standard = PdfStandard.PdfA3b }).Bytes);
             foreach (var attachment in document.Attachments) File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(folder, $"{name}-PdfA3b")).FullName, attachment.FileName), attachment.Content);
         }
+        Done(folder);
     }
 
     [Fact]
@@ -76,6 +82,7 @@ public class JudgeFiles
             { Align = (Align)(i % 4), Style = new() { Font = i % 3 == 0 ? Liberation.Serif : null, Size = 8 + i % 5 } })]) with { Language = "pl" };
         File.WriteAllBytes(Path.Combine(folder, "prose.pdf"), prose.Print(new() { Standard = PdfStandard.PdfA2u }).Bytes);
         File.WriteAllText(Path.Combine(folder, "prose.txt"), string.Join('\n', paragraphs.Select(said => string.Join(' ', said))));
+        Done(folder);
     }
 
     [Fact]
@@ -101,6 +108,7 @@ public class JudgeFiles
             var known = string.Concat(scripts[0].Item2.Where(letter => font.Glyph(letter) != 0));
             File.WriteAllBytes(Path.Combine(folder, Path.GetFileNameWithoutExtension(path) + ".pdf"), (Document(known) with { Font = new(font) }).Print().Bytes);
         }
+        Done(folder);
 
         static int Kern(Font font, Typography.Script script, char left, char right)
         {
@@ -146,6 +154,7 @@ public class JudgeFiles
                     return make(low - (random.Next(2) == 0 ? 1 : 0));
                 }
             }
+        Done(folder);
     }
 
     [Fact]
@@ -166,5 +175,6 @@ public class JudgeFiles
             File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), (Document(new Image(picture) { Width = picture.Width }) with { Page = page }).Print(new() { Standard = PdfStandard.PdfA2b }).Bytes);
         }
         File.WriteAllText(Path.Combine(folder, "said.txt"), said.ToString());
+        Done(folder);
     }
 }

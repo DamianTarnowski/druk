@@ -223,4 +223,26 @@ public class PageTests
         var row = new Row(new RowItem("xxxxxx xxxxxx", Width.Auto), new QrCode("Q") { Size = 30 }, "a");
         (Document(row) with { Page = new() { Width = 100, Height = 100, Margins = 0 } }).Print();
     }
+
+    [Fact]
+    public void Room_for_a_header_is_not_kept_for_another_section_that_comes_to_its_page()
+    {
+        // With one digit for the number of pages the second section starts on page 67, with two on page 100 and with three on page 198.
+        PageSetup page = Small(4) with { Gap = 0, Footer = new Frame(new Paragraph(new PageCount())) { Width = 6 } }, next = Small(4) with { Gap = 0, Header = "H" };
+        var document = Document(Lines("L", 197) with { LinesTogether = 1 }, new PageBreak(next) { Id = "tail" }, "B") with { Page = page, Gap = 0 };
+        var result = document.Print();
+        Assert.Equal((198, 198), (result.Pages, result.Places["tail"]));
+        var file = new PrintedFile(result.Bytes);
+        Assert.Equal("L100198", string.Concat(file.Lines(100)));
+        Assert.Equal(["H", "B"], file.Lines(198));
+    }
+
+    [Fact]
+    public void A_list_may_count_to_the_last_number()
+    {
+        var list = new List("A") { Start = int.MaxValue, Marker = List.Numbers };
+        Assert.Equal("2147483647.A", string.Concat(Document(list).Read().Lines(1)));
+        Assert.Equal(PdfRejection.WrongNumber, Document(new List("A", "B") { Start = int.MaxValue, Marker = List.Numbers }).Refuse());
+        Document(new List() { Start = int.MaxValue }).Print();
+    }
 }

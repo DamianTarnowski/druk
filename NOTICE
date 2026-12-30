@@ -6,11 +6,12 @@ contains no code from other projects.
 
 Unicode data
 ------------
-The table of letters with accents in src/Druk/Typography/Accents.cs was made from
-the Unicode Character Database.
+The table of letters with accents in src/Druk/Typography/Accents.cs and the table
+of characters that stand for others in src/Druk/Pdf/Address.cs were made from the
+Unicode Character Database.
 
-Copyright (c) 1991-2024 Unicode, Inc. Used under the Unicode License v3,
-https://www.unicode.org/license.txt
+Copyright (c) 1991-2026 Unicode, Inc. Used under the Unicode License v3, which is
+in src/Druk/UNICODE-LICENSE.txt and in the package as UNICODE-LICENSE.txt.
 
 Liberation fonts
 ----------------
@@ -22,4 +23,4 @@ Copyright (c) 2012 Red Hat, Inc.
 with Reserved Font Name Liberation.
 
 They are licensed under the SIL Open Font License, Version 1.1, which is in
-src/Druk.Fonts.Liberation/Fonts/OFL.txt.
+src/Druk.Fonts.Liberation/Fonts/OFL.txt and in the package as OFL.txt.

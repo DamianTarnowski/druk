@@ -176,6 +176,13 @@ public class TextTests
         Assert.Equal(PdfRejection.MissingCharacter, Document("a\uD83D").Refuse());
         Assert.Equal(PdfRejection.MissingCharacter, Document("a\uD83D\u0301").Refuse());
         Assert.Equal(PdfRejection.MissingCharacter, Document("a\u0001").Refuse());
+        // Neither does a font with a sign for characters that got lost help, nor the other half in the next piece of text.
+        var font = FontTests.OneOutline(FontTests.Liberation("LiberationSans-Regular"), new byte[10], "\uFFFD");
+        var document = Document("\uFFFD") with { Font = new(font) };
+        document.Print();
+        foreach (var body in new Block[] { "\uD83D", "\uDE00", new Paragraph("\uD83D", "\uDE00") }) Assert.Equal(PdfRejection.MissingCharacter, (document with { Body = [body] }).Refuse());
+        var replaced = (document with { Body = ["\uD83D"] }).Print(new() { Replacement = new('\uFFFD') });
+        Assert.Equal([System.Text.Rune.ReplacementChar], replaced.Replaced);
     }
 
     [Fact]
@@ -282,6 +289,10 @@ public class TextTests
     [InlineData("https://example.com/a%20b", "https://example.com/a%20b")]
     [InlineData("mailto:me@example.com?subject=Cześć", "mailto:me@example.com?subject=Cze%C5%9B%C4%87")]
     [InlineData("tel:+48123456789", "tel:+48123456789")]
+    [InlineData("https://bücher。example/", "https://xn--bcher-kva.example/")]
+    [InlineData("https://ｅＸample．com/", "https://example.com/")]
+    [InlineData("https://bu\u0308cher｡example/", "https://xn--bcher-kva.example/")]
+    [InlineData("https://straße.example/", "https://xn--strae-oqa.example/")]
     public void Addresses_are_written_as_browsers_send_them(string address, string expected)
     {
         var file = Document(new Paragraph(new Link(address, "x"))).Read();
@@ -291,7 +302,8 @@ public class TextTests
     [Fact]
     public void Addresses_that_open_nothing_are_refused()
     {
-        foreach (var address in new[] { "javascript:alert(1)", "file:///etc/passwd", "example.com", "", "https://" + new string('ż', 70) + ".pl", "#nowhere" })
+        foreach (var address in new[] { "javascript:alert(1)", "file:///etc/passwd", "example.com", "", "https://" + new string('ż', 70) + ".pl", "#nowhere",
+            "https://ﬁrma.pl", "https://firma①.pl", "https://a℀b.pl", "https://ż／x.pl", "https://ż\u200Dx.pl", "https://ż\uFE0Fx.pl", "https://ż。。pl" })
             Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph(new Link(address, "x"))).Refuse());
         Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new Link("https://example.com/" + new string('a', 33_000), "x"))).Refuse());
     }
@@ -314,7 +326,11 @@ public class TextTests
         var plain = new FontFamily(Liberation.Sans.Regular);
         var paragraph = new Paragraph(new Text("a", new() { Bold = false })) { Style = TextStyle.Strong };
         (Document(paragraph) with { Font = plain }).Print();
-        Assert.Equal(PdfRejection.MissingFont, (Document(new Paragraph("") { Style = TextStyle.Strong }) with { Font = plain }).Refuse());
+        foreach (var (text, prints) in new[] { ("", false), ("a\nb", true), ("a\n\nb", false), ("a\n", false), ("\na", false), ("a\n \nb", false) })
+        {
+            var result = (Document(new Paragraph(new Text(text, new() { Bold = false })) { Style = TextStyle.Strong }) with { Font = plain }).ToPdf();
+            Assert.Equal(prints ? null : PdfRejection.MissingFont, (result as PdfResult.Rejected)?.Reason);
+        }
     }
 
     [Fact]
@@ -339,6 +355,38 @@ public class TextTests
     public void Addresses_can_be_asked_about()
     {
         Assert.True(Link.IsAddress("https://example.com"));
-        foreach (var other in new[] { null, "", "www.example.com/pay", "#here", "javascript:alert(1)" }) Assert.False(Link.IsAddress(other));
+        foreach (var other in new[] { null, "", "www.example.com/pay", "#here", "javascript:alert(1)", "https://ﬁrma.pl" }) Assert.False(Link.IsAddress(other));
+    }
+
+    [Theory]
+    [InlineData("\r")]
+    [InlineData("\u200C")]
+    [InlineData("\u200D")]
+    [InlineData("\u2060")]
+    [InlineData("\uFEFF")]
+    public void A_piece_that_begins_with_nothing_to_see_still_has_its_own_look_and_link(string nothing)
+    {
+        const string First = "https://a.example/", Second = "https://b.example/";
+        foreach (var second in new Link[] { new(Second, nothing, "B"), new(Second, nothing + "B"), new(Second, new Text(nothing, TextStyle.Strong), "B") })
+        {
+            var file = Document(new Paragraph(new Link(First, "A"), second)).Read();
+            var links = PrintedFile.References(file.Object(file.Pages[0]), "Annots").Select(file.Object).ToArray();
+            Assert.Collection(links, link => Assert.Contains($"/URI ({First})", link), link => Assert.Contains($"/URI ({Second})", link));
+        }
+        Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph("A", new Link("#missing", nothing, "B"))).Refuse());
+        var big = new TextStyle { Size = 30 };
+        Assert.Equal([10, 30], Document(new Paragraph("A", new Text(nothing, big), new Text("B", big))).Read().Text(1).Select(piece => piece.Size));
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    [InlineData("\u00A0")]
+    public void What_holds_words_together_does_so_before_any_end_of_a_line(string end)
+    {
+        Assert.Equal(["Dnia", "3 maja"], Lines(40, "Dnia 3 maja" + end + "X", "pl")[..2].Select(line => line.Split('\u00A0')[0]));
+        Assert.Equal(["Suma", "100 zł"], Lines(45, "Suma 100 zł" + end + "X", "pl")[..2].Select(line => line.Split('\u00A0')[0]));
     }
 }

@@ -53,11 +53,12 @@ public class AttachmentTests
     [Fact]
     public void A_name_a_type_or_a_standard_that_will_not_do_is_refused()
     {
-        foreach (var name in new[] { "", " ", "a/b.txt", "a\\b.txt", "..", ".hidden", "a.", "a\nb", "a:b", "a?", "\uD83D.txt", new string('a', 256) }) Assert.Equal(PdfRejection.WrongAttachment, With(File(name)).Refuse());
-        foreach (var type in new[] { "", "xml", "/xml", "text/", "text/x/y", "text/x y", "text/ż", "text/(x", "text/x>>" }) Assert.Equal(PdfRejection.WrongAttachment, With(File("a", type)).Refuse());
+        foreach (var name in new[] { "", " ", "a/b.txt", "a\\b.txt", "..", ".hidden", "a.", "a\nb", "a:b", "a?", "\uD83D.txt", new string('a', 256), new string('ą', 128), "NUL", "nul.txt", "COM1.csv", "lpt9.tar.gz", "COM².txt", "CON .txt" }) Assert.Equal(PdfRejection.WrongAttachment, With(File(name)).Refuse());
+        foreach (var type in new[] { "", "xml", "/xml", "text/", "text/x/y", "text/x y", "text/ż", "text/(x", "text/x>>", "text/!xml", "text/-xml", ".text/xml", "text/a!b", "text/a#b" }) Assert.Equal(PdfRejection.WrongAttachment, With(File("a", type)).Refuse());
         foreach (var standard in new[] { PdfStandard.PdfA2b, PdfStandard.PdfA2u }) Assert.Equal(PdfRejection.WrongAttachment, With(File("a")).Refuse(new() { Standard = standard }));
         Assert.Equal(PdfRejection.WrongAttachment, With(File("a") with { Role = (AttachmentRole)9 }).Refuse());
         Assert.Equal(PdfRejection.WrongAttachment, (Document("a") with { Attachments = [null!] }).Refuse());
+        foreach (var name in new[] { new string('a', 255), new string('ą', 127), "NULL.txt", "COM.txt", "COM10.csv", "a.nul" }) With(File(name, "application/vnd.a-b.c_d+xml")).Print(Archive);
         var twice = Assert.IsType<PdfResult.Rejected>(With(File("a"), File("b"), File("a")).ToPdf());
         Assert.Equal((PdfRejection.WrongAttachment, "Attachments[2]"), (twice.Reason, twice.Where));
     }
@@ -89,6 +90,38 @@ public class AttachmentTests
         Assert.Equal(PdfRejection.WrongAttachment, With(Attachment.FacturX("<a/>"u8, (FacturXProfile)9)).Refuse(Archive));
         Assert.Equal(PdfRejection.WrongAttachment, With(invoice, Attachment.FacturX("<a/>"u8, FacturXProfile.XRechnung)).Refuse(Archive));
         With(invoice, File("terms.txt")).Print(Archive);
+    }
+
+    [Fact]
+    public void Nothing_else_in_an_invoice_can_be_taken_for_its_data()
+    {
+        var invoice = Attachment.FacturX("<a/>"u8, FacturXProfile.EN16931);
+        foreach (var name in new[] { "xrechnung.xml", "XRechnung.xml", "zugferd-invoice.xml", "ZUGFeRD-invoice.xml", "Factur-X.xml" })
+        {
+            var other = File(name, "text/xml") with { Role = AttachmentRole.Supplement };
+            foreach (var (document, where) in new[] { (With(invoice, other), "Attachments[1]"), (With(other, invoice), "Attachments[0]") })
+            {
+                var refused = Assert.IsType<PdfResult.Rejected>(document.ToPdf(Archive));
+                Assert.Equal((PdfRejection.WrongAttachment, where), (refused.Reason, refused.Where));
+            }
+            With(other).Print(Archive); // on its own it is a file like any other
+        }
+        With(File("terms.xml", "text/xml"), invoice, File("factur-x.txt")).Print(Archive);
+    }
+
+    [Fact]
+    public void The_data_of_an_invoice_is_to_the_pages_what_its_profile_allows()
+    {
+        foreach (var profile in Enum.GetValues<FacturXProfile>())
+        {
+            var allowed = Enum.GetValues<AttachmentRole>().Where(role => With(Attachment.FacturX("<a/>"u8, profile) with { Role = role }).ToPdf(Archive) is PdfResult.Done);
+            Assert.Equal(profile switch
+            {
+                FacturXProfile.Minimum or FacturXProfile.BasicWithoutLines => [AttachmentRole.Data],
+                FacturXProfile.XRechnung => [AttachmentRole.Alternative],
+                _ => [AttachmentRole.Source, AttachmentRole.Data, AttachmentRole.Alternative],
+            }, allowed);
+        }
     }
 
     [Fact]

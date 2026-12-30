@@ -143,7 +143,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new(parts, row.Align);
     }
 
-    private (double Least, double Most) MeasureItem(Row row, int index, Around around)
+    private Need MeasureItem(Row row, int index, Around around)
     {
         try
         {
@@ -196,7 +196,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     private (Paragraph[] Marks, double Indent) Marks(List list, Around around)
     {
         var indent = Check(list.Indent, nameof(List.Indent));
-        if (list.Start > int.MaxValue - list.Items.Count) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
+        if ((long)list.Start + list.Items.Count - 1 > int.MaxValue) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
         var marks = new Paragraph[list.Items.Count];
         for (var i = 0; i < marks.Length; i++)
         {
@@ -223,18 +223,18 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return (wide * scale, high * scale);
     }
 
-    /// <summary>The least width a block can do with, and the width it would like best.</summary>
-    public (double Least, double Most) Measure(Block? block, Around around)
+    /// <summary>How much width a block needs.</summary>
+    public Need Measure(Block? block, Around around)
     {
         effort.Add(Effort.Block);
-        if (block is null) return (0, 0);
+        if (block is null) return default;
         if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
-        var (least, most) = MeasureInside(block, around);
+        var need = MeasureInside(block, around);
         _depth--;
-        return (Check(least, "The width of a block", 0, double.MaxValue), Check(most, "The width of a block", 0, double.MaxValue));
+        return new(Check(need.Must, "The width of a block", 0, double.MaxValue), Check(need.Least, "The width of a block", 0, double.MaxValue), Check(need.Most, "The width of a block", 0, double.MaxValue));
     }
 
-    private (double Least, double Most) MeasureInside(Block block, Around around)
+    private Need MeasureInside(Block block, Around around)
     {
         switch (block)
         {
@@ -246,59 +246,77 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return Widest(column.Blocks, nameof(Column.Blocks), around.With(column.Style));
             case List list:
                 var inside = around.With(list.Style);
-                var items = Widest(list.Items, nameof(List.Items), inside);
-                var indent = Marks(list, inside).Indent;
-                return (items.Least + indent, items.Most + indent);
+                return Widest(list.Items, nameof(List.Items), inside) + Marks(list, inside).Indent;
             case Frame frame:
-                if (frame.Width is { } fixedWidth) return (fixedWidth, fixedWidth);
-                var (least, most) = Measure(frame.Content, around.With(frame.Style));
-                return (least + Sideways(frame), most + Sideways(frame));
+                var framed = Measure(frame.Content, around.With(frame.Style)) + Sideways(frame);
+                return frame.Width is { } own ? new(Math.Min(own, framed.Must), own, own) : framed;
             case Row row:
                 var gaps = row.Gap * Math.Max(0, row.Items.Count - 1);
-                (double Least, double Most) sum = (gaps, gaps);
-                for (var i = 0; i < row.Items.Count; i++)
-                {
-                    var wide = row.Items[i]?.Width ?? Width.Auto;
-                    var part = wide.Of(wide.Kind == WidthKind.Points ? default : MeasureItem(row, i, around));
-                    sum = (sum.Least + part.Least, sum.Most + part.Most);
-                }
-                return sum;
+                return Together([.. row.Items.Select(item => item?.Width ?? Width.Auto)], i => MeasureItem(row, i, around)) + gaps;
             case Table table:
                 return new TableBuilder(this, table, 0, around.With(table.Style)).Measure();
             case Image image:
                 var width = PictureSize(image, double.PositiveInfinity).Width;
-                return image.Width is null && image.Height is null ? (Math.Min(width, 24), width) : (width, width);
+                return new(Math.Min(width, 1), image.Width is null && image.Height is null ? Math.Min(width, 24) : width, width); // it is made smaller when it has to be
             case QrCode code:
-                return (code.Size, code.Size);
+                return new(code.Size, code.Size, code.Size);
             case Rule rule:
-                return (rule.Width ?? 0, rule.Width ?? 0);
+                return new(Math.Min(rule.Width ?? 0, 1), rule.Width ?? 0, rule.Width ?? 0);
             default:
-                return (0, 0);
+                return default;
         }
     }
 
-    private (double Least, double Most) Widest(IReadOnlyList<Block> blocks, string name, Around around)
+    private Need Widest(IReadOnlyList<Block> blocks, string name, Around around)
     {
-        (double Least, double Most) widest = (0, 0);
+        Need widest = default;
         for (var i = 0; i < blocks.Count; i++)
             try
             {
-                var one = Measure(blocks[i], around);
-                widest = (Math.Max(widest.Least, one.Least), Math.Max(widest.Most, one.Most));
+                widest = widest.Or(Measure(blocks[i], around));
             }
             catch (RefusedException refused) when (refused.In($"{name}[{i}]")) { }
         return widest;
     }
 
+    /// <summary>How much width parts that stand side by side need together.</summary>
+    /// <param name="wanted">What each asked for.</param>
+    /// <param name="measure">What a part needs. Not asked about those of fixed width.</param>
+    public static Need Together(ReadOnlySpan<Width> wanted, Func<int, Need> measure)
+    {
+        Need sum = default;
+        double must = 0;
+        var musts = new double[wanted.Length];
+        for (var i = 0; i < wanted.Length; i++)
+        {
+            var contents = wanted[i].Kind == WidthKind.Points ? default : measure(i);
+            var part = wanted[i].Of(contents);
+            sum += part;
+            if (wanted[i].Kind == WidthKind.Share) musts[i] = contents.Must;
+            else must += part.Must;
+        }
+        return new(must + ForShares(wanted, musts), sum.Least, sum.Most);
+    }
+
+    /// <summary>The least room in which every share, keeping to its proportion or to its own least width, has what it must have.</summary>
+    private static double ForShares(ReadOnlySpan<Width> wanted, ReadOnlySpan<double> musts)
+    {
+        double one = 0, sum = 0;
+        for (var i = 0; i < wanted.Length; i++)
+            if (wanted[i].Kind == WidthKind.Share && Check(wanted[i].Value, "A share of the width", 0.001, 1_000_000) is var value && musts[i] > wanted[i].Floor) one = Math.Max(one, musts[i] / value);
+        foreach (var width in wanted) if (width.Kind == WidthKind.Share) sum += Math.Max(width.Floor, one * width.Value);
+        return sum;
+    }
+
     /// <summary>Shares out the room between parts that stand side by side.</summary>
     /// <param name="wanted">What each asked for.</param>
     /// <param name="room">The room for all of them.</param>
-    /// <param name="measure">Width of the longest word of a part, and the width with no line broken.</param>
-    public static double[] Widths(ReadOnlySpan<Width> wanted, double room, Func<int, (double Least, double Most)> measure)
+    /// <param name="measure">What a part needs. Asked only when it matters.</param>
+    public static double[] Widths(ReadOnlySpan<Width> wanted, double room, Func<int, Need> measure)
     {
         var widths = new double[wanted.Length];
-        var least = new double[wanted.Length];
-        double floors = 0, leasts = 0, mosts = 0, shares = 0, shareFloors = 0, shareLeasts = 0, rest = room;
+        double[] least = new double[wanted.Length], must = new double[wanted.Length];
+        double floors = 0, musts = 0, leasts = 0, mosts = 0, shares = 0, shareFloors = 0, shareLeasts = 0, rest = room;
         for (var i = 0; i < widths.Length; i++)
         {
             var floor = Check(wanted[i].Floor, "The least width");
@@ -312,8 +330,10 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                     shareFloors += floor;
                     break;
                 default:
-                    (least[i], widths[i]) = wanted[i].Of(measure(i));
+                    var need = wanted[i].Of(measure(i));
+                    (must[i], least[i], widths[i]) = (need.Must, need.Least, need.Most);
                     floors += floor;
+                    musts += must[i];
                     leasts += least[i];
                     mosts += widths[i];
                     break;
@@ -323,13 +343,25 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         if (mosts > 0)
         {
             // The parts that share the rest must still have room for their longest words, and they keep their proportions.
-            for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Share) shareLeasts = Math.Max(shareLeasts, wanted[i].Of(measure(i)).Least / wanted[i].Value * shares);
+            for (var i = 0; i < widths.Length; i++)
+            {
+                if (wanted[i].Kind != WidthKind.Share) continue;
+                var contents = measure(i);
+                must[i] = contents.Must;
+                shareLeasts = Math.Max(shareLeasts, wanted[i].Of(contents).Least / wanted[i].Value * shares);
+            }
+            var shareMusts = ForShares(wanted, must);
+            if (musts + shareMusts > rest + 0.01) // something will be refused in its place, where it can be said what
+            {
+                for (var i = 0; i < widths.Length; i++) must[i] = wanted[i].Floor;
+                (musts, shareMusts) = (floors, shareFloors);
+            }
             // When not all words fit whatever is done, those of the shares are the ones to be cut: the others are mostly numbers.
-            var forAuto = Math.Clamp(Math.Max(rest - shareLeasts, Math.Min(leasts, rest * 0.9)), floors, Math.Max(floors, rest - shareFloors));
+            var forAuto = Math.Clamp(Math.Max(rest - shareLeasts, Math.Min(leasts, rest * 0.9)), musts, Math.Max(musts, rest - shareMusts));
             for (var i = 0; i < widths.Length; i++)
             {
                 if (wanted[i].Kind != WidthKind.Auto) continue;
-                if (leasts > forAuto) widths[i] = wanted[i].Floor + (least[i] - wanted[i].Floor) * (forAuto - floors) / (leasts - floors);
+                if (leasts > forAuto) widths[i] = must[i] + (least[i] - must[i]) * (forAuto - musts) / (leasts - musts);
                 else if (mosts > forAuto) widths[i] = least[i] + (widths[i] - least[i]) * (forAuto - leasts) / (mosts - leasts);
                 else if (shares == 0) widths[i] *= forAuto / mosts;
             }

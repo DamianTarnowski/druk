@@ -1,12 +1,13 @@
 """Shows what Druk made to programs that owe it nothing.
 
     DRUK_JUDGE=folder DRUK_FONTS=fonts DRUK_PICTURES=pictures dotnet run --project tests/Druk.Tests -c Release -f net11.0
-    python eng/judge.py folder [pictures]
+    python eng/judge.py folder pictures            everything, and nothing may be missing
+    python eng/judge.py --part folder [pictures]   whatever there is
 
     qpdf        the structure of every file
     veraPDF     PDF/A-2b, 2u, 3b and 3u, for files named so and for every file with a picture
     Poppler     draws every file without a complaint; its text and attached files are what went in
-    Mustang     the electronic invoice, its XML and what the file says about it; only with MUSTANG set to Mustang-CLI.jar
+    Mustang     the electronic invoice, its XML and what the file says about it; MUSTANG says where Mustang-CLI.jar is
     HarfBuzz    kerning of every pair of letters
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
@@ -63,10 +64,10 @@ passed = []
 def attached(file):
     wanted = {one.name: one.read_bytes() for one in file.with_suffix("").iterdir()}
     with tempfile.TemporaryDirectory() as folder:
-        _, said = run("pdfdetach", "-saveall", "-enc", "UTF-8", "-o", folder, file)
+        code, said = run("pdfdetach", "-saveall", "-enc", "UTF-8", "-o", folder, file)
         found = {one.name: one.read_bytes() for one in Path(folder).iterdir()}
-    if said or found != wanted:
-        return f"attached: {file.name}: {said[:200]} {sorted(name for name in wanted.keys() | found.keys() if wanted.get(name) != found.get(name))[:5]}"
+    if code or said or found != wanted:
+        return f"attached: {file.name}: {code} {said[:200]} {sorted(name for name in wanted.keys() | found.keys() if wanted.get(name) != found.get(name))[:5]}"
     return None
 
 
@@ -79,7 +80,9 @@ def invoice(file):
 def text(file):
     wanted = file.with_suffix(".txt").read_text("utf-8")
     layout = ["-layout"] if file.stem == "prose" else []  # otherwise Poppler takes away every hyphen at the end of a line
-    _, found = run("pdftotext", "-enc", "UTF-8", *layout, file, "-")
+    code, found = run("pdftotext", "-enc", "UTF-8", *layout, file, "-")
+    if code:
+        return f"text: {file.name}: {code} {found[:200]}"
     # The long lists of characters are read without spaces; in prose the spaces count, and a hyphen at the end of a line is not part of the word.
     if file.stem == "prose":
         found = re.sub(r"(nie|za|po|mi|naj)-\n\s*", r"\1", re.sub(r"(Kowalska-)\n\s*", r"\1", found.replace("\f", "")))
@@ -193,9 +196,32 @@ def profile(file):
     return f"profile: differs from sRGB by {off} of 255" if off > 1 else None
 
 
+def missing(folder, pictures, fonts):
+    """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
+    problems = []
+    for group in ("samples", "attached", "text", "kerning", "codes", "pictures"):
+        finished = folder / f"{group}.done"
+        wanted = int(finished.read_text()) if finished.exists() else 0
+        there = len(list((folder / group).glob("*.pdf")))
+        if not wanted or there != wanted:
+            problems.append(f"missing: {group}: {there} files, {wanted or 'none'} promised")
+    if "MUSTANG" not in os.environ:
+        problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoice")
+    if pictures is None:
+        problems.append("missing: the folder of pictures was not named")
+    else:
+        said = folder / "pictures" / "said.txt"
+        told = {line.split("\t")[0] for line in said.read_text("utf-8").splitlines()} if said.exists() else set()
+        problems += [f"missing: picture: {one.name}" for one in sorted(pictures.iterdir()) if one.suffix in (".png", ".jpg") and one.name not in told]
+    problems += [f"missing: font: {one.name}" for one in sorted(fonts.glob("*.ttf")) if not (folder / "kerning" / f"{one.stem}.txt").exists()]
+    return problems
+
+
 def main():
-    folder = Path(sys.argv[1])
-    problems, counts = [], []
+    named = [Path(one) for one in sys.argv[1:] if one != "--part"]
+    folder, pictures = named[0], named[1] if len(named) > 1 else None
+    fonts = Path(os.environ.get("DRUK_FONTS", ""))
+    problems = [] if "--part" in sys.argv else missing(folder, pictures, fonts)
     every = sorted(folder.rglob("*.pdf"))
     with ThreadPoolExecutor(WORKERS) as threads, ProcessPoolExecutor(WORKERS, get_context("spawn")) as processes:
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
@@ -208,14 +234,13 @@ def main():
             jobs.append(("electronic invoice", threads.map(invoice, invoices), len(invoices)))
         codes = sorted((folder / "codes").glob("*.txt"))
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
-        jobs.append(("colour profile", processes.map(profile, [folder / "samples" / "srgb.icc"]), 1))
-        fonts = Path(os.environ.get("DRUK_FONTS", ""))
+        profiles = list((folder / "samples").glob("srgb.icc"))
+        jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
         listings = sorted((folder / "kerning").glob("*.txt"))
         jobs.append(("fonts", processes.map(kerning, [(listing, fonts) for listing in listings]), len(listings)))
-        if len(sys.argv) > 2:
-            sources = Path(sys.argv[2])
+        if pictures is not None:
             drawn = sorted((folder / "pictures").glob("*.pdf"))
-            jobs.append(("pictures", processes.map(picture, [(file, sources / file.stem) for file in drawn], chunksize=8), len(drawn)))
+            jobs.append(("pictures", processes.map(picture, [(file, pictures / file.stem) for file in drawn], chunksize=8), len(drawn)))
         for flavour in ("2b", "2u", "3b", "3u"):
             files = [file for file in every if file.stem.endswith("PdfA" + flavour) or (file.parent.name, flavour) in (("pictures", "2b"), ("text", "2u"))]
             jobs.append((f"files as PDF/A-{flavour}", threads.submit(archive, flavour, files), len(files)))
@@ -223,7 +248,7 @@ def main():
             results = results.result() if hasattr(results, "result") else list(results)
             found = [one for result in results if result for one in (result if isinstance(result, list) else [result])]
             problems += found
-            print(f"{count} {name}: {'fine' if not found else f'{len(found)} problems'}", flush=True)
+            print(f"{count} {name}: {f'{len(found)} problems' if found else 'fine' if count else 'NOTHING TO JUDGE'}", flush=True)
     if (said := folder / "pictures" / "said.txt").exists():
         # In PngSuite the damaged files start with x. Everything else has to load, except what says it is to be refused.
         for name, answer in (line.split("\t") for line in said.read_text("utf-8").splitlines()):

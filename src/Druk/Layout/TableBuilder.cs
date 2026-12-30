@@ -7,7 +7,8 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
 {
     private const int MostColumns = 1000;
 
-    private readonly record struct Place(int Row, int Column, Cell Cell);
+    /// <summary>A cell with its place in the table, and its place among the cells of its row as they were given.</summary>
+    private readonly record struct Place(int Row, int Column, Cell Cell, int Index);
 
     private static readonly Cell Empty = new((Block?)null);
 
@@ -26,23 +27,16 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         return new(new(table, edges, single), [.. Groups(table.Rows, body, edges, around, header: false)]);
     }
 
-    public (double Least, double Most) Measure()
+    public Need Measure()
     {
         CheckLooks();
-        var measure = Measurer(Arrange(table.Header, "header row"), Arrange(table.Rows, "row"));
-        double least = 0, most = 0;
-        for (var i = 0; i < table.Columns.Count; i++)
-        {
-            var wide = table.Columns[i].Width;
-            var one = wide.Of(wide.Kind == WidthKind.Points ? default : measure(i));
-            (least, most) = (least + one.Least, most + one.Most);
-        }
-        return (least, most);
+        return Builder.Together([.. table.Columns.Select(column => column.Width)], Measurer(Arrange(table.Header, "header row"), Arrange(table.Rows, "row")));
     }
 
     private void CheckLooks()
     {
         if (table.Columns.Count is 0 or > MostColumns) throw Wrong($"A table needs from 1 to {MostColumns} columns and has {table.Columns.Count}.");
+        if (table.Columns.Contains(null!)) throw Wrong("A table has a column that is null.");
         Builder.CheckSides(table.Padding, "The padding of a table");
         foreach (var line in new[] { table.RowLine, table.ColumnLine, table.Outline, table.HeaderLine, table.TopLine, table.BottomLine }) Check(line?.Width ?? 0, "The thickness of a line");
         foreach (var row in table.Header.Concat(table.Rows)) Check((row ?? throw Wrong("A table has a row that is null.")).LineAbove?.Width ?? 0, "The thickness of a line");
@@ -60,16 +54,16 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         {
             places[row] = new(rows[row].Cells.Count);
             var column = 0;
-            foreach (var given in rows[row].Cells)
+            for (var index = 0; index < rows[row].Cells.Count; index++)
             {
-                var cell = given ?? Empty;
+                var cell = rows[row].Cells[index] ?? Empty;
                 builder.Effort.Add(Effort.Cell);
                 while (column < columns && taken[column] > 0) column++;
                 if (cell.Columns < 1 || cell.Rows < 1) throw Wrong($"In {name} {row + 1} a cell takes {cell.Columns} columns and {cell.Rows} rows.");
                 if (cell.Rows > rows.Count - row) throw Wrong($"In {name} {row + 1} a cell reaches below the last row.");
                 if (cell.Columns > columns - column) throw Wrong($"The cells of {name} {row + 1} do not fit in {columns} columns.");
                 for (var i = column; i < column + cell.Columns; i++) if (taken[i] > 0) throw Wrong($"In {name} {row + 1} a cell runs into one from a row above.");
-                places[row].Add(new(row, column, cell));
+                places[row].Add(new(row, column, cell, index));
                 for (var i = 0; i < cell.Columns; i++) taken[column++] = cell.Rows;
             }
             while (column < columns && taken[column] > 0) column++;
@@ -79,9 +73,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         return places;
     }
 
-    private Func<int, (double, double)> Measurer(List<Place>[] header, List<Place>[] body)
+    private Func<int, Need> Measurer(List<Place>[] header, List<Place>[] body)
     {
-        (double Least, double Most)[]? found = null;
+        Need[]? found = null;
         return column =>
         {
             found ??= MeasureAll(header, body);
@@ -89,11 +83,11 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         };
     }
 
-    private (double Least, double Most)[] MeasureAll(List<Place>[] header, List<Place>[] body)
+    private Need[] MeasureAll(List<Place>[] header, List<Place>[] body)
     {
-        var found = new (double Least, double Most)[table.Columns.Count];
-        Array.Fill(found, (table.Padding.Across, table.Padding.Across));
-        var wide = new List<(Place Place, double Least, double Most)>();
+        var found = new Need[table.Columns.Count];
+        Array.Fill(found, new(0, table.Padding.Across, table.Padding.Across));
+        var wide = new List<(Place Place, Need Need)>();
         for (var part = 0; part < 2; part++)
         {
             var (places, rows, look) = part == 0 ? (header, table.Header, around.With(table.HeaderStyle)) : (body, table.Rows, around);
@@ -101,39 +95,35 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 foreach (var place in places[row])
                 {
                     if (place.Cell.Columns == 1 && table.Columns[place.Column].Width.Kind == WidthKind.Points) continue;
-                    double least, most;
+                    Need need;
                     try
                     {
-                        (least, most) = builder.Measure(place.Cell.Content, look.With(rows[row].Style).With(place.Cell.Style));
+                        need = builder.Measure(place.Cell.Content, look.With(rows[row].Style).With(place.Cell.Style));
                     }
-                    catch (RefusedException refused) when (refused.In(Step(part == 0, row, rows[row], place.Cell)))
+                    catch (RefusedException refused) when (refused.In(Step(part == 0, row, place.Index)))
                     {
                         throw;
                     }
-                    (least, most) = (least + table.Padding.Across, most + table.Padding.Across);
-                    if (place.Cell.Columns > 1) wide.Add((place, least, most));
-                    else found[place.Column] = (Math.Max(found[place.Column].Least, least), Math.Max(found[place.Column].Most, most));
+                    need = place.Cell.Content is null ? new(0, table.Padding.Across, table.Padding.Across) : need + table.Padding.Across;
+                    if (place.Cell.Columns > 1) wide.Add((place, need));
+                    else found[place.Column] = found[place.Column].Or(need);
                 }
         }
         // A cell over several columns widens them only by what they lack together. Columns of fixed width are what they are.
-        foreach (var (place, least, most) in wide)
+        foreach (var (place, need) in wide)
         {
             var free = Enumerable.Range(place.Column, place.Cell.Columns).Where(i => table.Columns[i].Width.Kind != WidthKind.Points).ToArray();
             if (free.Length == 0) continue;
             var points = Enumerable.Range(place.Column, place.Cell.Columns).Except(free).Sum(i => table.Columns[i].Width.Value);
-            var lacks = Math.Max(0, least - points - free.Sum(i => found[i].Least)) / free.Length;
-            var likes = Math.Max(0, most - points - free.Sum(i => found[i].Most)) / free.Length;
-            foreach (var i in free) found[i] = (found[i].Least + lacks, Math.Max(found[i].Most + likes, found[i].Least + lacks));
+            var musts = Math.Max(0, need.Must - points - free.Sum(i => found[i].Must)) / free.Length;
+            var lacks = Math.Max(0, need.Least - points - free.Sum(i => found[i].Least)) / free.Length;
+            var likes = Math.Max(0, need.Most - points - free.Sum(i => found[i].Most)) / free.Length;
+            foreach (var i in free) found[i] = new(found[i].Must + musts, found[i].Least + lacks, found[i].Most + likes);
         }
         return found;
     }
 
-    private static string Step(bool header, int row, TableRow of, Cell cell)
-    {
-        var place = 0;
-        while (place < of.Cells.Count - 1 && !ReferenceEquals(of.Cells[place], cell)) place++;
-        return $"{(header ? nameof(Table.Header) : nameof(Table.Rows))}[{row}].{nameof(TableRow.Cells)}[{place}]";
-    }
+    private static string Step(bool header, int row, int cell) => $"{(header ? nameof(Table.Header) : nameof(Table.Rows))}[{row}].{nameof(TableRow.Cells)}[{cell}]";
 
     private List<RowGroup> Groups(IReadOnlyList<TableRow> rows, List<Place>[] places, double[] edges, Builder.Around under, bool header)
     {
@@ -149,7 +139,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             {
                 looks[row - start] = new(rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null), rows[row].LineAbove);
                 var look = under.With(rows[row].Style);
-                foreach (var (_, column, cell) in places[row])
+                foreach (var (_, column, cell, index) in places[row])
                 {
                     var room = edges[column + cell.Columns] - edges[column] - table.Padding.Across;
                     Box? content = null;
@@ -157,7 +147,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     {
                         if (cell.Content is { } block) content = builder.Build(block, room, look.With(cell.Style, cell.Align ?? table.Columns[column].Align));
                     }
-                    catch (RefusedException refused) when (refused.In(Step(header, row, rows[row], cell))) { }
+                    catch (RefusedException refused) when (refused.In(Step(header, row, index))) { }
                     cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical));
                 }
             }

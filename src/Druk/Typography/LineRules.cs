@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 
 namespace Druk.Typography;
@@ -15,6 +16,9 @@ internal static class LineRules
     private static readonly FrozenSet<string> PolishMonths = FrozenSet.ToFrozenSet(
         ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"], StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>All that a word may end at: spaces of every kind and ends of lines.</summary>
+    private static readonly SearchValues<char> Ends = SearchValues.Create(" \t\n\r\u00A0\u2007\u200B\u2028\u2029\u202F");
+
     /// <summary>Marks the spaces that hold the words around them together.</summary>
     public static void Hold(ReadOnlySpan<char> text, string? language, Span<bool> held)
     {
@@ -23,15 +27,18 @@ internal static class LineRules
         var start = 0;
         for (var i = 0; i < text.Length; i++)
         {
-            if (text[i] is '\n' or '\t' or '\u200B' or '\u00A0' or '\u2007' or '\u202F') start = i + 1;
-            if (text[i] != ' ') continue;
+            if (text[i] != ' ')
+            {
+                if (Ends.Contains(text[i])) start = i + 1;
+                continue;
+            }
             var left = text[start..i].TrimStart("(„\"«[");
             start = i + 1;
             while (start < text.Length && text[start] == ' ') start++; // several spaces hold as one or not at all
-            if (!left.IsEmpty && start < text.Length && text[start] != '\n')
+            if (!left.IsEmpty && start < text.Length && text[start] is not ('\n' or '\r' or '\u2028' or '\u2029'))
             {
                 var rest = text[start..];
-                var end = rest.IndexOfAny(' ', '\n');
+                var end = rest.IndexOfAny(Ends);
                 held[i..start].Fill(left.Length == 1 && char.IsLetter(left[0]) || polish && Polish(left, end < 0 ? rest : rest[..end]));
             }
             i = start - 1;

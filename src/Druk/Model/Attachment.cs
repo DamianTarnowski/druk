@@ -6,10 +6,14 @@ namespace Druk;
 public sealed record Attachment
 {
     private readonly Fixed<byte> _content;
+    private readonly Moment? _modified;
 
     /// <summary>Attaches a file.</summary>
-    /// <param name="fileName">Its name, without a folder.</param>
-    /// <param name="mediaType">What it is, such as <c>text/xml</c> or <c>text/csv</c>.</param>
+    /// <param name="fileName">
+    /// Its name, without a folder. It has to be one that Windows, macOS and Linux can all save, so <c>NUL.txt</c>, <c>a:b.txt</c> and names of over 255 bytes in
+    /// UTF-8 are refused.
+    /// </param>
+    /// <param name="mediaType">What it is, such as <c>text/xml</c> or <c>text/csv</c>: letters, digits and <c>- _ . +</c>, with a letter or a digit first in each half.</param>
     /// <param name="content">What is in it. The bytes are copied.</param>
     public Attachment(string fileName, string mediaType, ReadOnlySpan<byte> content)
     {
@@ -27,20 +31,23 @@ public sealed record Attachment
     /// <summary>What is in it.</summary>
     public ReadOnlySpan<byte> Content => _content.Items;
 
-    /// <summary>What it has to do with the document.</summary>
+    /// <summary>
+    /// What it has to do with the document. For the data of an invoice Factur-X allows only some: <see cref="AttachmentRole.Data"/> in the two smallest profiles,
+    /// <see cref="AttachmentRole.Alternative"/> in XRECHNUNG, and either of them or <see cref="AttachmentRole.Source"/> in the others.
+    /// </summary>
     public AttachmentRole Role { get; init; }
 
     /// <summary>What it is, in words.</summary>
     public string? Description { get; init; }
 
     /// <summary>When it was last changed. <see cref="Document.Created"/> unless set.</summary>
-    public DateTimeOffset? Modified { get; init; }
+    public DateTimeOffset? Modified { get => _modified?.Time; init => _modified = Moment.Of(value); }
 
     internal FacturXProfile? Profile { get; private init; }
 
     /// <summary>
     /// The data of an invoice as Factur-X, which is also ZUGFeRD 2: the same invoice once for people and once for programs. The document has to be written as
-    /// PDF/A-3. Druk puts the XML in and says in the file what it is; whether the XML is right and agrees with the pages is up to you.
+    /// PDF/A-3, and no other file in it may have a name under which programs look for an invoice. Druk puts the XML in and says in the file what it is; whether the XML is right and agrees with the pages is up to you.
     /// </summary>
     /// <param name="xml">The invoice in the Cross Industry Invoice syntax.</param>
     /// <param name="profile">How much it says, the same as inside the XML.</param>

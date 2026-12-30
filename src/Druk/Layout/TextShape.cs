@@ -265,9 +265,11 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
         return new(start, end, hyphen, last, width, indent, above, below);
     }
 
-    /// <summary>The widest thing that cannot be broken, and the width with no breaks but forced ones.</summary>
-    public (double Least, double Most) Widths(double firstIndent)
+    /// <summary>The widest letter, the widest thing that cannot be broken, and the width with no breaks but forced ones.</summary>
+    public Need Widths(double firstIndent)
     {
+        var must = firstIndent;
+        var starts = true; // nothing is seen on the line yet, and what stands before the first letter stays with it
         double least = 0, most = 0, word = 0, wordSeen = 0, line = firstIndent, seen = 0; // seen: without what stands between the last glyph and the next
         foreach (ref readonly var glyph in glyphs.AsSpan())
         {
@@ -275,7 +277,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
             {
                 case GlyphKind.NewLine:
                     (least, most) = (Math.Max(least, wordSeen), Math.Max(most, seen));
-                    (word, wordSeen, line, seen) = (0, 0, 0, 0);
+                    (word, wordSeen, line, seen, starts) = (0, 0, 0, 0, true);
                     break;
                 case GlyphKind.Space or GlyphKind.MayBreak or GlyphKind.SoftHyphen:
                     least = Math.Max(least, wordSeen + (glyph.Kind == GlyphKind.SoftHyphen ? hyphens[glyph.Run]?.Advance ?? 0 : 0));
@@ -283,6 +285,8 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
                     line += glyph.Advance + glyph.Kern;
                     break;
                 default:
+                    must = Math.Max(must, (starts ? line : 0) + glyph.Advance);
+                    starts = false;
                     wordSeen = word + glyph.Advance;
                     seen = line + glyph.Advance;
                     word += glyph.Advance + glyph.Kern;
@@ -290,7 +294,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
                     break;
             }
         }
-        return (Math.Max(least, wordSeen), Math.Max(most, seen));
+        return new(must, Math.Max(least, wordSeen), Math.Max(most, seen));
     }
 
     public void Draw(Painter painter, Line line, Align align, double x, double y, double width)
@@ -362,6 +366,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>Whether the number of all pages has been printed since this was last cleared.</summary>
     public bool SaidCount { get; set; }
 
+    /// <summary>A target known to lead nowhere, to be refused where it stands.</summary>
+    public string? Lost { get; init; }
+
     public TextShape Shape(IReadOnlyList<Inline> content, TextStyle style)
     {
         var (glyphs, runs, hyphens, pieces) = (_glyphs, _runs, _hyphens, _pieces);
@@ -378,7 +385,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
         var place = 0;
         var divided = all.Contains('\u00AD');
-        bool seen = false, broken = false;
+        bool seen = false, empty = false; // on the line so far; whether some line has nothing on it
+        var changed = true; // stays so until something is printed in the new look
         (int End, bool IsAddress) word = default;
         FontUse? current = null;
         TextStyle? currentLook = null;
@@ -390,7 +398,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         {
             var fonts = Fonts(look);
             // Two pieces next to each other are kerned as one word, whatever their colours, as long as the letters are of one font and size.
-            var changed = currentLook is null || target != currentTarget || look != currentLook;
+            changed |= target != currentTarget || look != currentLook;
             if (currentLook is not null && (look.Size != currentLook.Size || look.Rise != currentLook.Rise)) lastGlyph = 0;
             (currentLook, currentTarget) = (look, target);
             foreach (var rune in text.EnumerateRunes())
@@ -398,7 +406,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 var here = place;
                 place += rune.Utf16SequenceLength;
                 if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF) continue; // say nothing in the scripts Druk sets
-                var (font, slot, kind) = Find(fonts, rune, held[here]);
+                var (font, slot, kind) = Find(fonts, rune, held[here], half: rune == Rune.ReplacementChar && all[here] != 0xFFFD);
                 if (font != current || changed)
                 {
                     if (font != current) lastGlyph = 0;
@@ -408,7 +416,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     if (divided) hyphens.Add(font.Slot('-') is var hyphen and not 0 ? new(hyphen, number, GlyphKind.Visible, Advance(font, hyphen, look), 0) : null);
                 }
                 seen |= kind is GlyphKind.Visible or GlyphKind.Held;
-                broken |= kind == GlyphKind.NewLine;
+                if (kind == GlyphKind.NewLine) (empty, seen) = (empty || !seen, false);
                 if (slot == 0)
                 {
                     glyphs.Add(new(0, (ushort)(runs.Count - 1), kind, 0, 0));
@@ -437,7 +445,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             }
         }
         // Only a line with nothing in it is as high as the style of the paragraph says.
-        var (above, below) = !seen || broken ? Heights(Fonts(style)[0].Font, style) : default;
+        var (above, below) = !seen || empty ? Heights(Fonts(style)[0].Font, style) : default;
         return new([.. glyphs], [.. runs], [.. hyphens], above, below);
     }
 
@@ -518,8 +526,11 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     public static TextStyle Combine(TextStyle? style, TextStyle under) => Checked(style, under);
 
-    private static string CheckTarget(string target)
+    public static RefusedException LeadsNowhere(string target) => new(PdfRejection.WrongLink, $"A link leads to '{target}', and no block has the Id '{target[1..]}'.");
+
+    private string CheckTarget(string target)
     {
+        if (target == Lost) throw LeadsNowhere(target);
         if (target.StartsWith('#') && target.Length > 1) return target;
         return Pdf.Address.Clean(target) ?? throw new RefusedException(PdfRejection.WrongLink, $"'{target}' is not an address to link to. Use http, https, mailto, tel or # and the Id of a block.");
     }
@@ -532,12 +543,14 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     private FontUse[] NewFonts(TextStyle look, bool bold, bool italic)
     {
-        var first = look.Font!.Pick(bold, italic)
+        if (look.Font!.Regular is null) throw new RefusedException(PdfRejection.MissingFont, "A typeface has no upright font.");
+        var first = look.Font.Pick(bold, italic)
             ?? throw new RefusedException(PdfRejection.MissingFont, $"The typeface of {look.Font.Regular.Name} has no {(bold, italic) switch { (true, false) => "bold", (false, true) => "italic", _ => "bold italic" }} font, and the document uses it.");
-        return _fonts[(look.Font!, bold, italic)] = [resources.Use(first), .. document.Fallback.Select(family => resources.Use(family.Pick(bold, italic) ?? family.Regular))];
+        return _fonts[(look.Font!, bold, italic)] = [resources.Use(first), .. document.Fallback.Select((family, i) =>
+            resources.Use(family?.Pick(bold, italic) ?? family?.Regular ?? throw new RefusedException(PdfRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.")))];
     }
 
-    private (FontUse Font, ushort Slot, GlyphKind Kind) Find(FontUse[] fonts, Rune rune, bool held)
+    private (FontUse Font, ushort Slot, GlyphKind Kind) Find(FontUse[] fonts, Rune rune, bool held, bool half)
     {
         var first = fonts[0];
         switch (rune.Value)
@@ -560,13 +573,14 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             _ => Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator ? GlyphKind.Space : GlyphKind.Visible,
         };
         // Some fonts have an empty glyph for these, but nobody means to print one.
-        if (!Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value) is var slot and not 0) return (use, slot, kind);
+        if (!half && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value) is var slot and not 0) return (use, slot, kind);
         if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator && first.Font.Glyph(' ') is var space and not 0) return (first, first.Slot(rune.Value, space), kind);
         if (options.Replacement is { } replacement && !Rune.IsControl(replacement))
         {
             Replaced.Add(rune);
             foreach (var use in fonts) if (use.Slot(replacement.Value) is var slot and not 0) return (use, slot, GlyphKind.Visible);
         }
+        if (half) throw new RefusedException(PdfRejection.MissingCharacter, $"The text has half of a character in it: one of two UTF-16 surrogates. Mend the text, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
         throw new RefusedException(PdfRejection.MissingCharacter,
             $"No font has the character U+{rune.Value:X4}{(Rune.IsControl(rune) ? "" : $" ({rune})")}. Add a typeface that has it to {nameof(Document)}.{nameof(Document.Fallback)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
     }

@@ -20,6 +20,22 @@ public class ModelTests
     }
 
     [Fact]
+    public void Equal_documents_give_equal_files_whatever_the_offset_of_their_times()
+    {
+        var noon = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var there = noon.ToOffset(TimeSpan.FromHours(2));
+        var archive = new PdfOptions { Standard = PdfStandard.PdfA3b };
+        foreach (var at in new Func<DateTimeOffset, Document>[] { time => Make() with { Created = time }, time => Make() with { Attachments = [new("a.txt", "text/plain", "x"u8) { Modified = time }] } })
+        {
+            Assert.Equal(at(noon), at(new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero)));
+            Assert.Equal(at(there).Print(archive).Bytes, at(there).Print(archive).Bytes);
+            Assert.NotEqual(at(noon), at(there));
+            Assert.NotEqual(at(noon).Print(archive).Bytes, at(there).Print(archive).Bytes);
+        }
+        Assert.Equal((there, there.Offset), (Make() with { Created = there }).Created is { } kept ? (kept, kept.Offset) : default);
+    }
+
+    [Fact]
     public void Lists_are_copied_so_nothing_changes_a_document_later()
     {
         Block[] blocks = ["a", "b"];

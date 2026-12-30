@@ -206,6 +206,11 @@ public class RefusalTests
         Assert.Equal("Page.Footer.Blocks[0]", Where(Document("a") with { Page = new() { Footer = new Column("漢") } }));
         Assert.Equal("Body[1].Page.Header", Where(Document("a", new PageBreak(new() { Header = "漢" }))));
         Assert.Null(Where(Document("a") with { Page = new() { Margins = 1000 } }));
+        var cell = new Cell("ROW"); // the same one twice, and only the second has too little room
+        Assert.Equal("Body[0].Rows[0].Cells[1]", Where(Document(new Table(50, 5) { Padding = 0, Rows = [new(cell, cell)] })));
+        Assert.Equal("Body[0].Rows[1].Cells[1]", Where(Document(new Table(20, 20, 5) { Padding = 0, Rows = [new(cell with { Columns = 3, Content = null }), new(cell with { Columns = 2, Content = null }, cell)] })));
+        Assert.Equal("Body[1].Blocks[1]", Where(Document("a", new Column(new Paragraph(new Link("#here", "b")) { Id = "here" }, new Paragraph(new Link("#nowhere", "c"))))));
+        Assert.Equal("Page.Footer", Where(Document("a") with { Page = new() { Footer = new Paragraph(new Link("#nowhere", new PageNumber())) } }));
     }
 
     [Fact]
@@ -214,6 +219,57 @@ public class RefusalTests
         Document(null!, new Column((Block)null!), new Table(50, 50) { Rows = [new(null!, "a")] }, new Row((RowItem)null!, "a"), new List((Block)null!), new QrCode(null!), new Frame(null!)).Print();
         Assert.Equal(PdfRejection.Misplaced, Document(new Image(null!)).Refuse());
         Assert.Equal(PdfRejection.WrongTable, Document(new Table(50) { Rows = [null!] }).Refuse());
+    }
+
+    [Fact]
+    public void Nothing_left_out_by_a_program_makes_an_exception()
+    {
+        // What a reader of JSON may leave: any one property, or any one entry of a list, that is null although it should not be.
+        var style = new TextStyle { Font = Fonts.Liberation.Serif };
+        var document = Document(new Heading(1, "a"), new Paragraph("b", new Link("#x", "c"), new Text("d", style)) { Id = "x", Style = style }, new Row(new RowItem("e", 30), new Column("f")), new Frame("g"),
+            new List("h") { Marker = List.Numbers }, new QrCode("i"), new Rule(new(1, Colour.Black)), new Spacer(3), new Image(Picture.Load(PngMaker.Make(2, 8, false, 4, 4, false, new Random(1)).File)),
+            new Table(50, Width.Auto) { Header = [new("j", "k")], Rows = [new("l", new Cell("m") { Style = style })] }, new PageBreak(new() { FirstHeader = "n" }), "o") with
+        {
+            Fallback = [Fonts.Liberation.Mono], Style = style, Title = "p", Language = "pl", Attachments = [new("q.txt", "text/plain", "r"u8) { Description = "s" }],
+            Page = new() { Header = "t", Footer = new Paragraph(new PageNumber()), Watermark = new("u") { Style = style } },
+        };
+        document.Print();
+        int prints = 0, refused = 0;
+        foreach (var broken in Without(document).Cast<Document>())
+            if (broken.ToPdf() is PdfResult.Done) prints++;
+            else refused++;
+        Assert.True(prints > 40 && refused > 5, $"{prints} {refused}");
+
+        static IEnumerable<object> Without(object whole)
+        {
+            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            if (whole is Font or Picture or string or Delegate) yield break;
+            foreach (var property in whole.GetType().GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Where(property => !property.PropertyType.IsValueType && property.GetIndexParameters().Length == 0 && property.GetValue(whole) is not null))
+            {
+                var value = property.GetValue(whole)!;
+                var backing = property.DeclaringType!.GetField($"<{property.Name}>k__BackingField", Any)!;
+                object With(object? other)
+                {
+                    var copy = whole.GetType().GetMethod("<Clone>$", Any)!.Invoke(whole, null)!;
+                    backing.SetValue(copy, other);
+                    return copy;
+                }
+                if (value is System.Collections.IEnumerable list and not string)
+                {
+                    var items = list.Cast<object>().ToArray();
+                    for (var i = 0; i < items.Length; i++)
+                        foreach (var other in Without(items[i]).Prepend(null!))
+                        {
+                            var changed = Array.CreateInstance(backing.FieldType.GetGenericArguments()[0], items.Length);
+                            for (var j = 0; j < items.Length; j++) changed.SetValue(j == i ? other : items[j], j);
+                            yield return With(typeof(Fixed<>).MakeGenericType(backing.FieldType.GetGenericArguments()).GetMethods().First(method => method.Name == "Of" && method.GetParameters().Length == 2).Invoke(null, [changed, null]));
+                        }
+                    continue;
+                }
+                if (property.SetMethod is not null) yield return With(null);
+                foreach (var other in Without(value)) yield return With(other);
+            }
+        }
     }
 
     [Fact]

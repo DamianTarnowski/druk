@@ -168,4 +168,86 @@ public class TableTests
         Assert.Equal(PdfRejection.TooLarge, (Document(new Table(Width.Auto.AtLeast(150), Width.Share().AtLeast(100)) { Rows = [new("a", "b")] }) with { Page = new() { Width = 200, Height = 100, Margins = 0 } }).Refuse());
         Assert.Equal(PdfRejection.WrongNumber, Document(new Table(Width.Auto.AtLeast(double.NaN)) { Rows = [new("a")] }).Refuse());
     }
+
+    [Fact]
+    public void A_header_that_comes_back_starts_only_once()
+    {
+        Document Make(params Block[] body) => Document(body) with { Page = Small(3), Gap = 0 };
+        Table Under(Block title) => new(Width.Share()) { Padding = 0, Header = [new(title)], Rows = [new("A"), new("B"), new("C")] };
+        var named = Under(new Paragraph("H") { Id = "items" });
+        var result = Make(named).Print();
+        Assert.Equal((2, 1), (result.Pages, result.Places["items"]));
+        Assert.Equal(["H", "C"], new PrintedFile(result.Bytes).Lines(2));
+        Assert.Equal(PdfRejection.WrongLink, Make(named, named).Refuse()); // but these are two tables
+
+        var file = Make(Under(new Heading(1, "Items") { Style = new() { Size = 10 } })).Read();
+        Assert.Equal(2, file.Pages.Count);
+        Assert.Single(file.Numbers, number => file.Object(number).Contains("/Title (Items)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_code_keeps_its_room_beside_a_long_word()
+    {
+        string word = new('W', 30);
+        foreach (var block in new Block[]
+        {
+            new Table(Width.Share(), Width.Auto) { Padding = 0, Rows = [new(new QrCode("OK") { Size = 30 }, word)] },
+            new Row(new RowItem(new QrCode("OK") { Size = 30 }, Width.Share()), new RowItem(word, Width.Auto)),
+            new Table(Width.Auto, Width.Auto) { Padding = 0, Rows = [new(new Table(Width.Share(), Width.Share(2)) { Padding = 0, Rows = [new(new QrCode("OK") { Size = 15 }, "a")] }, word)] },
+        }) Assert.Contains(word, string.Concat((Document(block) with { Page = Small(12) with { Width = 120 } }).Read().Lines(1)).Replace("a", ""));
+    }
+
+    [Fact]
+    public void Long_words_never_make_impossible_what_can_be_printed_with_short_ones()
+    {
+        var printed = 0;
+        for (var seed = 0; seed < 250; seed++)
+        {
+            Table few = Make(seed, false), many = Make(seed, true);
+            for (var width = 20; width < 400; width += 17)
+            {
+                PdfResult Print(Block block) => (Document(block) with { Page = new() { Width = width, Height = 14_000, Margins = 0 } }).ToPdf();
+                if (Print(few) is not PdfResult.Done) continue;
+                printed++;
+                Assert.False(Print(many) is PdfResult.Rejected refused, $"{seed} at {width}");
+            }
+        }
+        Assert.InRange(printed, 1000, 10_000);
+
+        static Table Make(int seed, bool words)
+        {
+            var random = new Random(seed);
+            return Grid(0);
+
+            string Text(string part, int times) => words ? string.Concat(Enumerable.Repeat(part, times)) : part[..1];
+
+            Block Content(int depth) => random.Next(depth > 1 ? 5 : 8) switch
+            {
+                0 => new QrCode("OK") { Size = random.Next(5, 60) },
+                1 => Text("W", random.Next(1, 40)),
+                2 => Text("word ", random.Next(1, 9)),
+                3 => new Paragraph(Text("12", 3)) { FirstLineIndent = random.Next(0, 20) },
+                4 => new Frame(Text("i", random.Next(1, 30))) { Padding = random.Next(0, 5), Width = random.Next(2) == 0 ? random.Next(20, 90) : null },
+                5 => new List("a", Text("W", 9)) { Indent = random.Next(0, 20) },
+                6 => new Row([.. Enumerable.Range(0, random.Next(1, 4)).Select(_ => new RowItem(Content(depth + 1), Wide()))]) { Gap = random.Next(0, 6) },
+                _ => Grid(depth + 1),
+            };
+
+            Width Wide()
+            {
+                var width = random.Next(4) switch { 0 => Width.Points(random.Next(30, 60)), 1 => Width.Share(random.Next(1, 4)), _ => Width.Auto };
+                return random.Next(4) == 0 ? width.AtLeast(random.Next(5, 40)) : width;
+            }
+
+            Table Grid(int depth)
+            {
+                var columns = random.Next(1, 5);
+                return new([.. Enumerable.Range(0, columns).Select(_ => new TableColumn(Wide()))])
+                {
+                    Padding = random.Next(0, 4),
+                    Rows = [.. Enumerable.Range(0, 2).Select(_ => new TableRow([.. Enumerable.Range(0, columns).Select(_ => new Cell(Content(depth)))]))],
+                };
+            }
+        }
+    }
 }

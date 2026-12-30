@@ -17,12 +17,14 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 
 After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of golden.txt>` writes the new sums.
 
-The judges need Linux with qpdf, veraPDF and Poppler, some Python packages and a folder of TrueType fonts, and Mustang if you have it; the list is at the top of `eng/judge.py`:
+The judges need Linux with qpdf, veraPDF, Poppler and Mustang, some Python packages and a folder of TrueType fonts; the list is at the top of `eng/judge.py`:
 
 1. Unpack [PngSuite](http://www.schaik.com/pngsuite/) into a folder and run `python eng/make_pictures.py folder` to add JPEG files to it.
 2. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>` and `DRUK_PICTURES=<pictures>`.
-3. `python eng/judge.py <folder with the output> <pictures>`
+3. `python eng/judge.py <folder with the output> <pictures>`. Anything that is missing counts as a mistake. With `--part` in front it judges whatever there is.
 
 Samples: `dotnet run --project samples/Druk.Samples -c Release -f net11.0 -- <folder>`. Look at them after every change in the layout; no test notices that a page is ugly.
+
+Before a package goes out: `dotnet pack` both projects from a commit into an empty folder, then `python eng/check_packages.py <folder>`.
 
 Benchmark: `dotnet run --project bench/Druk.Bench -c Release`. It uses QuestPDF under its Community licence; check that you may use it too.

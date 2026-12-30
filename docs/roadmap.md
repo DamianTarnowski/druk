@@ -39,7 +39,9 @@ Tests compare Druk with what we think is right. `eng/judge.py` shows its output 
 
 For the other profiles of Factur-X we compared what the file says about its attachment with what Mustang writes itself: the same words in all six. We did not check whole invoices in them.
 
-What goes in broken is tested as well: 1500 random documents, 1500 damaged fonts and over a thousand damaged pictures in every run of the tests, and fonts made to ask for endless work. All end in a file or a refusal. In the random documents that print, no letter is missing or doubled, nothing lies on anything else and nothing leaves the page.
+What goes in broken is tested as well: 1500 random documents, 1500 damaged fonts and over a thousand damaged pictures in every run of the tests, fonts made to ask for endless work, and a document in which every property and every entry of a list is null in turn. All end in a file or a refusal. In the random documents that print, no letter is missing or doubled, nothing lies on anything else and nothing leaves the page.
+
+Names of servers in links with letters outside ASCII were compared with `IdnMapping` of .NET on Windows, one character after another from U+0080 to U+2FFFF: the same address in all 136,092 cases in which both give one. Druk refuses some 4,000 characters that `IdnMapping` turns into others, such as ligatures and letters in circles.
 
 QR codes hold text as UTF-8 without the mark that ISO/IEC 18004 has for it, on purpose: phones recognise UTF-8 without it, and some readers stumble over the mark.
 

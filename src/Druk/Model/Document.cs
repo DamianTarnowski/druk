@@ -7,6 +7,8 @@ namespace Druk;
 /// </summary>
 public sealed record Document
 {
+    private readonly Moment? _created;
+
     /// <summary>The typeface of everything that does not name another.</summary>
     public required FontFamily Font { get; init; }
 
@@ -47,7 +49,7 @@ public sealed record Document
     public string? Creator { get; init; }
 
     /// <summary>When it was made. Left out, the file does not say, because Druk never looks at the clock.</summary>
-    public DateTimeOffset? Created { get; init; }
+    public DateTimeOffset? Created { get => _created?.Time; init => _created = Moment.Of(value); }
 
     /// <summary>Files that travel inside the PDF. PDF/A allows any of them only in its third part, see <see cref="PdfStandard.PdfA3b"/>.</summary>
     public IReadOnlyList<Attachment> Attachments { get; init => field = Fixed<Attachment>.Of(value); } = Fixed<Attachment>.Empty;

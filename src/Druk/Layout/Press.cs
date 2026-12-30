@@ -25,13 +25,16 @@ internal sealed class Press
     private readonly ByteWriter _operations = new(16_384); // of one page after another
     private bool _counted; // whether a header or a footer says how many pages there are
 
-    private Press(Document document, PdfOptions options, CancellationToken ct)
+    private Press(Document document, PdfOptions options, CancellationToken ct, string? lost = null)
     {
         (_document, _options) = (document, options);
         var effort = new Effort(options.MaxPages, ct);
-        _shaper = new(document, _resources, options, effort);
+        _shaper = new(document, _resources, options, effort) { Lost = lost };
         _builder = new(document, _shaper, effort);
-        _around = new(Shaper.Combine(document.Style with { Font = document.Style.Font ?? document.Font }, Plain), Align.Left);
+        // A program that filled the document in may have left out what should always be there.
+        var style = document.Style ?? new();
+        var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
+        _around = new(Shaper.Combine(style with { Font = font }, Plain), Align.Left);
     }
 
     public static PdfResult Print(Document document, PdfOptions options, CancellationToken ct)
@@ -62,6 +65,7 @@ internal sealed class Press
         var places = new Dictionary<string, int>(StringComparer.Ordinal);
         var repeated = new Dictionary<string, int>(StringComparer.Ordinal); // blocks of headers and footers and the page where each was seen first
         var targets = new Dictionary<string, string>(StringComparer.Ordinal);
+        var drawn = new HashSet<Box>(ReferenceEqualityComparer.Instance); // the header of a table comes back on every page, and starts where it is seen first
         var bookmarks = new List<(int Level, string Title, string Target)>();
         var links = new List<(int Page, List<(Sides Area, string Target)> Links, string Dictionary)>();
         for (var i = 0; i < pages.Count; i++)
@@ -73,6 +77,7 @@ internal sealed class Press
             for (var j = 0; j < painter.Starts.Count; j++)
             {
                 var (box, top) = painter.Starts[j];
+                if (j >= edges && !drawn.Add(box)) continue;
                 var target = $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]";
                 if (box.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
                 if (box.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
@@ -83,7 +88,7 @@ internal sealed class Press
             links.Add((i, painter.Links, $"<</Type /Page /Parent {tree} 0 R /MediaBox [0 0 {PdfFile.Number(page.Setup.Width)} {PdfFile.Number(page.Setup.Height)}] /Resources {resources} 0 R /Contents {content} 0 R" +
                 (painter.Transparent ? " /Group <</S /Transparency /CS /DeviceRGB>>" : "")));
         }
-        foreach (var (page, areas, dictionary) in links) file.Set(numbers[page], dictionary + Annotations(file, areas, targets, pages[page].Setup.Height) + ">>");
+        foreach (var (page, areas, dictionary) in links) file.Set(numbers[page], dictionary + Annotations(file, areas, targets, pages[page].Setup.Height, ct) + ">>");
         file.Set(tree, $"<</Type /Pages /Count {numbers.Length} /Kids [{string.Join(' ', numbers.Select(number => $"{number} 0 R"))}]>>");
         _resources.Write(file, resources);
 
@@ -106,8 +111,9 @@ internal sealed class Press
     {
         var sections = Sections();
         // How high a header is may depend on the number of all the pages, which depends on how high it is. So they are counted until the answer stays the
-        // same. Room once given to a header is not taken back, or two answers could take turns for ever.
-        var room = new List<(double Above, double Below)>();
+        // same. Room once given to a header is not taken back, or two answers could take turns for ever. It is given to a page of one section: another section
+        // that reaches that page in the next round has headers of its own.
+        var room = new Dictionary<(int Page, int Section), (double Above, double Below)>();
         var pages = Divide(sections, 1, room, ct);
         if (!_counted || pages.Count == 1) return pages;
         room.Clear();
@@ -123,7 +129,7 @@ internal sealed class Press
     private List<Section> Sections()
     {
         var sections = new List<Section>();
-        var (setup, where) = (_document.Page, nameof(Document.Page));
+        var (setup, where) = (_document.Page ?? new(), nameof(Document.Page));
         string? id = null;
         for (var from = 0; ;)
         {
@@ -147,10 +153,10 @@ internal sealed class Press
     }
 
     /// <summary>Divides the document into pages whose headers say that there are <paramref name="count"/> of them.</summary>
-    private List<Page> Divide(List<Section> sections, int count, List<(double Above, double Below)> taken, CancellationToken ct)
+    private List<Page> Divide(List<Section> sections, int count, Dictionary<(int Page, int Section), (double Above, double Below)> taken, CancellationToken ct)
     {
         var pages = new List<Page>();
-        foreach (var (setup, where, body) in sections)
+        foreach (var (section, (setup, where, body)) in sections.Index())
             for (Box? rest = body; rest is not null;)
             {
                 ct.ThrowIfCancellationRequested();
@@ -159,8 +165,8 @@ internal sealed class Press
                 var header = first && setup.FirstHeader is not null ? Edge(setup.FirstHeader, nameof(PageSetup.FirstHeader)) : Edge(setup.Header, nameof(PageSetup.Header));
                 var footer = first && setup.FirstFooter is not null ? Edge(setup.FirstFooter, nameof(PageSetup.FirstFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
                 var (above, below) = (Room(header), Room(footer));
-                if (pages.Count == taken.Count) taken.Add((above, below));
-                else taken[pages.Count] = (above, below) = (Math.Max(above, taken[pages.Count].Above), Math.Max(below, taken[pages.Count].Below));
+                var before = taken.GetValueOrDefault((pages.Count, section));
+                taken[(pages.Count, section)] = (above, below) = (Math.Max(above, before.Above), Math.Max(below, before.Below));
                 var room = setup.Height - setup.Margins.Down - above - below;
                 if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
                 var here = rest;
@@ -213,15 +219,17 @@ internal sealed class Press
 
     private void DrawWatermark(Painter painter, PageSetup setup, Watermark watermark)
     {
-        var bold = (watermark.Style.Font ?? _around.Style.Font!).Pick(true, watermark.Style.Italic ?? _around.Style.Italic!.Value) is not null;
-        var style = watermark.Style.Over(new() { Size = 60, Bold = bold, Colour = Colour.Grey(228), LineHeight = 1 });
+        if (string.IsNullOrEmpty(watermark.Text)) return;
+        var own = watermark.Style ?? new();
+        var bold = (own.Font ?? _around.Style.Font!).Pick(true, own.Italic ?? _around.Style.Italic!.Value) is not null;
+        var style = own.Over(new() { Size = 60, Bold = bold, Colour = Colour.Grey(228), LineHeight = 1 });
         var shape = _shaper.Shape([watermark.Text.ReplaceLineEndings(" ")], Shaper.Combine(style, _around.Style));
         var line = shape.Break(double.PositiveInfinity, 0, false)[0];
         double x = setup.Width / 2, y = setup.Height / 2;
         painter.Turned(x, y, Check(watermark.Angle, "The angle of a watermark", -360, 360), () => shape.Draw(painter, line, Align.Left, x - line.Width / 2, y - line.Height / 2, line.Width));
     }
 
-    private static string Annotations(PdfFile file, List<(Sides Area, string Target)> links, Dictionary<string, string> targets, double height)
+    private string Annotations(PdfFile file, List<(Sides Area, string Target)> links, Dictionary<string, string> targets, double height, CancellationToken ct)
     {
         if (links.Count == 0) return "";
         var text = new StringBuilder(" /Annots [");
@@ -230,7 +238,12 @@ internal sealed class Press
             string action;
             if (!target.StartsWith('#')) action = $"/A <</S /URI /URI {PdfFile.Literal(target)}>>";
             else if (targets.TryGetValue(target[1..], out var place)) action = "/Dest " + place;
-            else throw new RefusedException(PdfRejection.WrongLink, $"A link leads to '{target}', and no block has the Id '{target[1..]}'.");
+            else
+            {
+                // Which block it was is forgotten by now, so the document is laid out once more, to be refused when it comes to the link.
+                new Press(_document, _options, ct, target).Paginate(ct);
+                throw Shaper.LeadsNowhere(target); // only when the marker of a list says something else each time it is asked
+            }
             text.Append(file.Add($"<</Type /Annot /Subtype /Link /F 4 /Border [0 0 0] /Rect [{PdfFile.Number(area.Left)} {PdfFile.Number(height - area.Bottom)} {PdfFile.Number(area.Right)} {PdfFile.Number(height - area.Top)}] {action}>>")).Append(" 0 R ");
         }
         return text.Append(']').ToString();

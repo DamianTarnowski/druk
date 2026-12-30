@@ -109,8 +109,7 @@ public readonly record struct Width
     internal double Floor { get; }
 
     /// <summary>What the contents ask for, with the least width taken into account.</summary>
-    internal (double Least, double Most) Of((double Least, double Most) contents) =>
-        Kind == WidthKind.Points ? (Value, Value) : (Math.Max(Floor, contents.Least), Math.Max(Floor, contents.Most));
+    internal Layout.Need Of(Layout.Need contents) => Kind == WidthKind.Points ? new(Value, Value, Value) : contents.Or(new(Floor, Floor, Floor));
 
     /// <summary>As wide as its contents ask for, narrower when there is no room.</summary>
     public static Width Auto => new(WidthKind.Auto, 0);

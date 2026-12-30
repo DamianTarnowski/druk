@@ -1,0 +1,68 @@
+"""Looks into the packages before they go out: what has to be there is there, and nothing tells about the machine that built them.
+
+    dotnet pack src/Druk -c Release -o folder && dotnet pack src/Druk.Fonts.Liberation -c Release -o folder
+    python eng/check_packages.py folder
+"""
+import re
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+COMMON = {"README.md", "LICENSE", "NOTICE", "icon.png"}
+WANTED = {
+    "Druk": COMMON | {"UNICODE-LICENSE.txt"} | {f"lib/{net}/Druk.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Fonts.Liberation": COMMON | {"OFL.txt"} | {f"lib/net10.0/Druk.Fonts.Liberation.{kind}" for kind in ("dll", "xml")},
+}
+SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt"}
+
+
+def lines(data):
+    return data.replace(b"\r\n", b"\n").strip()
+
+
+def check(folder, name):
+    found = [one for one in folder.glob(f"{name}.*.nupkg") if re.fullmatch(re.escape(name) + r"\.\d.*\.nupkg", one.name)]
+    if len(found) != 1:
+        return [f"{name}: {len(found)} packages in the folder"], None
+    problems = []
+    with zipfile.ZipFile(found[0]) as package:
+        files = {file for file in package.namelist() if not file.endswith((".nuspec", ".rels", ".psmdcp", "[Content_Types].xml"))}
+        if files != WANTED[name]:
+            problems.append(f"missing {sorted(WANTED[name] - files)}, not expected {sorted(files - WANTED[name])}")
+        problems += [f"{file} is not the one in the repository" for file in files & SAME.keys() if lines(package.read(file)) != lines((ROOT / SAME[file]).read_bytes())]
+        about = package.read(f"{name}.nuspec").decode("utf-8-sig")
+        version = re.search(r"<version>(.*?)</version>", about)[1]
+        commit = re.search(r'<repository type="git" url="https://github.com/[^"]+"[^>]* commit="([0-9a-f]{40})"', about)
+        if not commit:
+            problems.append("does not say which commit it was built from")
+        for dependency, wanted in re.findall(r'<dependency id="([^"]+)" version="([^"]+)"', about):
+            if (dependency, wanted) != ("Druk", version):
+                problems.append(f"depends on {dependency} {wanted}")
+        problems += folders(package)
+    symbols = found[0].with_suffix(".snupkg")
+    if symbols.exists():
+        with zipfile.ZipFile(symbols) as package:
+            problems += folders(package)
+    else:
+        problems.append("has no symbols beside it")
+    return [f"{name}: {problem}" for problem in problems], (version, commit and commit[1])
+
+
+def folders(package):
+    """Folders of the machine that a program or its symbols name. Those of a build that hides them start with /_/."""
+    mine = [part.encode(code) for part in (str(ROOT), ROOT.as_posix(), str(Path.home()), Path.home().as_posix()) for code in ("utf-8", "utf-16-le")]
+    return [f"{file} names a folder of this machine" for file in package.namelist() if file.endswith((".dll", ".pdb")) and any(one in package.read(file) for one in mine)]
+
+
+def main():
+    results = [check(Path(sys.argv[1]), name) for name in WANTED]
+    problems = [problem for found, _ in results for problem in found]
+    if len({about for _, about in results}) > 1:
+        problems.append(f"the packages were not built together: {[about for _, about in results]}")
+    print("\n".join(problems) or f"fine: {results[0][1][0]} from {results[0][1][1]}")
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()
