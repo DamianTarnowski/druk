@@ -55,6 +55,16 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     /// <summary>What a line may stick out by because of rounding, in points.</summary>
     private const double Tolerance = 0.01;
 
+    /// <summary>Whether numbers of notes stand in it.</summary>
+    public bool HasNotes { get; init; }
+
+    /// <summary>Finds the notes whose numbers stand in a line.</summary>
+    public void FindNotes(in Line line, List<int> found)
+    {
+        for (var i = line.Start; i < line.End; i++)
+            if (runs[glyphs[i].Run].Lead is { Note: > 0 and var note } && !found.Contains(note)) found.Add(note);
+    }
+
     private readonly bool _hasLeaders = Array.Exists(runs, run => run.IsLeader);
 
     public ReadOnlySpan<Glyph> Glyphs => glyphs;
@@ -215,7 +225,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             if (line == count) return free > Room(line) * 0.85 ? 1 : 0; // a word alone in the last line is not nice, but only just
             var spaces = white[places[at].End - start] - white[places[before].Next - start];
             var growth = free < Tolerance ? 0 : spaces > 0 ? free / spaces : MostGrowth + 1;
-            if (growth > MostGrowth) return 10_000 + free;
+            if (growth > MostGrowth) return 10_000 + free * free; // it stays ragged, so it had better be nearly full
             var badness = 0.1 + 8 * growth * growth * growth;
             return badness * badness + (places[at].Hyphen > 0 ? 0.25 : 0);
         }
@@ -488,6 +498,15 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>Whether the number of all pages has been printed since this was last cleared.</summary>
     public bool SaidCount { get; set; }
 
+    /// <summary>Whether the text laid out now is that of a note.</summary>
+    public bool InNote { get; set; }
+
+    /// <summary>Whether some text has the number of a note in it.</summary>
+    public bool HasNotes { get; private set; }
+
+    /// <summary>The notes that the text laid out last speaks of.</summary>
+    public List<int> Notes { get; } = [];
+
     /// <summary>Whether the title of a section has been printed since this was last cleared.</summary>
     public bool SaidTitle { get; set; }
 
@@ -526,6 +545,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         runs.Clear();
         hyphens.Clear();
         pieces.Clear();
+        Notes.Clear();
         Flatten(content, style, null, pieces, 0);
         var all = pieces.Count == 1 ? pieces[0].Text : string.Concat(pieces.Select(piece => piece.Text));
         if (_held.Length < all.Length) _held = new bool[Math.Max(256, all.Length)];
@@ -604,7 +624,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         }
         // Only a line with nothing in it is as high as the style of the paragraph says.
         var (above, below) = !seen || empty ? Heights(Fonts(style)[0].Font, style) : default;
-        return new([.. glyphs], runs.Count == 1 ? Only(runs[0]) : [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below);
+        return new([.. glyphs], runs.Count == 1 ? Only(runs[0]) : [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below) { HasNotes = Notes.Count > 0 };
     }
 
     /// <summary>The array for a text of one look, which is what most texts are. The next text mostly has the same.</summary>
@@ -721,6 +741,13 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     var said = Chapters.Number(number.Id) ?? throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{number.Id}', and no numbered heading has this Id.");
                     pieces.Add(new(said, Checked(number.Style, style), lead));
                     break;
+                case Footnote note:
+                    if (InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
+                    if (Page is not null || Chapters.Place(note) is not (> 0 and var its)) throw new RefusedException(PdfRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
+                    Notes.Add(its);
+                    HasNotes = true;
+                    pieces.Add(new(Accents.Compose(Chapters.Note(its).Mark), Raised(style), new("#" + Builder.NameOfNote(its), tagged ? Builder.Plain(note.Content) : "", its)));
+                    break;
                 case RunningTitle title:
                     if (title.Level is < 1 or > 6) throw new RefusedException(PdfRejection.WrongNumber, $"There are no headings of level {title.Level}. The levels are 1 to 6.");
                     if (Page is null) throw new RefusedException(PdfRejection.Misplaced, "Titles of sections work only in headers and footers.");
@@ -738,6 +765,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             }
         }
     }
+
+    /// <summary>The look of the number of a note.</summary>
+    public static TextStyle Raised(TextStyle style) => Checked(new() { Size = Math.Max(0.5, style.Size!.Value * 0.65), Rise = style.Rise + style.Size * 0.35, Underline = false, Strike = false, LetterSpacing = 0, Unbroken = true }, style);
 
     private OnPage Numbers() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
 

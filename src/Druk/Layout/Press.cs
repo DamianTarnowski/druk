@@ -14,7 +14,7 @@ internal sealed class Press
     /// <summary>Blocks from one <see cref="PageBreak"/> to the next, laid out for their paper.</summary>
     private sealed record Section(PageSetup Setup, string Where, Box Body);
 
-    private sealed record Page(PageSetup Setup, Box? Header, Box? Footer, double Top, Box Body);
+    private sealed record Page(PageSetup Setup, Box? Header, Box? Footer, double Top, Box Body, Box? Notes, double Bottom);
 
     private readonly Document _document;
     private readonly PdfOptions _options;
@@ -118,6 +118,7 @@ internal sealed class Press
                     continue;
                 }
                 var target = $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]";
+                if (marks.Note > 0) targets.TryAdd(Builder.NameOfNote(marks.Note), target);
                 if (marks.Heading > 0 && _shaper.Places.Count > 0) targets[Builder.NameOf(marks.Heading)] = target;
                 if (marks.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
                 if (marks.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
@@ -270,6 +271,7 @@ internal sealed class Press
             Check(setup.Gap, nameof(PageSetup.Gap));
             var width = setup.Width - setup.Margins.Across;
             if (width <= 0 || setup.Height <= setup.Margins.Down) throw new RefusedException(PdfRejection.TooLarge, "The margins leave no room on the page.");
+            _builder.NoteWidth = width;
             var to = from;
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
             var body = _builder.Stack(_document.Body, nameof(Document.Body), from, to, width, _around, Check(_document.Gap, nameof(Document.Gap)));
@@ -290,7 +292,9 @@ internal sealed class Press
         var titles = new string?[6]; // of the sections that go on to the next page
         var seen = -1; // how many pages have been looked through for them, or -1 until somebody asks
         foreach (var (section, (setup, where, body)) in sections.Index())
-            for (Box? rest = body; rest is not null;)
+        {
+            Box? over = null; // what is left of the notes of the page before
+            for (Box? rest = body; rest is not null || over is not null;)
             {
                 ct.ThrowIfCancellationRequested();
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
@@ -307,7 +311,7 @@ internal sealed class Press
                     taken[(pages.Count, section)] = (above, below) = (Math.Max(above, given.Above), Math.Max(below, given.Below));
                     var room = setup.Height - setup.Margins.Down - above - below;
                     if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
-                    var (now, left) = Take(rest, room);
+                    var (now, left, notes, more) = Take(rest, room, over, setup.Width - setup.Margins.Across);
                     if (asked && room != before)
                     {
                         // What the page is about is known only now. When its titles take more room than was thought, less stands on it, and that is looked at again.
@@ -319,8 +323,8 @@ internal sealed class Press
                             continue;
                         }
                     }
-                    pages.Add(new(setup, header, footer, setup.Margins.Top + above, now));
-                    rest = left;
+                    pages.Add(new(setup, header, footer, setup.Margins.Top + above, now, notes, setup.Margins.Bottom + below));
+                    (rest, over) = (left, more);
                     break;
 
                     Box? Edge(Block? block, string name)
@@ -343,15 +347,64 @@ internal sealed class Press
 
                 double Room(Box? box) => box is { Height: > 0 } ? box.Height + setup.Gap : 0;
             }
+        }
         return pages;
 
-        (Box Here, Box? After) Take(Box rest, double room)
+        // As much as goes on the page, and with it the notes that it speaks of. What is left of those goes to the next page first.
+        (Box Here, Box? After, Box? Notes, Box? Over) Take(Box? rest, double room, Box? over, double width)
+        {
+            if (rest is null) return Fill(new SpaceBox(0), null, room);
+            if (!_shaper.HasNotes) return Cut(rest, room, true) is var (whole, after) ? (whole, after, null, null) : default;
+            var (here, left) = Cut(rest, room, true)!.Value;
+            var all = Found(here);
+            if (all.Count == 0 && over is null) return (here, left, null, null);
+            // The less room the notes have, the more text there is, and the more notes it speaks of. This looks for the least room that is enough; as much as all of them
+            // need always is.
+            var most = room * 0.6;
+            (Box Here, Box? After)? best = null;
+            for (int low = 0, high = all.Count, count = high; low <= high; count = (low + high) / 2)
+            {
+                var given = Math.Min(most, Wanted(all.GetRange(0, count)));
+                if (Cut(rest, room - given, false) is { } cut && Math.Min(most, Wanted(Found(cut.Here))) <= given + 0.001) (best, high) = (cut, count - 1);
+                else if (best is null) break; // something here cannot be divided, so the notes take what it leaves them
+                else low = count + 1;
+            }
+            (here, left) = best ?? (here, left);
+            return Fill(here, left, room - here.Least);
+
+            (Box, Box?, Box?, Box?) Fill(Box here, Box? left, double room)
+            {
+                Box[] notes = [.. over is null ? [] : new[] { over }, .. Found(here).Select(number => _builder.Note(number, width))];
+                if (notes.Length == 0) return (here, left, null, null);
+                Box list = new ColumnBox(notes, 2);
+                if (NotesBox.Around + list.Height <= room + 0.01) return (here, left, new NotesBox(list, width), null);
+                if (list.Split(room - NotesBox.Around, rest is null) is { } cut) return (here, left, new NotesBox(cut.First, width), cut.Rest);
+                return rest is null ? throw new RefusedException(PdfRejection.TooLarge, $"There is no room for a line of a note on page {pages.Count + 1}.") : (here, left, null, list);
+            }
+
+            double Wanted(List<int> notes)
+            {
+                if (notes.Count == 0 && over is null) return 0;
+                var height = NotesBox.Around + (over is null ? 0 : over.Height + 2) - 2;
+                foreach (var number in notes) height += _builder.Note(number, width).Height + 2;
+                return height;
+            }
+        }
+
+        static List<int> Found(Box box)
+        {
+            var found = new List<int>();
+            box.Visit(inside => (inside as TextBox)?.FindNotes(found));
+            return found;
+        }
+
+        // Without force only at places where nothing suffers, or not at all.
+        (Box Here, Box? After)? Cut(Box rest, double room, bool force)
         {
             if (rest.Height <= room + 0.01) return (rest, null);
             if (rest.Least <= room + 0.01) return (rest.Shorten(room), null);
-            var cut = rest.Split(room, true)
-                ?? throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are."));
-            return (cut.First, cut.Rest.Nothing ? null : cut.Rest);
+            if (rest.Split(room, force) is { } cut) return (cut.First, cut.Rest.Nothing ? null : cut.Rest);
+            return force ? throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are.")) : null;
         }
 
         // Sees what the pages so far were about.
@@ -391,6 +444,7 @@ internal sealed class Press
         if (page.Footer is { } footer) painter.Aside(Painter.Footer, () => painter.Place(footer, setup.Margins.Left, setup.Height - setup.Margins.Bottom - footer.Height));
         var edges = painter.Marked.Count;
         painter.Place(page.Body, setup.Margins.Left, page.Top);
+        if (page.Notes is { } notes) painter.Place(notes, setup.Margins.Left, setup.Height - page.Bottom - notes.Height);
         if (setup.Watermark is { Over: true } over) DrawWatermark(painter, setup, over);
         painter.Finish();
         return (painter, edges);
@@ -413,8 +467,9 @@ internal sealed class Press
     {
         if (links.Count == 0) return "";
         var text = new StringBuilder(" /Annots [");
-        foreach (var (area, (target, said), tag) in links)
+        foreach (var (area, lead, tag) in links)
         {
+            var (target, said) = (lead.Target, lead.Text);
             string action;
             if (!target.StartsWith('#')) action = $"/A <</S /URI /URI {PdfFile.Literal(target)}>>";
             else if (targets.TryGetValue(target[1..], out var place)) action = "/Dest " + place;

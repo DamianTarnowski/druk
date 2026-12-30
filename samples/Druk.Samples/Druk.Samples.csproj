@@ -7,6 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Druk/Druk.csproj" />
     <ProjectReference Include="../../src/Druk.Docx/Druk.Docx.csproj" />
+    <ProjectReference Include="../../src/Druk.Pages/Druk.Pages.csproj" />
     <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
     <ProjectReference Include="../../src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
     <ProjectReference Include="../../src/Druk.Charts/Druk.Charts.csproj" />

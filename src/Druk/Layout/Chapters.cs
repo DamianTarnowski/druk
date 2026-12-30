@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Druk.Layout;
 
-/// <summary>The headings of a document in the order in which they are laid out, with their numbers. It is found out only when something asks.</summary>
+/// <summary>The headings and the notes of a document in the order in which they are laid out, with their numbers. It is found out only when something asks.</summary>
 internal sealed class Chapters(Document document, Effort effort)
 {
     private readonly record struct Entry(Heading Heading, string? Number);
@@ -13,6 +13,8 @@ internal sealed class Chapters(Document document, Effort effort)
     private readonly Dictionary<string, string> _named = new(StringComparer.Ordinal);
     private readonly int[] _counts = new int[6];
     private bool _known;
+    private Dictionary<Footnote, int>? _places; // of the notes
+    private readonly List<(Footnote Note, string Mark)> _notes = [];
 
     /// <summary>Whether any heading has a number.</summary>
     public bool Counts { get; } = document.HeadingNumbers.Count > 0;
@@ -55,6 +57,21 @@ internal sealed class Chapters(Document document, Effort effort)
         return _named.GetValueOrDefault(id)?.TrimEnd('.', ' ');
     }
 
+    /// <summary>The place of a note among all of them, counted from 1, or 0 when it is not in the body of the document.</summary>
+    public int Place(Footnote note)
+    {
+        if (_places is null)
+        {
+            _places = new(ReferenceEqualityComparer.Instance);
+            var counted = 0;
+            foreach (var block in document.Body) FindNotes(block, 0, ref counted);
+        }
+        return _places.GetValueOrDefault(note);
+    }
+
+    /// <summary>A note and its number.</summary>
+    public (Footnote Note, string Mark) Note(int place) => _notes[place - 1];
+
     /// <summary>What bookmarks and lists of contents call a heading.</summary>
     public static string Title(Heading heading, string? number) => Builder.Plain(heading.Content) is { Length: > 0 } text ? string.IsNullOrEmpty(number) ? text : $"{number} {text}" : "";
 
@@ -78,23 +95,39 @@ internal sealed class Chapters(Document document, Effort effort)
                 _first.TryAdd(heading, number);
                 if (heading.Id is { } id) _named.TryAdd(id, number);
                 break;
-            case Column column:
-                foreach (var inside in column.Blocks) Collect(inside, depth + 1);
-                break;
-            case Row row:
-                foreach (var item in row.Items) Collect(item?.Content, depth + 1);
-                break;
-            case Frame frame:
-                Collect(frame.Content, depth + 1);
-                break;
-            case List list:
-                foreach (var item in list.Items) Collect(item, depth + 1);
-                break;
-            case Table table:
-                foreach (var line in table.Header.Concat(table.Rows))
-                    if (line is not null) foreach (var cell in line.Cells) Collect(cell?.Content, depth + 1);
+            case not FirstThatFits: // nobody knows beforehand which of its variants will be printed
+                foreach (var inside in Inside(block)) Collect(inside, depth + 1);
                 break;
         }
+    }
+
+    /// <summary>The blocks that stand right in this one, in their order.</summary>
+    private static IEnumerable<Block?> Inside(Block block) => block switch
+    {
+        Column column => column.Blocks,
+        Row row => row.Items.Select(item => item?.Content),
+        Frame frame => [frame.Content],
+        List list => list.Items,
+        Table table => table.Header.Concat(table.Rows).SelectMany(line => line?.Cells ?? []).Select(cell => cell?.Content),
+        FirstThatFits choice => choice.Variants,
+        _ => [],
+    };
+
+    private void FindNotes(Block? block, int depth, ref int counted)
+    {
+        if (block is null || depth > Builder.Deepest) return;
+        effort.Add(1);
+        if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, ref counted);
+        else if (block is Heading heading) FindNotes(heading.Content, 0, ref counted);
+        else foreach (var inside in Inside(block)) FindNotes(inside, depth + 1, ref counted);
+    }
+
+    private void FindNotes(IReadOnlyList<Inline> content, int depth, ref int counted)
+    {
+        effort.Add(content.Count);
+        for (var i = 0; i < content.Count; i++)
+            if (content[i] is Link link && depth < Shaper.Deepest) FindNotes(link.Content, depth + 1, ref counted);
+            else if (content[i] is Footnote note && _places!.TryAdd(note, _places.Count + 1)) _notes.Add((note, string.IsNullOrEmpty(note.Mark) ? (++counted).ToString(CultureInfo.InvariantCulture) : note.Mark));
     }
 
     /// <summary>Counts one more heading and writes its number, or nothing when headings of its level have none.</summary>

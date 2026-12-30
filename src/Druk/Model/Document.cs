@@ -33,6 +33,9 @@ public sealed record Document
     /// </summary>
     public IReadOnlyList<HeadingNumber> HeadingNumbers { get; init => field = Fixed<HeadingNumber>.Of(value); } = Fixed<HeadingNumber>.Empty;
 
+    /// <summary>The look of every <see cref="Footnote"/> at the bottom of its page. Size 8 unless set.</summary>
+    public TextStyle NoteStyle { get; init; } = new() { Size = 8 };
+
     /// <summary>Room between the blocks of the body, in points.</summary>
     public double Gap { get; init; } = 6;
 

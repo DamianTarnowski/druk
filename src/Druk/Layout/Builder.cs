@@ -57,10 +57,31 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         _measured.Clear();
         _above.Clear();
+        _notes.Clear();
     }
 
     /// <summary>What a heading is called when the list of contents points to it. No block can have such an Id.</summary>
     public static string NameOf(int heading) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"\0{heading}");
+
+    /// <summary>What a note is called when its number points to it.</summary>
+    public static string NameOfNote(int note) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"\0n{note}");
+
+    /// <summary>How wide the page is on which blocks are laid out now, because that is how wide their notes are.</summary>
+    public double NoteWidth { get; set; }
+
+    private readonly Dictionary<(int, double), NoteBox> _notes = [];
+
+    /// <summary>A note as it stands at the bottom of a page.</summary>
+    public NoteBox Note(int number, double width)
+    {
+        if (_notes.TryGetValue((number, width), out var known)) return known;
+        var (note, mark) = shaper.Chapters.Note(number);
+        var style = Shaper.Combine(document.NoteStyle, Shaper.Combine((document.Style ?? new()) with { Font = document.Style?.Font ?? document.Font }, Press.Plain));
+        shaper.InNote = true;
+        var shape = shaper.Shape([new Text(mark, Shaper.Raised(style)), "\u00A0", .. note.Content], style);
+        shaper.InNote = false;
+        return _notes[(number, width)] = new(number, Lines(shape, width, Align.Left, 0, 2, null)) { Marks = new(null, width, Note: number) };
+    }
 
     /// <summary>A new element inside the present one.</summary>
     public Tag? Under(string kind, string about = "", bool takesText = false) => Parent is null ? null : new(kind, Parent, about) { TakesText = takesText };
@@ -169,9 +190,20 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         var known = _measured.TryGetValue(block, out var found) && found.Style == style && found.Page == shaper.Page && found.Number == number;
         var shape = known ? found.Shape : shaper.Shape(content, style, block is Paragraph { MaxLines: not null });
-        if (!keep) _measured.Remove(block);
+        if (!keep)
+        {
+            _measured.Remove(block);
+            if (shape.HasNotes) LayNotes(shape); // now, because here it is known where a mistake in them is
+        }
         else if (!known) _measured[block] = (style, shaper.Page, number, shape);
         return shape;
+    }
+
+    private void LayNotes(TextShape shape)
+    {
+        var notes = new List<int>();
+        foreach (ref readonly var run in shape.Runs) if (run.Lead is { Note: > 0 and var note }) notes.Add(note);
+        foreach (var note in notes) Note(note, NoteWidth);
     }
 
     /// <summary>Some blocks of a list one under another.</summary>

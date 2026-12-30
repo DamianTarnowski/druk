@@ -57,6 +57,27 @@ public sealed record PageCount(TextStyle? Style = null) : Inline;
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageOf(string Id, TextStyle? Style = null) : Inline;
 
+/// <summary>
+/// A note at the bottom of the page. Where it stands in the text there is only its number, raised, and a click on that leads to the note. Notes are counted through the
+/// document; the same object in two places is one note with one number. A note too long for its page goes on at the bottom of the next one. Works in the body of the
+/// document.
+/// </summary>
+public sealed record Footnote : Inline
+{
+    /// <summary>Makes a note.</summary>
+    /// <param name="content">What it says.</param>
+    public Footnote(params IReadOnlyList<Inline> content)
+    {
+        Content = Fixed<Inline>.Of(content);
+    }
+
+    /// <summary>What it says.</summary>
+    public IReadOnlyList<Inline> Content { get; }
+
+    /// <summary>A sign of its own, such as <c>*</c>. A note that has one is not counted.</summary>
+    public string? Mark { get; init; }
+}
+
 /// <summary>The number of a heading, as in "see section 2.3". A full stop at its end is left out.</summary>
 /// <param name="Id">The <see cref="Block.Id"/> of the heading, whose level has to be among <see cref="Document.HeadingNumbers"/>.</param>
 /// <param name="Style">What differs from the paragraph.</param>

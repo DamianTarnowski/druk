@@ -68,7 +68,11 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
     public Tag? StartLink(Lead lead, Sides area)
     {
         var before = _tag;
-        if (structure is not null) _tag = before is null ? structure.Edge(lead) : _aside is null ? before.Link(lead) : before.Again(lead);
+        if (structure is not null)
+        {
+            _tag = before is null ? structure.Edge(lead) : _aside is null ? before.Link(lead) : before.Again(lead);
+            if (lead.Note > 0 && _aside is null && before is not null) structure.StartNote(lead.Note, before);
+        }
         Links.Add((area, lead, structure is null ? null : _tag));
         return before;
     }
@@ -82,6 +86,16 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
     }
 
     public void End(Tag? before) => _tag = before;
+
+    /// <summary>Draws a note at the bottom of the page. It is read where its number stands, and when it comes back on another page, not again.</summary>
+    public void Note(int number, bool again, Box box, double x, double y)
+    {
+        var before = _tag;
+        _tag = structure?.Note(number);
+        if (again) Aside(Repeated, () => Place(box, x, y));
+        else Place(box, x, y);
+        _tag = before;
+    }
 
     /// <summary>Ends the last marked piece of the page.</summary>
     public void Finish()

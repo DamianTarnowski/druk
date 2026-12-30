@@ -5,7 +5,8 @@ namespace Druk.Layout;
 /// <summary>Where a link leads and what it says. Two that are alike and stand side by side are one link.</summary>
 /// <param name="Target">The address, or # and the Id of a block.</param>
 /// <param name="Text">Its words, for those who hear them. Empty when the file has no tags.</param>
-internal sealed record Lead(string Target, string Text);
+/// <param name="Note">The note at the bottom of the page that it leads to, or 0.</param>
+internal sealed record Lead(string Target, string Text, int Note = 0);
 
 /// <summary>
 /// An element of the structure: what a part of the document is, whatever pages it stands on (ISO 32000-1, 14.7). The tree is made while blocks are laid out, so
@@ -89,6 +90,7 @@ internal sealed class Structure
 {
     private readonly List<List<Tag>> _pages = []; // whose the marked pieces of every page are, in their order
     private readonly List<Tag> _annotations = []; // whose the annotations are
+    private readonly SortedDictionary<int, Tag> _notes = [];
     private Tag? _edges;
 
     /// <summary>The whole document.</summary>
@@ -96,6 +98,17 @@ internal sealed class Structure
 
     /// <summary>Forgets the elements, because the document is laid out anew.</summary>
     public Tag Restart() => Root = new("Document", null);
+
+    /// <summary>The element of a note. It stands where its number is met first, and what it says is drawn later, at the bottom of the page.</summary>
+    public void StartNote(int note, Tag inside)
+    {
+        if (!_notes.ContainsKey(note)) _notes[note] = new("Note", inside, $" /ID ({NoteId(note)})");
+    }
+
+    public Tag? Note(int note) => _notes.GetValueOrDefault(note);
+
+    /// <summary>Its name in the file. In the list of names they have to stand in the order of letters.</summary>
+    private static string NoteId(int note) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"note{note:D8}");
 
     public int Page => _pages.Count - 1;
 
@@ -146,7 +159,17 @@ internal sealed class Structure
         }
         for (var i = 0; i < _annotations.Count; i++) text.Int(_pages.Count + i).Byte((byte)' ').Int(_annotations[i].Number).Text(" 0 R ");
         file.Set(parents, text.Text("]>>").ToArray());
-        file.Set(self, $"<</Type /StructTreeRoot /K {Root.Number} 0 R /ParentTree {parents} 0 R /ParentTreeNextKey {_pages.Count + _annotations.Count}>>");
+        var named = "";
+        if (_notes.Count > 0)
+        {
+            text.Clear();
+            text.Text("<</Names [");
+            foreach (var (note, tag) in _notes) if (tag.Number > 0) text.Text($"({NoteId(note)}) ").Int(tag.Number).Text(" 0 R ");
+            var names = file.Reserve();
+            file.Set(names, text.Text("]>>").ToArray());
+            named = $" /IDTree {names} 0 R";
+        }
+        file.Set(self, $"<</Type /StructTreeRoot{named} /K {Root.Number} 0 R /ParentTree {parents} 0 R /ParentTreeNextKey {_pages.Count + _annotations.Count}>>");
         return $" /MarkInfo <</Marked true>> /StructTreeRoot {self} 0 R";
     }
 
