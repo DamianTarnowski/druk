@@ -81,7 +81,7 @@ public class DocxTests
             Assert.Equal(done.Bytes, Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes);
         });
         Assert.True(refused.IsEmpty, $"Printed, but no Word file:\n{string.Join('\n', refused.Take(20))}");
-        Assert.True(written > 1100, $"Only {written} were written."); // many have a barcode where there is no room for one
+        Assert.True(written > 1400, $"Only {written} were written.");
     }
 
     [Fact]

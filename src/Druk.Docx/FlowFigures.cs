@@ -140,27 +140,20 @@ internal sealed partial class Flow
 
     private void Code(Barcode code, Place place, Look look)
     {
-        const double Least = 0.85; // of its width. Lines around cells take a little room in Word that they do not take on paper, and readers do not mind so much
-        BarcodeBox box;
-        try
-        {
-            box = _builder.MakeBarcode(code, place.Width / Least, place.Around);
-        }
-        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
-        {
-            box = _builder.MakeBarcode(code, place.Width, place.Around); // refused again, and now the message says how much room there is
-        }
+        // Where there is no room for it a PDF is refused. Here it is made to fit, as columns of tables are, because whoever edits the file can mend it.
+        var box = _builder.MakeBarcode(code, Lengths.Most, place.Around);
+        if (box.Width > place.Width + 0.01) _notes.Add(DocxChangeKind.Width, "A barcode is narrower than it was to be, because there is no room for it. Try whether it can be read.");
         look.Align = code.Align ?? place.Around.Align;
         var key = (code.Text, code.Kind, code.ModuleWidth, code.Height, code.QuietZone, code.Colour, code.Background, Shown: code.ShowText ? (code.Style, place.Around.Style) : default);
         var file = shared.File(key, box.Width, box.Height, tracer => tracer.Trace(box));
-        Figure(place, look, file.Name + ".png", box.Width, box.Height, code.Description ?? code.Text, 1, file.Name + ".svg");
+        Figure(place, look, file.Name + ".png", box.Width, box.Height, code.Description ?? code.Text, 1, file.Name + ".svg", told: true);
     }
 
     /// <summary>A paragraph with nothing but a picture.</summary>
-    private void Figure(Place place, Look look, string file, double width, double height, string? description, byte turn, string? outlines = null)
+    private void Figure(Place place, Look look, string file, double width, double height, string? description, byte turn, string? outlines = null, bool told = false)
     {
         var scale = Math.Min(1, Math.Min(place.Width / width, place.Height / height));
-        if (scale < 0.999) _notes.Add(DocxChangeKind.Width, "A picture was made smaller, because there is no room for it.");
+        if (scale < 0.999 && !told) _notes.Add(DocxChangeKind.Width, "A picture was made smaller, because there is no room for it.");
         look.Line = 240; // more room for a line would be more room for the picture
         Open(place.Style, look, place);
         Say(place);

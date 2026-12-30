@@ -100,6 +100,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private Action? _section; // writes the settings of the section into its last paragraph
     private Mark? _mark;
     private Watermark? _watermark;
+    private bool _columns;   // whether the section itself has the columns that come next
 
     /// <summary>Puts a bookmark into the next paragraph.</summary>
     public void Name(string id)
@@ -114,10 +115,18 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     /// <param name="place">The page.</param>
     /// <param name="gap">Room between blocks.</param>
     /// <param name="settings">Writes the settings of the section, when another section follows.</param>
-    public void Section(IReadOnlyList<Block> body, int from, int to, Place place, double gap, Action? settings)
+    /// <param name="before">Room above the first block, when the section goes on where another one ended.</param>
+    /// <param name="after">Room below the last one, when another section goes on there.</param>
+    /// <param name="columns">Whether the only block is one with columns, and the section has them.</param>
+    public void Section(IReadOnlyList<Block> body, int from, int to, Place place, double gap, Action? settings, double before = 0, double after = 0, bool columns = false)
     {
-        (_last, _room, _asked, _lastBox, _section) = (Written.Nothing, 0, false, null, settings);
-        Stack(body, nameof(Document.Body), from, to, place, 0, 0, gap, next: false, last: true);
+        (_last, _room, _asked, _lastBox, _section, _columns) = (Written.Nothing, 0, false, null, settings, columns);
+        if (from == to && before + after > 0)
+        {
+            Fill(before + after, last: settings is not null);
+            return;
+        }
+        Stack(body, nameof(Document.Body), from, to, place, before, after, gap, next: false, last: true);
         if (settings is null) Finish(place, false);
         else if (_section is not null) Fill(_asked ? _room : 1, last: true); // nobody has taken it
     }
@@ -181,12 +190,21 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 var level = _builder.HeadingLook(heading, place.Around);
                 var listed = heading.Bookmark && footer is null;
                 (look.Align, look.Level) = (level.Align, listed ? heading.Level : 10);
+                string? number = null;
                 if (footer is null && _choices == 0)
                 {
-                    _headings++;
+                    shared.Passed = ++_headings;
                     if (shared.Lists && listed) _names.Add(Shared.BookmarkOf(_headings));
+                    number = shared.Shaper.Chapters.Number(_headings);
                 }
-                Paragraph(place with { Style = shared.Heading(heading.Level, listed) }, look, heading.Content, level.Style);
+                var content = heading.Content;
+                if (number is { Length: > 0 } && shared.Outline is null)
+                {
+                    content = Builder.Numbered(heading, number, level.Style);
+                    _notes.Add(DocxChangeKind.Numbering, "The numbers of headings are plain text, because Word would count or write them otherwise.");
+                }
+                else if (shared.Outline?.Has(heading.Level) == true && (number is not null) != listed) look.Counted = number is null ? 0 : heading.Level;
+                Paragraph(place with { Style = shared.Heading(heading.Level, listed) }, look, content, level.Style);
                 break;
             case Contents contents:
                 Contents(contents, place, look);
@@ -196,6 +214,11 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 break;
             case Column column:
                 Stack(column.Blocks, nameof(Column.Blocks), 0, column.Blocks.Count, place.With(column.Style), before, after, Check(column.Gap, nameof(Column.Gap)), next, last);
+                break;
+            case MultiColumn columns:
+                if (Builder.CheckCount(columns) > 1 && !_columns) _notes.Add(DocxChangeKind.Columns, "What was to run through columns stands in one, because in Word only whole parts of the text can have columns, and not what is in a table, a frame, a list or other columns.");
+                _columns = false;
+                Stack(columns.Blocks, nameof(MultiColumn.Blocks), 0, columns.Blocks.Count, place.With(columns.Style), before, after, Check(columns.Gap, nameof(MultiColumn.Gap)), next, last);
                 break;
             case List list:
                 List(list, place.With(list.Style), before, after, next, last);
@@ -297,6 +320,9 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 case Frame frame:
                     return !IsText(frame);
                 case Column column when column.Blocks.FirstOrDefault(one => one is not null) is { } first:
+                    block = first;
+                    break;
+                case MultiColumn columns when columns.Blocks.FirstOrDefault(one => one is not null) is { } first:
                     block = first;
                     break;
                 case FirstThatFits { Variants: [{ } variant, ..] }: // whichever it will be, they mostly start alike

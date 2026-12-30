@@ -15,7 +15,7 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     private readonly Dictionary<object, Sketch> _sketches = []; // by the form of a drawing, or by all that makes a barcode look as it does
     private Tracer? _tracer;
     private Dictionary<string, (int Page, int Length)>? _pages; // on paper, once somebody has asked
-    private bool _printed;
+    private bool _printed, _outlined;
     private int _number;
 
     public Document Document => document;
@@ -26,6 +26,27 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     public Faces Faces => faces;
     public Styles Styles => styles;
     public Numbers Numbers => numbers;
+
+    /// <summary>The numbers of headings, if Word counts them. It asks for all of them, so it has to wait until the first is written.</summary>
+    public Outline? Outline
+    {
+        get
+        {
+            if (_outlined) return field;
+            _outlined = true;
+            return field = document.HeadingNumbers.Count == 0 ? null : Outline.Find(document, shaper.Chapters, effort);
+        }
+    }
+
+    /// <summary>The notes at the bottom of pages.</summary>
+    public required Footnotes Footnotes { get; set; }
+
+    /// <summary>How wide the page is, and so the notes on it.</summary>
+    public double NoteWidth
+    {
+        get;
+        set => builder.NoteWidth = field = value;
+    }
 
     /// <summary>Where in the document the work is, one step after another.</summary>
     public List<Step> Path => path;
@@ -44,6 +65,9 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
 
     /// <summary>Whether the number of some page is not known, so that Word has to find it.</summary>
     public bool Guesses { get; private set; }
+
+    /// <summary>How many headings have been written.</summary>
+    public int Passed { get; set; }
 
     /// <summary>A new number for something that needs one of its own in the whole file.</summary>
     public int Next() => ++_number;
@@ -70,7 +94,7 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     public ParagraphStyle Entry(int level, TextStyle look, double gap, Entry entry) => styles.Of($"toc {level}", look, Letters, Lengths.Twips(gap), entry: entry);
 
     /// <summary>A builder for trying something out. Whatever goes wrong in it stays in it.</summary>
-    public Builder Trial() => new(document, shaper, builder.Effort);
+    public Builder Trial() => new(document, shaper, builder.Effort) { NoteWidth = NoteWidth };
 
     /// <summary>The page on which this block starts in the PDF, or nothing when there can be no PDF. Laid out for that only when somebody asks.</summary>
     public int? PageOf(string id)

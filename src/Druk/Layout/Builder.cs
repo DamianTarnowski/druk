@@ -240,7 +240,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     }
 
     /// <summary>What a heading says, with its number in front. One space that does not break is between them, wider than others.</summary>
-    private static IReadOnlyList<Inline> Numbered(Heading heading, string? number, TextStyle style) =>
+    public static IReadOnlyList<Inline> Numbered(Heading heading, string? number, TextStyle style) =>
         string.IsNullOrEmpty(number) ? heading.Content : [new Text(number), new Text("\u00A0", new() { LetterSpacing = style.LetterSpacing + style.Size * 0.25 }), .. heading.Content];
 
     /// <summary>
@@ -338,7 +338,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0) })];
     }
 
-    private static int CheckCount(MultiColumn columns)
+    public static int CheckCount(MultiColumn columns)
     {
         Check(columns.ColumnGap, nameof(MultiColumn.ColumnGap));
         Check(columns.Line?.Width ?? 0, "The thickness of a line");

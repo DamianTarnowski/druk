@@ -30,6 +30,9 @@ internal sealed class Look
     /// <summary>Whether it is the last of its section.</summary>
     public bool Last { get; set; }
 
+    /// <summary>The level of the number that Word gives it, 0 for none although its style has one, or null when it is as the style says.</summary>
+    public int? Counted { get; set; }
+
     /// <summary>The level of a heading, 10 for one that is not to be listed, or 0.</summary>
     public int Level { get; set; }
 
@@ -57,6 +60,9 @@ internal sealed partial class Flow
         /// <summary>What Word is asked for to put there instead of the text.</summary>
         public string? Field { get; init; }
 
+        /// <summary>The note whose number it is.</summary>
+        public Footnote? Note { get; init; }
+
         /// <summary>Whether it takes all the room that is left in the line.</summary>
         public bool Leads { get; init; }
 
@@ -68,16 +74,17 @@ internal sealed partial class Flow
     private readonly List<Piece> _pieces = [];
     private readonly StringBuilder _run = new();
     private bool[] _held = [];
+    private Letters _under; // of the paragraph
     private int _open; // the first of the bookmarks that end with the paragraph
     private int _opened;
 
-    private void Paragraph(Place place, Look look, IReadOnlyList<Inline> content, TextStyle style)
+    private void Paragraph(Place place, Look look, IReadOnlyList<Inline> content, TextStyle style, Action? start = null)
     {
         _pieces.Clear();
         Flatten(content, style, null, 0);
         if (_pieces.Exists(piece => piece.Leads)) Lead(place, look, content, style);
         else if (place.LineUp is { } at) look.Tabs = [("decimal", Lengths.Twips(place.Left + at), null)]; // in a cell Word needs no tab to go there
-        Write(place, look, style, null);
+        Write(place, look, style, start);
     }
 
     /// <summary>Writes a paragraph of the pieces found before.</summary>
@@ -223,6 +230,13 @@ internal sealed partial class Flow
             part.Value("numId", number);
             part.End();
         }
+        else if (look.Counted is { } counted)
+        {
+            part.Start("numPr");
+            part.Value("ilvl", Math.Max(0, counted - 1));
+            part.Value("numId", counted == 0 ? 0 : Outline.List);
+            part.End();
+        }
         if (place.Box is { } box)
         {
             if ((box.Top ?? box.Left ?? box.Bottom ?? box.Right) is not null)
@@ -362,6 +376,21 @@ internal sealed partial class Flow
                     shared.Want(place.Id);
                     _pieces.Add(new(Number(place.Id), Shaper.Combine(place.Style, style), target) { Field = "PAGEREF " + shared.Bookmark(place.Id) });
                     break;
+                case NumberOf number:
+                    var said = shared.Shaper.Chapters.Number(number);
+                    if (said.Length == 0) break;
+                    shared.Want(number.Id);
+                    _pieces.Add(new(said, Shaper.Combine(number.Style, style), target) { Field = shared.Outline is null ? null : $"REF {shared.Bookmark(number.Id)} \\n \\h" });
+                    break;
+                case RunningTitle title:
+                    Shaper.CheckTitle(title, footer is not null);
+                    Title(title.Level, Shaper.Combine(title.Style, style), target);
+                    break;
+                case Footnote note:
+                    if (shared.Shaper.InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
+                    if (footer is not null || shared.Shaper.Chapters.Place(note) is not (> 0 and var its)) throw Shaper.NoPlaceForNote();
+                    _pieces.Add(new(Accents.Compose(shared.Shaper.Chapters.Note(its).Mark), Shaper.Combine(new() { Underline = false, Strike = false, LetterSpacing = 0 }, style), null) { Note = note });
+                    break;
                 case Leader leader:
                     _pieces.Add(new(char.IsWhiteSpace(leader.Mark) || char.IsControl(leader.Mark) ? " " : leader.Mark.ToString(), Shaper.Combine(leader.Style, style), target) { Leads = true });
                     break;
@@ -379,9 +408,120 @@ internal sealed partial class Flow
         }
     }
 
+    /// <summary>Puts there what Word finds by itself: the first heading of this level on the page, or else the last one before.</summary>
+    private void Title(int level, TextStyle style, string? target)
+    {
+        var chapters = shared.Shaper.Chapters;
+        var all = chapters.Listed.FindAll(heading => heading.Level == level);
+        if (all.Count == 0) return; // Word would write there that it has found nothing
+        // What it shows until it looks: the first one from here on.
+        var here = all.FindIndex(heading => heading.Place > shared.Passed);
+        var (place, _, text) = all[here < 0 ? ^1 : here];
+        if (shared.Outline is { } outline && outline.Has(level))
+        {
+            var numbered = all.Count(heading => chapters.Number(heading.Place) is not null);
+            if (chapters.Number(place) is { } number) text = text[(number.Length + 1)..];
+            if (numbered == all.Count)
+            {
+                var end = outline.End(level);
+                _pieces.Add(new(chapters.Number(place)!.TrimEnd()[..^end.Length], style, target) { Field = $"STYLEREF {level} \\n" });
+                _pieces.Add(new(end + " ", style, target));
+            }
+            else if (numbered > 0) _notes.Add(DocxChangeKind.RunningTitle, "The title of a section stands without its number, because some headings of its level have none, and Word would say 0 for those.");
+        }
+        _pieces.Add(new(text, style, target) { Field = $"STYLEREF {level}" });
+        if (level > 1 || shared.Document.Body.FirstOrDefault(block => block is not null) is not Heading { Level: 1, Bookmark: true })
+            _notes.Add(DocxChangeKind.RunningTitle, "Where the title of a section is asked for, Word goes on with the last one even after a more important heading, and before the first one it shows that. In the PDF nothing stands there.");
+    }
+
+    /// <summary>Writes a note into the file that Word has for them.</summary>
+    public void Note(Footnote note, Footnotes.Entry entry)
+    {
+        var normal = shared.Styles.Normal.Look;
+        var style = Shaper.Combine(shared.Document.NoteStyle, normal);
+        part.Start("footnote");
+        part.With("id", entry.Id);
+        shared.Shaper.InNote = true;
+        Paragraph(new(new(style, Align.Left), shared.Style("footnote text", style, Lengths.Twips(2)), shared.NoteWidth, Lengths.Most), new() { After = 2 }, note.Content, style, Mark);
+        shared.Shaper.InNote = false;
+        part.End();
+
+        void Mark()
+        {
+            Raised(style, () =>
+            {
+                if (entry.Counted) part.Empty("footnoteRef");
+                else part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark);
+            });
+            part.Start("r");
+            part.Xml.WriteElementString("w", "t", Names.Word, "\u00A0");
+            part.End();
+        }
+    }
+
+    /// <summary>Writes the number of a note, and the note itself when it stands here for the first time.</summary>
+    private void Refer(Footnote note, Piece piece)
+    {
+        var (entry, first) = shared.Footnotes.Of(note, piece.Text);
+        if (first)
+        {
+            var id = entry.Bookmark is null ? 0 : shared.Next();
+            if (entry.Bookmark is not null)
+            {
+                part.Start("bookmarkStart");
+                part.With("id", id).With("name", entry.Bookmark);
+                part.End();
+            }
+            Raised(piece.Look, () =>
+            {
+                part.Start("footnoteReference");
+                if (!entry.Counted) part.With("customMarkFollows", 1);
+                part.With("id", entry.Id);
+                part.End();
+                if (!entry.Counted) part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark);
+            });
+            if (entry.Bookmark is null) return;
+            part.Start("bookmarkEnd");
+            part.With("id", id);
+            part.End();
+        }
+        else if (entry.Counted)
+        {
+            Raised(piece.Look, () => Character("begin"));
+            Raised(piece.Look, () => Code($"NOTEREF {entry.Bookmark} \\f \\h"));
+            Raised(piece.Look, () => Character("separate"));
+            Raised(piece.Look, () => part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark));
+            Raised(piece.Look, () => Character("end"));
+        }
+        else
+        {
+            part.Start("hyperlink");
+            part.With("anchor", entry.Bookmark!);
+            Raised(piece.Look, () => part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark));
+            part.End();
+        }
+
+        void Character(string type)
+        {
+            part.Start("fldChar");
+            part.With("fldCharType", type);
+            part.End();
+        }
+    }
+
+    /// <summary>A run that looks like the number of a note.</summary>
+    private void Raised(TextStyle look, Action write)
+    {
+        part.Start("r");
+        Styles.Write(part, shared.Letters(look), _under, Footnotes.Style);
+        write();
+        part.End();
+    }
+
     /// <summary>Writes the pieces of a paragraph, with the spaces that hold words together by the custom of the language made into no-break spaces.</summary>
     private void Write(List<Piece> pieces, TextStyle style, Letters under)
     {
+        _under = under;
         if (pieces.Count == 0) return;
         var all = pieces.Count == 1 ? pieces[0].Text : string.Concat(pieces.Select(piece => piece.Text));
         if (_held.Length < all.Length) _held = new bool[Math.Max(256, all.Length)];
@@ -401,7 +541,8 @@ internal sealed partial class Flow
             }
             if (piece.Look.LineHeight != style.LineHeight) _notes.Add(DocxChangeKind.LineHeight, "Part of a paragraph has a height of lines of its own, and in Word all of it has one.");
             if (piece.Look.Hyphenation is not null && style.Hyphenation is null) _notes.Add(DocxChangeKind.Hyphenation, "Only a part of a paragraph was to have its words divided. Word divides those of a whole paragraph or none.");
-            Write(piece, held.Slice(place, piece.Text.Length), under);
+            if (piece.Note is { } note) Refer(note, piece);
+            else Write(piece, held.Slice(place, piece.Text.Length), under);
             place += piece.Text.Length;
         }
         if (target is not null) part.End();
@@ -436,7 +577,7 @@ internal sealed partial class Flow
                 part.Start("r");
                 Styles.Write(part, letters, under, link);
                 if (step == "") Code(field);
-                else if (step == "1") part.Xml.WriteElementString("w", "t", Names.Word, piece.Text);
+                else if (step == "1") Plain(piece.Text);
                 else
                 {
                     part.Start("fldChar");
@@ -446,6 +587,15 @@ internal sealed partial class Flow
                 part.End();
             }
             return;
+        }
+
+        // What a field shows stands in one piece, and Word soon writes it anew.
+        void Plain(string text)
+        {
+            part.Start("t");
+            part.Xml.WriteAttributeString("xml", "space", null, "preserve");
+            part.Xml.WriteString(Words.InAttribute(text));
+            part.End();
         }
 
         var (current, at, whole) = (0, 0, look.Unbroken == true);

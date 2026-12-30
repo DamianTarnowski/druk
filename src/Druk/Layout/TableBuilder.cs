@@ -304,6 +304,16 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
 
     private void Leave() => builder.Way.Back(builder.Way.Length - 2);
 
+    /// <summary>Checks a row that is the heading of a group.</summary>
+    /// <param name="rows">The rows of the table.</param>
+    /// <param name="row">Which of them it is.</param>
+    /// <param name="tied">Whether a cell belongs to it and to other rows.</param>
+    public static void CheckGroup(IReadOnlyList<TableRow> rows, int row, bool tied)
+    {
+        if (rows[row].GroupLevel is < 0 or > 100) throw Wrong($"Row {row + 1} is the heading of a group of level {rows[row].GroupLevel}. The levels start from 1.");
+        if (tied) throw Wrong($"Row {row + 1} is the heading of a group, and a cell over several rows ties it to others.");
+    }
+
     private List<RowGroup> Groups(IReadOnlyList<TableRow> rows, List<Place>[] places, double[] edges, Builder.Around under, Zone zone)
     {
         var known = new Dictionary<(string, TextStyle), double>();
@@ -317,8 +327,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             {
                 foreach (var place in places[row]) end = Math.Max(end, row + place.Cell.Rows);
                 if (zone != Zone.Body || rows[row].GroupLevel == 0) continue;
-                if (rows[row].GroupLevel is < 0 or > 100) throw Wrong($"Row {row + 1} is the heading of a group of level {rows[row].GroupLevel}. The levels start from 1.");
-                if (end - start > 1) throw Wrong($"Row {row + 1} is the heading of a group, and a cell over several rows ties it to others.");
+                CheckGroup(rows, row, end - start > 1);
             }
             cells.Clear();
             var looks = new RowLook[end - start];

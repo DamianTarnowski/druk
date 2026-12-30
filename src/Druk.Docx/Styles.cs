@@ -65,6 +65,9 @@ internal sealed class Styles
         return _known[(name, look, after, entry)] = style;
     }
 
+    /// <summary>The style of headings of this level that are listed, if there is one.</summary>
+    public ParagraphStyle? Heading(int level) => _all.Find(style => style.Level == level);
+
     public static int Line(TextStyle look) => Math.Max(1, (int)Math.Round(look.LineHeight!.Value * 240, MidpointRounding.AwayFromZero));
 
     /// <summary>What is different about these letters, in the order the standard has.</summary>
@@ -102,7 +105,9 @@ internal sealed class Styles
 
     /// <param name="part">Where to write.</param>
     /// <param name="divides">Whether words are divided anywhere in the document.</param>
-    public void Write(Part part, bool divides)
+    /// <param name="outline">The numbers of headings, if Word counts them.</param>
+    /// <param name="notes">Whether there are notes at the bottom of pages.</param>
+    public void Write(Part part, bool divides, Outline? outline, bool notes)
     {
         part.Root("styles");
         part.Start("docDefaults");
@@ -141,6 +146,13 @@ internal sealed class Styles
                 part.Empty("keepLines");
             }
             if (normal) part.Switch("widowControl", true);
+            if (style.Level is >= 1 and <= Outline.Levels && outline is not null && outline.Has(style.Level) && ReferenceEquals(style, Heading(style.Level)))
+            {
+                part.Start("numPr");
+                part.Value("ilvl", style.Level - 1);
+                part.Value("numId", Outline.List);
+                part.End();
+            }
             if (style.Entry is { } entry)
             {
                 part.Start("tabs");
@@ -191,6 +203,14 @@ internal sealed class Styles
         part.End();
         Other("character", Link, Link, false); // looks like the text around it, as links in a document do unless it says otherwise
         part.End();
+        if (notes)
+        {
+            Other("character", Footnotes.Style, "footnote reference", false);
+            part.Start("rPr");
+            part.Value("vertAlign", "superscript");
+            part.End();
+            part.End();
+        }
         part.End();
 
         void Other(string type, string id, string name, bool standard)
