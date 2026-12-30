@@ -34,6 +34,22 @@ public class DrawingTests
         Assert.Equal(2, Forms(many.Bytes));
     }
 
+    [Theory]
+    [InlineData(-2, "[29 29 ] 56 d")] // an odd number of dashes comes round only after two times
+    [InlineData(-60, "[29 29 ] 56 d")]
+    [InlineData(-58, "[29 29 ] 0 d")]
+    [InlineData(7, "[29 29 ] 7 d")]
+    public void Dashes_never_start_below_zero_in_the_file(double start, string wanted) =>
+        Assert.Contains(wanted, Operators(new Shape.Line(0, 0, 90, 0) { Stroke = new Pen(1, Colour.Black) { Dashes = [29], DashStart = start } }), StringComparison.Ordinal);
+
+    [Fact]
+    public void A_point_with_square_ends_is_a_square()
+    {
+        var point = new Shape.Path(Step.Move(20, 30), Step.Close, Step.Move(5, 5), Step.Line(9, 5));
+        Assert.Contains("19.9 30 m 20.1 30 l 5 5 m 9 5 l S", Operators(point with { Stroke = new Pen(10, Colour.Black) { Cap = LineCap.Square } }), StringComparison.Ordinal);
+        Assert.Contains("20 30 m h 5 5 m 9 5 l S", Operators(point with { Stroke = new Pen(10, Colour.Black) { Cap = LineCap.Round } }), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Words_in_a_drawing_follow_the_text_around_it()
     {

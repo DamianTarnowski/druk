@@ -180,8 +180,13 @@ internal sealed class Sketcher(Shaper shaper, Effort effort)
             if (_state.Dashes is null || !_state.Dashes.Equals(pen.Dashes) || _state.DashStart != pen.DashStart)
             {
                 Ops.Text("[");
-                foreach (var dash in pen.Dashes) Ops.Exact(dash).Text(" ");
-                Ops.Text("] ").Exact(pen.DashStart).Text(" d\n");
+                // An odd number of dashes is written twice, which means the same: Poppler takes dashes for gaps when the line starts beyond the first round of them.
+                var times = 1 + pen.Dashes.Count % 2;
+                for (var i = 0; i < times; i++)
+                    foreach (var dash in pen.Dashes) Ops.Exact(dash).Text(" ");
+                // PDF has no place for a start below zero: it goes on by whole rounds.
+                var round = pen.Dashes.Sum() * times;
+                Ops.Text("] ").Exact(pen.DashStart < 0 && round > 0 ? pen.DashStart - Math.Floor(pen.DashStart / round) * round : pen.DashStart).Text(" d\n");
             }
             _state = _state with { Width = pen.Width, Cap = pen.Cap, Join = pen.Join, Dashes = pen.Dashes, DashStart = pen.DashStart };
         }
@@ -334,12 +339,13 @@ internal sealed class Sketcher(Shaper shaper, Effort effort)
         if (pen is not null) CheckPen(pen, sheet);
         var stroke = pen is { Width: > 0 } ? Ready(pen.Paint) : null;
         if (steps.Count == 0) return;
+        var along = pen is { Cap: LineCap.Square } ? Outline.WithDots(steps, pen.Width / 50) : steps;
         if (fill is { Opacity: 1 } && stroke is { Opacity: 1, Paint: Paint.Solid }) // PDFium paints a gradient along the line before the inside, not after
         {
             sheet.Opacity(1);
             sheet.Fill(fill.Value.Paint);
             sheet.Stroke(stroke.Value.Paint, pen!);
-            sheet.Trace(figure, steps);
+            sheet.Trace(figure, along);
             sheet.Ops.Text(figure.EvenOdd ? "B*\n" : "B\n");
             return;
         }
@@ -356,7 +362,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort)
         {
             var masked = Start(edge, pen!.Width * Math.Max(pen.Join == LineJoin.Miter ? pen.MiterLimit : 1, 1.5));
             sheet.Stroke(edge.Paint, pen);
-            sheet.Trace(figure, steps);
+            sheet.Trace(figure, along);
             sheet.Ops.Text("S\n");
             if (masked) sheet.Restore();
         }

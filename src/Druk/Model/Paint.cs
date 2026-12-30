@@ -91,7 +91,7 @@ public sealed record Pen(double Width, Paint Paint)
     /// <summary>Lengths of dashes and of the gaps between them, one after another and then again from the first. Left out, the line is whole.</summary>
     public IReadOnlyList<double> Dashes { get; init => field = Fixed<double>.Of(value); } = Fixed<double>.Empty;
 
-    /// <summary>How far into the dashes the line starts.</summary>
+    /// <summary>How far into the dashes the line starts. Below zero, it starts that much before the first dash.</summary>
     public double DashStart { get; init; }
 
     /// <summary>How it ends.</summary>

@@ -66,6 +66,24 @@ internal static class Outline
         return kept ?? steps;
     }
 
+    /// <summary>The outline with a very short line for each piece that never leaves its place. With square ends SVG draws a square there and PDF nothing, as it does not know which way to turn it.</summary>
+    public static IReadOnlyList<Step> WithDots(IReadOnlyList<Step> steps, double length)
+    {
+        List<Step>? kept = null; // stays null as long as there is no such piece
+        for (int from = 0, to; from < steps.Count; from = to)
+        {
+            var place = steps[from].End;
+            var still = true;
+            for (to = from + 1; to < steps.Count && steps[to].Kind != StepKind.Move; to++)
+                still &= steps[to].Kind == StepKind.Close || steps[to].End == place && (steps[to].Kind == StepKind.Line || steps[to].First == place && steps[to].Second == place);
+            still &= to > from + 1; // a move alone draws nothing
+            if (still && kept is null) kept = [.. steps.Take(from)];
+            if (still) kept!.AddRange([Step.Move(place.X - length / 2, place.Y), Step.Line(place.X + length / 2, place.Y)]);
+            else if (kept is not null) for (var i = from; i < to; i++) kept.Add(steps[i]);
+        }
+        return kept ?? steps;
+    }
+
     private static bool HasInside(IReadOnlyList<Step> steps, int from, int to)
     {
         var start = steps[from].End;
