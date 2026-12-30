@@ -227,6 +227,22 @@ public class RefusalTests
     }
 
     [Fact]
+    public void All_mistakes_are_told_at_once()
+    {
+        var table = new Table(Width.Auto, Width.Share()) { Header = [new("a", "漢")], Rows = [new("漢", new Cell(new List("x", new QrCode("y") { Size = -1 }))), new(new Cell(new Image(null!)), "b")] };
+        var refused = Assert.IsType<PdfResult.Rejected>((Document("漢", "fine", new Row("a", new Table(1, 2) { Rows = [new("one")] }), table, new Column(new Paragraph("b") { SpaceBefore = -1 }, new PageBreak())) with { Language = null }).ToPdf(new() { Accessible = true }));
+        Assert.Equal(["Title", "Language", "Body[0]", "Body[2].Items[1]", "Body[3].Header[0].Cells[1]", "Body[3].Rows[0].Cells[0]", "Body[3].Rows[0].Cells[1].Items[1]", "Body[3].Rows[1].Cells[0]", "Body[4].Blocks[0]", "Body[4].Blocks[1]"],
+            refused.Others.Prepend(refused).Select(one => one.Where));
+        Assert.Equal([PdfRejection.NotAccessible, PdfRejection.NotAccessible, PdfRejection.MissingCharacter, PdfRejection.WrongTable, PdfRejection.MissingCharacter, PdfRejection.MissingCharacter, PdfRejection.WrongNumber, PdfRejection.Misplaced, PdfRejection.WrongNumber, PdfRejection.Misplaced],
+            refused.Others.Prepend(refused).Select(one => one.Reason));
+        // A document wrong all over is given up soon.
+        var many = Assert.IsType<PdfResult.Rejected>(Document([.. Enumerable.Repeat<Block>("漢", 100_000)]).ToPdf());
+        Assert.InRange(many.Others.Count, 15, 30);
+        Assert.Equal("Body[7]", many.Others[6].Where);
+        Assert.Empty(Assert.IsType<PdfResult.Rejected>(Document(new PageBreak(), new Paragraph(new PageNumber())).ToPdf()).Others);
+    }
+
+    [Fact]
     public void What_is_not_there_counts_as_empty()
     {
         Document(null!, new Column((Block)null!), new Table(50, 50) { Rows = [new(null!, "a")] }, new Row((RowItem)null!, "a"), new List((Block)null!), new QrCode(null!), new Frame(null!)).Print();

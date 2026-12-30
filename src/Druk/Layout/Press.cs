@@ -25,6 +25,7 @@ internal sealed class Press
     private readonly Structure? _structure; // when the file has tags
     private readonly Dictionary<Block, (double Width, Box Box)> _same = new(ReferenceEqualityComparer.Instance); // headers and footers that say the same on every page
     private readonly ByteWriter _operations = new(16_384); // of one page after another
+    private readonly List<RefusedException> _mistakes = [];
     private bool _counted; // whether a header or a footer says how many pages there are
 
     private Press(Document document, PdfOptions options, CancellationToken ct, string? lost = null)
@@ -48,12 +49,14 @@ internal sealed class Press
         }
         catch (RefusedException refusal)
         {
-            return new PdfResult.Rejected(refusal.Reason, refusal.Message) { Where = refusal.Where };
+            return Say(refusal) with { Others = Fixed<PdfResult.Rejected>.Of([.. refusal.Others.Select(Say)]) };
         }
         catch (DamagedFontException damage)
         {
             return new PdfResult.Rejected(PdfRejection.DamagedFont, damage.Message);
         }
+
+        static PdfResult.Rejected Say(RefusedException refusal) => new(refusal.Reason, refusal.Message) { Where = refusal.Where };
     }
 
     private PdfResult.Done Print(CancellationToken ct)
@@ -116,18 +119,22 @@ internal sealed class Press
     /// <summary>What a document has to say about itself before anybody can hear it.</summary>
     private void CheckAccessible()
     {
-        if (string.IsNullOrWhiteSpace(_document.Title)) throw Missing(nameof(Document.Title), "has no title, and that is what somebody who cannot see it hears first");
+        if (string.IsNullOrWhiteSpace(_document.Title)) Missing(nameof(Document.Title), "has no title, and that is what somebody who cannot see it hears first");
         var language = _document.Language;
-        if (string.IsNullOrEmpty(language)) throw Missing(nameof(Document.Language), "does not say in what language it is, so nobody knows how to read it aloud");
+        if (string.IsNullOrEmpty(language))
+        {
+            Missing(nameof(Document.Language), "does not say in what language it is, so nobody knows how to read it aloud");
+            return;
+        }
         // As in RFC 3066: letters, and after hyphens letters and digits, never more than eight.
         var parts = language.Split('-');
-        if (parts.Any(part => part.Length is 0 or > 8 || !part.All(char.IsAsciiLetterOrDigit)) || !parts[0].All(char.IsAsciiLetter)) throw Missing(nameof(Document.Language), $"is in '{language}', which is not a language, such as pl or en-GB");
+        if (parts.Any(part => part.Length is 0 or > 8 || !part.All(char.IsAsciiLetterOrDigit)) || !parts[0].All(char.IsAsciiLetter)) Missing(nameof(Document.Language), $"is in '{language}', which is not a language, such as pl or en-GB");
 
-        static RefusedException Missing(string where, string what)
+        void Missing(string where, string what)
         {
             var refused = new RefusedException(PdfRejection.NotAccessible, $"The document {what}.");
             refused.In(where);
-            return refused;
+            _mistakes.Add(refused);
         }
     }
 
@@ -183,7 +190,23 @@ internal sealed class Press
     {
         _builder.Parent = _structure?.Restart();
         _builder.Headings = 0;
-        var sections = Sections();
+        _builder.Mistakes = _mistakes;
+        List<Section> sections = [];
+        try
+        {
+            sections = Sections();
+        }
+        catch (RefusedException last) when (_mistakes.Count > 0) // one too many
+        {
+            _mistakes.Add(last);
+        }
+        _builder.Mistakes = null;
+        if (_builder.Doubt is { } doubt && !_mistakes.Exists(mistake => mistake.Where == doubt.Where && mistake.Message == doubt.Message)) _mistakes.Insert(0, doubt);
+        if (_mistakes.Count > 0)
+        {
+            _mistakes[0].Others = _mistakes[1..];
+            throw _mistakes[0];
+        }
         _builder.Parent = null; // headers and footers are not read
         _builder.Headings = -1;
         // How high a header is may depend on the number of all the pages, which depends on how high it is. So they are counted until the answer stays the
@@ -262,15 +285,13 @@ internal sealed class Press
                     var width = setup.Width - setup.Margins.Across;
                     if (_same.TryGetValue(block, out var known) && known.Width == width) return known.Box;
                     (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount) = ((pages.Count + 1, count), false, false);
-                    Box? box = null;
-                    try
-                    {
-                        box = _builder.Build(block, width, _around);
-                    }
-                    catch (RefusedException refused) when (refused.In($"{where}.{name}")) { }
+                    _builder.Way.Enter(where);
+                    _builder.Way.Enter(name);
+                    var box = _builder.Build(block, width, _around);
+                    _builder.Way.Back(0);
                     _shaper.Page = null;
                     _counted |= _shaper.SaidCount;
-                    if (!_shaper.SaidNumber && !_shaper.SaidCount) _same[block] = (width, box!);
+                    if (!_shaper.SaidNumber && !_shaper.SaidCount) _same[block] = (width, box);
                     return box;
                 }
 

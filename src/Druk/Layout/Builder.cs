@@ -24,6 +24,26 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     public Effort Effort => effort;
 
+    /// <summary>Where the block is that is being laid out.</summary>
+    public Way Way { get; } = new();
+
+    /// <summary>
+    /// The mistakes found so far. A block with one is left out and the work goes on, so that whoever wrote the document hears of all of them at once. Null when the
+    /// first mistake is to end it.
+    /// </summary>
+    public List<RefusedException>? Mistakes { get; set; }
+
+    /// <summary>What went wrong while blocks were only measured. It goes wrong again when they are laid out, where it counts; this is for when it does not.</summary>
+    public RefusedException? Doubt { get; private set; }
+
+    /// <summary>Whether the work goes on after a mistake: there are not too many yet, and it is not the work itself that is too much.</summary>
+    private bool GoesOn(RefusedException refused)
+    {
+        const int Most = 20;
+        refused.In(Way.ToString());
+        return Mistakes?.Count < Most && refused.Reason != PdfRejection.TooMuchWork;
+    }
+
     /// <summary>The element of the structure that blocks laid out now belong to, or nothing when they are not to be read.</summary>
     public Tag? Parent { get; set; }
 
@@ -47,12 +67,25 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     {
         effort.Add(Effort.Block);
         if (block is null) return new SpaceBox(0);
-        if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
+        if (_depth >= Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
+        _depth++;
         if (!(width > 0) && width > -0.01 && Measure(block, around).Least <= 0) width = 0.01; // nothing to see there, as in a column of empty cells
         if (!(width > 0)) throw new RefusedException(PdfRejection.TooLarge, $"No width is left for a {block.GetType().Name.ToLowerInvariant()}. Margins, padding, gaps or fixed widths take it all.");
-        var box = Make(block, width, around);
-        box.Before = Check(block.SpaceBefore, nameof(Block.SpaceBefore));
-        box.After = Check(block.SpaceAfter, nameof(Block.SpaceAfter));
+        Box box;
+        var (length, depth, parent) = (Way.Length, _depth, Parent);
+        try
+        {
+            box = Make(block, width, around);
+            box.Before = Check(block.SpaceBefore, nameof(Block.SpaceBefore));
+            box.After = Check(block.SpaceAfter, nameof(Block.SpaceAfter));
+        }
+        catch (RefusedException refused) when (GoesOn(refused))
+        {
+            Mistakes!.Add(refused);
+            Way.Back(length);
+            (_depth, Parent) = (depth - 1, parent);
+            return new SpaceBox(0);
+        }
         box.KeepWithNext = block.KeepWithNext || block is Heading || box is ColumnBox { EndKeeps: true };
         box.Solid = block.KeepTogether || block is Heading;
         box.Id = block.Id;
@@ -128,12 +161,14 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     public ColumnBox Stack(IReadOnlyList<Block> blocks, string name, int from, int to, double width, Around around, double gap)
     {
         var boxes = new List<Box>(to - from);
+        var length = Way.Length;
         for (var i = from; i < to; i++)
-            try
-            {
-                if (blocks[i] is { } block) boxes.Add(Build(block, width, around));
-            }
-            catch (RefusedException refused) when (refused.In($"{name}[{i}]")) { }
+        {
+            if (blocks[i] is not { } block) continue;
+            Way.Enter(name, i);
+            boxes.Add(Build(block, width, around));
+            Way.Back(length);
+        }
         return new([.. boxes], gap);
     }
 
@@ -249,13 +284,12 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         var widths = Widths([.. row.Items.Select(item => item?.Width ?? Width.Auto)], free, i => MeasureItem(row, i, around));
         var parts = new (Box?, double)[row.Items.Count];
         double x = 0;
+        var length = Way.Length;
         for (var i = 0; i < parts.Length; i++)
         {
-            try
-            {
-                parts[i] = (Build(row.Items[i]?.Content, widths[i], around), x);
-            }
-            catch (RefusedException refused) when (refused.In($"{nameof(Row.Items)}[{i}]")) { }
+            Way.Enter(nameof(Row.Items), i);
+            parts[i] = (Build(row.Items[i]?.Content, widths[i], around), x);
+            Way.Back(length);
             x += widths[i] + row.Gap;
         }
         return new(parts, row.Align);
@@ -263,14 +297,11 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     private Need MeasureItem(Row row, int index, Around around)
     {
-        try
-        {
-            return Measure(row.Items[index]?.Content, around);
-        }
-        catch (RefusedException refused) when (refused.In($"{nameof(Row.Items)}[{index}]"))
-        {
-            throw;
-        }
+        var length = Way.Length;
+        Way.Enter(nameof(Row.Items), index);
+        var need = Measure(row.Items[index]?.Content, around);
+        Way.Back(length);
+        return need;
     }
 
     private FrameBox MakeFrame(Frame frame, double width, Around around)
@@ -302,19 +333,20 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         var (marks, indent) = Marks(list, around);
         var items = new Box[marks.Length];
         var outside = Parent;
+        var length = Way.Length;
         var whole = marks.Length == 0 ? null : Under("L", $" /A <</O /List /ListNumbering /{Numbering(marks)}>>");
         for (var i = 0; i < items.Length; i++)
-            try
-            {
-                Parent = whole;
-                var item = Parent = Under("LI");
-                Parent = Under("Lbl", takesText: true);
-                var mark = Build(marks[i], Math.Max(indent, 0.01), around with { Align = Align.Left });
-                Parent = item;
-                Parent = Under("LBody", takesText: list.Items[i] is Paragraph);
-                items[i] = new ListItemBox(mark, Build(list.Items[i], width - indent, around), indent);
-            }
-            catch (RefusedException refused) when (refused.In($"{nameof(List.Items)}[{i}]")) { }
+        {
+            Way.Enter(nameof(List.Items), i);
+            Parent = whole;
+            var item = Parent = Under("LI");
+            Parent = Under("Lbl", takesText: true);
+            var mark = Build(marks[i], Math.Max(indent, 0.01), around with { Align = Align.Left });
+            Parent = item;
+            Parent = Under("LBody", takesText: list.Items[i] is Paragraph);
+            items[i] = new ListItemBox(mark, Build(list.Items[i], width - indent, around), indent);
+            Way.Back(length);
+        }
         Parent = outside;
         return new(items, Check(list.Gap, nameof(List.Gap)));
     }
@@ -373,8 +405,20 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     {
         effort.Add(Effort.Block);
         if (block is null) return default;
-        if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
-        var need = MeasureInside(block, around);
+        if (_depth >= Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
+        var (length, depth) = (Way.Length, _depth++);
+        Need need;
+        try
+        {
+            need = MeasureInside(block, around);
+        }
+        catch (RefusedException refused) when (GoesOn(refused))
+        {
+            Doubt ??= refused;
+            Way.Back(length);
+            _depth = depth;
+            return default;
+        }
         _depth--;
         return new(Check(need.Must, "The width of a block", 0, double.MaxValue), Check(need.Least, "The width of a block", 0, double.MaxValue), Check(need.Most, "The width of a block", 0, double.MaxValue));
     }
@@ -417,12 +461,13 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     private Need Widest(IReadOnlyList<Block> blocks, string name, Around around)
     {
         Need widest = default;
+        var length = Way.Length;
         for (var i = 0; i < blocks.Count; i++)
-            try
-            {
-                widest = widest.Or(Measure(blocks[i], around));
-            }
-            catch (RefusedException refused) when (refused.In($"{name}[{i}]")) { }
+        {
+            Way.Enter(name, i);
+            widest = widest.Or(Measure(blocks[i], around));
+            Way.Back(length);
+        }
         return widest;
     }
 

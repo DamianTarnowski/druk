@@ -119,5 +119,8 @@ public abstract record PdfResult
         /// to blame.
         /// </summary>
         public string? Where { get; init; }
+
+        /// <summary>What else is wrong, as far as it was found: a block with a mistake is passed over and the others are looked at, until there are about twenty mistakes.</summary>
+        public IReadOnlyList<Rejected> Others { get; init; } = Fixed<Rejected>.Empty;
     }
 }

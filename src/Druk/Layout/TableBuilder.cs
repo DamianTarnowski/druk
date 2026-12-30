@@ -103,15 +103,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 foreach (var place in places[row])
                 {
                     if (place.Cell.Columns == 1 && table.Columns[place.Column].Width.Kind == WidthKind.Points) continue;
-                    Need need;
-                    try
-                    {
-                        need = builder.Measure(place.Cell.Content, ColumnLook(look, part == 0, place.Column).With(rows[row].Style).With(place.Cell.Style));
-                    }
-                    catch (RefusedException refused) when (refused.In(Step(part == 0, row, place.Index)))
-                    {
-                        throw;
-                    }
+                    Enter(part == 0, row, place.Index);
+                    var need = builder.Measure(place.Cell.Content, ColumnLook(look, part == 0, place.Column).With(rows[row].Style).With(place.Cell.Style));
+                    Leave();
                     need = place.Cell.Content is null ? new(0, table.Padding.Across, table.Padding.Across) : need + table.Padding.Across;
                     if (place.Cell.Columns > 1) wide.Add((place, need));
                     else found[place.Column] = found[place.Column].Or(need);
@@ -165,7 +159,13 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         void Raise(int i, double to) => found[i] = found[i].Or(new(to, 0, 0));
     }
 
-    private static string Step(bool header, int row, int cell) => $"{(header ? nameof(Table.Header) : nameof(Table.Rows))}[{row}].{nameof(TableRow.Cells)}[{cell}]";
+    private void Enter(bool header, int row, int cell)
+    {
+        builder.Way.Enter(header ? nameof(Table.Header) : nameof(Table.Rows), row);
+        builder.Way.Enter(nameof(TableRow.Cells), cell);
+    }
+
+    private void Leave() => builder.Way.Back(builder.Way.Length - 2);
 
     private List<RowGroup> Groups(IReadOnlyList<TableRow> rows, List<Place>[] places, double[] edges, Builder.Around under, bool header)
     {
@@ -192,11 +192,12 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                         builder.Parent = line;
                         builder.Parent = CellTag(cell, header, column);
                     }
-                    try
+                    if (cell.Content is { } block)
                     {
-                        if (cell.Content is { } block) content = builder.Build(block, room, ColumnLook(under, header, column).With(rows[row].Style).With(cell.Style, cell.Align ?? table.Columns[column].Align));
+                        Enter(header, row, index);
+                        content = builder.Build(block, room, ColumnLook(under, header, column).With(rows[row].Style).With(cell.Style, cell.Align ?? table.Columns[column].Align));
+                        Leave();
                     }
-                    catch (RefusedException refused) when (refused.In(Step(header, row, index))) { }
                     cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical));
                 }
             }
