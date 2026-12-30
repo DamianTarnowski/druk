@@ -12,7 +12,7 @@
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium
     PDFium      draws every picture; Pillow says how it should look
-    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium draws what Druk made of them
+    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them
     LittleCMS   the colour profile against its own sRGB
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp resvg-py pillow numpy.
@@ -189,8 +189,22 @@ def barcodes(file):
     return problems
 
 
+def difference(drawn, wanted):
+    """How much of a picture is not like the other one, and by how much at most."""
+    height, width = min(drawn.shape[0], wanted.shape[0]) // 4 * 4, min(drawn.shape[1], wanted.shape[1]) // 4 * 4
+    # Squares of 4 by 4 pixels, so that the two ways of softening an edge do not count.
+    squares = [image[:height, :width].reshape(height // 4, 4, width // 4, 4, 3).mean((1, 3)) for image in (drawn, wanted)]
+    # An edge may lie a little off: each square has to be between the darkest and the lightest of those around the same place in the other picture.
+    off = np.zeros(squares[0].shape[:2])
+    for one, other in (squares, squares[::-1]):
+        near = np.pad(other, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        around = np.stack([near[y : y + one.shape[0], x : x + one.shape[1]] for y in range(3) for x in range(3)])
+        off = np.maximum(off, np.maximum(one - around.max(0), around.min(0) - one).max(-1))
+    return (off > 12).mean(), off.max()
+
+
 def drawing(job):
-    """Pages of one file against what resvg makes of the SVG files they came from."""
+    """Pages of one file, drawn by PDFium and by Poppler, against what resvg makes of the SVG files they came from."""
     import io
 
     import pypdfium2
@@ -201,30 +215,28 @@ def drawing(job):
     problems = []
     pdf = pypdfium2.PdfDocument(file)
     names = file.with_suffix(".txt").read_text("utf-8").split("\n")
-    known = source / "known.txt"  # files that need not agree, a line for each: the name, a tab and why
-    known = {line.split("\t")[0] for line in known.read_text("utf-8").splitlines()} if known.exists() else set()
-    for page, name in zip(pdf, names, strict=True):
+    # Files that need not agree, a line for each: the name, a tab and why.
+    known = {(place.parent / line.split("\t")[0]).relative_to(source).as_posix() for place in (source / "known.txt", *source.glob("*/known.txt")) if place.exists() for line in place.read_text("utf-8").splitlines()}
+    for number, (page, name) in enumerate(zip(pdf, names, strict=True), 1):
         if name in known:
             continue
         wide, high = page.get_size()
         zoom = max(1, round(800 / max(wide / 0.75, high / 0.75)))
-        drawn = np.asarray(page.render(scale=zoom / 0.75).to_pil().convert("RGB")).astype(float)
         with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(source / name), zoom=zoom, dpi=96, background="white", skip_system_fonts=True)))) as image:
             wanted = np.asarray(image.convert("RGB")).astype(float)
-        height, width = min(drawn.shape[0], wanted.shape[0]) // 4 * 4, min(drawn.shape[1], wanted.shape[1]) // 4 * 4
-        if abs(drawn.shape[0] - wanted.shape[0]) > zoom or abs(drawn.shape[1] - wanted.shape[1]) > zoom:
-            problems.append(f"drawing: {name}: {drawn.shape} not {wanted.shape}")
+        with tempfile.TemporaryDirectory() as folder:
+            run("pdftoppm", "-r", 96 * zoom, "-png", "-singlefile", "-f", number, "-l", number, file, Path(folder) / "page")
+            with Image.open(Path(folder) / "page.png") as image:
+                poppler = np.asarray(image.convert("RGB")).astype(float)
+        drawn = {"PDFium": np.asarray(page.render(scale=zoom / 0.75).to_pil().convert("RGB")).astype(float), "Poppler": poppler}
+        if wrong := [f"{who} {image.shape}" for who, image in drawn.items() if abs(image.shape[0] - wanted.shape[0]) > zoom or abs(image.shape[1] - wanted.shape[1]) > zoom]:
+            problems.append(f"drawing: {name}: {', '.join(wrong)}, not {wanted.shape}")
             continue
-        # Squares of 4 by 4 pixels, so that the two ways of softening an edge do not count.
-        squares = [image[:height, :width].reshape(height // 4, 4, width // 4, 4, 3).mean((1, 3)) for image in (drawn, wanted)]
-        # An edge may lie a little off: each square has to be between the darkest and the lightest of those around the same place in the other picture.
-        off = np.zeros(squares[0].shape[:2])
-        for one, other in (squares, squares[::-1]):
-            near = np.pad(other, ((1, 1), (1, 1), (0, 0)), mode="edge")
-            around = np.stack([near[y : y + one.shape[0], x : x + one.shape[1]] for y in range(3) for x in range(3)])
-            off = np.maximum(off, np.maximum(one - around.max(0), around.min(0) - one).max(-1))
-        if (part := (off > 12).mean()) > 0.0005:
-            problems.append(f"drawing: {name}: {part:.2%} of it differs, at most by {off.max():.0f}")
+        found = {who: difference(image, wanted) for who, image in drawn.items()}
+        # Each of them has faults of its own in little places. So one has to agree, and the other must not be far off.
+        parts = sorted(part for part, _ in found.values())
+        if parts[0] > 0.0005 or parts[1] > 0.005:
+            problems.append(f"drawing: {name}: " + ", ".join(f"{who} differs in {part:.2%}, at most by {most:.0f}" for who, (part, most) in found.items()))
     return problems
 
 

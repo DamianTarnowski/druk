@@ -1,4 +1,4 @@
-"""Makes some 300 SVG files with shapes, gradients, clips, groups and uses at random, always the same ones, for eng/judge.py to compare with what resvg draws.
+"""Makes 300 SVG files with shapes, gradients, clips, groups and uses at random, always the same ones, for eng/judge.py to compare with what resvg draws.
 
     python eng/make_drawings.py folder
 """
@@ -8,10 +8,15 @@ import random
 import sys
 from pathlib import Path
 
-# In these PDFium leaves out dots at closed points, cuts off the tip of a corner or is a shade off, where Poppler draws the same PDF as resvg draws the SVG.
-WRONG_IN_PDFIUM = {11, 17, 21, 119, 136, 147, 191, 195, 205}
-
 COLOURS = ["#1d3557", "#e63946", "#2a9d8f", "#f4a261", "gold", "purple", "rgb(10, 120, 200)", "hsl(140, 60%, 40%)", "black"]
+
+# Neither PDFium nor Poppler draws these as resvg does, and none of them is wrong.
+KNOWN = {
+    17: "resvg rounds the line where a curve turns back sharply",
+    21: "resvg rounds the line where a curve turns back sharply",
+    119: "resvg rounds the line where a curve turns back sharply",
+    147: "resvg does not join the last dash of a closed line to the first",
+}
 
 
 class Maker:
@@ -139,5 +144,5 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
     for seed in range(300):
-        if seed not in WRONG_IN_PDFIUM:
-            (folder / f"random-{seed:03}.svg").write_text(Maker(seed).file(), "utf-8")
+        (folder / f"random-{seed:03}.svg").write_text(Maker(seed).file(), "utf-8")
+    (folder / "known.txt").write_text("".join(f"random-{seed:03}.svg\t{why}\n" for seed, why in KNOWN.items()), "utf-8")

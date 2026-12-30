@@ -20,7 +20,7 @@ After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of gold
 The judges need Linux with qpdf, veraPDF, Poppler and Mustang, some Python packages and a folder of TrueType fonts; the list is at the top of `eng/judge.py`:
 
 1. Unpack [PngSuite](http://www.schaik.com/pngsuite/) into a folder and run `python eng/make_pictures.py folder` to add JPEG files to it.
-2. For the drawings, run `python eng/make_drawings.py folder/own` and put more SVG files next to them, for example the folders `masking`, `painting`, `paint-servers`, `shapes` and `structure` of the [resvg tests](https://github.com/linebender/resvg) (Apache-2.0 or MIT). Files that need not agree stand in `folder/known.txt`, each with a tab and the reason.
+2. For the drawings, run `python eng/make_drawings.py folder/own` and put more SVG files next to them, for example the folders `masking`, `painting`, `paint-servers`, `shapes` and `structure` of the [resvg tests](https://github.com/linebender/resvg) (Apache-2.0 or MIT). Files that need not agree stand in `known.txt` in the folder or in one below it, each with a tab and the reason.
 3. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>`, `DRUK_PICTURES=<pictures>` and `DRUK_DRAWINGS=<drawings>`. Set `DRUK_DRAWINGS` for the judge as well.
 4. `python eng/judge.py <folder with the output> <pictures>`. Anything that is missing counts as a mistake. With `--part` in front it judges whatever there is.
 
