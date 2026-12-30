@@ -105,6 +105,7 @@ internal sealed class Chapters(Document document, Effort effort)
     private static IEnumerable<Block?> Inside(Block block) => block switch
     {
         Column column => column.Blocks,
+        MultiColumn columns => columns.Blocks,
         Row row => row.Items.Select(item => item?.Content),
         Frame frame => [frame.Content],
         List list => list.Items,

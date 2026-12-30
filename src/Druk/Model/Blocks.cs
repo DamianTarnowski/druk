@@ -156,6 +156,40 @@ public sealed record Column : Block
     public TextStyle? Style { get; init; }
 }
 
+/// <summary>
+/// Blocks that run through narrow columns, as in a newspaper: from the bottom of one to the top of the next. On the page on which they end, the columns are about
+/// equally high, and what follows stands under them across the whole width.
+/// </summary>
+public sealed record MultiColumn : Block
+{
+    /// <summary>Lets blocks run through columns.</summary>
+    /// <param name="count">How many columns stand side by side, from 1 to 20.</param>
+    /// <param name="blocks">What is in them.</param>
+    public MultiColumn(int count, params IReadOnlyList<Block> blocks)
+    {
+        Count = count;
+        Blocks = Fixed<Block>.Of(blocks);
+    }
+
+    /// <summary>How many columns stand side by side.</summary>
+    public int Count { get; init; }
+
+    /// <summary>The blocks, in their order.</summary>
+    public IReadOnlyList<Block> Blocks { get; }
+
+    /// <summary>Room between two blocks in a column, in points.</summary>
+    public double Gap { get; init; }
+
+    /// <summary>Room between two columns, in points.</summary>
+    public double ColumnGap { get; init; } = 18;
+
+    /// <summary>A line between the columns.</summary>
+    public Line? Line { get; init; }
+
+    /// <summary>The look of text inside, where it says nothing itself.</summary>
+    public TextStyle? Style { get; init; }
+}
+
 /// <summary>Blocks side by side. A row is divided between pages only when it is higher than a page.</summary>
 public sealed record Row : Block
 {

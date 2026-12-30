@@ -70,6 +70,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public double NoteWidth { get; set; }
 
     private readonly Dictionary<(int, double), NoteBox> _notes = [];
+    private bool _inColumns;
 
     /// <summary>A note as it stands at the bottom of a page.</summary>
     public NoteBox Note(int number, double width)
@@ -146,6 +147,8 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 return Stack(column.Blocks, nameof(Column.Blocks), 0, column.Blocks.Count, width, around.With(column.Style), Check(column.Gap, nameof(Column.Gap)));
             case Row row:
                 return MakeRow(row, width, around);
+            case MultiColumn columns:
+                return MakeColumns(columns, width, around);
             case Frame frame:
                 return MakeFrame(frame, width, around);
             case List list:
@@ -333,6 +336,30 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             {
                 Style = contents.Styles.Count == 0 ? null : contents.Styles[Math.Min(heading.Level - first, contents.Styles.Count - 1)],
             }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0) })];
+    }
+
+    private static int CheckCount(MultiColumn columns)
+    {
+        Check(columns.ColumnGap, nameof(MultiColumn.ColumnGap));
+        Check(columns.Line?.Width ?? 0, "The thickness of a line");
+        return (int)Check(columns.Count, nameof(MultiColumn.Count), 1, 20);
+    }
+
+    private MultiColumnBox MakeColumns(MultiColumn columns, double width, Around around)
+    {
+        // Every column would try many heights for the columns in it, and they would for theirs.
+        if (_inColumns) throw new RefusedException(PdfRejection.Misplaced, "Columns stand in other columns.");
+        var step = (width + columns.ColumnGap) / CheckCount(columns);
+        if (step - columns.ColumnGap <= 0) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"{columns.Count} columns and the room between them do not fit in {width:0.##} points."));
+        _inColumns = true;
+        try
+        {
+            return new(new(columns.Count, step, columns.ColumnGap, columns.Line, effort), Stack(columns.Blocks, nameof(MultiColumn.Blocks), 0, columns.Blocks.Count, step - columns.ColumnGap, around.With(columns.Style), Check(columns.Gap, nameof(MultiColumn.Gap))));
+        }
+        finally
+        {
+            _inColumns = false;
+        }
     }
 
     private RowBox MakeRow(Row row, double width, Around around)
@@ -531,6 +558,10 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 return frame.Width is { } own ? new(Math.Min(own, framed.Must), own, own) : framed;
             case Row row:
                 return MeasureRow(row, around);
+            case MultiColumn columns:
+                var narrow = Widest(columns.Blocks, nameof(MultiColumn.Blocks), around.With(columns.Style));
+                var (times, between) = (CheckCount(columns), columns.ColumnGap * (columns.Count - 1));
+                return new(narrow.Must * times + between, narrow.Least * times + between, narrow.Most * times + between);
             case Table table:
                 return new TableBuilder(this, table, 0, around.With(table.Style)).Measure();
             case Image image:
@@ -707,7 +738,7 @@ internal sealed class ListItemBox : Box
         if (!force) return null;
         var (markAbove, markBelow) = RowBox.Halves(_marker, room);
         var (above, below) = RowBox.Halves(_content, room);
-        if (markAbove is null && above is null) return null;
+        if (markAbove is null && (above is null || above.Idle)) return null; // or the mark would go from page to page
         return new(new ListItemBox(markAbove, above ?? new SpaceBox(0), _indent), new ListItemBox(markBelow, below ?? new SpaceBox(0), _indent));
     }
 
