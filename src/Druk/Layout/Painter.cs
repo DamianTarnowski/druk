@@ -61,7 +61,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
         _aside = before;
     }
 
-    /// <summary>Text from here on belongs to a link, until <see cref="EndLink"/> gets back what this returns.</summary>
+    /// <summary>Text from here on belongs to a link, until <see cref="End"/> gets back what this returns.</summary>
     public Tag? StartLink(Lead lead, Sides area)
     {
         var before = _tag;
@@ -70,7 +70,15 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
         return before;
     }
 
-    public void EndLink(Tag? before) => _tag = before;
+    /// <summary>Text from here on is in another language than the document, until <see cref="End"/> gets back what this returns.</summary>
+    public Tag? StartLanguage(string language)
+    {
+        var before = _tag;
+        if (_aside is null) _tag = before?.Span(language);
+        return before;
+    }
+
+    public void End(Tag? before) => _tag = before;
 
     /// <summary>Ends the last marked piece of the page.</summary>
     public void Finish()

@@ -67,6 +67,18 @@ public sealed record TextStyle
     /// </summary>
     public bool? Unbroken { get; init; }
 
+    /// <summary>
+    /// Where long words are divided at the ends of lines, for instance <c>Hyphenations.Polish</c> from the package Druk.Hyphenation. Left out, a word is divided only at
+    /// soft hyphens (U+00AD) in it. A word that has some of those, and an address, is left as it is.
+    /// </summary>
+    public Hyphenation? Hyphenation { get; init; }
+
+    /// <summary>
+    /// The language of the text when it is not that of the document, as <c>en-GB</c>. In a file that is <see cref="PdfOptions.Accessible"/> it is read aloud in that
+    /// language. It changes nothing on the page.
+    /// </summary>
+    public string? Language { get; init; }
+
     /// <summary>This style, with everything it leaves out taken from another one.</summary>
     public TextStyle Over(TextStyle under)
     {
@@ -84,6 +96,8 @@ public sealed record TextStyle
             Strike = Strike ?? under.Strike,
             Rise = Rise ?? under.Rise,
             Unbroken = Unbroken ?? under.Unbroken,
+            Hyphenation = Hyphenation ?? under.Hyphenation,
+            Language = Language ?? under.Language,
         };
     }
 }

@@ -47,6 +47,14 @@ internal static class LineRules
         }
     }
 
+    /// <summary>Whether this is the name of a language, as in RFC 3066: letters, and after hyphens letters and digits, never more than eight. A single letter says that the rest is somebody's own.</summary>
+    public static bool IsLanguage(string text)
+    {
+        var parts = text.Split('-');
+        return Array.TrueForAll(parts, part => part.Length is > 0 and <= 8 && part.All(char.IsAsciiLetterOrDigit)) && parts[0].All(char.IsAsciiLetter)
+            && (parts[0].Length > 1 || parts.Length > 1 && parts[0] is "i" or "I" or "x" or "X");
+    }
+
     private static bool Is(string? language, string code) =>
         language is not null && language.StartsWith(code, StringComparison.OrdinalIgnoreCase) && (language.Length == 2 || language[2] is '-' or '_');
 
@@ -78,6 +86,35 @@ internal static class LineRules
         return (end, false);
 
         static bool IsSpace(char ch) => ch == '\u200B' || char.IsWhiteSpace(ch);
+    }
+
+    /// <summary>Marks the letters that may be the first ones in a new line, in all words of a part of a text that nobody has divided by hand.</summary>
+    public static void Divide(string text, int from, int to, Hyphenation hyphenation, Span<bool> places)
+    {
+        for (var at = from; at < to; at++)
+        {
+            if (!char.IsLetter(text[at])) continue;
+            var (end, isAddress) = WordAt(text, at);
+            end = Math.Max(at + 1, Math.Min(end, to));
+            if (isAddress || text.AsSpan(at, end - at).Contains('\u00AD'))
+            {
+                at = end - 1;
+                continue;
+            }
+            for (var i = at; i < end; i++)
+            {
+                var start = i;
+                while (i < end && IsLetter(text[i])) i++;
+                // A word that goes on in another part, or has digits in it, stays whole.
+                if (i - start < 4 || Goes(start - 1) || Goes(i)) continue;
+                hyphenation.Mark(text.AsSpan(start, i - start), places[start..i]);
+            }
+            at = end - 1;
+        }
+
+        bool Goes(int at) => at >= 0 && at < text.Length && (IsLetter(text[at]) || char.IsDigit(text[at]));
+
+        static bool IsLetter(char ch) => char.IsLetter(ch) || ch >= 0x300 && char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.NonSpacingMark;
     }
 
     /// <summary>Whether a word too long for any line, as an address on the web may be, is better cut after this character than between two letters.</summary>

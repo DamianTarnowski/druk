@@ -12,9 +12,10 @@
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
+    Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
 
-Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pillow numpy.
+Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen pillow numpy.
 """
 import json
 import os
@@ -280,6 +281,20 @@ def missing(folder, pictures, fonts):
     return problems
 
 
+def hyphens(listing):
+    """Words that another program divides elsewhere, given the same patterns."""
+    import pyphen
+
+    patterns, exceptions = (Path(__file__).parent.parent / "src/Druk.Hyphenation/Patterns" / listing.name).read_text("utf-8").split("\n=\n")
+    known = {word.replace("-", "") for word in exceptions.split()}
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "patterns.dic"
+        file.write_text("UTF-8\n" + patterns + "\n", "utf-8")
+        other = pyphen.Pyphen(filename=file, left=2, right=3 if listing.stem in ("en-gb", "en-us", "pt", "sk") else 2)
+        pairs = [line.split(" ") for line in listing.read_text("utf-8-sig").splitlines()]
+        return [f"hyphens: {listing.stem}: {theirs} became {ours}" for word, ours in pairs if word not in known and (theirs := other.inserted(word)) != ours][:5]
+
+
 def main():
     named = [Path(one) for one in sys.argv[1:] if one != "--part"]
     folder, pictures = named[0], named[1] if len(named) > 1 else None
@@ -302,6 +317,8 @@ def main():
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
+        divided = sorted((folder / "hyphens").glob("*.txt"))
+        jobs.append(("languages to divide words in", processes.map(hyphens, divided), len(divided)))
         listings = sorted((folder / "kerning").glob("*.txt")) if fonts else []
         jobs.append(("fonts", processes.map(kerning, [(listing, fonts) for listing in listings]), len(listings)))
         if pictures is not None:

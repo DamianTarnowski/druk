@@ -41,6 +41,9 @@ internal sealed class Tag
     /// <summary>The link it is, when it is one.</summary>
     public Lead? Lead { get; private init; }
 
+    /// <summary>The language of its words, when it is there to say that.</summary>
+    public string? Language { get; private init; }
+
     /// <summary>The number of its object, once it has one.</summary>
     public int Number { get; set; }
 
@@ -56,6 +59,10 @@ internal sealed class Tag
 
     /// <summary>The element of a link in this one: the last one when that is the same link, going on in the next line.</summary>
     public Tag Link(Lead lead) => _kids.Count > 0 && _kids[^1].Element is { Lead: { } last } link && last == lead ? link : new("Link", this) { Lead = lead };
+
+    /// <summary>The element of words in another language: the last one when that is in the same one.</summary>
+    public Tag Span(string language) => _kids.Count > 0 && _kids[^1].Element is { Kind: "Span", Language: { } last } span && last == language ? span
+        : new("Span", this, " /Lang " + PdfFile.TextString(language)) { Language = language };
 
     /// <summary>The element of a link that has been printed before, for a place where it comes back.</summary>
     public Tag Again(Lead lead)

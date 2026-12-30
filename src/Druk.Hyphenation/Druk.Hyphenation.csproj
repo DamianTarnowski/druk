@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks> <!-- data only, the same for every version -->
+    <RootNamespace>Druk</RootNamespace>
+    <Description>Divides words at the ends of lines in documents made with Druk: Polish, English, German, French, Spanish, Italian, Portuguese, Dutch, Slovak, Ukrainian and Lithuanian.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageLicenseExpression>Apache-2.0 AND MIT AND BSD-3-Clause AND FSFAP</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <EmbeddedResource Include="Patterns/*.txt" Exclude="Patterns/LICENSES.txt" LogicalName="%(Filename)" WithCulture="false" />
+    <None Include="Patterns/LICENSES.txt" Pack="true" PackagePath="/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+</Project>

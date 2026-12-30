@@ -10,6 +10,7 @@
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Druk/Druk.csproj" />
     <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
+    <ProjectReference Include="../../src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
     <ProjectReference Include="../../samples/Druk.Samples/Druk.Samples.csproj" />
   </ItemGroup>
   <ItemGroup>

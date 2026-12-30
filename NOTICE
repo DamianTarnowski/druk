@@ -24,3 +24,9 @@ with Reserved Font Name Liberation.
 
 They are licensed under the SIL Open Font License, Version 1.1, which is in
 src/Druk.Fonts.Liberation/Fonts/OFL.txt and in the package as OFL.txt.
+
+Hyphenation patterns
+--------------------
+src/Druk.Hyphenation/Patterns contains patterns made from files of the hyph-utf8
+package (https://github.com/hyphenation/tex-hyphen). Their authors and terms are
+in src/Druk.Hyphenation/Patterns/LICENSES.txt and in the package as LICENSES.txt.

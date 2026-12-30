@@ -134,9 +134,7 @@ internal sealed class Press
             Missing(nameof(Document.Language), "does not say in what language it is, so nobody knows how to read it aloud");
             return;
         }
-        // As in RFC 3066: letters, and after hyphens letters and digits, never more than eight. A single letter says that the rest is somebody's own.
-        var parts = language.Split('-');
-        if (parts.Any(part => part.Length is 0 or > 8 || !part.All(char.IsAsciiLetterOrDigit)) || !parts[0].All(char.IsAsciiLetter) || parts[0].Length == 1 && (parts.Length == 1 || parts[0] is not ("i" or "I" or "x" or "X"))) Missing(nameof(Document.Language), $"is in '{language}', which is not a language, such as pl or en-GB");
+        if (!LineRules.IsLanguage(language)) Missing(nameof(Document.Language), $"is in '{language}', which is not a language, such as pl or en-GB");
 
         void Missing(string where, string what)
         {

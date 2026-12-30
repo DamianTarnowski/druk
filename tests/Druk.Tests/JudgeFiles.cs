@@ -79,6 +79,24 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>Words made of the letters of the patterns, divided. They are no words of any language, but meet far more patterns than real ones.</summary>
+    [Fact]
+    public void Hyphens()
+    {
+        var folder = In("hyphens");
+        var random = new Random(5);
+        foreach (var name in typeof(Hyphenations).Assembly.GetManifestResourceNames())
+        {
+            using var reader = new StreamReader(typeof(Hyphenations).Assembly.GetManifestResourceStream(name)!);
+            var text = reader.ReadToEnd();
+            var pieces = text[..text.IndexOf("\n=\n", StringComparison.Ordinal)].Split('\n').Select(pattern => string.Concat(pattern.Where(char.IsLetter))).Where(letters => letters.Length > 0).ToArray();
+            var rules = Hyphenations.For(name)!;
+            var words = Enumerable.Range(0, 4000).Select(_ => string.Concat(Enumerable.Range(0, random.Next(1, 7)).Select(_ => pieces[random.Next(pieces.Length)])));
+            File.WriteAllLines(Path.Combine(folder, name + ".txt"), words.Select(word => $"{word} {rules.Divide(word).Replace('\u00AD', '-')}"));
+        }
+        Done(folder);
+    }
+
     /// <summary>Every character up to U+2FFF that stands on its own and is written from the left.</summary>
     private static string Characters() => string.Concat(Enumerable.Range(0x21, 0x2FFF).Where(code => code is not (0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5) && char.GetUnicodeCategory((char)code) is not (UnicodeCategory.Control or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Format
             or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark) && code is < 0x590 or > 0x8FF).Select(code => (char)code));
