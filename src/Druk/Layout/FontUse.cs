@@ -1,5 +1,6 @@
 using System.Text;
 using Druk.Pdf;
+using Druk.Typography;
 
 namespace Druk.Layout;
 
@@ -14,6 +15,7 @@ internal sealed class FontUse(Font font, int index)
     private readonly List<ushort> _glyphs = [];
     private readonly List<int> _characters = [];
     private readonly List<double> _widths = [0];
+    private readonly (ulong Pair, int Left, int Right)[] _pairs = new (ulong, int, int)[256]; // a new pair takes the place of another
 
     public Font Font => font;
 
@@ -46,6 +48,18 @@ internal sealed class FontUse(Font font, int index)
     }
 
     public ushort Glyph(ushort slot) => _glyphs[slot - 1];
+
+    /// <summary>What <see cref="Font.Kern"/> says. The same pairs of letters come all the time, and it takes a while to find one in a font.</summary>
+    public (int Left, int Right) Kern(Script script, ushort left, ushort right, ref ulong taken)
+    {
+        if (taken != 0) return font.Kern(script, left, right, ref taken);
+        var pair = (ulong)script + 1 << 32 | (uint)left << 16 | right;
+        ref var known = ref _pairs[(int)((uint)((left * 31 + right) * 0x9E3779B1u) >> 24)];
+        if (known.Pair == pair) return (known.Left, known.Right);
+        var found = font.Kern(script, left, right, ref taken);
+        if (taken == 0) known = (pair, found.Left, found.Right);
+        return found;
+    }
 
     /// <summary>The character a number stands for.</summary>
     public Rune Character(ushort slot) => new(_characters[slot - 1]);

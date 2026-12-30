@@ -470,6 +470,10 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new(Check(need.Must, "The width of a block", 0, double.MaxValue), Check(need.Least, "The width of a block", 0, double.MaxValue), Check(need.Most, "The width of a block", 0, double.MaxValue));
     }
 
+    /// <summary>Its own method, because a lambda in <see cref="MeasureInside"/> would make an object for every block.</summary>
+    private Need MeasureRow(Row row, Around around) =>
+        Together([.. row.Items.Select(item => item?.Width ?? Width.Auto)], i => MeasureItem(row, i, around)) + row.Gap * Math.Max(0, row.Items.Count - 1);
+
     private Need MeasureInside(Block block, Around around)
     {
         switch (block)
@@ -498,8 +502,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 var framed = Measure(frame.Content, around.With(frame.Style)) + Sideways(frame);
                 return frame.Width is { } own ? new(Math.Min(own, framed.Must), own, own) : framed;
             case Row row:
-                var gaps = row.Gap * Math.Max(0, row.Items.Count - 1);
-                return Together([.. row.Items.Select(item => item?.Width ?? Width.Auto)], i => MeasureItem(row, i, around)) + gaps;
+                return MeasureRow(row, around);
             case Table table:
                 return new TableBuilder(this, table, 0, around.With(table.Style)).Measure();
             case Image image:

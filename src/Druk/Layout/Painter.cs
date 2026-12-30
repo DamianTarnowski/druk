@@ -49,8 +49,11 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
         box.Draw(this, x + box.Shift, y);
         _depth--;
         _tag = before;
-        if (ShowBlocks && box.Marks is { } marks) Aside(Looks, () => Panel(x, y, marks.Width, box.Height, 0, null, new(0.35, Shades[_depth % Shades.Length]), false, false));
+        if (ShowBlocks && box.Marks is { } marks) Edges(x, y, marks.Width, box.Height);
     }
+
+    /// <summary>Its own method, because a lambda in <see cref="Place"/> would make an object for every box.</summary>
+    private void Edges(double x, double y, double width, double height) => Aside(Looks, () => Panel(x, y, width, height, 0, null, new(0.35, Shades[_depth % Shades.Length]), false, false));
 
     /// <summary>Draws something that is not part of what the document says, such as what comes back on every page.</summary>
     public void Aside(string reason, Action draw)

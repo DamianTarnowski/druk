@@ -458,6 +458,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private readonly List<Piece> _pieces = [];
     private readonly Dictionary<(FontFamily, bool, bool), FontUse[]> _fonts = [];
     private bool[] _held = [], _words = [];
+    private readonly (TextStyle Look, Run Run)[] _lastRuns = new (TextStyle, Run)[16];
+    private readonly Run[]?[] _only = new Run[]?[16];
 
     /// <summary>What <see cref="PageNumber"/> and <see cref="PageCount"/> say here, or nothing outside headers and footers.</summary>
     public (int Number, int Count)? Page { get; set; }
@@ -474,10 +476,22 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>The pages that <see cref="PageOf"/> asks about, as far as they are known, and the fewest characters to say each with.</summary>
     public Dictionary<string, (int Page, int Length)> Places { get; } = new(StringComparer.Ordinal);
 
+    // Short texts said lately, because tables say the same things over and over. A new one takes the place of another.
+    private readonly (string Text, TextStyle Style, TextShape Shape)[] _said = new (string, TextStyle, TextShape)[128];
+
     /// <param name="content">What it says.</param>
     /// <param name="style">The look of the paragraph, complete.</param>
     /// <param name="limited">Whether some of it may be left out.</param>
     public TextShape Shape(IReadOnlyList<Inline> content, TextStyle style, bool limited = false)
+    {
+        if (limited || content.Count != 1 || content[0] is not Text { Value: { Length: > 0 and <= 24 } text, Style: null }) return New(content, style, limited);
+        ref var said = ref _said[(text.GetHashCode() ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(style)) & 127];
+        if (said.Style == (object)style && said.Text == text) effort.Add(Effort.Inline + text.Length); // as much as if it were done again
+        else said = (text, style, New(content, style, limited));
+        return said.Shape;
+    }
+
+    private TextShape New(IReadOnlyList<Inline> content, TextStyle style, bool limited)
     {
         var (glyphs, runs, hyphens, pieces) = (_glyphs, _runs, _hyphens, _pieces);
         glyphs.Clear();
@@ -546,7 +560,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     script = spoken;
                 }
                 if (lastGlyph == 0) taken = 0;
-                var (kern, own) = lastGlyph == 0 ? default : font.Font.Kern(script ?? Script.Latin, lastGlyph, glyph, ref taken);
+                var (kern, own) = lastGlyph == 0 ? default : font.Kern(script ?? Script.Latin, lastGlyph, glyph, ref taken);
                 if (kern != 0)
                 {
                     var before = glyphs.Count - 1;
@@ -562,7 +576,14 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         }
         // Only a line with nothing in it is as high as the style of the paragraph says.
         var (above, below) = !seen || empty ? Heights(Fonts(style)[0].Font, style) : default;
-        return new([.. glyphs], [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below);
+        return new([.. glyphs], runs.Count == 1 ? Only(runs[0]) : [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below);
+    }
+
+    /// <summary>The array for a text of one look, which is what most texts are. The next text mostly has the same.</summary>
+    private Run[] Only(Run run)
+    {
+        ref var only = ref _only[(run.Font.Index * 4 + (int)(run.Size * 4)) & 15];
+        return only is not null && ReferenceEquals(only[0], run) ? only : only = [run];
     }
 
     /// <summary>The letters that may start a new line by the rules of <see cref="TextStyle.Hyphenation"/>, or nothing when the text has none.</summary>
@@ -614,6 +635,14 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         runs.Count < ushort.MaxValue ? (ushort)runs.Count : throw new RefusedException(PdfRejection.TooLarge, "A paragraph changes its look over 65,000 times.");
 
     private Run MakeRun(FontUse font, TextStyle look, Lead? lead, bool leads)
+    {
+        if (lead is not null || leads) return NewRun(font, look, lead, leads);
+        ref var last = ref _lastRuns[System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(look) & 15];
+        if (last.Look != (object)look || last.Run.Font != font) last = (look, NewRun(font, look, null, false));
+        return last.Run;
+    }
+
+    private Run NewRun(FontUse font, TextStyle look, Lead? lead, bool leads)
     {
         var language = tagged && look.Language is { Length: > 0 } own && !string.Equals(own, document.Language, StringComparison.OrdinalIgnoreCase) ? own : null;
         if (language is not null && !LineRules.IsLanguage(language)) throw new RefusedException(PdfRejection.NotAccessible, $"The text is in '{language}', which is not a language, such as pl or en-GB.");
