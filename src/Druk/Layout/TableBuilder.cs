@@ -15,6 +15,8 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     /// <summary>By how much a cell ends before the edge of its column, so that its number stands under the others.</summary>
     private Dictionary<(int Row, int Column), double>? _lacks;
 
+    private double[]? _tails; // the most that is behind that character in each column
+
     /// <summary>The cells in their places.</summary>
     public (List<Place>[] Header, List<Place>[] Body) Arrange()
     {
@@ -104,11 +106,11 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     }
 
     /// <summary>Finds how much is behind the character that the numbers of a column stand with, and what each lacks of the most.</summary>
-    private void LineUp(List<Place>[] body)
+    public void LineUp(List<Place>[] body)
     {
         if (_lacks is not null || !table.Columns.Any(column => column.LineUpAt is not null)) return;
         _lacks = [];
-        var most = new double[table.Columns.Count];
+        var most = _tails = new double[table.Columns.Count];
         var known = new Dictionary<(string, TextStyle), double>(); // most of them end alike
         for (var row = 0; row < body.Length; row++)
             foreach (var place in body[row])
@@ -131,6 +133,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             return at < 0 ? null : text[at..];
         }
     }
+
+    /// <summary>How far from the edge of its cell the character stands that this number has in common with others, or nothing when the cell is not one of them.</summary>
+    public double? Tail(int row, int column) => _lacks?.ContainsKey((row, column)) == true ? _tails![column] : null;
 
     private Need[] MeasureAll(List<Place>[] header, List<Place>[] body)
     {

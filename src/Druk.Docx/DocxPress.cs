@@ -31,10 +31,53 @@ internal sealed class DocxPress
         var notes = new Notes(() => Step.Join(_path));
         var measuring = new Effort(pages, ct);
         var shaper = new Shaper(document, new Resources(), new(), measuring, tagged: false) { Lenient = true };
-        _shared = new(document, new Builder(document, shaper, measuring), shaper, new Effort(pages, ct), notes, new Faces(document, options, notes), new Styles(), new Numbers(), _path);
+        var effort = new Effort(pages, ct);
+        _shared = new(document, new Builder(document, shaper, measuring), shaper, effort, notes, new Faces(document, options, notes), new Styles(), new Numbers(), _path, () => Press.PagesOf(document, pages, ct))
+        {
+            Language = string.IsNullOrEmpty(document.Language) ? null : Words.Language(document.Language),
+            Lists = document.Body.Any(block => HasContents(block, 0, effort)) || Setups(document).Any(setup => new[] { setup.Header, setup.FirstHeader, setup.Footer, setup.FirstFooter }.Any(block => HasContents(block, 0, effort))),
+        };
         var style = document.Style ?? new();
         var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
         _around = new(Shaper.Combine(style with { Font = font }, Press.Plain), Align.Left);
+    }
+
+    private static IEnumerable<PageSetup> Setups(Document document) => document.Body.OfType<PageBreak>().Select(one => one.Page).Prepend(document.Page).OfType<PageSetup>();
+
+    /// <summary>Whether there is a list of contents in the block. Headings have to know that before the list comes up, because it may stand behind them.</summary>
+    private static bool HasContents(Block? block, int depth, Effort effort)
+    {
+        if (depth > 64) return false; // refused when it comes to that
+        effort.Add(1);
+        switch (block)
+        {
+            case Contents:
+                return true;
+            case Column column:
+                return Any(column.Blocks);
+            case List list:
+                return Any(list.Items);
+            case FirstThatFits choice:
+                return Any(choice.Variants);
+            case Frame frame:
+                return HasContents(frame.Content, depth + 1, effort);
+            case Row row:
+                foreach (var item in row.Items) if (HasContents(item?.Content, depth + 1, effort)) return true;
+                return false;
+            case Table table:
+                foreach (var rows in (ReadOnlySpan<IReadOnlyList<TableRow>>)[table.Header, table.Rows])
+                    foreach (var row in rows)
+                        if (row is not null) foreach (var cell in row.Cells) if (cell?.Content is not null and not Paragraph && HasContents(cell.Content, depth + 1, effort)) return true;
+                return false;
+            default:
+                return false;
+        }
+
+        bool Any(IReadOnlyList<Block> blocks)
+        {
+            foreach (var one in blocks) if (HasContents(one, depth + 1, effort)) return true;
+            return false;
+        }
     }
 
     public static DocxResult Write(Document document, DocxOptions options, CancellationToken ct)
@@ -77,8 +120,7 @@ internal sealed class DocxPress
     {
         var (styles, notes) = (_shared.Styles, _shared.Notes);
         _shared.Normal(_around.Style, Check(_document.Gap, nameof(Document.Gap)));
-        string? language = null;
-        if (!string.IsNullOrEmpty(_document.Language) && (language = Words.Language(_document.Language)) is null)
+        if (!string.IsNullOrEmpty(_document.Language) && _shared.Language is null)
             notes.Add(DocxChangeKind.Language, "The language is not written like pl-PL, so the file does not say which it is.", placed: false);
         if (_document.Attachments.Count > 0) notes.Add(DocxChangeKind.Attachment, $"{_document.Attachments.Count} attached files are only in the PDF.", placed: false);
 
@@ -102,10 +144,11 @@ internal sealed class DocxPress
         main.End();
         _shared.CheckLinks();
 
-        styles.Write(Reach(main, "styles", "styles"), language);
+        var divides = _shared.Divides || styles.Normal.Divides;
+        styles.Write(Reach(main, "styles", "styles"), divides);
         _shared.Faces.Write(Reach(main, "fontTable", "fontTable"));
         if (_shared.Numbers.Any) _shared.Numbers.Write(Reach(main, "numbering", "numbering"));
-        Settings(Reach(main, "settings", "settings"));
+        Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses);
         return new(Pack(main), notes.All);
     }
 
@@ -210,11 +253,20 @@ internal sealed class DocxPress
         part.End();
     }
 
-    private static void Settings(Part part)
+    /// <param name="part">Where to write.</param>
+    /// <param name="divides">Whether long words are divided at the ends of lines, except in paragraphs that say otherwise.</param>
+    /// <param name="guesses">Whether Word has to find the numbers of pages when it opens the file. It asks whoever opens it, so this is for when they are not known.</param>
+    private static void Settings(Part part, bool divides, bool guesses)
     {
         part.Root("settings");
         part.Value("defaultTabStop", 720);
+        if (divides)
+        {
+            part.Empty("autoHyphenation");
+            part.Value("consecutiveHyphenLimit", 2); // as in Druk
+        }
         part.Value("characterSpacingControl", "doNotCompress");
+        if (guesses) part.Empty("updateFields");
         part.Start("compat");
         part.Empty("doNotExpandShiftReturn"); // the line before a forced end is not stretched from edge to edge
         part.Start("compatSetting"); // without it Word opens the file as one from 2007 and lays tables out by the rules of that time

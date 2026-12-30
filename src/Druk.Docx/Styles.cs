@@ -1,7 +1,19 @@
 namespace Druk.Docx;
 
 /// <summary>How letters look, in the units of Word.</summary>
-internal readonly record struct Letters(Face Face, int Colour, int Spacing, int Position, int Size, bool Underline, bool Strike);
+/// <param name="Face">The typeface.</param>
+/// <param name="Colour">Red, green and blue in one number.</param>
+/// <param name="Spacing">Extra room between letters, in twentieths of a point.</param>
+/// <param name="Position">How far above the line, in halves of a point.</param>
+/// <param name="Size">Size, in halves of a point.</param>
+/// <param name="Underline">Whether they are underlined.</param>
+/// <param name="Strike">Whether they are struck through.</param>
+/// <param name="Whole">Whether nobody is to look for words in them, neither to correct nor to divide them.</param>
+/// <param name="Language">The language, as Word writes it.</param>
+internal readonly record struct Letters(Face Face, int Colour, int Spacing, int Position, int Size, bool Underline, bool Strike, bool Whole, string? Language);
+
+/// <summary>What the lines of a list of contents have besides their letters: where they start and end, in twentieths of a point, and what leads to the number of the page.</summary>
+internal sealed record Entry(int Left, int End, string Leader);
 
 /// <summary>A named style of paragraphs.</summary>
 /// <param name="Id">Its name inside the file.</param>
@@ -10,8 +22,13 @@ internal readonly record struct Letters(Face Face, int Colour, int Spacing, int 
 /// <param name="Letters">The same in the units of Word.</param>
 /// <param name="After">Room below, in twentieths of a point.</param>
 /// <param name="Line">Height of lines, 240 for the one the font asks for.</param>
-/// <param name="Level">Level of a heading, or 0.</param>
-internal sealed record ParagraphStyle(string Id, string Name, TextStyle Look, Letters Letters, int After, int Line, int Level);
+/// <param name="Level">Level of a heading, 10 for one that is not to be listed, or 0.</param>
+/// <param name="Entry">What it has as a line of a list of contents.</param>
+internal sealed record ParagraphStyle(string Id, string Name, TextStyle Look, Letters Letters, int After, int Line, int Level, Entry? Entry)
+{
+    /// <summary>Whether long words are divided at the ends of lines.</summary>
+    public bool Divides => Look.Hyphenation is not null;
+}
 
 /// <summary>
 /// The styles of the file. Whoever goes on editing changes a style once instead of every paragraph, so each kind of place in a document, such as the cells of
@@ -23,7 +40,7 @@ internal sealed class Styles
     private const int MostOfOneKind = 20;
 
     private readonly List<ParagraphStyle> _all = [];
-    private readonly Dictionary<(string Name, TextStyle Look, int After), ParagraphStyle> _known = [];
+    private readonly Dictionary<(string Name, TextStyle Look, int After, Entry? Entry), ParagraphStyle> _known = [];
     private readonly Dictionary<string, List<ParagraphStyle>> _kinds = new(StringComparer.Ordinal);
 
     public ParagraphStyle Normal => _all[0];
@@ -33,18 +50,19 @@ internal sealed class Styles
     /// <param name="look">The complete look of text there.</param>
     /// <param name="letters">The same in the units of Word.</param>
     /// <param name="after">Room below, in twentieths of a point.</param>
-    /// <param name="level">Level of a heading, or 0.</param>
-    public ParagraphStyle Of(string name, TextStyle look, Func<TextStyle, Letters> letters, int after, int level = 0)
+    /// <param name="level">Level of a heading, 10 for one that is not to be listed, or 0.</param>
+    /// <param name="entry">What it has as a line of a list of contents.</param>
+    public ParagraphStyle Of(string name, TextStyle look, Func<TextStyle, Letters> letters, int after, int level = 0, Entry? entry = null)
     {
-        if (_known.TryGetValue((name, look, after), out var known)) return known;
+        if (_known.TryGetValue((name, look, after, entry), out var known)) return known;
         if (!_kinds.TryGetValue(name, out var kind)) _kinds[name] = kind = [];
         if (kind.Count == MostOfOneKind) return kind[0];
         var full = kind.Count == 0 ? name : $"{name} {kind.Count + 1}";
         var id = string.Concat(full.Split(' ').Select(word => char.ToUpperInvariant(word[0]) + word[1..]));
-        var style = new ParagraphStyle(id, full, look, letters(look), after, Line(look), level);
+        var style = new ParagraphStyle(id, full, look, letters(look), after, Line(look), level, entry);
         kind.Add(style);
         _all.Add(style);
-        return _known[(name, look, after)] = style;
+        return _known[(name, look, after, entry)] = style;
     }
 
     public static int Line(TextStyle look) => Math.Max(1, (int)Math.Round(look.LineHeight!.Value * 240, MidpointRounding.AwayFromZero));
@@ -59,6 +77,7 @@ internal sealed class Styles
         if (look.Face.Bold != (under?.Face.Bold ?? false)) part.Switch("b", look.Face.Bold);
         if (look.Face.Italic != (under?.Face.Italic ?? false)) part.Switch("i", look.Face.Italic);
         if (look.Strike != (under?.Strike ?? false)) part.Switch("strike", look.Strike);
+        if (look.Whole != (under?.Whole ?? false)) part.Switch("noProof", look.Whole);
         if (look.Colour != under?.Colour) part.Value("color", Hex(look.Colour));
         if (look.Spacing != (under?.Spacing ?? 0)) part.Value("spacing", look.Spacing);
         if (look.Position != (under?.Position ?? 0)) part.Value("position", look.Position);
@@ -68,6 +87,7 @@ internal sealed class Styles
             part.Value("szCs", look.Size);
         }
         if (look.Underline != (under?.Underline ?? false)) part.Value("u", look.Underline ? "single" : "none");
+        if (under is { } around && look.Language is { } language && language != around.Language) part.Value("lang", language); // that of the whole document stands with the defaults
         part.End();
     }
 
@@ -80,7 +100,9 @@ internal sealed class Styles
 
     public static string Hex(int colour) => colour.ToString("X6", System.Globalization.CultureInfo.InvariantCulture);
 
-    public void Write(Part part, string? language)
+    /// <param name="part">Where to write.</param>
+    /// <param name="divides">Whether words are divided anywhere in the document.</param>
+    public void Write(Part part, bool divides)
     {
         part.Root("styles");
         part.Start("docDefaults");
@@ -90,7 +112,7 @@ internal sealed class Styles
         part.Value("kern", 1); // pairs of letters stand closer from half a point up, as in Druk
         part.Value("sz", Normal.Letters.Size);
         part.Value("szCs", Normal.Letters.Size);
-        if (language is not null) part.Value("lang", language);
+        if (Normal.Letters.Language is { } language) part.Value("lang", language);
         part.End();
         part.End();
         part.Empty("pPrDefault");
@@ -110,6 +132,7 @@ internal sealed class Styles
                 part.Value("next", Normal.Id);
                 part.Value("uiPriority", 9);
             }
+            if (style.Entry is not null) part.Value("uiPriority", 39);
             part.Empty("qFormat");
             part.Start("pPr");
             if (style.Level > 0)
@@ -118,12 +141,27 @@ internal sealed class Styles
                 part.Empty("keepLines");
             }
             if (normal) part.Switch("widowControl", true);
+            if (style.Entry is { } entry)
+            {
+                part.Start("tabs");
+                part.Start("tab");
+                part.With("val", "right").With("leader", entry.Leader).With("pos", entry.End);
+                part.End();
+                part.End();
+            }
+            if (divides && (normal ? !style.Divides : style.Divides != Normal.Divides)) part.Switch("suppressAutoHyphens", !style.Divides);
             if (normal || style.After != Normal.After || style.Line != Normal.Line)
             {
                 part.Start("spacing");
                 if (normal) part.With("before", 0);
                 if (normal || style.After != Normal.After) part.With("after", style.After);
                 if (normal || style.Line != Normal.Line) part.With("line", style.Line).With("lineRule", "auto");
+                part.End();
+            }
+            if (style.Entry is { Left: not 0 and var left })
+            {
+                part.Start("ind");
+                part.With("left", left);
                 part.End();
             }
             if (style.Level > 0) part.Value("outlineLvl", style.Level - 1);

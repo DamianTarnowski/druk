@@ -223,7 +223,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     public static string Plain(IReadOnlyList<Inline> content, int depth = 0) => depth > Shaper.Deepest ? "" :
         string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
 
-    private static void CheckVariants(FirstThatFits choice)
+    public static void CheckVariants(FirstThatFits choice)
     {
         Check(choice.MaxHeight ?? 1, nameof(FirstThatFits.MaxHeight));
         if (choice.Variants.Count == 0 || choice.Variants.Contains(null!)) throw new RefusedException(PdfRejection.Misplaced, "There is nothing to choose the first that fits from.");
@@ -272,8 +272,8 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new(boxes, Check(contents.Gap, nameof(Contents.Gap)));
     }
 
-    /// <summary>The lines of a list of contents.</summary>
-    private Frame[] Entries(Contents contents)
+    /// <summary>The headings that a list of contents shows, and the level of the most important one in the document.</summary>
+    public (int First, List<(int Number, int Level, string Text)> Headings) Listed(Contents contents)
     {
         Check(contents.Levels, nameof(Contents.Levels), 1, 1000);
         Check(contents.Indent, nameof(Contents.Indent));
@@ -283,9 +283,15 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             var number = 0;
             foreach (var block in document.Body) Collect(block, 0, ref number);
         }
-        if (_contents.Count == 0) return [];
-        var first = _contents.Min(heading => heading.Level);
-        return [.. _contents.Where(heading => heading.Level - first < contents.Levels).Select(heading => new Frame(
+        var first = _contents.Count == 0 ? 1 : _contents.Min(heading => heading.Level);
+        return (first, _contents.FindAll(heading => heading.Level - first < contents.Levels));
+    }
+
+    /// <summary>The lines of a list of contents.</summary>
+    private Frame[] Entries(Contents contents)
+    {
+        var (first, headings) = Listed(contents);
+        return [.. headings.Select(heading => new Frame(
             new Paragraph(new Link("#" + NameOf(heading.Number), heading.Text, new Leader(contents.Leader), new PageOf(NameOf(heading.Number))))
             {
                 Style = contents.Styles.Count == 0 ? null : contents.Styles[Math.Min(heading.Level - first, contents.Styles.Count - 1)],

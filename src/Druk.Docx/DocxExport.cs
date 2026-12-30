@@ -115,6 +115,18 @@ public enum DocxChangeKind
 
     /// <summary>Attached files are not in the Word file.</summary>
     Attachment,
+
+    /// <summary>What fills a line is another character than was asked for, or it ends elsewhere, because the lines of a paragraph share their tab stops.</summary>
+    Leader,
+
+    /// <summary>A paragraph is longer than <see cref="Paragraph.MaxLines"/>. All of it is there.</summary>
+    MaxLines,
+
+    /// <summary>Numbers stand at the right edge instead of one under another. Word lines them up only with a comma or a full stop.</summary>
+    LineUp,
+
+    /// <summary>Words were to be divided in a part of a paragraph, where Word has one answer for all of it.</summary>
+    Hyphenation,
 }
 
 /// <summary>Something the file shows otherwise than the document asks.</summary>

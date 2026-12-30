@@ -3,7 +3,7 @@ using Druk.Layout;
 namespace Druk.Docx;
 
 /// <summary>What the body, the headers and the footers of a document have in common.</summary>
-internal sealed class Shared(Document document, Builder builder, Shaper shaper, Effort effort, Notes notes, Faces faces, Styles styles, Numbers numbers, List<Step> path)
+internal sealed class Shared(Document document, Builder builder, Shaper shaper, Effort effort, Notes notes, Faces faces, Styles styles, Numbers numbers, List<Step> path, Func<Dictionary<string, (int Page, int Length)>?> print)
 {
     private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal); // of bookmarks, by the Id of a block
     private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase); // for Word they are the same with capitals and without
@@ -11,6 +11,8 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     private readonly Dictionary<string, string?> _wanted = new(StringComparer.Ordinal); // each Id that a link leads to, and where the first such link is
     private readonly Dictionary<Picture, string> _pictures = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(string, QrCorrection, int, Colour, Colour?), string> _codes = [];
+    private Dictionary<string, (int Page, int Length)>? _pages; // on paper, once somebody has asked
+    private bool _printed;
     private int _number;
 
     public Document Document => document;
@@ -28,6 +30,18 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     /// <summary>Files with pictures, in the order they came up.</summary>
     public List<(string Path, byte[] Bytes)> Pictures { get; } = [];
 
+    /// <summary>The language of the document, as Word writes it.</summary>
+    public string? Language { get; init; }
+
+    /// <summary>Whether a list of contents stands somewhere, for which headings need names.</summary>
+    public bool Lists { get; init; }
+
+    /// <summary>Whether long words are divided anywhere.</summary>
+    public bool Divides { get; set; }
+
+    /// <summary>Whether the number of some page is not known, so that Word has to find it.</summary>
+    public bool Guesses { get; private set; }
+
     /// <summary>A new number for something that needs one of its own in the whole file.</summary>
     public int Next() => ++_number;
 
@@ -39,11 +53,29 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
 
     public ParagraphStyle Style(string name, TextStyle look, int after) => styles.Of(name, look, Letters, after);
 
-    /// <summary>The style of headings of this level, for a place where text looks as in the body.</summary>
-    public ParagraphStyle Heading(int level)
+    /// <summary>
+    /// The style of headings of this level, for a place where text looks as in the body. Word puts everything that has the style of a heading into its lists of
+    /// contents, so headings that are not to be there have the one that Word has for them.
+    /// </summary>
+    public ParagraphStyle Heading(int level, bool listed = true)
     {
         var look = builder.HeadingLook(new(level), new(styles.Normal.Look, Align.Left)).Style;
-        return styles.Of($"heading {level}", look, Letters, styles.Normal.After, level);
+        return styles.Of(listed ? $"heading {level}" : "TOC Heading", look, Letters, styles.Normal.After, listed ? level : 10);
+    }
+
+    /// <summary>The style of the lines of a list of contents that lead to headings of this level.</summary>
+    public ParagraphStyle Entry(int level, TextStyle look, double gap, Entry entry) => styles.Of($"toc {level}", look, Letters, Lengths.Twips(gap), entry: entry);
+
+    /// <summary>A builder for trying something out. Whatever goes wrong in it stays in it.</summary>
+    public Builder Trial() => new(document, shaper, builder.Effort);
+
+    /// <summary>The page on which this block starts in the PDF, or nothing when there can be no PDF. Laid out for that only when somebody asks.</summary>
+    public int? PageOf(string id)
+    {
+        if (!_printed) (_printed, _pages) = (true, print());
+        if (_pages?.GetValueOrDefault(id).Page is > 0 and var page) return page;
+        Guesses = true;
+        return null;
     }
 
     public Letters Letters(TextStyle look) => Letters(look, faces.Of(look.Font!, look.Bold!.Value, look.Italic!.Value)[0]);
@@ -52,8 +84,19 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     {
         var size = look.Size!.Value;
         if (size > 1638) notes.Add(DocxChangeKind.Size, "Letters are larger than 1638 points, the most that Word can have.");
-        return new(face, notes.Solid(look.Colour!.Value), Lengths.Twips(look.LetterSpacing!.Value), Lengths.Halves(Math.Clamp(look.Rise!.Value, -Lengths.Most, Lengths.Most)), Math.Clamp(Lengths.Halves(size), 2, 3276), look.Underline!.Value, look.Strike!.Value);
+        return new(face, notes.Solid(look.Colour!.Value), Lengths.Twips(look.LetterSpacing!.Value), Lengths.Halves(Math.Clamp(look.Rise!.Value, -Lengths.Most, Lengths.Most)), Math.Clamp(Lengths.Halves(size), 2, 3276), look.Underline!.Value, look.Strike!.Value, look.Unbroken == true, Spoken(look.Language));
     }
+
+    private string? Spoken(string? own)
+    {
+        if (string.IsNullOrEmpty(own) || own == document.Language) return Language;
+        if (Words.Language(own) is { } language) return language;
+        notes.Add(DocxChangeKind.Language, "The language of a text is not written like pl-PL, so the file does not say which it is.");
+        return Language;
+    }
+
+    /// <summary>The name of the bookmark at a heading, such as Word itself gives them for its lists of contents.</summary>
+    public static string BookmarkOf(int heading) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"_Toc{heading:D9}");
 
     /// <summary>The name of the bookmark for a block. Word allows letters, digits and underlines, 40 at most, and a letter first.</summary>
     public string Bookmark(string id)

@@ -27,15 +27,17 @@ internal sealed partial class Flow
         var widths = Widths([.. table.Columns.Select(column => column.Width)], place.Width, () => builder.Widths(header, body));
         BeforeTable(place, before);
         var grid = OpenTable(place.Left, widths, new(Border.Of(table.TopLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), Border.Of(table.BottomLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), null),
-            Border.Of(table.RowLine, _notes), Border.Of(table.ColumnLine, _notes), table.Padding);
+            Border.Of(table.RowLine, _notes), Border.Of(table.ColumnLine, _notes), table.Padding, names: table.Columns[0].NamesRows, header: header.Length > 0);
         var line = body.Length > 0 ? table.HeaderLine : null;
-        Rows(table, table.Header, header, grid, place.With(table.HeaderStyle), "Table Heading", null, table.Rows.FirstOrDefault()?.LineAbove ?? line, body.Length > 0 || next);
-        Rows(table, table.Rows, body, grid, place, "Table Text", header.Length > 0 ? line : null, null, next);
+        builder.LineUp(body);
+        Rows(table, builder, table.Header, header, grid, place.With(table.HeaderStyle), "Table Heading", null, table.Rows.FirstOrDefault()?.LineAbove ?? line, body.Length > 0 || next);
+        Rows(table, builder, table.Rows, body, grid, place, "Table Text", header.Length > 0 ? line : null, null, next);
         CloseTable(after);
     }
 
     /// <summary>The header or the rest of a table.</summary>
     /// <param name="table">The table.</param>
+    /// <param name="builder">What has laid it out.</param>
     /// <param name="rows">Its rows.</param>
     /// <param name="places">Their cells in their places.</param>
     /// <param name="grid">Widths of the columns.</param>
@@ -44,11 +46,12 @@ internal sealed partial class Flow
     /// <param name="above">The line above the first row, unless it has its own.</param>
     /// <param name="below">The line below the last row.</param>
     /// <param name="next">Whether the last row stays with what follows.</param>
-    private void Rows(Table table, IReadOnlyList<TableRow> rows, List<TableBuilder.Place>[] places, int[] grid, Place place, string style, Line? above, Line? below, bool next)
+    private void Rows(Table table, TableBuilder builder, IReadOnlyList<TableRow> rows, List<TableBuilder.Place>[] places, int[] grid, Place place, string style, Line? above, Line? below, bool next)
     {
         var header = ReferenceEquals(rows, table.Header);
         var name = header ? nameof(Druk.Table.Header) : nameof(Druk.Table.Rows);
         var taken = new Taken[grid.Length];
+        var columns = header ? [] : table.Columns.Select(column => column.Style is null ? place : place.With(column.Style)).ToArray();
         var group = 0; // the row after the last one that a cell reaches into from here
         for (var row = 0; row < rows.Count; row++)
         {
@@ -77,7 +80,9 @@ internal sealed partial class Flow
                 _path.Add(new(name, row, nameof(TableRow.Cells), index));
                 var own = cell.Background is { } mine ? _notes.Solid(mine) : fill;
                 Open(cell, cell.Rows > 1 ? "restart" : null, new(top, null, cell.Rows == 1 ? bottom : null, null, null), own);
-                var inside = look.With(cell.Style, cell.Align ?? table.Columns[column].Align).Cell(Sum(column, cell.Columns) / 20.0 - table.Padding.Across, keep);
+                var around = header || table.Columns[column].Style is null ? look : columns[column].With(rows[row].Style);
+                var inside = around.With(cell.Style, cell.Align ?? table.Columns[column].Align).Cell(Sum(column, cell.Columns) / 20.0 - table.Padding.Across, keep);
+                if (!header && builder.Tail(row, column) is { } tail) inside = LineUp(inside, table.Columns[column].LineUpAt!.Value, tail);
                 Cell(cell.Content, inside with { Style = shared.Style(style, inside.Around.Style, 0) }, keep);
                 part.End();
                 _path.RemoveAt(_path.Count - 1);
@@ -98,6 +103,15 @@ internal sealed partial class Flow
 
         // One without thickness is there to say that no line is.
         Border? Edge(Line? line) => line is { Width: 0 } ? new(0, 0, 0) : Border.Of(line, _notes);
+    }
+
+    /// <summary>The place for a number that has a character in common with the others of its column, where there is this much room behind it.</summary>
+    private Place LineUp(Place cell, char mark, double tail)
+    {
+        // As Word has it, a number in a cell goes to a decimal tab stop by itself.
+        if (mark is ',' or '.' && cell.Width - tail - 0.5 is > 1 and var at) return cell with { Around = cell.Around with { Align = Align.Left }, LineUp = at };
+        _notes.Add(DocxChangeKind.LineUp, mark is ',' or '.' ? "Numbers stand at the right edge, because there is no room to line them up." : $"Numbers stand at the right edge and not with '{mark}' one under another. Word lines them up only with a comma or a full stop.");
+        return cell with { Around = cell.Around with { Align = Align.Right } };
     }
 
     private void Row(Row row, Place place, double before, double after, bool next)
@@ -188,7 +202,9 @@ internal sealed partial class Flow
     /// <param name="across">The lines between rows.</param>
     /// <param name="down">The lines between columns.</param>
     /// <param name="padding">Room in the cells.</param>
-    private int[] OpenTable(double left, double[] widths, Box box, Border? across, Border? down, Sides padding)
+    /// <param name="names">Whether the first column says what the rows are about.</param>
+    /// <param name="header">Whether the first row says what the columns are about.</param>
+    private int[] OpenTable(double left, double[] widths, Box box, Border? across, Border? down, Sides padding, bool names = false, bool header = false)
     {
         var grid = new int[widths.Length];
         double edge = 0;
@@ -217,6 +233,12 @@ internal sealed partial class Flow
         Twentieths("bottom", Lengths.Twips(padding.Bottom));
         Twentieths("right", Lengths.Twips(padding.Right));
         part.End();
+        if (names) // the same twice: as bits for old versions, and in words
+        {
+            part.Start("tblLook");
+            part.With("val", header ? "06A0" : "0680").With("firstRow", header ? 1 : 0).With("lastRow", 0).With("firstColumn", 1).With("lastColumn", 0).With("noHBand", 1).With("noVBand", 1);
+            part.End();
+        }
         part.End();
         part.Start("tblGrid");
         foreach (var width in grid)
