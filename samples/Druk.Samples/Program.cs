@@ -3,6 +3,17 @@ using Druk;
 using Druk.Pages;
 using Druk.Samples;
 
+// Shows one of the samples in the browser and follows the changes in its code: dotnet watch --project samples/Druk.Samples -f net11.0 -- --preview [invoice]
+if (args is ["--preview", .. var wanted])
+{
+    await Preview.Show(() => (wanted is [var one, ..] ? one : "") switch
+    {
+        "letter" => Letter.Make(), "report" => Report.Make(), "specimen" => Specimen.Make([]), "handbook" => Handbook.Make(), "statement" => Statement.Make(),
+        "graphics" => Graphics.Make(), "charts" => Charts.Make(), "electronic" => ElectronicInvoice.Make(), _ => Invoice.Make(),
+    });
+    return 0;
+}
+
 // Writes the sample documents to a folder: dotnet run -c Release --project samples/Druk.Samples -- folder [pictures...]
 var folder = args.Length > 0 ? args[0] : "artifacts/samples";
 Directory.CreateDirectory(folder);
@@ -26,6 +37,18 @@ foreach (var (name, make) in samples)
                 break;
         }
         if (standard is not (PdfStandard.Pdf17 or PdfStandard.PdfA3b)) continue;
+        clock = Stopwatch.GetTimestamp();
+        switch (make().ToSvg())
+        {
+            case SvgResult.Done done:
+                Console.WriteLine($"{name} as SVG: {done.Pages.Count} pages, {done.Pages.Sum(page => (long)page.Bytes.Length):N0} bytes, {Stopwatch.GetElapsedTime(clock).TotalMilliseconds:0} ms");
+                foreach (var page in done.Pages.Take(3)) File.WriteAllBytes(Path.Combine(folder, $"{name}-{page.Number}.svg"), page.Bytes);
+                break;
+            case SvgResult.Rejected rejected:
+                failed++;
+                Console.WriteLine($"{name} as SVG: {rejected.Reason}: {rejected.Message}");
+                break;
+        }
         clock = Stopwatch.GetTimestamp();
         switch (make().ToDocx())
         {

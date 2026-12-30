@@ -14,6 +14,7 @@
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
     resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them
+                and draws the pages that Druk made as SVG, which have to look like PDFium's drawing of the PDF
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
@@ -21,6 +22,7 @@
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx.
 """
+import glob
 import json
 import os
 import re
@@ -390,6 +392,54 @@ def drawing(job):
     return problems
 
 
+def pages(file):
+    """Pages as SVG, drawn by resvg, against the PDF of the same document drawn by PDFium. Then what else is wrong with them, and how much the worst one differs."""
+    import io
+    from xml.etree import ElementTree
+
+    import pypdfium2
+    import resvg_py
+    from PIL import Image
+
+    problems, worst = [], (0, 0, "")
+    pdf = pypdfium2.PdfDocument(file)
+    drawings = sorted(file.parent.glob(glob.escape(file.stem) + ".*.svg"), key=lambda one: int(one.stem.rsplit(".", 1)[1]))
+    if not drawings or len(drawings) < min(12, len(pdf)):
+        problems.append(f"svg: {file.name}: {len(drawings)} pages of {len(pdf)}")
+    for one in drawings:
+        page = pdf[int(one.stem.rsplit(".", 1)[1]) - 1]
+        said = one.read_text("utf-8")
+        for element in ElementTree.fromstring(said).iter():
+            leads = [value for name, value in element.attrib.items() if name.endswith("href")]
+            if element.tag.split("}")[1] in ("script", "style", "foreignObject") or any(name.startswith("on") for name in element.attrib):
+                problems.append(f"svg: {one.name}: has {element.tag}")
+            if not element.tag.endswith("}a") and any(not lead.startswith(("#", "data:image/png;base64,", "data:image/jpeg;base64,")) for lead in leads):
+                problems.append(f"svg: {one.name}: leads to {leads}")
+        zoom = max(1.5, min(8, 400 / max(page.get_size())))
+        wanted = np.asarray(page.render(scale=zoom).to_pil().convert("RGB")).astype(float)
+        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=said, width=wanted.shape[1], height=wanted.shape[0], background="white", skip_system_fonts=True)))) as image:
+            drawn = np.asarray(image.convert("RGB")).astype(float)
+        if drawn.shape != wanted.shape:
+            problems.append(f"svg: {one.name}: {drawn.shape} not {wanted.shape}")
+            continue
+        part, most = difference(drawn, wanted)
+        worst = max(worst, (part, most, one.name))
+        if part > 0.002:
+            problems.append(f"svg: {one.name}: differs in {part:.2%}, at most by {most:.0f}")
+    return problems, worst, len(drawings)
+
+
+def shown(answers):
+    """The problems of all documents drawn as SVG, and at the end how far the two are from each other."""
+    total, all_worst = 0, []
+    for problems, worst, count in answers:
+        total += count
+        all_worst.append(worst)
+        yield problems
+    if all_worst := sorted(all_worst, reverse=True):
+        print(f"{total} pages as SVG; the documents that differ most: " + ", ".join(f"{name} in {part:.3%} by {most:.0f}" for part, most, name in all_worst[:4]))
+
+
 def picture(job):
     file, source = job
     import pypdfium2
@@ -427,7 +477,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx"):
+    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -511,7 +561,7 @@ def main():
     fonts = Path(os.environ["DRUK_FONTS"]) if os.environ.get("DRUK_FONTS") else None
     partial = "--part" in sys.argv
     problems = [] if partial else missing(folder, pictures, fonts)
-    every = sorted(file for file in folder.rglob("*.pdf") if file.parent.name != "locked")
+    every = sorted(file for file in folder.rglob("*.pdf") if file.parent.name not in ("locked", "svg"))
     with ThreadPoolExecutor(WORKERS) as threads, ProcessPoolExecutor(WORKERS, get_context("spawn")) as processes:
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
         texts = sorted((folder / "text").glob("*.pdf"))
@@ -537,6 +587,8 @@ def main():
         if os.environ.get("DRUK_DRAWINGS"):
             drawings = sorted((folder / "drawings").glob("*.pdf"))
             jobs.append(("files with fifty drawings each", processes.map(drawing, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in drawings]), len(drawings)))
+        vectors = sorted((folder / "svg").glob("*.pdf"))
+        jobs.append(("documents as SVG", shown(processes.map(pages, vectors, chunksize=4)), len(vectors)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
         closed = sorted((folder / "locked").glob("*.pdf"))

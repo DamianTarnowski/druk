@@ -27,11 +27,12 @@ internal sealed class Press
     private readonly Dictionary<Block, (double Width, Box Box)> _same = new(ReferenceEqualityComparer.Instance); // headers and footers that say the same on every page
     private readonly ByteWriter _operations = new(16_384); // of one page after another
     private readonly List<RefusedException> _mistakes = [];
+    private readonly Drawn? _drawn; // when somebody makes something else of the pages than a file
     private bool _counted; // whether a header or a footer says how many pages there are
 
-    private Press(Document document, PdfOptions options, CancellationToken ct, string? lost = null)
+    private Press(Document document, PdfOptions options, CancellationToken ct, string? lost = null, Drawn? drawn = null)
     {
-        (_document, _options) = (document, options);
+        (_document, _options, _drawn) = (document, options, drawn);
         var effort = _effort = new Effort(options.MaxPages, ct);
         if (options.IsAccessible) _structure = new();
         _shaper = new(document, _resources, options, effort, _structure is not null) { Lost = lost };
@@ -42,11 +43,15 @@ internal sealed class Press
         _around = new(Shaper.Combine(style with { Font = font }, Plain), Align.Left);
     }
 
-    public static PdfResult Print(Document document, PdfOptions options, CancellationToken ct)
+    /// <param name="document">The document.</param>
+    /// <param name="options">How to write it.</param>
+    /// <param name="ct">Stops the work.</param>
+    /// <param name="drawn">Takes the pages as they are drawn. Then there is no file, but everything is checked and refused as if there were.</param>
+    public static PdfResult Print(Document document, PdfOptions options, CancellationToken ct, Drawn? drawn = null)
     {
         try
         {
-            return new Press(document, options, ct).Print(ct);
+            return new Press(document, options, ct, drawn: drawn).Print(ct);
         }
         catch (RefusedException refusal)
         {
@@ -97,7 +102,7 @@ internal sealed class Press
         var places = new Dictionary<string, int>(StringComparer.Ordinal);
         var repeated = new Dictionary<string, int>(StringComparer.Ordinal); // blocks of headers and footers and the page where each was seen first
         var stands = new Dictionary<string, List<Area>>(StringComparer.Ordinal);
-        var targets = new Dictionary<string, string>(StringComparer.Ordinal);
+        var targets = new Dictionary<string, (int Page, string Place)>(StringComparer.Ordinal);
         var drawn = new HashSet<Box>(ReferenceEqualityComparer.Instance); // the header of a table comes back on every page, and starts where it is seen first
         var bookmarks = new List<(int Level, string Title, string Target)>();
         var links = new List<(int Page, List<(Sides Area, Lead Lead, Tag? Tag)> Links, string Dictionary)>();
@@ -106,7 +111,8 @@ internal sealed class Press
             ct.ThrowIfCancellationRequested();
             var page = pages[i];
             var (painter, edges) = Draw(page);
-            var content = file.AddStream("", painter.Operations);
+            var content = _drawn is null ? file.AddStream("", painter.Operations) : 0;
+            _drawn?.Sheets.Add(new(page.Setup, painter.Operations.ToArray(), painter.Links, painter.Marked));
             for (var j = 0; j < painter.Marked.Count; j++)
             {
                 var (box, left, top) = painter.Marked[j];
@@ -117,10 +123,10 @@ internal sealed class Press
                     if (marks.Id is not null && stands.TryGetValue(marks.Id, out var pieces)) pieces.Add(new(i + 1, left, top, marks.Width, box.Height));
                     continue;
                 }
-                var target = $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]";
+                var target = (i, $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]");
                 if (marks.Note > 0) targets.TryAdd(Builder.NameOfNote(marks.Note), target);
                 if (marks.Heading > 0 && _shaper.Places.Count > 0) targets[Builder.NameOf(marks.Heading)] = target;
-                if (marks.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
+                if (marks.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target.Item2));
                 if (marks.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
                 if (j < edges) repeated[id] = i;
                 if (!places.TryAdd(id, i + 1)) throw new RefusedException(PdfRejection.WrongLink, $"Two blocks have the Id '{id}'.");
@@ -132,7 +138,8 @@ internal sealed class Press
         }
         foreach (var (page, areas, dictionary) in links) file.Set(numbers[page], dictionary + Annotations(file, areas, targets, page, pages[page].Setup.Height, ct) + ">>");
         file.Set(tree, $"<</Type /Pages /Count {numbers.Length} /Kids [{string.Join(' ', numbers.Select(number => $"{number} 0 R"))}]>>");
-        _resources.Write(file, resources);
+        if (_drawn is null) _resources.Write(file, resources);
+        else foreach (var (name, target) in targets) _drawn.Targets[name] = target.Page;
 
         var root = new StringBuilder($"<</Type /Catalog /Pages {tree} 0 R");
         if (!string.IsNullOrEmpty(_document.Language)) root.Append(" /Lang ").Append(PdfFile.TextString(_document.Language));
@@ -148,7 +155,9 @@ internal sealed class Press
         if (file.IsProtected) root.Append(" /Extensions <</ADBE <</BaseVersion /1.7 /ExtensionLevel 8>>>>"); // what programs from before PDF 2.0 call this encryption
         root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options), pack: false)).Append(" 0 R>>");
         file.Set(catalogue, root.ToString());
-        return new(file.Finish(catalogue, file.Add(Metadata.Info(_document))), pages.Count, places, [.. _shaper.Replaced]) { Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal) };
+        var info = file.Add(Metadata.Info(_document));
+        if (_drawn is not null) _drawn.Resources = _resources;
+        return new(_drawn is null ? file.Finish(catalogue, info) : [], pages.Count, places, [.. _shaper.Replaced]) { Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal) };
     }
 
     /// <summary>What a document has to say about itself before anybody can hear it.</summary>
@@ -463,7 +472,7 @@ internal sealed class Press
         painter.Aside(Painter.Watermark, () => painter.Turned(x, y, angle, () => shape.Draw(painter, line, Align.Left, x - line.Width / 2, y - line.Height / 2, line.Width)));
     }
 
-    private string Annotations(PdfFile file, List<(Sides Area, Lead Lead, Tag? Tag)> links, Dictionary<string, string> targets, int page, double height, CancellationToken ct)
+    private string Annotations(PdfFile file, List<(Sides Area, Lead Lead, Tag? Tag)> links, Dictionary<string, (int Page, string Place)> targets, int page, double height, CancellationToken ct)
     {
         if (links.Count == 0) return "";
         var text = new StringBuilder(" /Annots [");
@@ -472,7 +481,7 @@ internal sealed class Press
             var (target, said) = (lead.Target, lead.Text);
             string action;
             if (!target.StartsWith('#')) action = $"/A <</S /URI /URI {PdfFile.Literal(target)}>>";
-            else if (targets.TryGetValue(target[1..], out var place)) action = "/Dest " + place;
+            else if (targets.TryGetValue(target[1..], out var found)) action = "/Dest " + found.Place;
             else throw Lost(target, ct);
             var number = file.Reserve();
             if (tag is not null) action += $" /Contents {PdfFile.TextString(Short(said.Length > 0 ? said : target))}{_structure!.Annotate(tag, page, number)}";

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Preview</title>
+<link rel="icon" href="data:,">
+<style nonce="{once}">
+:root { color-scheme: light dark; --back: light-dark(#e9ebee, #17191c); --bar: light-dark(#ffffff, #23262a); --ink: light-dark(#1f2328, #e4e7ea); --soft: light-dark(#5d6670, #9aa3ad); --edge: light-dark(#d4d8dd, #363a40); --mark: light-dark(#1959b8, #7db0ff); --wrong: light-dark(#b3261e, #ff9a92); --wrong-back: light-dark(#fdf0ef, #2e1f1f); }
+:root.light { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--back); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 4px 18px; flex-wrap: wrap; min-height: 46px; padding: 6px 16px; background: var(--bar); border-bottom: 1px solid var(--edge); }
+h1 { flex: 1 1 160px; min-width: 0; margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group { display: flex; align-items: center; gap: 2px; color: var(--soft); font-variant-numeric: tabular-nums; }
+button, .link { min-width: 30px; height: 30px; padding: 0 9px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; line-height: 30px; text-decoration: none; cursor: pointer; }
+button:hover, .link:hover { background: light-dark(#0000000f, #ffffff14); }
+button[aria-pressed=true] { background: var(--mark); color: light-dark(#fff, #10131a); }
+:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
+#size { min-width: 58px; }
+#page { width: 46px; height: 28px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: right; padding: 0 6px; }
+#count { margin-left: 5px; }
+#away { display: none; padding: 7px 16px; background: light-dark(#fff4d6, #3a3117); border-bottom: 1px solid var(--edge); }
+.away #away { display: block; }
+#problems:empty { display: none; }
+#problems { max-width: 860px; margin: 24px auto 0; padding: 0 16px; }
+.problem { margin-bottom: 10px; padding: 12px 16px; background: var(--wrong-back); border: 1px solid var(--edge); border-radius: 8px; }
+.problem b { color: var(--wrong); }
+.problem code { display: inline-block; margin-top: 6px; padding: 1px 6px; border-radius: 4px; background: light-dark(#0000000d, #ffffff14); font: 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.problem p { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.problem pre { margin: 10px 0 0; overflow: auto; max-height: 45vh; color: var(--soft); font: 12px/1.5 ui-monospace, Consolas, monospace; }
+#note { margin: 14px 0 0; color: var(--soft); text-align: center; }
+main { width: max-content; min-width: 100%; padding: 24px 16px 60px; }
+main.old { opacity: .45; }
+.sheet { position: relative; margin: 0 auto 34px; background: #fff; box-shadow: 0 1px 2px #0003, 0 4px 14px #0000001f; }
+.sheet > svg { display: block; width: 100%; height: 100%; }
+.sheet::after { content: attr(data-number); position: absolute; top: 100%; left: 0; right: 0; padding-top: 5px; color: var(--soft); font-size: 12px; text-align: center; }
+.druk-block { cursor: copy; }
+.druk-block:hover { fill: #1959b8; fill-opacity: .1; }
+#way { position: fixed; z-index: 3; display: none; max-width: 70vw; padding: 4px 9px; border-radius: 6px; background: #1f2328; color: #fff; font: 12px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; pointer-events: none; }
+@media print { header, #away, #problems, #way { display: none !important; } main { padding: 0; } .sheet { margin: 0; box-shadow: none; break-after: page; } .sheet::after { content: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Preview</h1>
+  <div class="group"><input id="page" inputmode="numeric" value="1" aria-label="Page"><span id="count"></span></div>
+  <div class="group"><button id="less" title="Smaller (-)" aria-label="Smaller">−</button><button id="size" title="Actual size (0)">100%</button><button id="more" title="Larger (+)" aria-label="Larger">+</button><button id="fit" title="As wide as the window (w)">Fit</button></div>
+  <div class="group"><button id="blocks" aria-pressed="false" title="Lines around every block; point at one to see where in the document it is (b)">Blocks</button><button id="theme" title="Light or dark">Theme</button><a class="link" href="document.pdf" target="_blank" title="The file itself">PDF</a></div>
+</header>
+<div id="away" role="status">The program is not running. The page comes back by itself when it does.</div>
+<div id="problems" role="alert"></div>
+<main id="pages"></main>
+<div id="way"></div>
+<script nonce="{once}">
+"use strict";
+const by = id => document.getElementById(id), root = document.documentElement, main = by("pages");
+const keep = (name, value) => { try { value === undefined || localStorage.setItem("druk-" + name, value); return localStorage.getItem("druk-" + name); } catch { return null; } };
+const Inch = 96 / 72, Few = 30; // so many pages are all there at once, and more come as they are needed
+let sheets = [], zoom = Number(keep("zoom")) || 1, blocks = keep("blocks") === "1", seen = "", round = 0;
+
+// Pages
+
+async function refresh() {
+  const now = ++round;
+  let state;
+  try { state = await (await fetch("state" + ask(), { cache: "no-store" })).json(); } catch { return; }
+  if (now !== round) return;
+  problems(state.problems);
+  main.classList.toggle("old", state.problems.length > 0);
+  if (state.problems.length > 0) return; // the pages from before stay, to have something to compare with
+  document.title = state.title || "Preview";
+  by("title").textContent = document.title;
+  by("count").textContent = "/ " + state.pages.length;
+  while (sheets.length > state.pages.length) { const gone = sheets.pop(); watcher.unobserve(gone.place); gone.place.remove(); }
+  state.pages.forEach(([width, height], i) => {
+    let sheet = sheets[i];
+    if (!sheet) {
+      sheet = sheets[i] = { place: document.createElement("div"), text: "", near: false };
+      sheet.place.className = "sheet";
+      sheet.place.dataset.number = i + 1;
+      main.append(sheet.place);
+      watcher.observe(sheet.place);
+    }
+    [sheet.width, sheet.height] = [width, height];
+  });
+  measure();
+  if (first) { first = false; scrollTo(...(sessionStorage.getItem("druk-place") || "0 0").split(" ").map(Number)); }
+  sheets.forEach((sheet, i) => { if (sheet.near || sheets.length <= Few) load(sheet, i); });
+  where();
+}
+let first = true;
+
+const ask = () => blocks ? "?blocks=1" : "";
+
+async function load(sheet, i) {
+  const now = round;
+  let text;
+  try {
+    const answer = await fetch(`pages/${i + 1}.svg${ask()}`, { cache: "no-store" });
+    if (!answer.ok) { if (answer.status === 404 && now === round) setTimeout(() => now === round && refresh(), 500); return; }
+    text = await answer.text();
+  } catch { return; }
+  if (now !== round || text === sheet.text) return;
+  const picture = new DOMParser().parseFromString(text, "image/svg+xml").documentElement;
+  if (picture.localName !== "svg") return;
+  for (const title of picture.querySelectorAll(".druk-block > title")) { ways.set(title.parentNode, title.textContent); title.remove(); }
+  sheet.text = text;
+  sheet.place.replaceChildren(document.adoptNode(picture)); // the same elements, so that the ways still belong to them
+}
+const ways = new WeakMap(); // where in the document the blocks are
+
+const watcher = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    const i = target.dataset.number - 1, sheet = sheets[i];
+    if (!sheet || sheet.place !== target) continue;
+    sheet.near = isIntersecting;
+    if (sheets.length <= Few) continue;
+    if (isIntersecting) load(sheet, i);
+    else { sheet.text = ""; target.replaceChildren(); }
+  }
+}, { rootMargin: "1200px" });
+
+function problems(list) {
+  const cards = list.map(({ kind, message, where, details }) => {
+    const card = document.createElement("div");
+    card.className = "problem";
+    const add = (name, text) => { if (!text) return; const one = document.createElement(name); one.textContent = text; card.append(one); };
+    add("b", kind); add("p", message); add("code", where); add("pre", details);
+    return card;
+  });
+  if (cards.length > 0 && sheets.length > 0) { const note = document.createElement("p"); note.id = "note"; note.textContent = "Below are the pages from before."; cards.push(note); }
+  by("problems").replaceChildren(...cards);
+}
+
+// Size and place
+
+function measure() {
+  for (const { place, width, height } of sheets) { place.style.width = width * Inch * zoom + "px"; place.style.height = height * Inch * zoom + "px"; }
+  by("size").textContent = Math.round(zoom * 100) + "%";
+}
+
+function enlarge(to) {
+  const i = current(), top = by("title").parentNode.offsetHeight;
+  const before = sheets[i]?.place.getBoundingClientRect(), share = before ? (top - before.top) / before.height : 0;
+  zoom = Math.min(8, Math.max(0.1, to));
+  keep("zoom", zoom);
+  measure();
+  if (before) { const after = sheets[i].place.getBoundingClientRect(); scrollBy(0, after.top + share * after.height - top); }
+}
+const wide = () => (root.clientWidth - 32) / (Inch * Math.max(1, ...sheets.map(sheet => sheet.width)));
+
+function current() {
+  const middle = innerHeight / 2;
+  let i = 0;
+  while (i + 1 < sheets.length && sheets[i + 1].place.getBoundingClientRect().top < middle) i++;
+  return i;
+}
+const go = i => { const place = sheets[Math.min(sheets.length, Math.max(1, i)) - 1]?.place; if (place) scrollTo(scrollX, place.getBoundingClientRect().top + scrollY - by("title").parentNode.offsetHeight - 12); };
+function where() { if (document.activeElement !== by("page")) by("page").value = sheets.length ? current() + 1 : ""; }
+addEventListener("scroll", () => { where(); if (!first) sessionStorage.setItem("druk-place", scrollX + " " + scrollY); }, { passive: true });
+
+by("page").addEventListener("change", event => { go(parseInt(event.target.value) || 1); event.target.blur(); });
+by("less").onclick = () => enlarge(zoom / 1.2);
+by("more").onclick = () => enlarge(zoom * 1.2);
+by("size").onclick = () => enlarge(1);
+by("fit").onclick = () => enlarge(wide());
+by("blocks").onclick = () => { blocks = !blocks; keep("blocks", blocks ? 1 : 0); press(); refresh(); };
+const press = () => { by("blocks").setAttribute("aria-pressed", blocks); by("way").style.display = "none"; };
+const dress = theme => { root.className = theme || ""; };
+by("theme").onclick = () => { const dark = root.className ? root.className === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; dress(keep("theme", dark ? "light" : "dark") || (dark ? "light" : "dark")); };
+addEventListener("keydown", event => {
+  if (event.target === by("page") || event.ctrlKey || event.metaKey || event.altKey) return;
+  const button = { "-": "less", "+": "more", "=": "more", "0": "size", w: "fit", b: "blocks" }[event.key];
+  if (button) by(button).click();
+});
+addEventListener("wheel", event => { if (event.ctrlKey) { event.preventDefault(); enlarge(zoom * Math.exp(-event.deltaY / 400)); } }, { passive: false });
+
+// What is under the pointer
+
+main.addEventListener("pointermove", event => {
+  const way = ways.get(event.target), label = by("way");
+  label.style.display = way ? "block" : "none";
+  if (!way) return;
+  label.textContent = way;
+  label.style.left = Math.min(event.clientX + 14, innerWidth - label.offsetWidth - 8) + "px";
+  label.style.top = (event.clientY + 34 > innerHeight ? event.clientY - 32 : event.clientY + 16) + "px";
+});
+main.addEventListener("pointerleave", () => { by("way").style.display = "none"; });
+main.addEventListener("click", event => {
+  const link = event.target.closest("a"), way = ways.get(event.target);
+  if (way) navigator.clipboard?.writeText(way).then(() => { by("way").textContent = "Copied"; }, () => { });
+  if (!link) return;
+  event.preventDefault();
+  const to = link.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
+  if (to.startsWith("#page-")) go(Number(to.slice(6)));
+  else open(to, "_blank", "noopener");
+});
+
+// The program
+
+const events = new EventSource("events");
+events.onmessage = ({ data }) => { document.body.classList.remove("away"); if (data !== seen) { seen = data; refresh(); } };
+events.onerror = () => { document.body.classList.add("away"); if (events.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 2000); };
+dress(keep("theme"));
+press();
+</script>
+</body>
+</html>

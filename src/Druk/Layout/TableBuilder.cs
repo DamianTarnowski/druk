@@ -78,7 +78,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         // Only the footer that ends the table is part of the document; the others would give its names again.
         static void Unname(Box box)
         {
-            if (box.Marks is { } marks) box.Marks = new(null, marks.Width);
+            if (box.Marks is { } marks) box.Marks = new(null, marks.Width, Way: marks.Way);
         }
     }
 

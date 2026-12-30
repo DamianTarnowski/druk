@@ -80,6 +80,9 @@ public sealed class Font
     /// <summary>Whether the outlines are PostScript ones, which a PDF holds in another way.</summary>
     internal bool IsCompact => _compact is not null;
 
+    /// <summary>The PostScript outlines, when it has them.</summary>
+    internal CompactFont? Compact => _compact;
+
     internal bool IsFixedPitch { get; }
     internal int UnitsPerEm { get; }
     internal int GlyphCount { get; }
@@ -124,6 +127,9 @@ public sealed class Font
         var glyph = _wideMap ? InWideMap(character) : InNarrowMap(character);
         return glyph < GlyphCount ? (ushort)glyph : (ushort)0;
     }
+
+    /// <summary>Where a glyph starts to the right of the pen.</summary>
+    internal int Bearing(ushort glyph) => _hmtx.S16(glyph < _metrics ? 4 * glyph + 2 : 4 * _metrics + 2 * (glyph - _metrics));
 
     internal int Advance(ushort glyph) => _hmtx.U16(4 * Math.Min(glyph, _metrics - 1));
 
@@ -273,7 +279,8 @@ public sealed class Font
         return glyph == 0 ? 0u : (ushort)(glyph + delta);
     }
 
-    private ReadOnlySpan<byte> GlyphData(ushort glyph)
+    /// <summary>The outline of a glyph as the table <c>glyf</c> has it. Only for a font whose outlines are not <see cref="Compact"/>.</summary>
+    internal ReadOnlySpan<byte> GlyphData(ushort glyph)
     {
         long start = _longOffsets ? _loca.U32(4 * glyph) : 2L * _loca.U16(2 * glyph);
         long end = _longOffsets ? _loca.U32(4 * glyph + 4) : 2L * _loca.U16(2 * glyph + 2);

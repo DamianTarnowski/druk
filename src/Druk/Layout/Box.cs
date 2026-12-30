@@ -12,7 +12,8 @@ internal readonly record struct Cut(Box First, Box Rest);
 /// <param name="Heading">Which of the headings of the document it is, counted from 1, or 0.</param>
 /// <param name="GoesOn">Whether it is not the beginning of the block, which is on a page before.</param>
 /// <param name="Note">Which of the notes of the document it is, counted from 1, or 0.</param>
-internal sealed record Marks(string? Id, double Width, (int Level, string Title)? Bookmark = null, int Heading = 0, bool GoesOn = false, int Note = 0);
+/// <param name="Way">Where in the document it is, such as <c>Body[4]</c>. Only when a line is drawn around every block.</param>
+internal sealed record Marks(string? Id, double Width, (int Level, string Title)? Bookmark = null, int Heading = 0, bool GoesOn = false, int Note = 0, string? Way = null);
 
 /// <summary>Something with its size already known: a block that has been laid out for a certain width.</summary>
 internal abstract class Box
@@ -95,7 +96,7 @@ internal abstract class Box
         if (cut is not { } parts) return null;
         (parts.First.Before, parts.First.LinesBefore, parts.First.Marks, parts.First.Solid, parts.First.Tag) = (Before, LinesBefore, Marks, Solid, Tag);
         (parts.Rest.After, parts.Rest.KeepWithNext, parts.Rest.Solid, parts.Rest.Tag) = (After, KeepWithNext, Solid, Tag);
-        if (Marks is not null) parts.Rest.Marks = Marks.GoesOn ? Marks : new(Marks.Id, Marks.Width, GoesOn: true);
+        if (Marks is not null) parts.Rest.Marks = Marks.GoesOn ? Marks : new(Marks.Id, Marks.Width, GoesOn: true, Way: Marks.Way);
         return cut;
     }
 }
