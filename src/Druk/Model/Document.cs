@@ -27,6 +27,12 @@ public sealed record Document
     /// <summary>The look of headings, level 1 first. Levels without an entry use the last one.</summary>
     public IReadOnlyList<TextStyle> Headings { get; init => field = Fixed<TextStyle>.Of(value); } = Fixed<TextStyle>.Of([new() { Size = 18, Bold = true }, new() { Size = 14, Bold = true }, new() { Size = 11.5, Bold = true }]);
 
+    /// <summary>
+    /// How headings are numbered, level 1 first, such as <c>{1}.</c> and <c>{1}.{2}</c>. Levels without an entry have no numbers, and so has none unless this is set.
+    /// The numbers stand in bookmarks and in the list of contents as well, and <see cref="NumberOf"/> says them in the text.
+    /// </summary>
+    public IReadOnlyList<HeadingNumber> HeadingNumbers { get; init => field = Fixed<HeadingNumber>.Of(value); } = Fixed<HeadingNumber>.Empty;
+
     /// <summary>Room between the blocks of the body, in points.</summary>
     public double Gap { get; init; } = 6;
 

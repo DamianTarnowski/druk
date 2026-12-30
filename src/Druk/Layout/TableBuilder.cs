@@ -50,7 +50,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         RowGroup[] groups = [.. Groups(table.Rows, body, edges, around, Zone.Body)];
         builder.Parent = outside;
         var single = headerGroups.Count == 0 ? null : headerGroups.Count == 1 ? headerGroups[0] : Merge(headerGroups);
-        return new(new(table, edges, single, table.Footer is null ? null : Footers(edges, whole), whole), groups);
+        return new(new(table, edges, single, table.Footer is null ? null : Footers(edges, whole), whole) { Grouped = groups.Any(group => group.Level > 0) }, groups);
     }
 
     /// <summary>What makes the footer of a part. It is asked while the document is divided into pages, long after everything around the table has been laid out.</summary>
@@ -313,7 +313,13 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         for (int start = 0, end; start < rows.Count; start = end)
         {
             end = start + 1;
-            for (var row = start; row < end; row++) foreach (var place in places[row]) end = Math.Max(end, row + place.Cell.Rows);
+            for (var row = start; row < end; row++)
+            {
+                foreach (var place in places[row]) end = Math.Max(end, row + place.Cell.Rows);
+                if (zone != Zone.Body || rows[row].GroupLevel == 0) continue;
+                if (rows[row].GroupLevel is < 0 or > 100) throw Wrong($"Row {row + 1} is the heading of a group of level {rows[row].GroupLevel}. The levels start from 1.");
+                if (end - start > 1) throw Wrong($"Row {row + 1} is the heading of a group, and a cell over several rows ties it to others.");
+            }
             cells.Clear();
             var looks = new RowLook[end - start];
             for (var row = start; row < end; row++)
@@ -347,8 +353,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical));
                 }
             }
-            var keep = end < rows.Count && (rows[end - 1].KeepWithNext || rows[end].KeepWithPrevious);
-            groups.Add(new(RowGroup.TopsFor(cells, end - start, table.Padding), [.. cells], looks, keep) { Begin = start, End = end });
+            var level = zone == Zone.Body ? rows[start].GroupLevel : 0;
+            var keep = end < rows.Count && (rows[end - 1].KeepWithNext || rows[end].KeepWithPrevious || level > 0);
+            groups.Add(new(RowGroup.TopsFor(cells, end - start, table.Padding), [.. cells], looks, keep) { Begin = start, End = end, Level = level });
         }
         builder.Parent = part;
         return groups;

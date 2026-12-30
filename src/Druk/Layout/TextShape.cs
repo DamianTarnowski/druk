@@ -440,6 +440,19 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     }
 }
 
+/// <summary>What a header or a footer may say of its page.</summary>
+/// <param name="number">Its number.</param>
+/// <param name="count">How many pages there are.</param>
+/// <param name="titles">The headings that the page is about, level 1 first.</param>
+internal sealed class OnPage(int number, int count, string?[] titles)
+{
+    public int Number => number;
+
+    public int Count => count;
+
+    public string?[] Titles => titles;
+}
+
 /// <summary>Turns the contents of a paragraph into glyphs.</summary>
 internal sealed class Shaper(Document document, Resources resources, PdfOptions options, Effort effort, bool tagged)
 {
@@ -463,14 +476,20 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private readonly (TextStyle Look, Run Run)[] _lastRuns = new (TextStyle, Run)[16];
     private readonly Run[]?[] _only = new Run[]?[16];
 
-    /// <summary>What <see cref="PageNumber"/> and <see cref="PageCount"/> say here, or nothing outside headers and footers.</summary>
-    public (int Number, int Count)? Page { get; set; }
+    /// <summary>What <see cref="PageNumber"/>, <see cref="PageCount"/> and <see cref="RunningTitle"/> say here, or nothing outside headers and footers.</summary>
+    public OnPage? Page { get; set; }
+
+    /// <summary>The headings of the document.</summary>
+    public Chapters Chapters { get; } = new(document, effort);
 
     /// <summary>Whether the number of the page has been printed since this was last cleared.</summary>
     public bool SaidNumber { get; set; }
 
     /// <summary>Whether the number of all pages has been printed since this was last cleared.</summary>
     public bool SaidCount { get; set; }
+
+    /// <summary>Whether the title of a section has been printed since this was last cleared.</summary>
+    public bool SaidTitle { get; set; }
 
     /// <summary>A target known to lead nowhere, to be refused where it stands.</summary>
     public string? Lost { get; init; }
@@ -684,19 +703,29 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 case Link link:
                     Flatten(link.Content, Checked(link.Style, style), new(CheckTarget(link.Target), tagged ? Builder.Plain(link.Content) : ""), pieces, depth + 1);
                     break;
-                case PageNumber number:
+                case PageNumber here:
                     SaidNumber = true;
-                    pieces.Add(new(OnPage().Number.ToString(CultureInfo.InvariantCulture), Checked(number.Style, style), lead));
+                    pieces.Add(new(Numbers().Number.ToString(CultureInfo.InvariantCulture), Checked(here.Style, style), lead));
                     break;
                 case PageCount count:
                     SaidCount = true;
-                    pieces.Add(new(OnPage().Count.ToString(CultureInfo.InvariantCulture), Checked(count.Style, style), lead));
+                    pieces.Add(new(Numbers().Count.ToString(CultureInfo.InvariantCulture), Checked(count.Style, style), lead));
                     break;
                 case PageOf place:
                     if (string.IsNullOrEmpty(place.Id) || "#" + place.Id == Lost) throw LeadsNowhere("#" + place.Id);
                     if (!Places.TryGetValue(place.Id, out var known)) Places[place.Id] = known = (0, 1);
                     // Room for more digits is made of spaces as wide as one.
                     pieces.Add(new(known.Page.ToString(CultureInfo.InvariantCulture).PadLeft(known.Length, '\u2007'), Checked(place.Style, style), lead));
+                    break;
+                case NumberOf number:
+                    var said = Chapters.Number(number.Id) ?? throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{number.Id}', and no numbered heading has this Id.");
+                    pieces.Add(new(said, Checked(number.Style, style), lead));
+                    break;
+                case RunningTitle title:
+                    if (title.Level is < 1 or > 6) throw new RefusedException(PdfRejection.WrongNumber, $"There are no headings of level {title.Level}. The levels are 1 to 6.");
+                    if (Page is null) throw new RefusedException(PdfRejection.Misplaced, "Titles of sections work only in headers and footers.");
+                    SaidTitle = true;
+                    if (Page.Titles[title.Level - 1] is { Length: > 0 } words) pieces.Add(new(Accents.Compose(words), Checked(title.Style, style), lead));
                     break;
                 case Leader leader:
                     effort.Add(Effort.Block); // it can fill a line with more than it says
@@ -710,7 +739,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         }
     }
 
-    private (int Number, int Count) OnPage() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
+    private OnPage Numbers() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
 
     private static TextStyle Checked(TextStyle? style, TextStyle under)
     {

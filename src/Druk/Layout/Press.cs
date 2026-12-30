@@ -287,49 +287,96 @@ internal sealed class Press
     private List<Page> Divide(List<Section> sections, int count, Dictionary<(int Page, int Section), (double Above, double Below)> taken, CancellationToken ct)
     {
         var pages = new List<Page>();
+        var titles = new string?[6]; // of the sections that go on to the next page
+        var seen = -1; // how many pages have been looked through for them, or -1 until somebody asks
         foreach (var (section, (setup, where, body)) in sections.Index())
             for (Box? rest = body; rest is not null;)
             {
                 ct.ThrowIfCancellationRequested();
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
                 var first = pages.Count == 0;
-                var header = first && setup.FirstHeader is not null ? Edge(setup.FirstHeader, nameof(PageSetup.FirstHeader)) : Edge(setup.Header, nameof(PageSetup.Header));
-                var footer = first && setup.FirstFooter is not null ? Edge(setup.FirstFooter, nameof(PageSetup.FirstFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
-                var (above, below) = (Room(header), Room(footer));
-                var before = taken.GetValueOrDefault((pages.Count, section));
-                taken[(pages.Count, section)] = (above, below) = (Math.Max(above, before.Above), Math.Max(below, before.Below));
-                var room = setup.Height - setup.Margins.Down - above - below;
-                if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
-                var here = rest;
-                if (rest.Height <= room + 0.01) rest = null;
-                else if (rest.Least <= room + 0.01) (here, rest) = (rest.Shorten(room), null);
-                else
+                if (seen >= 0) GoOn();
+                var here = titles; // of the sections that this page is about, as far as is known
+                for (double? before = null; ;)
                 {
-                    var cut = rest.Split(room, true)
-                        ?? throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are."));
-                    (here, rest) = (cut.First, cut.Rest.Nothing ? null : cut.Rest);
-                }
-                pages.Add(new(setup, header, footer, setup.Margins.Top + above, here));
+                    var (asked, sure) = (false, seen >= 0);
+                    var header = first && setup.FirstHeader is not null ? Edge(setup.FirstHeader, nameof(PageSetup.FirstHeader)) : Edge(setup.Header, nameof(PageSetup.Header));
+                    var footer = first && setup.FirstFooter is not null ? Edge(setup.FirstFooter, nameof(PageSetup.FirstFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
+                    var (above, below) = (Room(header), Room(footer));
+                    var given = taken.GetValueOrDefault((pages.Count, section));
+                    taken[(pages.Count, section)] = (above, below) = (Math.Max(above, given.Above), Math.Max(below, given.Below));
+                    var room = setup.Height - setup.Margins.Down - above - below;
+                    if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
+                    var (now, left) = Take(rest, room);
+                    if (asked && room != before)
+                    {
+                        // What the page is about is known only now. When its titles take more room than was thought, less stands on it, and that is looked at again.
+                        GoOn();
+                        var found = Titles(now);
+                        if (!sure || !found.AsSpan().SequenceEqual(here))
+                        {
+                            (here, before) = (found, room);
+                            continue;
+                        }
+                    }
+                    pages.Add(new(setup, header, footer, setup.Margins.Top + above, now));
+                    rest = left;
+                    break;
 
-                Box? Edge(Block? block, string name)
-                {
-                    if (block is null) return null;
-                    var width = setup.Width - setup.Margins.Across;
-                    if (_same.TryGetValue(block, out var known) && known.Width == width) return known.Box;
-                    (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount) = ((pages.Count + 1, count), false, false);
-                    _builder.Way.Enter(where);
-                    _builder.Way.Enter(name);
-                    var box = _builder.Build(block, width, _around);
-                    _builder.Way.Back(0);
-                    _shaper.Page = null;
-                    _counted |= _shaper.SaidCount;
-                    if (!_shaper.SaidNumber && !_shaper.SaidCount) _same[block] = (width, box);
-                    return box;
+                    Box? Edge(Block? block, string name)
+                    {
+                        if (block is null) return null;
+                        var width = setup.Width - setup.Margins.Across;
+                        if (_same.TryGetValue(block, out var known) && known.Width == width) return known.Box;
+                        (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount, _shaper.SaidTitle) = (new(pages.Count + 1, count, here), false, false, false);
+                        _builder.Way.Enter(where);
+                        _builder.Way.Enter(name);
+                        var box = _builder.Build(block, width, _around);
+                        _builder.Way.Back(0);
+                        _shaper.Page = null;
+                        _counted |= _shaper.SaidCount;
+                        asked |= _shaper.SaidTitle;
+                        if (!_shaper.SaidNumber && !_shaper.SaidCount && !_shaper.SaidTitle) _same[block] = (width, box);
+                        return box;
+                    }
                 }
 
                 double Room(Box? box) => box is { Height: > 0 } ? box.Height + setup.Gap : 0;
             }
         return pages;
+
+        (Box Here, Box? After) Take(Box rest, double room)
+        {
+            if (rest.Height <= room + 0.01) return (rest, null);
+            if (rest.Least <= room + 0.01) return (rest.Shorten(room), null);
+            var cut = rest.Split(room, true)
+                ?? throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are."));
+            return (cut.First, cut.Rest.Nothing ? null : cut.Rest);
+        }
+
+        // Sees what the pages so far were about.
+        void GoOn()
+        {
+            for (seen = Math.Max(seen, 0); seen < pages.Count; seen++) pages[seen].Body.Visit(box => See(box, titles, null));
+        }
+
+        string?[] Titles(Box body)
+        {
+            var found = titles.ToArray();
+            var own = new bool[found.Length];
+            body.Visit(box => See(box, found, own));
+            return found;
+        }
+
+        // In the end these are the titles that go on. Told which of them the page has of its own, it finds those the page is about, and the first of a level stays.
+        static void See(Box box, string?[] titles, bool[]? own)
+        {
+            if (box.Marks is not { Bookmark: ({ } level, { Length: > 0 } title), GoesOn: false }) return;
+            if (own is null) Array.Clear(titles, level, titles.Length - level);
+            else if (own[level - 1]) return;
+            else own[level - 1] = true;
+            titles[level - 1] = title;
+        }
     }
 
     /// <summary>Draws a page. The first so many of the blocks that start on it belong to the header and the footer.</summary>

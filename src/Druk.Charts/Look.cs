@@ -7,7 +7,7 @@ public sealed record Look
     /// The colours of series, in the order in which they are given out. Any two that stand side by side in it differ enough for people who do not tell red from
     /// green. When there are more series than colours the chart is refused: nobody could tell them apart.
     /// </summary>
-    public IReadOnlyList<Colour> Colours { get; init; } = Usual;
+    public IReadOnlyList<Colour> Colours { get; init => field = [.. value ?? Usual]; } = Usual;
 
     /// <summary>The thin lines behind the bars.</summary>
     public Colour Grid { get; init; } = Colour.Hex("e2e2e2");
@@ -19,10 +19,10 @@ public sealed record Look
     public Colour Paper { get; init; } = Colour.White;
 
     /// <summary>What differs from the text around in names and in the numbers of the axis.</summary>
-    public TextStyle Small { get; init; } = new() { Size = 8, Colour = Colour.Hex("666666") };
+    public TextStyle Small { get; init => field = value ?? new(); } = new() { Size = 8, Colour = Colour.Hex("666666") };
 
     /// <summary>What differs from the text around in the values that are written beside what shows them.</summary>
-    public TextStyle Value { get; init; } = new() { Size = 8.5, Bold = true };
+    public TextStyle Value { get; init => field = value ?? new(); } = new() { Size = 8.5, Bold = true };
 
     /// <summary>How thick a bar is at the most, in points.</summary>
     public double BarWidth { get; init; } = 18;

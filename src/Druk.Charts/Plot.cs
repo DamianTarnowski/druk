@@ -48,13 +48,14 @@ internal sealed class Plot
         for (var i = 0; i < _chart.Series.Count; i++)
         {
             var one = _chart.Series[i] ?? throw _space.Refuse("A chart has a series that is null.");
-            var values = one.Values ?? throw Refuse($"The series '{one.Name}' has no numbers.");
+            var values = one.Values;
             if (values.Count != _chart.Names.Count) throw Refuse($"The series '{one.Name}' has {values.Count} numbers, and the chart has {_chart.Names.Count} names.");
             foreach (var value in values) if (!double.IsNaN(value)) Check(value, $"A number of '{one.Name}'");
             if (one.Colour is null && i >= _look.Colours.Count) throw Refuse($"The look of a chart has {_look.Colours.Count} colours, and '{one.Name}' would need another. Nobody could tell so many apart: join the smallest into one, or make several charts.");
             if (!_colours.TryAdd(one, one.Colour ?? _look.Colours[i])) throw Refuse($"The series '{one.Name}' is in the chart twice.");
             if (one is Bars bars) _bars.Add(bars);
-            else _trends.Add((Trend)one);
+            else if (one is Trend trend) _trends.Add(trend);
+            if (one is Bars { Highlight: { } best } && (best < 0 || best >= values.Count)) throw Refuse($"The series '{one.Name}' has {values.Count} bars, counted from 0, and is to have number {best} highlighted.");
         }
         foreach (var limit in _chart.Limits) Check((limit ?? throw _space.Refuse("A chart has a limit that is null.")).Value, $"The limit '{limit.Name}'");
         var axis = _chart.Axis;
@@ -84,7 +85,10 @@ internal sealed class Plot
             }
         foreach (var limit in _chart.Limits) (_low, _high) = (Math.Min(_low, limit.Value), Math.Max(_high, limit.Value));
         // Bars start at zero, and so does a filled line. Any other does, unless all of it would be squeezed into the upper half.
-        if (_bars.Count > 0 || _chart.Axis.From is null && _trends.Exists(trend => trend.Filled) || _low > 0 && _low < _high / 2 || _high < 0 && _high > _low / 2) (_low, _high) = (Math.Min(_low, 0), Math.Max(_high, 0));
+        if (_bars.Count > 0) (_low, _high) = (Math.Min(_low, 0), Math.Max(_high, 0));
+        var filled = _trends.Exists(trend => trend.Filled);
+        if (_chart.Axis.From is null && _low > 0 && (filled || _low < _high / 2)) _low = 0;
+        if (_chart.Axis.To is null && _high < 0 && (filled || _high > _low / 2)) _high = 0;
         if (_chart.Axis.From > _low || _chart.Axis.To < _high) throw Refuse($"The axis goes from {_chart.Axis.From ?? _low} to {_chart.Axis.To ?? _high}, and there are numbers from {_low} to {_high}. Whatever is outside would be missing.");
         Check(_low, "A sum of bars");
         Check(_high, "A sum of bars");
@@ -103,12 +107,13 @@ internal sealed class Plot
         var scale = Scale.Make(_low, _high, _chart.Axis with { Step = null }, Math.Clamp((int)(room / apart), 1, 8), _whole);
         if (_chart.Axis.Step is not { } step) return scale;
         if ((scale.To - scale.From) / step > 100) throw Refuse($"With a step of {step} the axis would have over 100 numbers.");
-        return Scale.Make(_low, _high, _chart.Axis, 1, _whole);
+        scale = Scale.Make(_low, _high, _chart.Axis, 1, _whole);
+        return scale.Ticks.Length > 0 ? scale : throw Refuse($"An axis from {scale.From} to {scale.To} has no multiple of {step} on it.");
     }
 
     private string Say(double value, int places, double most) => _chart.Axis.Format is { } format ? format(value) ?? "" : Scale.Write(value, places, _space.Language, most >= 10_000);
 
-    private string Say(double value) => Say(value, Math.Max(_places, Math.Abs(value) < 1e9 && _chart.Stacked ? Scale.Places([Math.Round(value, 6)]) : 0), Math.Max(-_low, _high));
+    private string Say(double value) => _chart.Format is { } format ? format(value) ?? "" : Say(value, Math.Max(_places, Math.Abs(value) < 1e9 && _chart.Stacked ? Scale.Places([Math.Round(value, 6)]) : 0), Math.Max(-_low, _high));
 
     private double Wide(string text, TextStyle style) => _space.Measure(text, style);
 
@@ -150,14 +155,14 @@ internal sealed class Plot
         var number = _value;
         if (labels.Count > 0)
         {
-            var (longest, wide, most) = labels.Select(label => (Text: Say(label.Value), Wide: Wide(Say(label.Value), _value), Most: label.Room * band)).MaxBy(label => label.Wide / label.Most);
+            var (longest, wide, most) = labels.Select(label => (Text: Say(label.Value), Wide: Wide(Say(label.Value), _value), Most: label.Room > 0 ? label.Room * band : Thickness(band, _bars.Count) + Gap - 1)).MaxBy(label => label.Wide / label.Most);
             if (wide * Least > most) throw Refuse($"'{longest}' does not fit on its bar. Make the chart wider, lay it {nameof(Chart.Sideways)}, or set {nameof(Labels)} to {nameof(Labels.Key)}.");
             number = Smaller(_value, wide, most);
             // The numbers need room above the highest bar and below the lowest, and the more they take, the lower are the bars.
             for (var pass = 0; pass < 20 && bottom - top >= 10; pass++)
             {
                 PutValues();
-                double over = above + _valueCaps - values.Min(value => value.Y), under = values.Max(value => value.Value < 0 ? value.Y : 0) - (height - below - 1);
+                double over = above + _valueCaps + 1.5 - values.Min(value => value.Y), under = values.Max(value => value.Value < 0 ? value.Y : 0) - (height - below - 1);
                 if (over <= 0.01 && under <= 0.01) break;
                 (top, bottom) = (top + Math.Max(0, over), bottom - Math.Max(0, under));
             }
@@ -184,7 +189,7 @@ internal sealed class Plot
             _shapes[^1] = (Shape.Path)_shapes[^1] with { Fill = colour };
         });
         _shapes.Add(new Shape.Line(left, Y(zero), left + plot, Y(zero)) { Stroke = new Pen(0.8, _look.Base) });
-        foreach (var limit in _chart.Limits) _shapes.Add(new Shape.Line(left, Y(limit.Value), left + plot, Y(limit.Value)) { Stroke = Dashed });
+        foreach (var limit in _chart.Limits) _shapes.Add(new Shape.Line(left, Y(limit.Value), left + plot, Y(limit.Value)) { Stroke = Dashed(limit) });
         foreach (var trend in _trends) Line(trend, X, Y, zero, top, bottom);
         foreach (var (text, _, x, y) in values) Write(text, number, x, y, Y, false);
 
@@ -214,7 +219,7 @@ internal sealed class Plot
             {
                 var text = Say(value);
                 var wide = Wide(text, number);
-                double x = Within(X(at.Name) + at.Offset * band, wide, left, left + plot), y = value < 0 ? Y(value) + 4 + _valueCaps : Y(value) - 4;
+                double x = Within(X(at.Name) + at.Slot * (Thickness(band, _bars.Count) + Gap), wide, left, left + plot), y = value < 0 ? Y(value) + 4 + _valueCaps : Y(value) - 4;
                 if (_chart.Labels != Labels.All)
                     foreach (var other in values.Where(other => other.Value < 0 == value < 0 && Math.Abs(other.X - x) < (Wide(other.Text, number) + wide) / 2 + 2))
                         if (Math.Abs(other.Y - y) < _valueCaps + 2.5) y = value < 0 ? other.Y + _valueCaps + 2.5 : other.Y - _valueCaps - 2.5;
@@ -244,7 +249,7 @@ internal sealed class Plot
         return style with { Size = Math.Floor(size * room / wide * 100) / 100 };
     }
 
-    private Pen Dashed => new(1.1, _look.Base) { Dashes = [4.5, 3] };
+    private Pen Dashed(Limit limit) => new(1.1, limit.Colour ?? _look.Base) { Dashes = [4.5, 3] };
 
     private static double Within(double centre, double width, double from, double to) => width >= to - from ? (from + to) / 2 : Math.Clamp(centre, from + width / 2, to - width / 2);
 
@@ -316,7 +321,7 @@ internal sealed class Plot
             before = right - start;
             foreach (var (_, value, _) in labels)
             {
-                double share = scale.Share(value), text = Wide(Say(value), _value) + 4;
+                double share = scale.Share(value), text = Wide(Say(value), _value) + 5.5;
                 if (value >= 0) right = Math.Min(right, start + (width - text - start) / Math.Max(share, 1e-9));
                 else start = Math.Max(start, right - (right - left - text) / Math.Max(1 - share, 1e-9));
             }
@@ -366,12 +371,12 @@ internal sealed class Plot
         });
         var zero = Math.Clamp(0, scale.From, scale.To);
         _shapes.Add(new Shape.Line(X(zero), top, X(zero), bottom) { Stroke = new Pen(0.8, _look.Base) });
-        foreach (var limit in _chart.Limits) _shapes.Add(new Shape.Line(X(limit.Value), top, X(limit.Value), bottom) { Stroke = Dashed });
+        foreach (var limit in _chart.Limits) _shapes.Add(new Shape.Line(X(limit.Value), top, X(limit.Value), bottom) { Stroke = Dashed(limit) });
         foreach (var (at, value, _) in labels)
         {
             var text = Say(value);
             var wide = Wide(text, _value) / 2 + 4;
-            Write(text, _value, value < 0 ? X(value) - wide : X(value) + wide, Y(at.Name) + at.Offset * band + _valueCaps / 2, X, true);
+            Write(text, _value, value < 0 ? X(value) - wide : X(value) + wide, Y(at.Name) + at.Slot * (Thickness(band, slots) + Gap) + _valueCaps / 2, X, true);
         }
         for (var i = 0; i < names; i++)
             for (var row = 0; row < rows[i].Length; row++)
@@ -397,8 +402,8 @@ internal sealed class Plot
             {
                 var value = _bars[i].Values[name];
                 if (double.IsNaN(value) || value == 0) continue;
-                var colour = _colours[_bars[i]];
-                if (_bars[i].Highlight is { } best && best != name) colour = Pale(colour);
+                var colour = value < 0 && _bars[i].BelowZero is { } other ? other : _colours[_bars[i]];
+                if ((_chart.Stacked ? Highlight : _bars[i].Highlight) is { } best && best != name) colour = Pale(colour);
                 if (!_chart.Stacked)
                 {
                     make(name, (i - slots / 2.0) * (thick + Gap) + Gap / 2, thick, 0, value, colour, true);
@@ -427,7 +432,7 @@ internal sealed class Plot
         // Along the bar places are counted in values, so a length on the paper is a part of the whole.
         double At(double points) => to - (to - from) * Math.Min(1, points / Math.Max(length, 1e-9));
         var near = from == 0 || length < 3 * Gap ? from : At(length - Gap);
-        var round = rounded ? Math.Min(3, Math.Min(thick / 2, length)) : 0;
+        var round = rounded ? Math.Min(3, Math.Min(thick / 2, from == 0 || length < 3 * Gap ? length : length - Gap)) : 0;
         if (round <= 0) return new(Move(place(near, 0)), Go(place(to, 0)), Go(place(to, 1)), Go(place(near, 1)), Shape.Step.Close);
         const double Soft = 0.4477; // how far from the corner the handles of a quarter of a circle are
         double side = round / thick, soft = side * Soft;
@@ -439,27 +444,39 @@ internal sealed class Plot
         static Shape.Step Bend(Shape.Point one, Shape.Point two, Shape.Point at) => Shape.Step.Curve(one.X, one.Y, two.X, two.Y, at.X, at.Y);
     }
 
-    /// <summary>The numbers to be written at bars: whose they are, how far from the middle of the name in parts of its room, and how much of that room they have.</summary>
-    private List<((int Name, double Offset) At, double Value, double Room)> BarLabels()
+    /// <summary>
+    /// The numbers to be written at bars: whose they are, how many bars from the middle of the name, and how much of the room of the name they have.
+    /// </summary>
+    private List<((int Name, double Slot) At, double Value, double Room)> BarLabels()
     {
         var labels = new List<((int, double), double, double)>();
         if (_bars.Count == 0 || _chart.Labels == Labels.None) return labels;
-        var slots = _chart.Stacked ? 1 : _bars.Count;
+        var all = _chart.Labels == Labels.All;
         if (_chart.Stacked)
         {
-            var sums = Enumerable.Range(0, _chart.Names.Count).Select(name => Sums(name) is var (below, above) && above > 0 ? above : below).ToArray();
-            for (var i = 0; i < sums.Length; i++) if (_chart.Labels == Labels.All || i == (_bars[0].Highlight ?? Best(sums))) if (sums[i] != 0) labels.Add(((i, 0), sums[i], 1));
+            var sums = Enumerable.Range(0, _chart.Names.Count).Select(Sums).ToArray();
+            var best = Highlight ?? Best([.. sums.Select(sum => sum.Above > 0 ? sum.Above : sum.Below)]);
+            for (var name = 0; name < sums.Length; name++)
+            {
+                if (!all && name != best) continue;
+                if (sums[name].Above > 0) labels.Add(((name, 0), sums[name].Above, 1));
+                if (sums[name].Below < 0) labels.Add(((name, 0), sums[name].Below, 1));
+            }
             return labels;
         }
-        for (var i = 0; i < _bars.Count; i++)
+        var slots = _bars.Count;
+        for (var i = 0; i < slots; i++)
         {
             var values = _bars[i].Values;
             var best = _bars[i].Highlight ?? (slots == 1 ? Best(values) : -1);
             for (var name = 0; name < values.Count; name++)
-                if (!double.IsNaN(values[name]) && (_chart.Labels == Labels.All || name == best)) labels.Add(((name, (i - (slots - 1) / 2.0) * 0.8 / slots), values[name], _chart.Labels == Labels.All ? slots == 1 ? 0.95 : 0.78 / slots : 1));
+                if (!double.IsNaN(values[name]) && (all || name == best)) labels.Add(((name, i - (slots - 1) / 2.0), values[name], all ? slots == 1 ? 0.95 : 0 : 1));
         }
         return labels;
     }
+
+    /// <summary>The name that a stack of bars is about, if any.</summary>
+    private int? Highlight => _bars.Find(one => one.Highlight is not null)?.Highlight;
 
     /// <summary>The place of the highest value, or of the lowest when none is above zero.</summary>
     private static int Best(IReadOnlyList<double> values)
@@ -504,20 +521,20 @@ internal sealed class Plot
     /// <summary>Which colour is which, in as many lines as it takes. Returns how high that is.</summary>
     private double Legend(double width)
     {
-        double x = 0, y = 0;
+        double x = 0, y = 0, high = Math.Max(7, _smallCaps + 1);
         foreach (var one in _chart.Series)
         {
             var name = one.Name ?? "";
             var wide = 11 + Wide(name, _small);
             if (wide > width) throw Refuse($"The name '{name}' is wider than the chart.");
-            if (x > 0 && x + wide > width) (x, y) = (0, y + _smallCaps * 2);
-            var middle = y + 3.5;
+            if (x > 0 && x + wide > width) (x, y) = (0, y + Math.Max(high + 4, _smallCaps * 2));
+            var middle = y + high / 2;
             if (one is Trend trend) _shapes.Add(new Shape.Line(x, middle, x + 8, middle) { Stroke = new Pen(_look.LineWidth, _colours[one]) { Dashes = trend.Dashed ? [2.4, 1.6] : [] } });
             else _shapes.Add(new Shape.Rectangle(x, middle - 3.5, 7, 7) { CornerRadius = 1.5, Fill = _colours[one] });
             _shapes.Add(new Shape.Label(name, x + 11, middle) { Style = _small, Vertical = VerticalAlign.Middle });
             x += wide + 14;
         }
-        return y + 7 + 9;
+        return y + high + 9;
     }
 
     /// <summary>Words to the right of the chart, at the height of what they are about.</summary>
@@ -566,8 +583,8 @@ internal sealed class Plot
 
     private (string Text, TextStyle Style, double Width)[] LimitWords(Limit limit)
     {
-        var plain = _value with { Bold = false, Colour = _look.Base };
-        var number = Say(limit.Value, Scale.Places([limit.Value]), Math.Max(-_low, _high));
+        var plain = _value with { Bold = false, Colour = limit.Colour ?? _look.Base };
+        var number = _chart.Format is { } format ? format(limit.Value) ?? "" : Say(limit.Value, Scale.Places([limit.Value]), Math.Max(-_low, _high));
         (string Text, TextStyle Style)[] words = [(limit.Name ?? "", plain), (number, plain with { Bold = _value.Bold })];
         return [.. words.Where(word => word.Text.Length > 0).Select(word => (word.Text, word.Style, Wide(word.Text, word.Style)))];
     }
@@ -576,7 +593,7 @@ internal sealed class Plot
     private void Place(List<End> ends, Func<double, double> y, double from, double to)
     {
         if (ends.Count == 0) return;
-        ends.Sort((one, other) => other.Value.CompareTo(one.Value));
+        ends = [.. ends.OrderByDescending(end => end.Value)]; // equal ones stay in their order
         var apart = _valueCaps * 1.7;
         var least = from + _valueCaps / 2 + 0.5;
         var room = to - _valueCaps / 2 - _depth - least - (ends.Count - 1) * apart;

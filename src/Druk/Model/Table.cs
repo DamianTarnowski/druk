@@ -119,6 +119,12 @@ public sealed record TableRow
     /// <summary>A line above the row, as over a total.</summary>
     public Line? LineAbove { get; init; }
 
+    /// <summary>
+    /// Makes the row the heading of a group: of all the rows under it up to the next one with the same number or a smaller one. 1 is for groups, 2 for the parts of a group,
+    /// and so on; 0 is a plain row. A heading is never the last row on a page, and comes back at the top of every page that its group goes on to.
+    /// </summary>
+    public int GroupLevel { get; init; }
+
     /// <summary>Never the last row on a page.</summary>
     public bool KeepWithNext { get; init; }
 

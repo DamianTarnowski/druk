@@ -89,6 +89,11 @@ public sealed record Heading : Block
 
     /// <summary>Whether it becomes a bookmark. In headers and footers it never does.</summary>
     public bool Bookmark { get; init; } = true;
+
+    /// <summary>
+    /// Whether it is counted, when <see cref="Document.HeadingNumbers"/> numbers its level. Those in headers, in footers and in a <see cref="FirstThatFits"/> never are.
+    /// </summary>
+    public bool Numbered { get; init; } = true;
 }
 
 /// <summary>
