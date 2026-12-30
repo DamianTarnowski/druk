@@ -11,7 +11,7 @@
     HarfBuzz    kerning of every pair of letters
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
-    PDFium      draws every picture; Pillow says how it should look
+    PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
     LittleCMS   the colour profile against its own sRGB
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pillow numpy.
@@ -95,16 +95,62 @@ def text(file):
     return None
 
 
-def kerning(job):
-    listing, fonts = job
+def outlines(descriptor, unit):
+    """For a font in a file, what gives the outline and the width of a glyph by its number."""
     import io
 
+    from fontTools.cffLib import CFFFontSet
+    from fontTools.pens.recordingPen import DecomposingRecordingPen, RecordingPen
+    from fontTools.ttLib import TTFont
+
+    if "/FontFile2" in descriptor:
+        part = TTFont(io.BytesIO(descriptor.FontFile2.read_bytes()))
+        glyphs = part.getGlyphSet()
+
+        def drawn(number):
+            name = part.getGlyphName(number)
+            glyphs[name].draw(pen := DecomposingRecordingPen(glyphs))
+            return pen.value, part["hmtx"][name][0]
+    else:
+        fonts = CFFFontSet()
+        fonts.decompile(io.BytesIO(descriptor.FontFile3.read_bytes()), None)
+        top = fonts[0]
+        assert descriptor.FontFile3.Subtype == "/CIDFontType0C" and abs(top.FontMatrix[0] * unit - 1) < 1e-6
+
+        def drawn(number):
+            outline = top.CharStrings[f"cid{number:05}"]
+            outline.draw(pen := RecordingPen())
+            return pen.value, outline.width
+    return drawn
+
+
+def sizes(file, glyphs, characters, unit):
+    """Letters of the first page that PDFium sees larger or smaller than the font draws them. It is up to 1.5% of the em off itself, with any font."""
+    import pypdfium2
+    from fontTools.pens.boundsPen import ControlBoundsPen
+
+    page = pypdfium2.PdfDocument(file)[0].get_textpage()
+    wrong = []
+    for i in range(page.count_chars()):
+        character = page.get_text_range(i, 1)
+        if len(character) != 1 or character.isspace():
+            continue
+        glyphs[characters[ord(character)]].draw(pen := ControlBoundsPen(glyphs))
+        left, bottom, right, top = page.get_charbox(i)
+        size = pypdfium2.raw.FPDFText_GetFontSize(page, i)
+        if pen.bounds and max(abs((right - left) / size - (pen.bounds[2] - pen.bounds[0]) / unit), abs((top - bottom) / size - (pen.bounds[3] - pen.bounds[1]) / unit)) > 0.02:
+            wrong.append(character)
+    return wrong
+
+
+def kerning(job):
+    listing, fonts = job
     import pikepdf
     import uharfbuzz as hb
     from fontTools.pens.recordingPen import DecomposingRecordingPen
     from fontTools.ttLib import TTFont
 
-    source = fonts / (listing.stem + ".ttf")
+    source = next(one for one in (listing.with_suffix(""), fonts / listing.stem) if one.exists())
     face = hb.Face(hb.Blob.from_file_path(str(source)))
     font = hb.Font(face)
     off = {tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
@@ -126,22 +172,24 @@ def kerning(job):
 
     original = TTFont(source)
     characters = original.getBestCmap()
-    with pikepdf.open(listing.with_suffix(".pdf")) as pdf:
-        for face in pdf.pages[0].Resources.Font.values():
-            below = face.DescendantFonts[0]
-            part = TTFont(io.BytesIO(below.FontDescriptor.FontFile2.read_bytes()))
-            meaning = {int(a, 16): bytes.fromhex(b).decode("utf-16-be") for a, b in re.findall(r"^<(\w{4})> <(\w+)>$", face.ToUnicode.read_bytes().decode("latin-1"), re.M) if a != "0000"}
-            glyphs, pieces = part.getGlyphSet(), original.getGlyphSet()
-            for number, character in meaning.items():
-                name, old = part.getGlyphName(number), characters[ord(character)]
-                pens = [DecomposingRecordingPen(glyphs), DecomposingRecordingPen(pieces)]
-                glyphs[name].draw(pens[0])
-                pieces[old].draw(pens[1])
-                if pens[0].value != pens[1].value:
-                    problems.append(f"outline: {listing.stem}: {character!r}")
-                width = original["hmtx"][old][0]
-                if part["hmtx"][name][0] != width or abs(float(below.W[1][number - 1]) - width * 1000 / original["head"].unitsPerEm) > 0.0051:
-                    problems.append(f"width: {listing.stem}: {character!r}")
+    pieces, unit = original.getGlyphSet(), original["head"].unitsPerEm
+    for file in sorted(listing.parent.glob(f"{listing.stem}*.pdf")):
+        with pikepdf.open(file) as pdf:
+            for face in pdf.pages[0].Resources.Font.values():
+                below = face.DescendantFonts[0]
+                drawn = outlines(below.FontDescriptor, unit)
+                meaning = {int(a, 16): bytes.fromhex(b).decode("utf-16-be") for a, b in re.findall(r"^<(\w{4})> <(\w+)>$", face.ToUnicode.read_bytes().decode("latin-1"), re.M) if a != "0000"}
+                for number, character in meaning.items():
+                    old = characters[ord(character)]
+                    pen = DecomposingRecordingPen(pieces)
+                    pieces[old].draw(pen)
+                    lines, advance = drawn(number)
+                    if lines != pen.value:
+                        problems.append(f"outline: {file.name}: {character!r}")
+                    width = original["hmtx"][old][0]
+                    if advance != width or abs(float(below.W[1][number - 1]) - width * 1000 / unit) > 0.0051:
+                        problems.append(f"width: {file.name}: {character!r}")
+    problems += [f"size: {listing.stem}: {character!r}" for character in sizes(listing.with_suffix(".pdf"), pieces, characters, unit)]
     return problems
 
 
@@ -216,7 +264,8 @@ def missing(folder, pictures, fonts):
     if fonts is None:
         problems.append("missing: DRUK_FONTS is not set, so nobody has compared the kerning")
     else:
-        problems += [f"missing: font: {one.name}" for one in sorted(fonts.glob("*.ttf")) if not (folder / "kerning" / f"{one.stem}.txt").exists()]
+        problems += [f"missing: font: {one.name}" for one in sorted(fonts.iterdir()) if one.suffix in (".ttf", ".otf") and not (folder / "kerning" / f"{one.name}.txt").exists()]
+        problems += [f"missing: font: none of the kind {kind}" for kind in (".ttf", ".otf") if not any(fonts.glob("*" + kind))]
     return problems
 
 

@@ -17,7 +17,7 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 
 After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of golden.txt>` writes the new sums.
 
-The judges need Linux with qpdf, veraPDF, Poppler and Mustang, some Python packages and a folder of TrueType fonts; the list is at the top of `eng/judge.py`:
+The judges need Linux with qpdf, veraPDF, Poppler and Mustang, some Python packages and a folder of fonts, both `.ttf` and `.otf`; the list is at the top of `eng/judge.py`:
 
 1. Unpack [PngSuite](http://www.schaik.com/pngsuite/) into a folder and run `python eng/make_pictures.py folder` to add JPEG files to it.
 2. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>` and `DRUK_PICTURES=<pictures>`.
