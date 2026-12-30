@@ -18,18 +18,22 @@ internal sealed class Press
     private readonly Document _document;
     private readonly PdfOptions _options;
     private readonly Resources _resources = new();
+    private readonly Effort _effort;
     private readonly Shaper _shaper;
     private readonly Builder _builder;
     private readonly Builder.Around _around;
+    private readonly Structure? _structure; // when the file has tags
     private readonly Dictionary<Block, (double Width, Box Box)> _same = new(ReferenceEqualityComparer.Instance); // headers and footers that say the same on every page
     private readonly ByteWriter _operations = new(16_384); // of one page after another
+    private readonly List<RefusedException> _mistakes = [];
     private bool _counted; // whether a header or a footer says how many pages there are
 
     private Press(Document document, PdfOptions options, CancellationToken ct, string? lost = null)
     {
         (_document, _options) = (document, options);
-        var effort = new Effort(options.MaxPages, ct);
-        _shaper = new(document, _resources, options, effort) { Lost = lost };
+        var effort = _effort = new Effort(options.MaxPages, ct);
+        if (options.IsAccessible) _structure = new();
+        _shaper = new(document, _resources, options, effort, _structure is not null) { Lost = lost };
         _builder = new(document, _shaper, effort);
         // A program that filled the document in may have left out what should always be there.
         var style = document.Style ?? new();
@@ -45,18 +49,21 @@ internal sealed class Press
         }
         catch (RefusedException refusal)
         {
-            return new PdfResult.Rejected(refusal.Reason, refusal.Message) { Where = refusal.Where };
+            return Say(refusal) with { Others = Fixed<PdfResult.Rejected>.Of([.. refusal.Others.Select(Say)]) };
         }
         catch (DamagedFontException damage)
         {
             return new PdfResult.Rejected(PdfRejection.DamagedFont, damage.Message);
         }
+
+        static PdfResult.Rejected Say(RefusedException refusal) => new(refusal.Reason, refusal.Message) { Where = refusal.Where };
     }
 
     private PdfResult.Done Print(CancellationToken ct)
     {
         if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no standard {_options.Standard}.");
-        var pages = Paginate(ct);
+        if (_structure is not null) CheckAccessible();
+        var pages = Settle(ct);
         var file = new PdfFile();
         int catalogue = file.Reserve(), tree = file.Reserve(), resources = file.Reserve();
         var numbers = new int[pages.Count];
@@ -67,7 +74,7 @@ internal sealed class Press
         var targets = new Dictionary<string, string>(StringComparer.Ordinal);
         var drawn = new HashSet<Box>(ReferenceEqualityComparer.Instance); // the header of a table comes back on every page, and starts where it is seen first
         var bookmarks = new List<(int Level, string Title, string Target)>();
-        var links = new List<(int Page, List<(Sides Area, string Target)> Links, string Dictionary)>();
+        var links = new List<(int Page, List<(Sides Area, Lead Lead, Tag? Tag)> Links, string Dictionary)>();
         for (var i = 0; i < pages.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -79,6 +86,7 @@ internal sealed class Press
                 var (box, top) = painter.Starts[j];
                 if (j >= edges && !drawn.Add(box)) continue;
                 var target = $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]";
+                if (box.Heading > 0 && _shaper.Places.Count > 0) targets[Builder.NameOf(box.Heading)] = target;
                 if (box.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
                 if (box.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
                 if (j < edges) repeated[id] = i;
@@ -86,9 +94,9 @@ internal sealed class Press
                 targets[id] = target;
             }
             links.Add((i, painter.Links, $"<</Type /Page /Parent {tree} 0 R /MediaBox [0 0 {PdfFile.Number(page.Setup.Width)} {PdfFile.Number(page.Setup.Height)}] /Resources {resources} 0 R /Contents {content} 0 R" +
-                (painter.Transparent ? " /Group <</S /Transparency /CS /DeviceRGB>>" : "")));
+                (painter.Transparent ? " /Group <</S /Transparency /CS /DeviceRGB>>" : "") + (_structure is null ? "" : $" /StructParents {i} /Tabs /S")));
         }
-        foreach (var (page, areas, dictionary) in links) file.Set(numbers[page], dictionary + Annotations(file, areas, targets, pages[page].Setup.Height, ct) + ">>");
+        foreach (var (page, areas, dictionary) in links) file.Set(numbers[page], dictionary + Annotations(file, areas, targets, page, pages[page].Setup.Height, ct) + ">>");
         file.Set(tree, $"<</Type /Pages /Count {numbers.Length} /Kids [{string.Join(' ', numbers.Select(number => $"{number} 0 R"))}]>>");
         _resources.Write(file, resources);
 
@@ -101,15 +109,106 @@ internal sealed class Press
             var profile = file.AddStream("/N 3", SrgbProfile.Bytes);
             root.Append($" /OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /Info (sRGB IEC61966-2.1) /DestOutputProfile {profile} 0 R>>]");
         }
+        if (_structure is not null) root.Append(_structure.Write(file, numbers, ct));
         root.Append(Attachments.Write(file, _document, _options.Standard));
-        root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options.Standard), pack: false)).Append(" 0 R>>");
+        root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options), pack: false)).Append(" 0 R>>");
         file.Set(catalogue, root.ToString());
         return new(file.Finish(catalogue, file.Add(Metadata.Info(_document))), pages.Count, places, [.. _shaper.Replaced]);
     }
 
+    /// <summary>What a document has to say about itself before anybody can hear it.</summary>
+    private void CheckAccessible()
+    {
+        if (string.IsNullOrWhiteSpace(Metadata.Clean(_document.Title))) Missing(nameof(Document.Title), "has no title, and that is what somebody who cannot see it hears first");
+        var language = _document.Language;
+        if (string.IsNullOrEmpty(language))
+        {
+            Missing(nameof(Document.Language), "does not say in what language it is, so nobody knows how to read it aloud");
+            return;
+        }
+        // As in RFC 3066: letters, and after hyphens letters and digits, never more than eight. A single letter says that the rest is somebody's own.
+        var parts = language.Split('-');
+        if (parts.Any(part => part.Length is 0 or > 8 || !part.All(char.IsAsciiLetterOrDigit)) || !parts[0].All(char.IsAsciiLetter) || parts[0].Length == 1 && (parts.Length == 1 || parts[0] is not ("i" or "I" or "x" or "X"))) Missing(nameof(Document.Language), $"is in '{language}', which is not a language, such as pl or en-GB");
+
+        void Missing(string where, string what)
+        {
+            var refused = new RefusedException(PdfRejection.NotAccessible, $"The document {what}.");
+            refused.In(where);
+            _mistakes.Add(refused);
+        }
+    }
+
+    /// <summary>The refusal of a target that nothing has as its name. Which block points to it was not written down, so the document is laid out once more, to be refused when it comes to that.</summary>
+    private RefusedException Lost(string target, CancellationToken ct)
+    {
+        new Press(_document, _options, ct, target).Paginate(ct);
+        return Shaper.LeadsNowhere(target); // only when the marker of a list says something else each time it is asked
+    }
+
+    /// <summary>
+    /// Divides the document into pages, again and again until every <see cref="PageOf"/> says the page on which its block really is: a longer number may move the
+    /// very block it speaks of. Almost always the second time is the last.
+    /// </summary>
+    private List<Page> Settle(CancellationToken ct)
+    {
+        const int Free = 4, Most = 12;
+        for (var round = 1; ; round++)
+        {
+            var pages = Paginate(ct);
+            if (_shaper.Places.Count == 0) return pages;
+            var found = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < pages.Count; i++)
+            {
+                pages[i].Header?.Visit(See);
+                pages[i].Footer?.Visit(See);
+                pages[i].Body.Visit(See);
+
+                void See(Box box)
+                {
+                    if (box.Id is { } id) found.TryAdd(id, i + 1);
+                    if (box.Heading > 0) found.TryAdd(Builder.NameOf(box.Heading), i + 1);
+                }
+            }
+            var settled = true;
+            foreach (var (id, known) in _shaper.Places.ToArray())
+            {
+                if (!found.TryGetValue(id, out var page)) throw Lost("#" + id, ct);
+                settled &= page == known.Page;
+                // From some point on a number never gets shorter, so two answers cannot take turns for ever.
+                _shaper.Places[id] = (page, round < Free ? 1 : Math.Max(known.Length, PdfFile.Number(page, 0).Length));
+            }
+            if (settled) return pages;
+            if (round == Most) throw new RefusedException(PdfRejection.TooLarge, "The pages that the text speaks of move with every number it says.");
+            _effort.Restart();
+            _builder.Restart();
+            _same.Clear();
+            _counted = false;
+        }
+    }
+
     private List<Page> Paginate(CancellationToken ct)
     {
-        var sections = Sections();
+        _builder.Parent = _structure?.Restart();
+        _builder.Headings = 0;
+        _builder.Mistakes = _mistakes;
+        List<Section> sections = [];
+        try
+        {
+            sections = Sections();
+        }
+        catch (RefusedException last) when (_mistakes.Count > 0) // one too many
+        {
+            _mistakes.Add(last);
+        }
+        _builder.Mistakes = null;
+        if (_builder.Doubt is { } doubt && !_mistakes.Exists(mistake => mistake.Where == doubt.Where && mistake.Message == doubt.Message)) _mistakes.Insert(0, doubt);
+        if (_mistakes.Count > 0)
+        {
+            _mistakes[0].Others = _mistakes[1..];
+            throw _mistakes[0];
+        }
+        _builder.Parent = null; // headers and footers are not read
+        _builder.Headings = -1;
         // How high a header is may depend on the number of all the pages, which depends on how high it is. So they are counted until the answer stays the
         // same. Room once given to a header is not taken back, or two answers could take turns for ever. It is given to a page of one section: another section
         // that reaches that page in the next round has headers of its own.
@@ -186,15 +285,13 @@ internal sealed class Press
                     var width = setup.Width - setup.Margins.Across;
                     if (_same.TryGetValue(block, out var known) && known.Width == width) return known.Box;
                     (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount) = ((pages.Count + 1, count), false, false);
-                    Box? box = null;
-                    try
-                    {
-                        box = _builder.Build(block, width, _around);
-                    }
-                    catch (RefusedException refused) when (refused.In($"{where}.{name}")) { }
+                    _builder.Way.Enter(where);
+                    _builder.Way.Enter(name);
+                    var box = _builder.Build(block, width, _around);
+                    _builder.Way.Back(0);
                     _shaper.Page = null;
                     _counted |= _shaper.SaidCount;
-                    if (!_shaper.SaidNumber && !_shaper.SaidCount) _same[block] = (width, box!);
+                    if (!_shaper.SaidNumber && !_shaper.SaidCount) _same[block] = (width, box);
                     return box;
                 }
 
@@ -208,13 +305,15 @@ internal sealed class Press
     {
         var setup = page.Setup;
         _operations.Clear();
-        var painter = new Painter(_resources, setup.Height, _operations);
+        _structure?.StartPage();
+        var painter = new Painter(_resources, setup.Height, _operations, _structure);
         if (setup.Watermark is { Over: false } under) DrawWatermark(painter, setup, under);
-        if (page.Header is { } header) painter.Place(header, setup.Margins.Left, setup.Margins.Top);
-        if (page.Footer is { } footer) painter.Place(footer, setup.Margins.Left, setup.Height - setup.Margins.Bottom - footer.Height);
+        if (page.Header is { } header) painter.Aside(Painter.Header, () => painter.Place(header, setup.Margins.Left, setup.Margins.Top));
+        if (page.Footer is { } footer) painter.Aside(Painter.Footer, () => painter.Place(footer, setup.Margins.Left, setup.Height - setup.Margins.Bottom - footer.Height));
         var edges = painter.Starts.Count;
         painter.Place(page.Body, setup.Margins.Left, page.Top);
         if (setup.Watermark is { Over: true } over) DrawWatermark(painter, setup, over);
+        painter.Finish();
         return (painter, edges);
     }
 
@@ -227,27 +326,28 @@ internal sealed class Press
         var shape = _shaper.Shape([watermark.Text.ReplaceLineEndings(" ")], Shaper.Combine(style, _around.Style));
         var line = shape.Break(double.PositiveInfinity, 0, false)[0];
         double x = setup.Width / 2, y = setup.Height / 2;
-        painter.Turned(x, y, Check(watermark.Angle, "The angle of a watermark", -360, 360), () => shape.Draw(painter, line, Align.Left, x - line.Width / 2, y - line.Height / 2, line.Width));
+        var angle = Check(watermark.Angle, "The angle of a watermark", -360, 360);
+        painter.Aside(Painter.Watermark, () => painter.Turned(x, y, angle, () => shape.Draw(painter, line, Align.Left, x - line.Width / 2, y - line.Height / 2, line.Width)));
     }
 
-    private string Annotations(PdfFile file, List<(Sides Area, string Target)> links, Dictionary<string, string> targets, double height, CancellationToken ct)
+    private string Annotations(PdfFile file, List<(Sides Area, Lead Lead, Tag? Tag)> links, Dictionary<string, string> targets, int page, double height, CancellationToken ct)
     {
         if (links.Count == 0) return "";
         var text = new StringBuilder(" /Annots [");
-        foreach (var (area, target) in links)
+        foreach (var (area, (target, said), tag) in links)
         {
             string action;
             if (!target.StartsWith('#')) action = $"/A <</S /URI /URI {PdfFile.Literal(target)}>>";
             else if (targets.TryGetValue(target[1..], out var place)) action = "/Dest " + place;
-            else
-            {
-                // Which block it was is forgotten by now, so the document is laid out once more, to be refused when it comes to the link.
-                new Press(_document, _options, ct, target).Paginate(ct);
-                throw Shaper.LeadsNowhere(target); // only when the marker of a list says something else each time it is asked
-            }
-            text.Append(file.Add($"<</Type /Annot /Subtype /Link /F 4 /Border [0 0 0] /Rect [{PdfFile.Number(area.Left)} {PdfFile.Number(height - area.Bottom)} {PdfFile.Number(area.Right)} {PdfFile.Number(height - area.Top)}] {action}>>")).Append(" 0 R ");
+            else throw Lost(target, ct);
+            var number = file.Reserve();
+            if (tag is not null) action += $" /Contents {PdfFile.TextString(Short(said.Length > 0 ? said : target))}{_structure!.Annotate(tag, page, number)}";
+            file.Set(number, $"<</Type /Annot /Subtype /Link /F 4 /Border [0 0 0] /Rect [{PdfFile.Number(area.Left)} {PdfFile.Number(height - area.Bottom)} {PdfFile.Number(area.Right)} {PdfFile.Number(height - area.Top)}] {action}>>");
+            text.Append(number).Append(" 0 R ");
         }
         return text.Append(']').ToString();
+
+        static string Short(string said) => said.Length <= 300 ? said : said[..(char.IsHighSurrogate(said[299]) ? 299 : 300)] + "…";
     }
 
     /// <summary>Bookmarks as a tree: each goes under the nearest one before it that is more important.</summary>

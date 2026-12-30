@@ -106,6 +106,104 @@ internal sealed partial class PrintedFile
     public List<string> Lines(int page) =>
         [.. Text(page).GroupBy(piece => Math.Round(piece.Top, 1)).OrderBy(group => group.Key).Select(group => string.Concat(group.OrderBy(piece => piece.X).Select(piece => piece.Text)))];
 
+    /// <summary>An element of the structure with what is read in it: other elements and pieces of text, in their order.</summary>
+    public sealed record Element(string Kind, string Dictionary, List<object> Kids)
+    {
+        /// <summary>The tree as text, such as <c>Document(H1'Title' P'Words')</c>.</summary>
+        public override string ToString() => Kind + (Kids.Count == 1 && Kids[0] is string text ? $"'{text}'" : Kids.Count == 0 ? "" : $"({string.Join(' ', Kids.Select(kid => kid is string said ? $"'{said}'" : kid.ToString()))})");
+
+        public string Text => string.Concat(Kids.Select(kid => kid as string ?? ((Element)kid).Text));
+
+        public IEnumerable<Element> All => Kids.OfType<Element>().SelectMany(kid => kid.All).Prepend(this);
+    }
+
+    /// <summary>The structure from its root, checked on the way: everything on a page belongs to one element or is said not to be read, and both sides agree about it.</summary>
+    public Element Structure()
+    {
+        Assert.Contains("/MarkInfo <</Marked true>>", Root);
+        var root = Object(Reference(Root, "StructTreeRoot"));
+        var parents = Regex.Matches(Object(Reference(root, "ParentTree")), @"(\d+) (\d+) 0 R").ToDictionary(match => int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), match => int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
+        Assert.Equal(parents.Count, Int(root, "ParentTreeNextKey"));
+        var pieces = new Dictionary<(int Page, int Number), string>();
+        for (var i = 0; i < Pages.Count; i++)
+        {
+            var page = Object(Pages[i]);
+            Assert.Contains("/Tabs /S", page);
+            var found = Marked(page);
+            foreach (var (number, text) in found) pieces.Add((Pages[i], number), text);
+            Assert.Equal(found.Count, Regex.Matches(Object(parents[Int(page, "StructParents")]), " 0 R").Count);
+        }
+        var seen = new HashSet<(int, int)>();
+        var links = new HashSet<int>();
+        var tree = Read(Reference(root, "K"), Reference(Root, "StructTreeRoot"));
+        Assert.Equal(pieces.Count, seen.Count);
+        Assert.Equal(Pages.SelectMany(page => References(Object(page), "Annots")).Order(), links.Order());
+        return tree;
+
+        Element Read(int number, int parent)
+        {
+            var text = Object(number);
+            Assert.Equal(parent, Reference(text, "P"));
+            var kids = new List<object>();
+            var page = text.Contains("/Pg ") ? Reference(text, "Pg") : 0;
+            var list = Regex.Match(text, @"/K (\[(?<all>.*?)\]|(?<all>\d+ 0 R|\d+|<<.*?>>))(?= /|>>$)");
+            foreach (Match kid in Regex.Matches(list.Groups["all"].Value, @"<</Type /(?<kind>\w+) /Pg (?<page>\d+) 0 R /\w+ (?<number>\d+)( 0 R)?>>|(?<element>\d+) 0 R|(?<piece>\d+)"))
+            {
+                int Group(string name) => int.Parse(kid.Groups[name].Value, CultureInfo.InvariantCulture);
+                if (kid.Groups["element"].Success) kids.Add(Read(Group("element"), number));
+                else if (kid.Groups["kind"].Value == "OBJR")
+                {
+                    var link = Object(Group("number"));
+                    Assert.Contains("/Contents ", link);
+                    Assert.Equal(number, parents[Int(link, "StructParent")]);
+                    Assert.True(links.Add(Group("number")));
+                }
+                else
+                {
+                    var place = kid.Groups["piece"].Success ? (page, Group("piece")) : (Group("page"), Group("number"));
+                    Assert.True(seen.Add(place));
+                    Assert.Equal(number, int.Parse(Regex.Matches(Object(parents[Int(Object(place.Item1), "StructParents")]), @"(\d+) 0 R")[place.Item2].Groups[1].Value, CultureInfo.InvariantCulture));
+                    if (kids.Count > 0 && kids[^1] is string before) kids[^1] = before + pieces[place];
+                    else kids.Add(pieces[place]);
+                }
+            }
+            return new(Regex.Match(text, @"^<</S /(\w+)").Groups[1].Value, text, kids);
+        }
+    }
+
+    /// <summary>What the marked pieces of a page say. Fails when anything is drawn outside them or one stands in another.</summary>
+    private Dictionary<int, string> Marked(string page)
+    {
+        var resources = Object(Reference(page, "Resources"));
+        var pieces = new Dictionary<int, string>();
+        string font = "", open = "";
+        foreach (Match match in Regex.Matches(Encoding.Latin1.GetString(Stream(Reference(page, "Contents"))), @"/(?<tag>\w+) <<(?<about>[^>]*)>> BDC|(?<end>\bEMC\b)|/(?<font>F\d+) \S+ Tf|\[(?<show>[^\]]*)\] TJ|(?<paint>\b(f|S|s|Do)\b)"))
+        {
+            if (match.Groups["tag"].Success)
+            {
+                Assert.Equal("", open);
+                open = match.Groups["about"].Value;
+                if (open.StartsWith("/MCID ", StringComparison.Ordinal)) pieces.Add(int.Parse(open[6..], CultureInfo.InvariantCulture), "");
+                else Assert.Equal("Artifact", match.Groups["tag"].Value);
+            }
+            else if (match.Groups["end"].Success)
+            {
+                Assert.NotEqual("", open);
+                open = "";
+            }
+            else if (match.Groups["font"].Success) font = match.Groups["font"].Value;
+            else
+            {
+                Assert.NotEqual("", open);
+                if (!match.Groups["show"].Success || !open.StartsWith("/MCID ", StringComparison.Ordinal)) continue;
+                var characters = Font(Reference(resources, font)).Characters;
+                pieces[int.Parse(open[6..], CultureInfo.InvariantCulture)] += string.Concat(Regex.Matches(match.Groups["show"].Value, "<([0-9A-F]*)>").SelectMany(part => part.Groups[1].Value.Chunk(4)).Select(slot => characters[Convert.ToInt32(new(slot), 16)]));
+            }
+        }
+        Assert.Equal("", open);
+        return pieces;
+    }
+
     private readonly Dictionary<int, (Dictionary<int, string>, double[], string)> _fonts = [];
 
     private (Dictionary<int, string> Characters, double[] Widths, string Name) Font(int number)

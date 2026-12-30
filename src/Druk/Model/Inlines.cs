@@ -51,3 +51,16 @@ public sealed record PageNumber(TextStyle? Style = null) : Inline;
 /// <summary>How many pages there are. Works in headers and footers.</summary>
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageCount(TextStyle? Style = null) : Inline;
+
+/// <summary>The number of the page on which a block starts, as in "see page 12". The document is laid out again until all the numbers are true.</summary>
+/// <param name="Id">The <see cref="Block.Id"/> of the block.</param>
+/// <param name="Style">What differs from the paragraph.</param>
+public sealed record PageOf(string Id, TextStyle? Style = null) : Inline;
+
+/// <summary>
+/// Takes all the room that is left in its line and fills it with a character: dots up to a page number, or a line to sign on. What stands after it ends at the right
+/// edge. With a space nothing is seen but a gap, or with <see cref="TextStyle.Underline"/> a line.
+/// </summary>
+/// <param name="Mark">The character.</param>
+/// <param name="Style">What differs from the paragraph.</param>
+public sealed record Leader(char Mark = '.', TextStyle? Style = null) : Inline;

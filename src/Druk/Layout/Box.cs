@@ -31,7 +31,16 @@ internal abstract class Box
 
     public (int Level, string Title)? Bookmark { get; set; }
 
+    /// <summary>Which of the headings of the document it is, counted from 1, or 0.</summary>
+    public int Heading { get; set; }
+
+    /// <summary>The element of the structure that its text or picture belongs to. Without one it is the one around it.</summary>
+    public Tag? Tag { get; set; }
+
     public abstract void Draw(Painter painter, double x, double y);
+
+    /// <summary>Shows this box and all in it, in the order of the document.</summary>
+    public virtual void Visit(Action<Box> see) => see(this);
 
     /// <summary>
     /// Divides the box so that the first part is no higher than <paramref name="room"/>. Null means that it has to go to the next page whole. With
@@ -54,7 +63,7 @@ internal abstract class Box
     {
         if (Least >= Height || height >= Height) return this;
         var box = Shortened(Math.Max(height, Least));
-        (box.Before, box.After, box.KeepWithNext, box.Solid, box.Id, box.Bookmark) = (Before, After, KeepWithNext, Solid, Id, Bookmark);
+        (box.Before, box.After, box.KeepWithNext, box.Solid, box.Id, box.Bookmark, box.Heading, box.Tag) = (Before, After, KeepWithNext, Solid, Id, Bookmark, Heading, Tag);
         return box;
     }
 
@@ -70,8 +79,8 @@ internal abstract class Box
     private Cut? Finish(Cut? cut)
     {
         if (cut is not { } parts) return null;
-        (parts.First.Before, parts.First.Id, parts.First.Bookmark, parts.First.Solid) = (Before, Id, Bookmark, Solid);
-        (parts.Rest.After, parts.Rest.KeepWithNext, parts.Rest.Solid) = (After, KeepWithNext, Solid);
+        (parts.First.Before, parts.First.Id, parts.First.Bookmark, parts.First.Heading, parts.First.Solid, parts.First.Tag) = (Before, Id, Bookmark, Heading, Solid, Tag);
+        (parts.Rest.After, parts.Rest.KeepWithNext, parts.Rest.Solid, parts.Rest.Tag) = (After, KeepWithNext, Solid, Tag);
         return cut;
     }
 }
@@ -221,6 +230,12 @@ internal sealed class ColumnBox : Box
         return Part(_parts[count - 1] is var last && last.Height <= room ? _parts.Before(count) : _parts.Before(count - 1, last.Shorten(room)));
     }
 
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        for (var i = 0; i < _parts.Count; i++) _parts[i].Visit(see);
+    }
+
     public override void Draw(Painter painter, double x, double y)
     {
         for (var i = 0; i < _parts.Count; i++)
@@ -304,6 +319,12 @@ internal sealed class RowBox : Box
         Height = parts.Length == 0 ? 0 : parts.Max(part => part.Box?.Height ?? 0);
     }
 
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        foreach (var (box, _) in _parts) box?.Visit(see);
+    }
+
     public override void Draw(Painter painter, double x, double y)
     {
         foreach (var (box, left) in _parts) if (box is not null) painter.Place(box, x + left, y + Lower(_align, Height - box.Height));
@@ -364,6 +385,12 @@ internal sealed class FrameBox : Box
     private double Top => _openTop ? 0 : _frame.Padding.Top + Edge;
 
     private double Bottom => _openBottom ? 0 : _frame.Padding.Bottom + Edge;
+
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        _inside.Visit(see);
+    }
 
     public override void Draw(Painter painter, double x, double y)
     {

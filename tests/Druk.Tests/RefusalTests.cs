@@ -119,20 +119,18 @@ public class RefusalTests
         var printed = 0;
         Parallel.For(0, 1500, seed =>
         {
-            _words = [];
-            var random = new Random(seed);
-            var document = Document([.. Enumerable.Range(0, random.Next(1, 12)).Select(_ => Any(random, 0, picture))]) with
-            {
-                Language = random.Next(2) == 0 ? "pl" : null,
-                Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
-            };
+            var (document, words) = Any(seed, picture);
             if (document.ToPdf(new() { MaxPages = 300 }) is not PdfResult.Done done) return;
             var file = new PrintedFile(done.Bytes);
             Interlocked.Increment(ref printed);
             // No text is lost or doubled: all the letters of all the words come out, though not in order, because rows go on side by side.
             var pages = Enumerable.Range(1, done.Pages).Select(file.Text).ToArray();
             static string Letters(IEnumerable<string> texts) => string.Concat(texts.SelectMany(text => text).Where(ch => ch is >= 'a' and <= 'z').Order());
-            Assert.True(Letters(_words!) == Letters(pages.SelectMany(page => page).Select(piece => piece.Text)), $"seed {seed}: {_words!.Count} words did not come out the same");
+            Assert.True(Letters(words) == Letters(pages.SelectMany(page => page).Select(piece => piece.Text)), $"seed {seed}: {words.Count} words did not come out the same");
+            // Read aloud, they come in the very order of the document, whatever pages and columns they stand in.
+            var read = new PrintedFile((document with { Title = "t", Language = "pl" }).Print(new() { MaxPages = 300, Accessible = true }).Bytes);
+            Assert.Equal(done.Pages, read.Pages.Count);
+            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H'], StringSplitOptions.RemoveEmptyEntries)));
             foreach (var page in pages)
             {
                 var pieces = page.Where(piece => piece.Text.AsSpan().Trim().Length > 0).Select(piece => (piece.X, piece.Top, piece.Size, piece.Text, End: piece.X + piece.Width - (piece.Text.Length - piece.Text.TrimEnd().Length) * 0.278 * piece.Size)).ToArray();
@@ -155,6 +153,19 @@ public class RefusalTests
     [ThreadStatic]
     private static List<string>? _words;
 
+    /// <summary>A document of anything in anything, and its words.</summary>
+    internal static (Document Document, List<string> Words) Any(int seed, Picture picture)
+    {
+        _words = [];
+        var random = new Random(seed);
+        var document = Document([.. Enumerable.Range(0, random.Next(1, 12)).Select(_ => Any(random, 0, picture)), new Spacer(0) { Id = "end" }]) with
+        {
+            Language = random.Next(2) == 0 ? "pl" : null,
+            Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
+        };
+        return (document, _words);
+    }
+
     private static string Words(Random random) => string.Concat(Enumerable.Range(0, random.Next(0, 30)).Select(_ =>
     {
         _words!.Add("q" + Convert.ToString(_words.Count + 1, 8).Aggregate("", (word, digit) => word + (char)('a' + digit - '0')));
@@ -169,10 +180,11 @@ public class RefusalTests
         Width Wide() => random.Next(3) switch { 0 => Width.Auto, 1 => Width.Share(random.Next(1, 4)), _ => random.Next(10, 80) };
         Block block = kind switch
         {
-            0 or 1 => new Paragraph(Words(random)) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
+            0 => new Paragraph(new Text(Words(random), new() { Unbroken = random.Next(4) == 0 }), new Leader(random.Next(2) == 0 ? '.' : ' '), new PageOf("end")) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4) },
+            1 => new Paragraph(Words(random)) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
             2 => new Rule(new(random.Next(1, 4), Colour.Black)),
             3 => new Spacer(random.Next(0, 60)),
-            4 => new Image(picture) { Width = random.Next(1, 90) },
+            4 => new Image(picture) { Width = random.Next(1, 90), Description = random.Next(2) == 0 ? "" : "7" },
             5 => new Heading(random.Next(1, 7), Words(random)),
             6 => new Column(Some()) { Gap = random.Next(0, 5) },
             7 => new Row([.. Some().Select(item => new RowItem(item, Wide()))]) { Gap = random.Next(0, 5), Align = (VerticalAlign)random.Next(3) },
@@ -212,6 +224,22 @@ public class RefusalTests
         Assert.Equal("Body[0].Rows[1].Cells[1]", Where(Document(new Table(20, 20, 5) { Padding = 0, Rows = [new(cell with { Columns = 3, Content = null }), new(cell with { Columns = 2, Content = null }, cell)] })));
         Assert.Equal("Body[1].Blocks[1]", Where(Document("a", new Column(new Paragraph(new Link("#here", "b")) { Id = "here" }, new Paragraph(new Link("#nowhere", "c"))))));
         Assert.Equal("Page.Footer", Where(Document("a") with { Page = new() { Footer = new Paragraph(new Link("#nowhere", new PageNumber())) } }));
+    }
+
+    [Fact]
+    public void All_mistakes_are_told_at_once()
+    {
+        var table = new Table(Width.Auto, Width.Share()) { Header = [new("a", "漢")], Rows = [new("漢", new Cell(new List("x", new QrCode("y") { Size = -1 }))), new(new Cell(new Image(null!)), "b")] };
+        var refused = Assert.IsType<PdfResult.Rejected>((Document("漢", "fine", new Row("a", new Table(1, 2) { Rows = [new("one")] }), table, new Column(new Paragraph("b") { SpaceBefore = -1 }, new PageBreak())) with { Language = null }).ToPdf(new() { Accessible = true }));
+        Assert.Equal(["Title", "Language", "Body[0]", "Body[2].Items[1]", "Body[3].Header[0].Cells[1]", "Body[3].Rows[0].Cells[0]", "Body[3].Rows[0].Cells[1].Items[1]", "Body[3].Rows[1].Cells[0]", "Body[4].Blocks[0]", "Body[4].Blocks[1]"],
+            refused.Others.Prepend(refused).Select(one => one.Where));
+        Assert.Equal([PdfRejection.NotAccessible, PdfRejection.NotAccessible, PdfRejection.MissingCharacter, PdfRejection.WrongTable, PdfRejection.MissingCharacter, PdfRejection.MissingCharacter, PdfRejection.WrongNumber, PdfRejection.Misplaced, PdfRejection.WrongNumber, PdfRejection.Misplaced],
+            refused.Others.Prepend(refused).Select(one => one.Reason));
+        // A document wrong all over is given up soon.
+        var many = Assert.IsType<PdfResult.Rejected>(Document([.. Enumerable.Repeat<Block>("漢", 100_000)]).ToPdf());
+        Assert.InRange(many.Others.Count, 15, 30);
+        Assert.Equal("Body[7]", many.Others[6].Where);
+        Assert.Empty(Assert.IsType<PdfResult.Rejected>(Document(new PageBreak(), new Paragraph(new PageNumber())).ToPdf()).Others);
     }
 
     [Fact]

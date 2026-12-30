@@ -59,8 +59,8 @@ internal static class Attachments
     private static void Check(Attachment? attachment, PdfStandard standard)
     {
         if (attachment is null) throw Wrong("An attached file is null.");
-        if (standard is PdfStandard.PdfA2b or PdfStandard.PdfA2u) throw Wrong($"PDF/A-2 allows no attached files but other PDF/A documents. Write the document as {nameof(PdfStandard.PdfA3b)} or {nameof(PdfStandard.PdfA3u)}.");
-        if (attachment.Profile is { } profile && (standard is not (PdfStandard.PdfA3b or PdfStandard.PdfA3u) || !Enum.IsDefined(profile))) throw Wrong("Factur-X needs one of its profiles and PDF/A-3.");
+        if (standard is PdfStandard.PdfA2b or PdfStandard.PdfA2u or PdfStandard.PdfA2a) throw Wrong($"PDF/A-2 allows no attached files but other PDF/A documents. Write the document as {nameof(PdfStandard.PdfA3b)} or {nameof(PdfStandard.PdfA3u)}.");
+        if (attachment.Profile is { } profile && (standard is not (PdfStandard.PdfA3b or PdfStandard.PdfA3u or PdfStandard.PdfA3a) || !Enum.IsDefined(profile))) throw Wrong("Factur-X needs one of its profiles and PDF/A-3.");
         if (!Enum.IsDefined(attachment.Role)) throw Wrong($"There is no role {attachment.Role} of an attached file.");
         var name = attachment.FileName;
         if (name.Length == 0 || Encoding.UTF8.GetByteCount(name) > 255 || name.AsSpan().Trim(" .").Length != name.Length || name.AsSpan().ContainsAny("/\\:*?\"<>|") || name.EnumerateRunes().Any(rune => Rune.IsControl(rune) || rune == Rune.ReplacementChar))

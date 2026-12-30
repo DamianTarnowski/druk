@@ -29,6 +29,9 @@ internal sealed class FontUse(Font font, int index)
         return glyph == 0 ? (ushort)0 : Slot(character, glyph);
     }
 
+    /// <summary>The number of the hyphen that divides a word, or 0. For those who hear the text it is a soft one, which says that the word goes on.</summary>
+    public ushort Hyphen(bool soft) => !soft ? Slot('-') : _common[0xAD] is var known and not 0 ? known : font.Glyph('-') is var glyph and not 0 ? Slot(0xAD, glyph) : (ushort)0;
+
     /// <summary>A number for a character drawn with the glyph of another, as for spaces the font does not have.</summary>
     public ushort Slot(int character, ushort glyph)
     {
@@ -43,6 +46,9 @@ internal sealed class FontUse(Font font, int index)
     }
 
     public ushort Glyph(ushort slot) => _glyphs[slot - 1];
+
+    /// <summary>The character a number stands for.</summary>
+    public Rune Character(ushort slot) => new(_characters[slot - 1]);
 
     /// <summary>Width in thousandths of the size, exactly as the file will say it.</summary>
     public double Width(ushort slot) => _widths[slot];

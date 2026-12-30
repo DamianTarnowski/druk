@@ -22,9 +22,17 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         for (var i = 0; i < widths.Length; i++) edges[i + 1] = edges[i] + widths[i];
 
         var headerAround = around.With(table.HeaderStyle);
+        var outside = builder.Parent;
+        var whole = builder.Parent = builder.Under("Table");
+        var parted = table.Header.Count > 0 && table.Rows.Count > 0; // the standard has no header without a body
+        if (parted) builder.Parent = builder.Under("THead");
         var headerGroups = Groups(table.Header, header, edges, headerAround, header: true);
+        builder.Parent = whole;
+        if (parted) builder.Parent = builder.Under("TBody");
+        RowGroup[] groups = [.. Groups(table.Rows, body, edges, around, header: false)];
+        builder.Parent = outside;
         var single = headerGroups.Count == 0 ? null : headerGroups.Count == 1 ? headerGroups[0] : Merge(headerGroups);
-        return new(new(table, edges, single), [.. Groups(table.Rows, body, edges, around, header: false)]);
+        return new(new(table, edges, single), groups);
     }
 
     public Need Measure()
@@ -95,15 +103,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 foreach (var place in places[row])
                 {
                     if (place.Cell.Columns == 1 && table.Columns[place.Column].Width.Kind == WidthKind.Points) continue;
-                    Need need;
-                    try
-                    {
-                        need = builder.Measure(place.Cell.Content, look.With(rows[row].Style).With(place.Cell.Style));
-                    }
-                    catch (RefusedException refused) when (refused.In(Step(part == 0, row, place.Index)))
-                    {
-                        throw;
-                    }
+                    Enter(part == 0, row, place.Index);
+                    var need = builder.Measure(place.Cell.Content, ColumnLook(look, part == 0, place.Column).With(rows[row].Style).With(place.Cell.Style));
+                    Leave();
                     need = place.Cell.Content is null ? new(0, table.Padding.Across, table.Padding.Across) : need + table.Padding.Across;
                     if (place.Cell.Columns > 1) wide.Add((place, need));
                     else found[place.Column] = found[place.Column].Or(need);
@@ -157,12 +159,19 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         void Raise(int i, double to) => found[i] = found[i].Or(new(to, 0, 0));
     }
 
-    private static string Step(bool header, int row, int cell) => $"{(header ? nameof(Table.Header) : nameof(Table.Rows))}[{row}].{nameof(TableRow.Cells)}[{cell}]";
+    private void Enter(bool header, int row, int cell)
+    {
+        builder.Way.Enter(header ? nameof(Table.Header) : nameof(Table.Rows), row);
+        builder.Way.Enter(nameof(TableRow.Cells), cell);
+    }
+
+    private void Leave() => builder.Way.Back(builder.Way.Length - 2);
 
     private List<RowGroup> Groups(IReadOnlyList<TableRow> rows, List<Place>[] places, double[] edges, Builder.Around under, bool header)
     {
         var groups = new List<RowGroup>();
         var cells = new List<PlacedCell>();
+        var part = builder.Parent;
         for (int start = 0, end; start < rows.Count; start = end)
         {
             end = start + 1;
@@ -172,23 +181,43 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             for (var row = start; row < end; row++)
             {
                 looks[row - start] = new(rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null), rows[row].LineAbove);
-                var look = under.With(rows[row].Style);
+                builder.Parent = part;
+                var line = builder.Under("TR");
                 foreach (var (column, cell, index) in places[row])
                 {
                     var room = edges[column + cell.Columns] - edges[column] - table.Padding.Across;
                     Box? content = null;
-                    try
+                    if (line is not null)
                     {
-                        if (cell.Content is { } block) content = builder.Build(block, room, look.With(cell.Style, cell.Align ?? table.Columns[column].Align));
+                        builder.Parent = line;
+                        builder.Parent = CellTag(cell, header, column);
                     }
-                    catch (RefusedException refused) when (refused.In(Step(header, row, index))) { }
+                    if (cell.Content is { } block)
+                    {
+                        Enter(header, row, index);
+                        content = builder.Build(block, room, ColumnLook(under, header, column).With(rows[row].Style).With(cell.Style, cell.Align ?? table.Columns[column].Align));
+                        Leave();
+                    }
                     cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical));
                 }
             }
             var keep = end < rows.Count && (rows[end - 1].KeepWithNext || rows[end].KeepWithPrevious);
             groups.Add(new(RowGroup.TopsFor(cells, end - start, table.Padding), [.. cells], looks, keep));
         }
+        builder.Parent = part;
         return groups;
+    }
+
+    /// <summary>The look of a cell before its row and the cell itself have their say.</summary>
+    private Builder.Around ColumnLook(Builder.Around look, bool header, int column) => header || table.Columns[column].Style is not { } style ? look : look.With(style);
+
+    private Tag? CellTag(Cell cell, bool header, int column)
+    {
+        var names = !header && table.Columns[column].NamesRows && cell.Columns < table.Columns.Count; // over the whole row it names nothing
+        var about = (header, names) switch { (true, _) => " /Scope /Column", (_, true) => " /Scope /Row", _ => "" };
+        if (cell.Columns > 1) about += FormattableString.Invariant($" /ColSpan {cell.Columns}");
+        if (cell.Rows > 1) about += FormattableString.Invariant($" /RowSpan {cell.Rows}");
+        return builder.Under(header || names ? "TH" : "TD", about.Length == 0 ? "" : $" /A <</O /Table{about}>>", takesText: cell.Content is Paragraph);
     }
 
     private static RowGroup Merge(List<RowGroup> groups)

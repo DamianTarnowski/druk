@@ -145,7 +145,11 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
 /// <param name="Table">The table as it was asked for.</param>
 /// <param name="Edges">Left edges of the columns, and at the end the right edge of the last one.</param>
 /// <param name="Header">The rows that come back on every page.</param>
-internal sealed record TableLook(Table Table, double[] Edges, RowGroup? Header);
+internal sealed record TableLook(Table Table, double[] Edges, RowGroup? Header)
+{
+    /// <summary>Whether the header has been drawn already, so that from now on it only comes back.</summary>
+    public bool Shown { get; set; }
+}
 
 internal sealed class TableBox : Box
 {
@@ -201,6 +205,13 @@ internal sealed class TableBox : Box
     {
         var last = _groups[_groups.Count - 1];
         return Part(_groups.Before(_groups.Count - 1, last.Shorten(height - Height + last.Height, _look.Table.Padding)));
+    }
+
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        if (_look.Header is { } header) foreach (var cell in header.Cells) cell.Content?.Visit(see);
+        for (var i = 0; i < _groups.Count; i++) foreach (var cell in _groups[i].Cells) cell.Content?.Visit(see);
     }
 
     private TableBox Part(Parts<RowGroup> groups) => new(_look, groups, _tops) { Shift = Shift };
@@ -267,9 +278,16 @@ internal sealed class TableBox : Box
     private void DrawContents(Painter painter, double x, double y)
     {
         var padding = _look.Table.Padding;
-        for (var i = _look.Header is null ? 0 : -1; i < _groups.Count; i++)
+        if (_look.Header is { } header)
         {
-            var group = i < 0 ? _look.Header! : _groups[i];
+            if (_look.Shown) painter.Aside(Painter.Repeated, () => DrawContents(header));
+            else DrawContents(header);
+            _look.Shown = true;
+        }
+        for (var i = 0; i < _groups.Count; i++) DrawContents(_groups[i]);
+
+        void DrawContents(RowGroup group)
+        {
             foreach (var cell in group.Cells)
             {
                 if (cell.Content is not { } content) continue;

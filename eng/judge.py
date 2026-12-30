@@ -5,8 +5,8 @@
     python eng/judge.py --part folder [pictures]   whatever there is
 
     qpdf        the structure of every file
-    veraPDF     PDF/A-2b, 2u, 3b and 3u, for files named so and for every file with a picture
-    Poppler     draws every file without a complaint; its text and attached files are what went in
+    veraPDF     PDF/A-2b, 2u, 2a, 3b, 3u and 3a, for files named so and for every file with a picture; PDF/UA-1 for all 2a and 3a
+    Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
     Mustang     the electronic invoice, its XML and what the file says about it; MUSTANG says where Mustang-CLI.jar is
     HarfBuzz    kerning of every pair of letters
     fontTools   outlines and widths of the glyphs in a file against the font they came from
@@ -92,6 +92,17 @@ def text(file):
     if a != b:
         at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         return f"text: {file.name}: from character {at}: {a[at:at + 20]!r} became {b[at:at + 20]!r}"
+    return None
+
+
+def reading(file):
+    """The words of a document as they come when its structure is read, whatever pages and columns they stand in. Poppler loses a space now and then, so letters count."""
+    code, said = run("pdfinfo", "-struct-text", file)
+    found = re.sub("[^a-z]", "", "".join(re.findall(r'^ *"(.*)"$', said, re.M)))
+    wanted = re.sub(r"\s", "", file.with_suffix(".txt").read_text("utf-8"))
+    if code or found != wanted:
+        at = next((i for i, (x, y) in enumerate(zip(wanted, found)) if x != y), min(len(wanted), len(found)))
+        return f"reading: {file.name}: {code}: from letter {at}: {wanted[at:at + 12]!r} became {found[at:at + 12]!r}"
     return None
 
 
@@ -199,7 +210,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "text", "kerning", "codes", "pictures"):
+    for group in ("samples", "attached", "tagged", "text", "kerning", "codes", "pictures"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -231,6 +242,8 @@ def main():
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
         texts = sorted((folder / "text").glob("*.pdf"))
         jobs.append(("texts", threads.map(text, texts), len(texts)))
+        tagged = sorted((folder / "tagged").glob("*.pdf"))
+        jobs.append(("structures read aloud", threads.map(reading, tagged), len(tagged)))
         holders = sorted((folder / "attached").glob("*.pdf"))
         jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
         if os.environ.get("MUSTANG"):
@@ -245,9 +258,9 @@ def main():
         if pictures is not None:
             drawn = sorted((folder / "pictures").glob("*.pdf"))
             jobs.append(("pictures", processes.map(picture, [(file, pictures / file.stem) for file in drawn], chunksize=8), len(drawn)))
-        for flavour in ("2b", "2u", "3b", "3u"):
-            files = [file for file in every if file.stem.endswith("PdfA" + flavour) or (file.parent.name, flavour) in (("pictures", "2b"), ("text", "2u"))]
-            jobs.append((f"files as PDF/A-{flavour}", threads.submit(archive, flavour, files), len(files)))
+        for flavour in ("2b", "2u", "2a", "3b", "3u", "3a", "ua1"):
+            files = [file for file in every if file.stem.endswith(("PdfA2a", "PdfA3a") if flavour == "ua1" else "PdfA" + flavour) or (file.parent.name, flavour) in (("pictures", "2b"), ("text", "2u"))]
+            jobs.append((f"files as {'PDF/UA-1' if flavour == 'ua1' else 'PDF/A-' + flavour}", threads.submit(archive, flavour, files), len(files)))
         for name, results, count in jobs:
             results = results.result() if hasattr(results, "result") else list(results)
             found = [one for result in results if result for one in (result if isinstance(result, list) else [result])]

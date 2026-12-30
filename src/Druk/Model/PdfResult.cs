@@ -17,6 +17,12 @@ public enum PdfStandard
 
     /// <summary>PDF/A-3u: as PDF/A-2u, and any files may be attached.</summary>
     PdfA3u,
+
+    /// <summary>PDF/A-2a: as PDF/A-2u, with everything <see cref="PdfOptions.Accessible"/> brings.</summary>
+    PdfA2a,
+
+    /// <summary>PDF/A-3a: as PDF/A-3u, with everything <see cref="PdfOptions.Accessible"/> brings.</summary>
+    PdfA3a,
 }
 
 /// <summary>How to write the file.</summary>
@@ -24,6 +30,16 @@ public sealed record PdfOptions
 {
     /// <summary>The kind of PDF.</summary>
     public PdfStandard Standard { get; init; }
+
+    /// <summary>
+    /// Whether the file says what everything in it is - headings, paragraphs, lists, tables with their header cells, links and pictures - in the order to read
+    /// them, so that people who cannot see the page can hear it and find their way (PDF/UA-1, ISO 14289-1). The document then needs a <see cref="Document.Title"/>,
+    /// a <see cref="Document.Language"/> and a description of every picture; without them it is refused as <see cref="PdfRejection.NotAccessible"/>. Headers,
+    /// footers and watermarks are not read, so nothing should be said only there. PDF/A-2a and 3a always have it.
+    /// </summary>
+    public bool Accessible { get; init; }
+
+    internal bool IsAccessible => Accessible || Standard is PdfStandard.PdfA2a or PdfStandard.PdfA3a;
 
     /// <summary>
     /// Character printed in place of one that no font has. Left out, such a document is refused, so that a name never loses a letter without anybody knowing.
@@ -76,6 +92,9 @@ public enum PdfRejection
 
     /// <summary>An attached file has no proper name or type, two have the same name, or the kind of PDF does not allow it.</summary>
     WrongAttachment,
+
+    /// <summary>Something is missing that people who cannot see the page need: a title, a language or what a picture shows. Only when the file is to be <see cref="PdfOptions.Accessible"/>.</summary>
+    NotAccessible,
 }
 
 /// <summary>A finished PDF or the reason there is none. A document that cannot be printed is an ordinary outcome here, not an exception.</summary>
@@ -100,5 +119,8 @@ public abstract record PdfResult
         /// to blame.
         /// </summary>
         public string? Where { get; init; }
+
+        /// <summary>What else is wrong, as far as it was found: a block with a mistake is passed over and the others are looked at, until there are about twenty mistakes.</summary>
+        public IReadOnlyList<Rejected> Others { get; init; } = Fixed<Rejected>.Empty;
     }
 }
