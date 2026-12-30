@@ -449,6 +449,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>Characters printed as something else because no font had them.</summary>
     public SortedSet<Rune> Replaced { get; } = [];
 
+    public Resources Resources => resources;
+
     private readonly record struct Piece(string Text, TextStyle Style, Lead? Lead, bool IsLeader = false);
 
     // Kept from one paragraph to the next, so that a table of ten thousand cells does not make ten thousand of each.

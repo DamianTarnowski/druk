@@ -106,6 +106,9 @@ public enum PdfRejection
     /// <summary>An attached file has no proper name or type, two have the same name, or the kind of PDF does not allow it.</summary>
     WrongAttachment,
 
+    /// <summary>The text of a barcode has a character this kind of code does not know, a wrong length or a wrong check digit.</summary>
+    WrongBarcode,
+
     /// <summary>The <see cref="PdfOptions.Password"/> is empty, too long or hard to type, or the kind of PDF does not allow one.</summary>
     WrongPassword,
 

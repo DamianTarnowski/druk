@@ -4,7 +4,7 @@ using Druk.Pdf;
 namespace Druk.Layout;
 
 /// <summary>Draws one page. Places are counted from the top left corner; the file counts from the bottom, and only this class knows.</summary>
-internal sealed class Painter(Resources resources, double pageHeight, ByteWriter operations, Structure? structure = null)
+internal sealed partial class Painter(Resources resources, double pageHeight, ByteWriter operations, Structure? structure = null)
 {
     /// <summary>What is not read aloud, as the file says it (ISO 32000-1, 14.8.2.2).</summary>
     public const string Header = "/Pagination /Subtype /Header", Footer = "/Pagination /Subtype /Footer", Watermark = "/Pagination /Subtype /Watermark", Repeated = "/Pagination", Looks = "/Layout";

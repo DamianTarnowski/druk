@@ -4,7 +4,7 @@ using static Druk.Layout.RefusedException;
 namespace Druk.Layout;
 
 /// <summary>Lays blocks out for the width they have: turns what was asked for into boxes with places and sizes.</summary>
-internal sealed class Builder(Document document, Shaper shaper, Effort effort)
+internal sealed partial class Builder(Document document, Shaper shaper, Effort effort)
 {
     private const int Deepest = 64;
 
@@ -145,6 +145,10 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
                 effort.Add(matrix.Size * matrix.Size / 8);
                 return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size), Tag = Figure(code.Description ?? text) };
+            case Drawing drawing:
+                return MakeDrawing(drawing, width, around);
+            case Barcode barcode:
+                return MakeBarcode(barcode, width, around);
             case Rule rule:
                 var length = Math.Min(Check(rule.Width ?? width, "The length of a rule"), width);
                 Check(rule.Line.Width, "The thickness of a line");
@@ -442,15 +446,20 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     public (double Width, double Height) PictureSize(Image image, double room)
     {
         if (image.Picture is null) throw new RefusedException(PdfRejection.Misplaced, "An image has no picture.");
-        double wide = image.Picture.Width, high = image.Picture.Height;
-        if (image.Width is { } width) Check(width, "The width of a picture", 0.1);
-        if (image.Height is { } height) Check(height, "The height of a picture", 0.1);
-        var scale = (image.Width, image.Height) switch
+        return Fit(image.Picture.Width, image.Picture.Height, image.Width, image.Height, 0.75, room, "a picture"); // 96 pixels to an inch
+    }
+
+    /// <summary>The size on the page of something with proportions of its own.</summary>
+    private static (double Width, double Height) Fit(double wide, double high, double? width, double? height, double otherwise, double room, string what)
+    {
+        if (width is { } across) Check(across, $"The width of {what}", 0.1);
+        if (height is { } down) Check(down, $"The height of {what}", 0.1);
+        var scale = (width, height) switch
         {
             ({ } w, { } h) => Math.Min(w / wide, h / high),
             ({ } w, null) => w / wide,
             (null, { } h) => h / high,
-            _ => 0.75, // 96 pixels to an inch
+            _ => otherwise,
         };
         scale = Math.Min(scale, room / wide);
         return (wide * scale, high * scale);
@@ -519,6 +528,11 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return new(Math.Min(width, 1), image.Width is null && image.Height is null ? Math.Min(width, 24) : width, width); // it is made smaller when it has to be
             case QrCode code:
                 return new(code.Size, code.Size, code.Size);
+            case Drawing drawing:
+                return MeasureDrawing(drawing);
+            case Barcode barcode:
+                var bars = ReadBarcode(barcode).Width;
+                return new(bars, bars, bars);
             case Rule rule:
                 return new(Math.Min(rule.Width ?? 0, 1), rule.Width ?? 0, rule.Width ?? 0);
             default:

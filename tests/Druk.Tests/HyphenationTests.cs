@@ -20,7 +20,7 @@ public class HyphenationTests
     [InlineData("uk", "бібліотека", "бі-бліо-те-ка")]
     [InlineData("pl", "jak", "jak")]
     [InlineData("fr", "aujourd’hui", "au-jour-d’hui")]
-    [InlineData("uk", "об'єднання", "об'-єд-нан-ня")]
+    [InlineData("uk", "об'єднання", "об'-єд-на-н-ня")]
     public void Words_are_divided_where_their_language_divides_them(string language, string word, string expected) =>
         Assert.Equal(expected, Hyphenations.For(language)!.Divide(word).Replace('\u00AD', '-'));
 

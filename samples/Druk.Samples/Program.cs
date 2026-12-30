@@ -6,7 +6,7 @@ using Druk.Samples;
 var folder = args.Length > 0 ? args[0] : "artifacts/samples";
 Directory.CreateDirectory(folder);
 var pictures = args.Skip(1).Select(path => Picture.Load(File.ReadAllBytes(path))).ToArray();
-(string Name, Func<Document> Make)[] samples = [("invoice", () => Invoice.Make()), ("invoice-long", () => Invoice.Make(90)), ("letter", Letter.Make), ("report", () => Report.Make()), ("specimen", () => Specimen.Make(pictures)), ("electronic", ElectronicInvoice.Make), ("handbook", Handbook.Make), ("statement", Statement.Make)];
+(string Name, Func<Document> Make)[] samples = [("invoice", () => Invoice.Make()), ("invoice-long", () => Invoice.Make(90)), ("letter", Letter.Make), ("report", () => Report.Make()), ("specimen", () => Specimen.Make(pictures)), ("electronic", ElectronicInvoice.Make), ("handbook", Handbook.Make), ("statement", Statement.Make), ("graphics", Graphics.Make)];
 var failed = 0;
 foreach (var (name, make) in samples)
     foreach (var standard in name == "electronic" ? new[] { PdfStandard.PdfA3b, PdfStandard.PdfA3u, PdfStandard.PdfA3a } : [PdfStandard.Pdf17, PdfStandard.PdfA2b, PdfStandard.PdfA2u, PdfStandard.PdfA2a])

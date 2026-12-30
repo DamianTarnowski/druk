@@ -1,6 +1,6 @@
 """Shows what Druk made to programs that owe it nothing.
 
-    DRUK_JUDGE=folder DRUK_FONTS=fonts DRUK_PICTURES=pictures dotnet run --project tests/Druk.Tests -c Release -f net11.0
+    DRUK_JUDGE=folder DRUK_FONTS=fonts DRUK_PICTURES=pictures DRUK_DRAWINGS=drawings dotnet run --project tests/Druk.Tests -c Release -f net11.0
     python eng/judge.py folder pictures            everything, and nothing may be missing
     python eng/judge.py --part folder [pictures]   whatever there is
 
@@ -11,14 +11,15 @@
     pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
     HarfBuzz    kerning of every pair of letters
     fontTools   outlines and widths of the glyphs in a file against the font they came from
-    zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
+    zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
+    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
-Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen pillow numpy python-docx.
+Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx.
 """
 import json
 import os
@@ -312,6 +313,83 @@ def code(file):
     return None
 
 
+def barcodes(file):
+    import pypdfium2
+    import zxingcpp
+
+    kinds = {"Code128": zxingcpp.BarcodeFormat.Code128, "Gs1128": zxingcpp.BarcodeFormat.Code128, "Ean13": zxingcpp.BarcodeFormat.EAN13, "Ean8": zxingcpp.BarcodeFormat.EAN8}
+    kind = file.stem.split("-")[0]
+    problems = []
+    with_text = pypdfium2.PdfDocument(file.with_suffix(".pdf"))
+    lines = file.read_text("utf-8").splitlines()
+    for page, line in enumerate(lines):
+        wanted, widths = json.loads(line)
+        if kind.startswith("Ean"):
+            weights = sum(int(digit) * (3 if i % 2 == 0 else 1) for i, digit in enumerate(reversed(wanted)))
+            wanted += str(-weights % 10)
+        row = np.concatenate([np.full(int(width), 0 if i % 2 == 0 else 255, np.uint8) for i, width in enumerate(widths)])
+        image = np.tile(np.pad(row, 12, constant_values=255).repeat(3), (60, 1))
+        printed = np.asarray(with_text[page].render(scale=1.5).to_pil().convert("L"))
+        for name, one in (("", image), (" on a page", printed)):
+            found = zxingcpp.read_barcodes(one, formats=kinds[kind], text_mode=zxingcpp.TextMode.HRI if kind == "Gs1128" else zxingcpp.TextMode.Plain)
+            if len(found) != 1 or found[0].text != wanted:
+                problems.append(f"barcode: {file.stem} {page + 1}{name}: {wanted!r} became {[one.text for one in found]}")
+    if len(with_text) != len(lines):
+        problems.append(f"barcode: {file.stem}: {len(with_text)} pages")
+    return problems
+
+
+def difference(drawn, wanted):
+    """How much of a picture is not like the other one, and by how much at most."""
+    height, width = min(drawn.shape[0], wanted.shape[0]) // 4 * 4, min(drawn.shape[1], wanted.shape[1]) // 4 * 4
+    # Squares of 4 by 4 pixels, so that the two ways of softening an edge do not count.
+    squares = [image[:height, :width].reshape(height // 4, 4, width // 4, 4, 3).mean((1, 3)) for image in (drawn, wanted)]
+    # An edge may lie a little off: each square has to be between the darkest and the lightest of those around the same place in the other picture.
+    off = np.zeros(squares[0].shape[:2])
+    for one, other in (squares, squares[::-1]):
+        near = np.pad(other, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        around = np.stack([near[y : y + one.shape[0], x : x + one.shape[1]] for y in range(3) for x in range(3)])
+        off = np.maximum(off, np.maximum(one - around.max(0), around.min(0) - one).max(-1))
+    return (off > 12).mean(), off.max()
+
+
+def drawing(job):
+    """Pages of one file, drawn by PDFium and by Poppler, against what resvg makes of the SVG files they came from."""
+    import io
+
+    import pypdfium2
+    import resvg_py
+    from PIL import Image
+
+    file, source = job
+    problems = []
+    pdf = pypdfium2.PdfDocument(file)
+    names = file.with_suffix(".txt").read_text("utf-8").split("\n")
+    # Files that need not agree, a line for each: the name, a tab and why.
+    known = {(place.parent / line.split("\t")[0]).relative_to(source).as_posix() for place in (source / "known.txt", *source.glob("*/known.txt")) if place.exists() for line in place.read_text("utf-8").splitlines()}
+    for number, (page, name) in enumerate(zip(pdf, names, strict=True), 1):
+        if name in known:
+            continue
+        wide, high = page.get_size()
+        zoom = max(1, round(800 / max(wide / 0.75, high / 0.75)))
+        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(source / name), zoom=zoom, dpi=96, background="white", skip_system_fonts=True)))) as image:
+            wanted = np.asarray(image.convert("RGB")).astype(float)
+        with tempfile.TemporaryDirectory() as folder:
+            run("pdftoppm", "-r", 96 * zoom, "-png", "-singlefile", "-f", number, "-l", number, file, Path(folder) / "page")
+            with Image.open(Path(folder) / "page.png") as image:
+                poppler = np.asarray(image.convert("RGB")).astype(float)
+        drawn = {"PDFium": np.asarray(page.render(scale=zoom / 0.75).to_pil().convert("RGB")).astype(float), "Poppler": poppler}
+        if wrong := [f"{who} {image.shape}" for who, image in drawn.items() if abs(image.shape[0] - wanted.shape[0]) > zoom or abs(image.shape[1] - wanted.shape[1]) > zoom]:
+            problems.append(f"drawing: {name}: {', '.join(wrong)}, not {wanted.shape}")
+            continue
+        found = {who: difference(image, wanted) for who, image in drawn.items()}
+        # Each of them has faults of its own in little places. So one has to agree, and the other must not be far off.
+        parts = sorted(part for part, _ in found.values())
+        if parts[0] > 0.0005 or parts[1] > 0.005:
+            problems.append(f"drawing: {name}: " + ", ".join(f"{who} differs in {part:.2%}, at most by {most:.0f}" for who, (part, most) in found.items()))
+    return problems
+
+
 def picture(job):
     file, source = job
     import pypdfium2
@@ -349,7 +427,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "docx"):
+    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -365,6 +443,14 @@ def missing(folder, pictures, fonts):
         said = folder / "pictures" / "said.txt"
         told = {line.split("\t")[0] for line in said.read_text("utf-8").splitlines()} if said.exists() else set()
         problems += [f"missing: picture: {one.name}" for one in sorted(pictures.iterdir()) if one.suffix in (".png", ".jpg") and one.name not in told]
+    if not os.environ.get("DRUK_DRAWINGS"):
+        problems.append("missing: DRUK_DRAWINGS is not set, so nobody has looked at the drawings")
+    elif (said := folder / "drawings" / "said.txt").exists():
+        lines = said.read_text("utf-8").splitlines()
+        fine = sum(line.endswith("\tfine") for line in lines)
+        print(f"{fine} SVG files drawn, {len(lines) - fine} refused")
+        if fine == 0:
+            problems.append("missing: not one SVG file was drawn")
     if fonts is None:
         problems.append("missing: DRUK_FONTS is not set, so nobody has compared the kerning")
     else:
@@ -446,6 +532,11 @@ def main():
             jobs.append(("Word files read", threads.map(word, described), len(described)))
         codes = sorted((folder / "codes").glob("*.txt"))
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
+        bars = sorted((folder / "barcodes").glob("*.txt"))
+        jobs.append(("kinds of barcodes", processes.map(barcodes, bars), len(bars)))
+        if os.environ.get("DRUK_DRAWINGS"):
+            drawings = sorted((folder / "drawings").glob("*.pdf"))
+            jobs.append(("files with fifty drawings each", processes.map(drawing, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in drawings]), len(drawings)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
         closed = sorted((folder / "locked").glob("*.pdf"))

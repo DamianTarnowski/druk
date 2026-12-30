@@ -8,7 +8,7 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 4. **The library depends on nothing**, at run time or when built.
 5. **The same document gives the same bytes everywhere.** No clock, no randomness, no order of a hash table, no `ZLibStream` for writing (its output differs between systems). `tests/Druk.Tests/Files/golden.txt` holds the sums. Change them only on purpose and say why in the commit.
 6. **Something new enters only after** programs that owe us nothing agree with it (`eng/judge.py`), it survives broken input, and it is measured. Write the result into the roadmap even when it is bad.
-7. The scope is narrow: no reading of PDF files, no HTML, no forms.
+7. The scope is narrow: no reading of PDF files, no HTML, no forms. Of SVG only drawings: no text, filters or scripts.
 8. No personal data and no photos of real people in the repository. Names in samples are made up.
 
 ## Tests
@@ -20,8 +20,9 @@ After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of gold
 The judges need Linux with qpdf, veraPDF, Poppler, Mustang and LibreOffice, some Python packages and a folder of fonts, both `.ttf` and `.otf`; the list is at the top of `eng/judge.py`:
 
 1. Unpack [PngSuite](http://www.schaik.com/pngsuite/) into a folder and run `python eng/make_pictures.py folder` to add JPEG files to it.
-2. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>` and `DRUK_PICTURES=<pictures>`.
-3. `python eng/judge.py <folder with the output> <pictures>`. Anything that is missing counts as a mistake. With `--part` in front it judges whatever there is.
+2. For the drawings, run `python eng/make_drawings.py folder/own` and put more SVG files next to them, for example the folders `masking`, `painting`, `paint-servers`, `shapes` and `structure` of the [resvg tests](https://github.com/linebender/resvg) (Apache-2.0 or MIT). Files that need not agree stand in `known.txt` in the folder or in one below it, each with a tab and the reason.
+3. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>`, `DRUK_PICTURES=<pictures>` and `DRUK_DRAWINGS=<drawings>`. Set `DRUK_DRAWINGS` for the judge as well.
+4. `python eng/judge.py <folder with the output> <pictures>`. Anything that is missing counts as a mistake. With `--part` in front it judges whatever there is.
 
 Samples: `dotnet run --project samples/Druk.Samples -c Release -f net11.0 -- <folder>`. Look at them after every change in the layout; no test notices that a page is ugly.
 
