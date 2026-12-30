@@ -1,6 +1,13 @@
 # Druk
 
+[![NuGet](https://img.shields.io/nuget/vpre/Druk)](https://www.nuget.org/packages/Druk) [![Downloads](https://img.shields.io/nuget/dt/Druk)](https://www.nuget.org/packages/Druk) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/druk/blob/main/LICENSE)
+
 Invoices, letters and reports as PDF and PDF/A, for .NET 10 and 11. *Druk* is Polish for "print".
+
+```
+dotnet add package Druk --prerelease
+dotnet add package Druk.Fonts.Liberation --prerelease
+```
 
 ```csharp
 using Druk;
@@ -65,4 +72,4 @@ Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NE
 
 ## Status
 
-Early development. No package on NuGet yet, and the API may change.
+Preview: the API may still change before 1.0. What changed is in [CHANGELOG.md](https://github.com/DamianTarnowski/druk/blob/main/CHANGELOG.md).
