@@ -330,7 +330,12 @@ public class JudgeFiles
             var file = Path.Combine(folder, $"{number:000}-{standard}");
             File.WriteAllBytes(file + ".pdf", (Document(body) with { Page = Fit(part[0].Drawing) }).Print(new() { Standard = standard }).Bytes);
             File.WriteAllText(file + ".txt", string.Join('\n', part.Select(page => page.Name)));
+            // The same ones in a Word file, on paper as large as Word has it, where some are smaller.
+            var large = new PageSetup { Width = 1500, Height = 1500, Margins = 10 };
+            File.WriteAllBytes(file + ".docx", DocxTests.Word(Document([.. part.Select(page => (Block)(page.Drawing with { Description = page.Name }))]) with { Page = large }).Bytes);
         }
+        // And what has letters in it, whose outlines are read from the fonts. These have nothing but themselves to be compared with.
+        foreach (var (name, document) in FileTests.Samples().Where(sample => sample.Name is "graphics" or "charts")) File.WriteAllBytes(Path.Combine(folder, name + ".docx"), DocxTests.Word(document).Bytes);
         File.WriteAllText(Path.Combine(folder, "said.txt"), said.ToString());
         Done(folder);
 
@@ -373,6 +378,7 @@ public class JudgeFiles
         {
             Block[] blocks = [.. kind.SelectMany((code, i) => (Block[])[.. i == 0 ? (Block[])[] : [new PageBreak()], new Barcode(code.Text, kind.Key) { ModuleWidth = 2, Height = 60, Align = Align.Centre }])];
             File.WriteAllBytes(Path.Combine(folder, $"{kind.Key}-PdfA2u.pdf"), (Document(blocks) with { Page = new() { Width = 1000, Height = 120, Margins = 10 } }).Print(new() { Standard = PdfStandard.PdfA2u }).Bytes);
+            File.WriteAllBytes(Path.Combine(folder, $"{kind.Key}.docx"), DocxTests.Word(Document([.. kind.Select(code => new Barcode(code.Text, kind.Key))]) with { Page = new() { Width = 1000, Height = 1000, Margins = 10 } }).Bytes);
             // And the bars alone, as the numbers of modules, for a reader that does not need a page.
             File.WriteAllLines(Path.Combine(folder, $"{kind.Key}-PdfA2u.txt"), kind.Select(code => JsonSerializer.Serialize(new[] { code.Text, string.Concat(BarPattern.Make(new(code.Text, code.Kind)).Widths.Select(width => (char)('0' + width))) })));
         }

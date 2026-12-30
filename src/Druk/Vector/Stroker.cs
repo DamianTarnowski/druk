@@ -135,10 +135,10 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
         if (index % 2 == 0 && _dash.Count > 0) Draw(_dash, false, way);
         _dash.Clear();
 
-        // From the start of the pattern to this far in it.
+        // From the start of the pattern to this far in it. A dash without length that starts just there is still to come.
         void Skip(double far)
         {
-            while (index < _pattern.Length - 1 && far >= _pattern[index]) far -= _pattern[index++];
+            while (index < _pattern.Length - 1 && (far > _pattern[index] || far == _pattern[index] && far > 0)) far -= _pattern[index++];
             left = Math.Max(0, _pattern[index] - far);
         }
     }

@@ -140,7 +140,16 @@ internal sealed partial class Flow
 
     private void Code(Barcode code, Place place, Look look)
     {
-        var box = _builder.MakeBarcode(code, place.Width, place.Around);
+        const double Least = 0.85; // of its width. Lines around cells take a little room in Word that they do not take on paper, and readers do not mind so much
+        BarcodeBox box;
+        try
+        {
+            box = _builder.MakeBarcode(code, place.Width / Least, place.Around);
+        }
+        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+        {
+            box = _builder.MakeBarcode(code, place.Width, place.Around); // refused again, and now the message says how much room there is
+        }
         look.Align = code.Align ?? place.Around.Align;
         var key = (code.Text, code.Kind, code.ModuleWidth, code.Height, code.QuietZone, code.Colour, code.Background, Shown: code.ShowText ? (code.Style, place.Around.Style) : default);
         var file = shared.File(key, box.Width, box.Height, tracer => tracer.Trace(box));

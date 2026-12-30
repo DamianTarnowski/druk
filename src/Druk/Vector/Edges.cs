@@ -30,7 +30,7 @@ internal sealed class Edges(Effort effort)
     private const int Rows = 16, Parts = 256;
 
     /// <summary>The farthest a curve may be from the straight lines drawn in its place, in pixels.</summary>
-    public const double Tolerance = 0.1;
+    public const double Tolerance = 0.03;
 
     /// <summary>A straight line down.</summary>
     /// <param name="X">Where it is on the first line that meets it.</param>

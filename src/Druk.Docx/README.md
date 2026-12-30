@@ -34,6 +34,7 @@ if (contract.ToDocx() is DocxResult.Done word)
 - **What fills a line is a tab stop**: dots, hyphens, a line to sign on. Numbers with a comma or a full stop stand one under another by a decimal tab stop; Word takes the decimal sign from the settings of the computer. Long words are divided where the style says so, by the rules Word has for the language.
 - **Of the variants in `FirstThatFits`** the file has the one that Druk would print.
 - **Pictures keep their descriptions**, and those that are there only to look nice say so.
+- **Drawings, charts and barcodes are pictures in outlines** (SVG), sharp at any size, with the same picture as pixels beside it for programs that know no SVG. Their words are outlines too, so they look the same without the font, and nobody can edit them. The bars of a barcode are whole pixels.
 - **Word divides it into pages itself**, so they may end elsewhere than in the PDF.
 - **What Word shows otherwise is told**, with its place: square corners instead of round ones, a character no font has, columns made narrower to fit. A document that makes no sense, such as one with a table that does not add up or a link to nowhere, is refused with a reason.
 - **The same document gives the same bytes** on every machine. No dependencies but Druk.
