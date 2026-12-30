@@ -334,6 +334,18 @@ public class TextTests
     }
 
     [Fact]
+    public void Words_held_together_by_custom_part_before_one_of_them_is_cut()
+    {
+        Assert.Equal(["ul.", "Przykładowa", "5, 00-001", "Warszawa"], Lines(64, "ul. Przykładowa 5, 00-001 Warszawa", "pl"));
+        Assert.Equal(["ul. Przykładowa", "5"], Lines(75, "ul. Przykładowa 5", "pl"));
+        Assert.Equal(["Stoi", "w", "Zakopanem"], Lines(54, "Stoi w   Zakopanem", "pl"));
+        Assert.Equal(["w https://", "example.com/", "strona"], Lines(64, "w https://example.com/strona", "pl")); // cut in any case, so nothing is won
+        Assert.Equal(["100\u00A0złotyc", "h"], Lines(48, "100\u00A0złotych", "pl")); // a no-break space is no custom, somebody has asked for it
+        foreach (var align in Enum.GetValues<Align>())
+            for (var width = 12; width < 120; width++) Assert.Equal("ul.Przykładowa5,wmiejscowościi100000zł", string.Concat(Lines(width, "ul. Przykładowa 5, w miejscowości i 100 000 zł", "pl", align)).Replace(" ", ""));
+    }
+
+    [Fact]
     public void Words_joined_by_a_hyphen_may_be_parted_after_it()
     {
         Assert.Equal(["Kowalska-", "Nowak"], Lines(60, "Kowalska-Nowak"));

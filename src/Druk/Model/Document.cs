@@ -56,7 +56,8 @@ public sealed record Document
 
     /// <summary>
     /// Language, such as <c>pl-PL</c>, for reading aloud and for line breaks. In Polish, Czech and Slovak a line never ends with a one-letter word, and in
-    /// Polish amounts, a day with its month and references such as <c>art. 15</c> are not torn apart either.
+    /// Polish amounts, a day with its month and references such as <c>art. 15</c> are not torn apart either,
+    /// as long as no word has to be cut for it.
     /// </summary>
     public string? Language { get; init; }
 

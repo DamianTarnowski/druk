@@ -6,15 +6,17 @@ namespace Druk.Typography;
 /// <summary>Spaces at which a line must not end, by the customs of a language.</summary>
 internal static class LineRules
 {
-    private static readonly FrozenSet<string> PolishBefore = FrozenSet.ToFrozenSet(
-        ["sp.", "p.", "pp.", "np.", "por.", "zob.", "tel.", "lok.", "św.", "ks.", "art.", "ust.", "pkt", "pkt.", "lit.", "nr", "poz.", "par.", "zał.", "s.", "str.", "tj.", "tzw.", "ok.", "sygn.", "dr", "mgr", "inż.", "prof.", "ul.", "al.", "pl.", "os.", "godz.", "§", "§§", "nip", "regon", "krs"],
-        StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> PolishBefore = Words(
+        ["sp.", "p.", "pp.", "np.", "por.", "zob.", "tel.", "lok.", "św.", "ks.", "art.", "ust.", "pkt", "pkt.", "lit.", "nr", "poz.", "par.", "zał.", "s.", "str.", "tj.", "tzw.", "ok.", "sygn.", "dr", "mgr", "inż.", "prof.", "ul.", "al.", "pl.", "os.", "godz.", "§", "§§", "nip", "regon", "krs"]);
 
-    private static readonly FrozenSet<string> PolishAfterNumber = FrozenSet.ToFrozenSet(
-        ["zł", "gr", "pln", "eur", "usd", "tys.", "mln", "mld", "r.", "%", "szt.", "kg", "g", "km", "m", "cm", "mm", "m²", "m³", "l", "h", "min", "godz.", "°c", "kwh"], StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> PolishAfterNumber = Words(
+        ["zł", "gr", "pln", "eur", "usd", "tys.", "mln", "mld", "r.", "%", "szt.", "kg", "g", "km", "m", "cm", "mm", "m²", "m³", "l", "h", "min", "godz.", "°c", "kwh"]);
 
-    private static readonly FrozenSet<string> PolishMonths = FrozenSet.ToFrozenSet(
-        ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"], StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> PolishMonths = Words(
+        ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]);
+
+    /// <summary>Words to look up in a text without copying them out of it.</summary>
+    private static FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> Words(string[] words) => words.ToFrozenSet(StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
     /// <summary>All that a word may end at: spaces of every kind and ends of lines.</summary>
     private static readonly SearchValues<char> Ends = SearchValues.Create(" \t\n\r\u00A0\u2007\u200B\u2028\u2029\u202F");
@@ -50,13 +52,13 @@ internal static class LineRules
 
     private static bool Polish(ReadOnlySpan<char> left, ReadOnlySpan<char> right)
     {
-        if (left.Length <= 5 && PolishBefore.Contains(left.ToString())) return true;
+        if (left.Length <= 5 && PolishBefore.Contains(left)) return true;
         if (!char.IsAsciiDigit(left[^1])) return false;
         var bare = right.TrimEnd(",;:)!?”\"");
-        if (bare.Length is > 0 and <= 5 && (PolishAfterNumber.Contains(bare.ToString()) || bare[^1] == '.' && PolishAfterNumber.Contains(bare[..^1].ToString()))) return true;
+        if (bare.Length is > 0 and <= 5 && (PolishAfterNumber.Contains(bare) || bare[^1] == '.' && PolishAfterNumber.Contains(bare[..^1]))) return true;
         var digits = left.TrimStart("-+−");
         if (digits.Length > 3 || digits.IndexOfAnyExceptInRange('0', '9') >= 0) return false;
-        if (digits.Length <= 2 && bare.TrimEnd('.').Length <= 12 && PolishMonths.Contains(bare.TrimEnd('.').ToString())) return true;
+        if (digits.Length <= 2 && bare.TrimEnd('.').Length <= 12 && PolishMonths.Contains(bare.TrimEnd('.'))) return true;
         // 1 234 567,89: a group of up to three digits before a group of exactly three
         return right.Length >= 3 && right[..3].IndexOfAnyExceptInRange('0', '9') < 0 && (right.Length == 3 || !char.IsAsciiDigit(right[3]));
     }

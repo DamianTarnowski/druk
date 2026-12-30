@@ -30,7 +30,8 @@ internal enum GlyphKind : byte
 /// <param name="Kind">What it does to the line.</param>
 /// <param name="Advance">Width in points.</param>
 /// <param name="Kern">How much further the next glyph of the run stands, in points.</param>
-/// <param name="Seam">Whether a word that is too long for a line is better cut after it than elsewhere.</param>
+/// <param name="Seam">Whether a line is better ended here than inside a word, when it has to be one of them: after a mark in a long address, or at a space that is
+/// held only by the custom of a language.</param>
 internal readonly record struct Glyph(ushort Slot, ushort Run, GlyphKind Kind, double Advance, double Kern, bool Seam = false);
 
 /// <summary>Text with one font and one look.</summary>
@@ -198,6 +199,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
             int end = start, next = -1, at = start;
             (int End, int Next, double Width, bool Hyphen)? last = null;
             (int End, double Width) seam = default;
+            (int End, int Next, double Width) tie = default; // the last space that only custom holds
             var forced = false;
             for (; at < glyphs.Length; at++)
             {
@@ -209,6 +211,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
                 }
                 if (glyph.Kind is GlyphKind.Space or GlyphKind.MayBreak) last = (end, at + 1, seen, false);
                 if (glyph.Kind == GlyphKind.SoftHyphen && HyphenAt(at, start) is { } hyphen && seen + hyphen.Advance <= room) last = (at, at + 1, seen + hyphen.Advance, true);
+                if (IsTie(at) && end > start && !IsTie(at - 1)) tie = (end, at + 1, seen);
                 if (glyph.Kind is GlyphKind.Visible or GlyphKind.Held)
                 {
                     if (used + glyph.Advance > room)
@@ -218,7 +221,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
                     }
                     end = at + 1;
                     seen = used + glyph.Advance;
-                    if (glyph.Seam) seam = (end, seen);
+                    if (glyph.Seam && glyph.Kind == GlyphKind.Visible) seam = (end, seen);
                 }
                 used += glyph.Advance + glyph.Kern;
             }
@@ -230,6 +233,11 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
                 continue;
             }
             if (last is { } place && place.End > start) lines.Add(Measure(start, place.End, place.Hyphen, false, place.Width, indent));
+            else if (tie.End > start && Fits(Skip(tie.Next, glyphs.Length), width))
+            {
+                last = (tie.End, tie.Next, tie.Width, false);
+                lines.Add(Measure(start, tie.End, false, false, tie.Width, indent));
+            }
             else
             {
                 // One word is wider than the line, such as an address in a narrow column: it is cut after a mark in it, or else where the line ends.
@@ -244,8 +252,21 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
     /// <summary>Spaces where a line ended are not carried over to the next one.</summary>
     private int Skip(int at, int end)
     {
-        while (at < end && glyphs[at].Kind is GlyphKind.Space or GlyphKind.MayBreak) at++;
+        while (at < end && (glyphs[at].Kind is GlyphKind.Space or GlyphKind.MayBreak || IsTie(at))) at++;
         return at;
+    }
+
+    private bool IsTie(int at) => glyphs[at].Seam && glyphs[at].Kind == GlyphKind.Held;
+
+    /// <summary>Whether the word that starts here has room in a line of its own.</summary>
+    private bool Fits(int at, double width)
+    {
+        for (double used = 0; at < glyphs.Length && glyphs[at].Kind is GlyphKind.Visible or GlyphKind.Held && !IsTie(at); at++)
+        {
+            if (used + glyphs[at].Advance > width + Tolerance) return false;
+            used += glyphs[at].Advance + glyphs[at].Kern;
+        }
+        return true;
     }
 
     /// <summary>The hyphen a soft one turns into at the end of a line, in the font of the letter before it. None after a space.</summary>
@@ -437,7 +458,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     while (glyphs[before].Slot == 0) before--; // over soft hyphens
                     glyphs[before] = glyphs[before] with { Kern = glyphs[before].Kern + kern * look.Size!.Value / font.Font.UnitsPerEm };
                 }
-                glyphs.Add(new(slot, (ushort)(runs.Count - 1), kind, Advance(font, slot, look), look.LetterSpacing!.Value + own * look.Size!.Value / font.Font.UnitsPerEm, LineRules.IsSeam(all, here)));
+                glyphs.Add(new(slot, (ushort)(runs.Count - 1), kind, Advance(font, slot, look), look.LetterSpacing!.Value + own * look.Size!.Value / font.Font.UnitsPerEm, held[here] || LineRules.IsSeam(all, here)));
                 lastGlyph = glyph;
                 if (rune.Value is not ('-' or 0x2010) || !LineRules.IsBetweenWords(all, here)) continue;
                 if (here >= word.End) word = LineRules.WordAt(all, here); // once for every word, however many hyphens it has

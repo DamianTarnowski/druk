@@ -7,8 +7,8 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
 {
     private const int MostColumns = 1000;
 
-    /// <summary>A cell with its place in the table, and its place among the cells of its row as they were given.</summary>
-    private readonly record struct Place(int Row, int Column, Cell Cell, int Index);
+    /// <summary>A cell with the first column it takes, and its place among the cells of its row as they were given.</summary>
+    private readonly record struct Place(int Column, Cell Cell, int Index);
 
     private static readonly Cell Empty = new((Block?)null);
 
@@ -63,7 +63,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 if (cell.Rows > rows.Count - row) throw Wrong($"In {name} {row + 1} a cell reaches below the last row.");
                 if (cell.Columns > columns - column) throw Wrong($"The cells of {name} {row + 1} do not fit in {columns} columns.");
                 for (var i = column; i < column + cell.Columns; i++) if (taken[i] > 0) throw Wrong($"In {name} {row + 1} a cell runs into one from a row above.");
-                places[row].Add(new(row, column, cell, index));
+                places[row].Add(new(column, cell, index));
                 for (var i = 0; i < cell.Columns; i++) taken[column++] = cell.Rows;
             }
             while (column < columns && taken[column] > 0) column++;
@@ -139,7 +139,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             {
                 looks[row - start] = new(rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null), rows[row].LineAbove);
                 var look = under.With(rows[row].Style);
-                foreach (var (_, column, cell, index) in places[row])
+                foreach (var (column, cell, index) in places[row])
                 {
                     var room = edges[column + cell.Columns] - edges[column] - table.Padding.Across;
                     Box? content = null;
