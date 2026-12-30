@@ -6,7 +6,13 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="System.IO.Hashing" />
+    <Using Include="Xunit" />
     <ProjectReference Include="../../src/Druk/Druk.csproj" />
     <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
+    <ProjectReference Include="../../samples/Druk.Samples/Druk.Samples.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Files/*" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

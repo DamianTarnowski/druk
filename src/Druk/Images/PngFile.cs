@@ -116,7 +116,7 @@ internal static class PngFile
             }
             return IccHeader.Accept(profile.ToArray(), channels);
         }
-        catch (InvalidDataException)
+        catch (Exception problem) when (problem is InvalidDataException or IOException) // the second when the data asks for a dictionary
         {
             return null;
         }
@@ -132,7 +132,7 @@ internal static class PngFile
             exact = stream.ReadByte() < 0;
             return data;
         }
-        catch (InvalidDataException)
+        catch (Exception problem) when (problem is InvalidDataException or IOException) // the second when the data asks for a dictionary
         {
             throw new DamagedPictureException("The PNG file is damaged.");
         }

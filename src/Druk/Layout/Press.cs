@@ -170,7 +170,7 @@ internal sealed class Press
     {
         var style = watermark.Style.Over(new() { Size = 60, Bold = _around.Style.Font!.Bold is not null, Colour = Colour.Grey(228), LineHeight = 1 });
         var shape = _shaper.Shape([watermark.Text], Shaper.Combine(style, _around.Style));
-        var line = shape.Break(double.PositiveInfinity, 0)[0];
+        var line = shape.Break(double.PositiveInfinity, 0, false)[0];
         double x = setup.Width / 2, y = setup.Height / 2;
         painter.Turned(x, y, Check(watermark.Angle, "The angle of a watermark", -360, 360), () => shape.Draw(painter, line, Align.Left, x - line.Width / 2, y - line.Height / 2, line.Width));
     }

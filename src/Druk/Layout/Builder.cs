@@ -80,7 +80,7 @@ internal sealed class Builder(Document document, Shaper shaper)
 
     private static TextBox Text(TextShape shape, double width, Align align, double indent, int together)
     {
-        var lines = shape.Break(width, indent);
+        var lines = shape.Break(width, indent, align == Align.Justify);
         return new(shape, lines, 0, lines.Count, width, align, together);
     }
 

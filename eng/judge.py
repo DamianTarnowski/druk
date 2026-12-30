@@ -1,0 +1,201 @@
+"""Shows what Druk made to programs that owe it nothing.
+
+    DRUK_JUDGE=folder DRUK_FONTS=fonts DRUK_PICTURES=pictures dotnet run --project tests/Druk.Tests -c Release -f net11.0
+    python eng/judge.py folder [pictures]
+
+    qpdf        the structure of every file
+    veraPDF     PDF/A-2b and PDF/A-2u, for files named so and for every file with a picture
+    Poppler     draws every file without a complaint; its text is the text that went in
+    HarfBuzz    kerning of every pair of letters
+    fontTools   outlines and widths of the glyphs in a file against the font they came from
+    zxing-cpp   reads the QR codes
+    PDFium      draws every picture; Pillow says how it should look
+    LittleCMS   the colour profile against its own sRGB
+
+Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pillow numpy.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
+from pathlib import Path
+
+import numpy as np
+
+WORKERS = min(8, os.cpu_count() or 1)
+
+
+def run(*command):
+    done = subprocess.run([str(part) for part in command], capture_output=True)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
+def structure(file):
+    code, said = run("qpdf", "--check", file)
+    if code != 0 or "WARNING" in said:
+        return f"qpdf: {file.name}: {said[-300:]}"
+    done = subprocess.run(["pdftoppm", "-r", "30", str(file)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if done.stderr:
+        return f"Poppler: {file.name}: {done.stderr[:300]}"
+    return None
+
+
+def archive(flavour, files):
+    problems = []
+    parts = [files[i::4] for i in range(4) if files[i::4]]
+    with ThreadPoolExecutor(4) as pool:
+        for _, said in pool.map(lambda part: run(os.environ.get("VERAPDF", "verapdf"), "--flavour", flavour, "--format", "text", "-v", *part), parts):
+            problems += [f"veraPDF {flavour}: {line}" for line in said.splitlines() if line and not line.startswith("PASS")]
+            passed.append(said.count("PASS "))
+    return problems
+
+
+passed = []
+
+
+def text(file):
+    wanted = file.with_suffix(".txt").read_text("utf-8")
+    _, found = run("pdftotext", "-enc", "UTF-8", file, "-")
+    strip = lambda value: re.sub(r"\s", "", value)
+    if strip(wanted) != strip(found):
+        a, b = strip(wanted), strip(found)
+        at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        return f"text: {file.name}: from character {at}: {a[at:at + 20]!r} became {b[at:at + 20]!r}"
+    return None
+
+
+def kerning(job):
+    listing, fonts = job
+    import io
+
+    import pikepdf
+    import uharfbuzz as hb
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    from fontTools.ttLib import TTFont
+
+    source = fonts / (listing.stem + ".ttf")
+    face = hb.Face(hb.Blob.from_file_path(str(source)))
+    font = hb.Font(face)
+    off = {tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
+    wrong = []
+    for line in listing.read_text().splitlines():
+        left, right, value = map(int, line.split())
+        widths = []
+        for kern in (True, False):
+            buffer = hb.Buffer()
+            buffer.add_codepoints([left, right])
+            buffer.guess_segment_properties()
+            buffer.script, buffer.language, buffer.direction = "Latn", "pl", "ltr"
+            hb.shape(font, buffer, {**off, "kern": kern})
+            widths.append(sum(position.x_advance for position in buffer.glyph_positions))
+        if widths[0] - widths[1] != value:
+            wrong.append(f"{chr(left)}{chr(right)} {value} not {widths[0] - widths[1]}")
+    problems = [f"kerning: {listing.stem}: {len(wrong)} pairs differ: {', '.join(wrong[:8])}"] if wrong else []
+
+    original = TTFont(source)
+    characters = original.getBestCmap()
+    with pikepdf.open(listing.with_suffix(".pdf")) as pdf:
+        for face in pdf.pages[0].Resources.Font.values():
+            below = face.DescendantFonts[0]
+            part = TTFont(io.BytesIO(below.FontDescriptor.FontFile2.read_bytes()))
+            meaning = {int(a, 16): bytes.fromhex(b).decode("utf-16-be") for a, b in re.findall(r"^<(\w{4})> <(\w+)>$", face.ToUnicode.read_bytes().decode("latin-1"), re.M) if a != "0000"}
+            glyphs, pieces = part.getGlyphSet(), original.getGlyphSet()
+            for number, character in meaning.items():
+                name, old = part.getGlyphName(number), characters[ord(character)]
+                pens = [DecomposingRecordingPen(glyphs), DecomposingRecordingPen(pieces)]
+                glyphs[name].draw(pens[0])
+                pieces[old].draw(pens[1])
+                if pens[0].value != pens[1].value:
+                    problems.append(f"outline: {listing.stem}: {character!r}")
+                width = original["hmtx"][old][0]
+                if part["hmtx"][name][0] != width or abs(float(below.W[1][number - 1]) - width * 1000 / original["head"].unitsPerEm) > 0.0051:
+                    problems.append(f"width: {listing.stem}: {character!r}")
+    return problems
+
+
+def code(file):
+    import zxingcpp
+
+    wanted, *rows = file.read_text("utf-8").split("\n")
+    image = np.array([[0 if module == "1" else 255 for module in row] for row in rows], np.uint8)
+    image = np.pad(image, 4, constant_values=255).repeat(4, 0).repeat(4, 1)
+    found = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
+    return None if len(found) == 1 and found[0].text == json.loads(wanted) else f"QR: {file.stem}: {[one.text[:40] for one in found]}"
+
+
+def picture(job):
+    file, source = job
+    import pypdfium2
+    from PIL import Image, ImageOps
+
+    with Image.open(source) as image:
+        if image.mode.startswith("I"):
+            wanted = np.repeat((np.asarray(image).astype(np.int64) >> 8)[..., None], 3, 2).astype(float)
+            if (key := image.info.get("transparency")) is not None:
+                wanted[np.asarray(image) == key] = 255
+        else:
+            image = ImageOps.exif_transpose(image).convert("RGBA")
+            pixels = np.asarray(image).astype(float)
+            wanted = pixels[..., :3] * pixels[..., 3:] / 255 + 255 - pixels[..., 3:]
+    page = pypdfium2.PdfDocument(file)[0]
+    drawn = np.asarray(page.render(scale=1).to_pil().convert("RGB")).astype(float)[10:10 + wanted.shape[0], 10:10 + wanted.shape[1]]
+    if drawn.shape != wanted.shape:
+        return f"picture: {source.name}: {drawn.shape} not {wanted.shape}"
+    off = np.abs(drawn - wanted)
+    return f"picture: {source.name}: differs by {off.mean():.2f}, at most {off.max():.0f}" if off.max() > 3 else None
+
+
+def profile(file):
+    from PIL import Image, ImageCms
+
+    steps = np.linspace(0, 255, 18).round().astype(np.uint8)
+    image = Image.fromarray(np.stack(np.meshgrid(steps, steps, steps), -1).reshape(-1, 18, 3))
+    lab = ImageCms.createProfile("LAB")
+    results = [np.asarray(ImageCms.applyTransform(image, ImageCms.buildTransform(one, lab, "RGB", "LAB", 1))).astype(int) for one in (str(file), ImageCms.createProfile("sRGB"))]
+    off = np.abs(results[0] - results[1])
+    off = np.minimum(off, 256 - off).max()
+    return f"profile: differs from sRGB by {off} of 255" if off > 1 else None
+
+
+def main():
+    folder = Path(sys.argv[1])
+    problems, counts = [], []
+    every = sorted(folder.rglob("*.pdf"))
+    with ThreadPoolExecutor(WORKERS) as threads, ProcessPoolExecutor(WORKERS, get_context("spawn")) as processes:
+        jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
+        texts = sorted((folder / "text").glob("*.pdf"))
+        jobs.append(("texts", threads.map(text, texts), len(texts)))
+        codes = sorted((folder / "codes").glob("*.txt"))
+        jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
+        jobs.append(("colour profile", processes.map(profile, [folder / "samples" / "srgb.icc"]), 1))
+        fonts = Path(os.environ.get("DRUK_FONTS", ""))
+        listings = sorted((folder / "kerning").glob("*.txt"))
+        jobs.append(("fonts", processes.map(kerning, [(listing, fonts) for listing in listings]), len(listings)))
+        if len(sys.argv) > 2:
+            sources = Path(sys.argv[2])
+            drawn = sorted((folder / "pictures").glob("*.pdf"))
+            jobs.append(("pictures", processes.map(picture, [(file, sources / file.stem) for file in drawn], chunksize=8), len(drawn)))
+        for flavour in ("2b", "2u"):
+            files = [file for file in every if file.stem.endswith("PdfA" + flavour) or (file.parent.name, flavour) in (("pictures", "2b"), ("text", "2u"))]
+            jobs.append((f"files as PDF/A-{flavour}", threads.submit(archive, flavour, files), len(files)))
+        for name, results, count in jobs:
+            results = results.result() if hasattr(results, "result") else list(results)
+            found = [one for result in results if result for one in (result if isinstance(result, list) else [result])]
+            problems += found
+            print(f"{count} {name}: {'fine' if not found else f'{len(found)} problems'}", flush=True)
+    if (said := folder / "pictures" / "said.txt").exists():
+        # In PngSuite the damaged files start with x. Everything else has to load, except what says it is to be refused.
+        for name, answer in (line.split("\t") for line in said.read_text("utf-8").splitlines()):
+            if (answer == "fine") == (name.startswith(("x", "refused"))):
+                problems.append(f"picture: {name}: {answer}")
+    checked = sum(passed)
+    print(f"{checked} files passed veraPDF")
+    print("\n".join(problems[:60]))
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

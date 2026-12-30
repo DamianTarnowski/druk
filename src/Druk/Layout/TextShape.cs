@@ -39,7 +39,10 @@ internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise
 internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, double emptyAbove, double emptyBelow)
 {
     /// <summary>A justified line whose spaces would have to grow by more than this many times stays ragged; a river of white looks worse than an uneven edge.</summary>
-    private const double MostGrowth = 1.5;
+    private const double MostGrowth = 2;
+
+    /// <summary>What a line may stick out by because of rounding, in points.</summary>
+    private const double Tolerance = 0.01;
 
     public ReadOnlySpan<Glyph> Glyphs => glyphs;
 
@@ -61,11 +64,128 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
         public double Height => Above + Below;
     }
 
-    public List<Line> Break(double width, double firstIndent)
+    /// <summary>Breaks the paragraph into lines.</summary>
+    /// <param name="width">Room for a line.</param>
+    /// <param name="firstIndent">How much of it the first line leaves empty.</param>
+    /// <param name="even">For justified text: choose the breaks so that spaces are of similar width in the whole paragraph. It never takes more lines.</param>
+    public List<Line> Break(double width, double firstIndent, bool even)
+    {
+        var lines = Fill(width, firstIndent);
+        if (!even) return lines;
+        for (int first = 0, last; first < lines.Count; first = last + 1)
+        {
+            last = first;
+            while (!lines[last].Last) last++;
+            if (last > first) Even(lines, first, last, width);
+        }
+        return lines;
+    }
+
+    /// <summary>A place where a line may end: after which glyph, where the next line starts, and the hyphen it takes.</summary>
+    private readonly record struct Place(int End, int Next, double Hyphen);
+
+    /// <summary>
+    /// Chooses the ends of lines anew, looking at all the lines up to a forced break together, after the idea of Knuth and Plass. The number of lines stays,
+    /// so pages end where they would anyway.
+    /// </summary>
+    private void Even(List<Line> lines, int first, int last, double width)
+    {
+        int start = lines[first].Start, end = lines[last].End, count = last - first + 1;
+        var offset = new double[end - start + 1]; // where each glyph starts when all stand in one line
+        var white = new double[end - start + 1];  // and how much of that is spaces
+        var places = new List<Place> { new(start, start, 0) };
+        var seen = start;
+        for (var i = start; i < end; i++)
+        {
+            ref readonly var glyph = ref glyphs[i];
+            offset[i - start + 1] = offset[i - start] + glyph.Advance + glyph.Kern;
+            white[i - start + 1] = white[i - start] + (glyph.Kind is GlyphKind.Space or GlyphKind.Held ? glyph.Advance : 0);
+            if (glyph.Kind is GlyphKind.Visible or GlyphKind.Held) seen = i + 1;
+            if (seen == start || glyph.Kind is not (GlyphKind.Space or GlyphKind.MayBreak or GlyphKind.SoftHyphen)) continue;
+            if (glyph.Kind == GlyphKind.SoftHyphen && hyphens[glyph.Run] is null) continue;
+            var next = i + 1;
+            while (next < end && glyphs[next].Kind == GlyphKind.Space) next++;
+            var place = new Place(glyph.Kind == GlyphKind.SoftHyphen ? i : seen, next, glyph.Kind == GlyphKind.SoftHyphen ? hyphens[glyph.Run]!.Value.Advance : 0);
+            if (places[^1].Next == next) places[^1] = place;
+            else places.Add(place);
+        }
+        if (places[^1].Next >= end) places.RemoveAt(places.Count - 1);
+        places.Add(new(end, end, 0));
+
+        // The latest place each line can end at is where it ends now. The earliest is found from the other end.
+        int[] latest = new int[count + 1], earliest = new int[count + 1];
+        for (int line = 1, at = 0; line <= count; line++)
+        {
+            var next = line == count ? end : lines[first + line].Start;
+            while (at < places.Count && places[at].Next < next) at++;
+            if (at == places.Count || places[at].Next != next) return; // a word was cut here, and there is nothing to choose from
+            latest[line] = at;
+        }
+        earliest[count] = places.Count - 1;
+        long work = 0;
+        for (var line = count - 1; line > 0; line--)
+        {
+            var at = Math.Min(latest[line], earliest[line + 1] - 1);
+            while (at > line && Free(at - 1, earliest[line + 1], line + 1) >= 0) at--;
+            earliest[line] = at;
+            work += (long)(latest[line] - at + 1) * (latest[line + 1] - earliest[line + 1] + 1);
+        }
+        if (work > 400L * (end - start) + 10_000) return;
+
+        var costs = new double[] { 0 };
+        var from = new int[count + 1][];
+        for (var line = 1; line <= count; line++)
+        {
+            var next = new double[latest[line] - earliest[line] + 1];
+            from[line] = new int[next.Length];
+            for (var i = 0; i < next.Length; i++)
+            {
+                next[i] = double.PositiveInfinity;
+                for (var j = 0; j < costs.Length; j++)
+                {
+                    var before = earliest[line - 1] + j;
+                    if (before >= earliest[line] + i) break;
+                    var cost = costs[j] + Cost(before, earliest[line] + i, line);
+                    if (cost < next[i]) (next[i], from[line][i]) = (cost, before);
+                }
+            }
+            costs = next;
+        }
+        if (double.IsInfinity(costs[0])) return;
+        for (int line = count, at = places.Count - 1; line > 0; line--)
+        {
+            var before = from[line][at - earliest[line]];
+            var place = places[at];
+            lines[first + line - 1] = Measure(places[before].Next, place.End, place.Hyphen > 0, line == count, Room(line) - Free(before, at, line), lines[first + line - 1].Indent);
+            at = before;
+        }
+
+        double Room(int line) => width - lines[first + line - 1].Indent;
+
+        double Free(int before, int at, int line)
+        {
+            var place = places[at];
+            return Room(line) - (offset[place.End - start] - offset[places[before].Next - start] - glyphs[place.End - 1].Kern + place.Hyphen);
+        }
+
+        double Cost(int before, int at, int line)
+        {
+            var free = Free(before, at, line);
+            if (free < -Tolerance) return double.PositiveInfinity;
+            if (line == count) return free > Room(line) * 0.85 ? 1 : 0; // a word alone in the last line is not nice, but only just
+            var spaces = white[places[at].End - start] - white[places[before].Next - start];
+            var growth = free < Tolerance ? 0 : spaces > 0 ? free / spaces : MostGrowth + 1;
+            if (growth > MostGrowth) return 10_000 + free;
+            var badness = 0.1 + 8 * growth * growth * growth;
+            return badness * badness + (places[at].Hyphen > 0 ? 0.25 : 0);
+        }
+    }
+
+    /// <summary>Puts as much as fits in every line.</summary>
+    private List<Line> Fill(double width, double firstIndent)
     {
         var lines = new List<Line>();
         var start = 0;
-        const double Tolerance = 0.01;
         while (true)
         {
             var indent = lines.Count == 0 ? firstIndent : 0;

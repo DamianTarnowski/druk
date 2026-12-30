@@ -285,7 +285,9 @@ public sealed class Font
             if (hints + 2 > data.Length) throw new DamagedFontException("The font has a damaged outline.");
             var length = BinaryPrimitives.ReadUInt16BigEndian(data[hints..]);
             if (hints + 2 + length > data.Length) throw new DamagedFontException("The font has a damaged outline.");
-            output.Bytes(data[..hints]).U16(0).Bytes(data[(hints + 2 + length)..]);
+            var points = data[(hints + 2 + length)..];
+            var count = contours == 0 ? 0 : BinaryPrimitives.ReadUInt16BigEndian(data[(hints - 2)..]) + 1;
+            output.Bytes(data[..hints]).U16(0).Bytes(points[..PointBytes(points, count)]);
             return;
         }
         output.Bytes(data[..10]);
@@ -307,6 +309,22 @@ public sealed class Font
             at += size;
             if ((flags & More) == 0) return;
         }
+    }
+
+    /// <summary>How much of the data the points of an outline take; what follows is only padding.</summary>
+    private static int PointBytes(ReadOnlySpan<byte> data, int count)
+    {
+        const int ShortX = 0x02, ShortY = 0x04, Repeat = 0x08, SameX = 0x10, SameY = 0x20;
+        int at = 0, coordinates = 0;
+        while (count > 0)
+        {
+            if (at + 2 > data.Length) throw new DamagedFontException("The font has a damaged outline.");
+            var flags = data[at++];
+            var times = (flags & Repeat) != 0 ? data[at++] + 1 : 1;
+            count -= times;
+            coordinates += times * (((flags & ShortX) != 0 ? 1 : (flags & SameX) != 0 ? 0 : 2) + ((flags & ShortY) != 0 ? 1 : (flags & SameY) != 0 ? 0 : 2));
+        }
+        return count == 0 && at + coordinates <= data.Length ? at + coordinates : throw new DamagedFontException("The font has a damaged outline.");
     }
 
     private static byte[] Assemble((string Tag, byte[] Data)[] tables)
