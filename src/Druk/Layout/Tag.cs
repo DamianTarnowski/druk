@@ -20,6 +20,7 @@ internal sealed class Tag
     public static readonly Tag Decoration = new("Artifact", null);
 
     private readonly List<Kid> _kids = new(1); // most have one: the text of a cell
+    private Dictionary<Lead, Tag>? _links; // of a place that comes back on many pages
 
     public Tag(string kind, Tag? parent, string about = "")
     {
@@ -54,7 +55,16 @@ internal sealed class Tag
     public Tag Link(Lead lead) => _kids.Count > 0 && _kids[^1].Element is { Lead: { } last } link && last == lead ? link : new("Link", this) { Lead = lead };
 
     /// <summary>The element of a link that has been printed before, for a place where it comes back.</summary>
-    public Tag Again(Lead lead) => _kids.Find(kid => kid.Element?.Lead == lead).Element ?? Link(lead);
+    public Tag Again(Lead lead)
+    {
+        if (_links is null)
+        {
+            _links = [];
+            foreach (var kid in _kids) if (kid.Element is { Lead: { } own } link) _links.TryAdd(own, link);
+        }
+        if (!_links.TryGetValue(lead, out var found)) _links[lead] = found = Link(lead);
+        return found;
+    }
 }
 
 /// <summary>The tags of a document: what holds them together and how they get into the file.</summary>
