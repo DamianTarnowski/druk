@@ -14,7 +14,7 @@ public static class DocxExport
     /// <param name="ct">Stops the work.</param>
     /// <returns>
     /// The file with a list of what it shows otherwise than the document asks, or the reason there is none. What a document says never causes an exception; only a
-    /// <see cref="List.Marker"/> of yours can.
+    /// <see cref="List.Marker"/> or a <see cref="Table.Footer"/> of yours can.
     /// </returns>
     public static DocxResult ToDocx(this Document document, DocxOptions? options = null, CancellationToken ct = default)
     {
