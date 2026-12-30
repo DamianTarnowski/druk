@@ -1,0 +1,154 @@
+namespace Druk.Typography;
+
+/// <summary>
+/// Other shapes of letters and digits, which a font keeps in <c>GSUB</c>. Read are single glyphs that stand for others and ligatures; what depends on the letters
+/// around, as in Arabic, is not. All three scripts are read together: a glyph of one is not in another.
+/// </summary>
+internal sealed class Substitution
+{
+    /// <summary>The features of OpenType, in the order of <see cref="FontFeatures"/>.</summary>
+    private static readonly uint[] Tags = [.. new[] { "liga", "tnum", "lnum", "onum", "smcp", "zero" }.Select(tag => (uint)(tag[0] << 24 | tag[1] << 16 | tag[2] << 8 | tag[3]))];
+
+    private readonly SortedSet<int>[] _lookups = [.. Tags.Select(_ => new SortedSet<int>())]; // of every feature
+    private readonly Dictionary<int, Dictionary<ushort, ushort>> _singles = []; // of every lookup
+    private readonly Dictionary<ushort, List<(ushort[] After, ushort Glyph)>> _ligatures = []; // by the first letter
+    private int _steps;
+
+    public Substitution(FontTable gsub)
+    {
+        if (gsub.Length < 10) return;
+        var scripts = gsub.From(gsub.U16(4));
+        for (var i = 0; i < scripts.U16(0); i++)
+        {
+            Step();
+            if (scripts.U32(2 + 6 * i) is not (0x44464C54 or 0x6C61746E or 0x6379726C or 0x6772656B)) continue; // DFLT, latn, cyrl, grek
+            var script = scripts.From(scripts.U16(6 + 6 * i));
+            if (script.U16(0) == 0) continue;
+            var language = script.From(script.U16(0));
+            var features = gsub.From(gsub.U16(6));
+            for (var j = 0; j < language.U16(4); j++)
+            {
+                Step();
+                var record = 2 + 6 * language.U16(6 + 2 * j);
+                var which = Array.IndexOf(Tags, features.U32(record));
+                if (which < 0) continue;
+                var feature = features.From(features.U16(record + 4));
+                for (var k = 0; k < feature.U16(2); k++)
+                {
+                    Step();
+                    _lookups[which].Add(feature.U16(4 + 2 * k));
+                }
+            }
+        }
+        foreach (var index in _lookups.SelectMany(lookups => lookups).Distinct().Order()) Read(gsub, index);
+    }
+
+    /// <summary>Whether the font has any shapes for one feature.</summary>
+    public bool Has(FontFeatures feature)
+    {
+        for (var i = 0; i < Tags.Length; i++)
+            if ((int)feature == 1 << i) return i == 0 ? _ligatures.Count > 0 : _lookups[i].Any(lookup => _singles.TryGetValue(lookup, out var found) && found.Count > 0);
+        return false;
+    }
+
+    /// <summary>The glyph that stands for another.</summary>
+    public ushort Single(ushort glyph, FontFeatures features)
+    {
+        var used = new SortedSet<int>(); // the order is that of the lookups, whatever feature asks for them
+        for (var i = 1; i < Tags.Length; i++) if (((int)features & 1 << i) != 0) used.UnionWith(_lookups[i]);
+        foreach (var lookup in used) if (_singles.TryGetValue(lookup, out var found) && found.TryGetValue(glyph, out var other)) glyph = other;
+        return glyph;
+    }
+
+    /// <summary>The first ligature that begins the glyphs, and how many of them it takes.</summary>
+    public (ushort Glyph, int Count)? Ligature(ReadOnlySpan<ushort> glyphs)
+    {
+        if (_ligatures.TryGetValue(glyphs[0], out var known))
+            foreach (var (rest, glyph) in known) if (glyphs[1..].StartsWith(rest)) return (glyph, rest.Length + 1);
+        return null;
+    }
+
+    /// <summary>Whether some ligature begins with this glyph.</summary>
+    public bool Begins(ushort glyph) => _ligatures.ContainsKey(glyph);
+
+    // Any number of entries may point to one place, so a small table can ask for a great deal of work.
+    private void Step()
+    {
+        if (++_steps > 500_000) throw new DamagedFontException("The font has far too many shapes of letters.");
+    }
+
+    private void Read(FontTable gsub, int index)
+    {
+        var lookups = gsub.From(gsub.U16(8));
+        if (index >= lookups.U16(0)) return;
+        var lookup = lookups.From(lookups.U16(2 + 2 * index));
+        var kind = lookup.U16(0);
+        var ligatures = _lookups[0].Contains(index);
+        for (var i = 0; i < lookup.U16(4); i++)
+        {
+            Step();
+            var table = lookup.From(lookup.U16(6 + 2 * i));
+            var own = kind;
+            if (kind == 7) // the subtable lies too far away for a short offset
+            {
+                own = table.U16(2);
+                table = table.From(table.Size(4));
+            }
+            if (own == 4 && ligatures) Ligatures(table);
+            else if (own is 1 or 3) Singles(table, own == 3, index);
+        }
+    }
+
+    private void Singles(FontTable table, bool several, int index)
+    {
+        if (!_singles.TryGetValue(index, out var found)) _singles[index] = found = [];
+        var format = table.U16(0);
+        foreach (var (place, glyph) in Covered(table.From(table.U16(2))))
+        {
+            var other = several ? place < table.U16(4) && table.From(table.U16(6 + 2 * place)) is var choices && choices.U16(0) > 0 ? choices.U16(2) : glyph
+                : format == 1 ? (ushort)(glyph + table.U16(4))
+                : place < table.U16(4) ? table.U16(6 + 2 * place) : glyph;
+            if (other != glyph) found.TryAdd(glyph, other);
+        }
+    }
+
+    private void Ligatures(FontTable table)
+    {
+        foreach (var (place, glyph) in Covered(table.From(table.U16(2))))
+        {
+            if (place >= table.U16(4)) break;
+            var set = table.From(table.U16(6 + 2 * place));
+            for (var i = 0; i < set.U16(0); i++)
+            {
+                Step();
+                var ligature = set.From(set.U16(2 + 2 * i));
+                if (ligature.U16(2) is not (> 1 and <= 8 and var count)) continue;
+                var rest = new ushort[count - 1];
+                for (var j = 0; j < rest.Length; j++) rest[j] = ligature.U16(4 + 2 * j);
+                if (!_ligatures.TryGetValue(glyph, out var known)) _ligatures[glyph] = known = [];
+                known.Add((rest, ligature.U16(0)));
+            }
+        }
+    }
+
+    /// <summary>The glyphs a table speaks of, each with its place there.</summary>
+    private IEnumerable<(int Place, ushort Glyph)> Covered(FontTable coverage)
+    {
+        var ranges = coverage.U16(0) == 2;
+        for (var i = 0; i < coverage.U16(2); i++)
+        {
+            Step();
+            if (!ranges)
+            {
+                yield return (i, coverage.U16(4 + 2 * i));
+                continue;
+            }
+            int first = coverage.U16(4 + 6 * i), last = coverage.U16(6 + 6 * i), place = coverage.U16(8 + 6 * i);
+            for (var glyph = first; glyph <= last; glyph++)
+            {
+                Step();
+                yield return (place + glyph - first, (ushort)glyph);
+            }
+        }
+    }
+}

@@ -58,6 +58,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         _measured.Clear();
         _above.Clear();
         _notes.Clear();
+        _drawn.Clear();
     }
 
     /// <summary>What a heading is called when the list of contents points to it. No block can have such an Id.</summary>
@@ -70,6 +71,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public double NoteWidth { get; set; }
 
     private readonly Dictionary<(int, double), NoteBox> _notes = [];
+    private readonly Dictionary<int, bool[]> _drawn = []; // of every note
     private bool _inColumns;
 
     /// <summary>A note as it stands at the bottom of a page.</summary>
@@ -78,10 +80,18 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         if (_notes.TryGetValue((number, width), out var known)) return known;
         var (note, mark) = shaper.Chapters.Note(number);
         var style = Shaper.Combine(document.NoteStyle, Shaper.Combine((document.Style ?? new()) with { Font = document.Style?.Font ?? document.Font }, Press.Plain));
+        TextShape shape;
         shaper.InNote = true;
-        var shape = shaper.Shape([new Text(mark, Shaper.Raised(style)), "\u00A0", .. note.Content], style);
-        shaper.InNote = false;
-        return _notes[(number, width)] = new(number, Lines(shape, width, Align.Left, 0, 2, null)) { Marks = new(null, width, Note: number) };
+        try
+        {
+            shape = shaper.Shape([new Text(mark, Shaper.Raised(style)), "\u00A0", .. note.Content], style);
+        }
+        finally
+        {
+            shaper.InNote = false;
+        }
+        if (!_drawn.TryGetValue(number, out var drawn)) _drawn[number] = drawn = [false];
+        return _notes[(number, width)] = new(number, Lines(shape, width, Align.Left, 0, 2, null), drawn) { Marks = new(null, width, Note: number) };
     }
 
     /// <summary>A new element inside the present one.</summary>

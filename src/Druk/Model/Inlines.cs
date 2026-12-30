@@ -84,8 +84,8 @@ public sealed record Footnote : Inline
 public sealed record NumberOf(string Id, TextStyle? Style = null) : Inline;
 
 /// <summary>
-/// The heading that the page is about: the first of its level on the page, or else the last one before, as long as no more important heading has come since. Works in
-/// headers and footers. Headings whose <see cref="Heading.Bookmark"/> is off do not count.
+/// The heading that the page is about: the first of its level on the page, or else the last one before, as long as no more important heading has come since, there or on
+/// this page. Works in headers and footers. Headings whose <see cref="Heading.Bookmark"/> is off do not count.
 /// </summary>
 /// <param name="Level">The level of the heading, from 1 to 6.</param>
 /// <param name="Style">What differs from the paragraph.</param>

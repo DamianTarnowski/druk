@@ -290,10 +290,11 @@ internal sealed class Press
     {
         var pages = new List<Page>();
         var titles = new string?[6]; // of the sections that go on to the next page
+        var past = new HashSet<int>(); // the headings on them
         var seen = -1; // how many pages have been looked through for them, or -1 until somebody asks
         foreach (var (section, (setup, where, body)) in sections.Index())
         {
-            Box? over = null; // what is left of the notes of the page before
+            NoteBox[]? over = null; // what is left of the notes of the page before
             for (Box? rest = body; rest is not null || over is not null;)
             {
                 ct.ThrowIfCancellationRequested();
@@ -350,51 +351,68 @@ internal sealed class Press
         }
         return pages;
 
-        // As much as goes on the page, and with it the notes that it speaks of. What is left of those goes to the next page first.
-        (Box Here, Box? After, Box? Notes, Box? Over) Take(Box? rest, double room, Box? over, double width)
+        // As much as goes on the page together with the notes that it speaks of. What is left of those goes to the next page.
+        (Box Here, Box? After, Box? Notes, NoteBox[]? Over) Take(Box? rest, double room, NoteBox[]? over, double width)
         {
-            if (rest is null) return Fill(new SpaceBox(0), null, room);
-            if (!_shaper.HasNotes) return Cut(rest, room, true) is var (whole, after) ? (whole, after, null, null) : default;
+            if (rest is null) return WithNotes(new SpaceBox(0), null);
             var (here, left) = Cut(rest, room, true)!.Value;
-            var all = Found(here);
-            if (all.Count == 0 && over is null) return (here, left, null, null);
-            // The less room the notes have, the more text there is, and the more notes it speaks of. This looks for the least room that is enough; as much as all of them
-            // need always is.
-            var most = room * 0.6;
-            (Box Here, Box? After)? best = null;
-            for (int low = 0, high = all.Count, count = high; low <= high; count = (low + high) / 2)
+            if (over is null && (!_shaper.HasNotes || Found(here).Count == 0)) return (here, left, null, null);
+            var most = room * 0.6; // a note that takes more goes on on the next page
+            if (Fits(here)) return WithNotes(here, left);
+            // The less text there is, the fewer notes it speaks of, so there is room for both when the text leaves as much as all these notes take. How much more of it
+            // there may be is found by trying.
+            (Box Here, Box? After)? best = null, least = null;
+            for (double low = room - Wanted(here), high = room, middle = low; high - low > 0.5; middle = (low + high) / 2)
             {
-                var given = Math.Min(most, Wanted(all.GetRange(0, count)));
-                if (Cut(rest, room - given, false) is { } cut && Math.Min(most, Wanted(Found(cut.Here))) <= given + 0.001) (best, high) = (cut, count - 1);
-                else if (best is null) break; // something here cannot be divided, so the notes take what it leaves them
-                else low = count + 1;
+                if (Cut(rest, middle, false) is not { } cut) low = middle; // what cannot be divided needs more
+                else if (Fits(cut.Here)) (best, low) = (cut, middle);
+                else (least, high) = (cut, middle);
             }
-            (here, left) = best ?? (here, left);
-            return Fill(here, left, room - here.Least);
+            (here, left) = best ?? least ?? (here, left);
+            return WithNotes(here, left);
 
-            (Box, Box?, Box?, Box?) Fill(Box here, Box? left, double room)
+            bool Fits(Box here) => here.Least + Wanted(here) <= room + 0.01;
+
+            double Wanted(Box here)
             {
-                Box[] notes = [.. over is null ? [] : new[] { over }, .. Found(here).Select(number => _builder.Note(number, width))];
-                if (notes.Length == 0) return (here, left, null, null);
-                Box list = new ColumnBox(notes, 2);
-                if (NotesBox.Around + list.Height <= room + 0.01) return (here, left, new NotesBox(list, width), null);
-                if (list.Split(room - NotesBox.Around, rest is null) is { } cut) return (here, left, new NotesBox(cut.First, width), cut.Rest);
-                return rest is null ? throw new RefusedException(PdfRejection.TooLarge, $"There is no room for a line of a note on page {pages.Count + 1}.") : (here, left, null, list);
+                var height = NotesBox.Around - 2;
+                foreach (var note in Notes(here)) height += note.Height + 2;
+                return height < NotesBox.Around ? 0 : Math.Min(most, height);
             }
 
-            double Wanted(List<int> notes)
+            IEnumerable<NoteBox> Notes(Box here) => (over ?? []).Concat(Found(here).Where(number => over is null || !Array.Exists(over, note => note.Number == number)).Select(number => _builder.Note(number, width)));
+
+            (Box, Box?, Box?, NoteBox[]?) WithNotes(Box here, Box? left)
             {
-                if (notes.Count == 0 && over is null) return 0;
-                var height = NotesBox.Around + (over is null ? 0 : over.Height + 2) - 2;
-                foreach (var number in notes) height += _builder.Note(number, width).Height + 2;
-                return height;
+                var all = Notes(here).ToArray();
+                if (all.Length == 0) return (here, left, null, null);
+                double free = room - here.Least - NotesBox.Around + 0.01, used = -2;
+                var printed = new List<Box>();
+                NoteBox[]? more = null;
+                foreach (var (index, note) in all.Index())
+                {
+                    if (used + 2 + note.Height <= free)
+                    {
+                        printed.Add(note);
+                        used += 2 + note.Height;
+                        continue;
+                    }
+                    more = all[index..];
+                    if (note.Split(free - used - 2, rest is null && printed.Count == 0) is not { } cut) break;
+                    printed.Add(cut.First);
+                    more[0] = (NoteBox)cut.Rest;
+                    break;
+                }
+                if (printed.Count == 0) return rest is null ? throw new RefusedException(PdfRejection.TooLarge, $"There is no room for a line of a note on page {pages.Count + 1}.") : (here, left, null, more);
+                var notes = new NotesBox(new ColumnBox([.. printed], 2), width);
+                return (here.Shorten(room - notes.Height), left, notes, more);
             }
         }
 
         static List<int> Found(Box box)
         {
-            var found = new List<int>();
-            box.Visit(inside => (inside as TextBox)?.FindNotes(found));
+            var (found, known) = (new List<int>(), new HashSet<int>());
+            box.Visit(inside => (inside as TextBox)?.FindNotes(found, known));
             return found;
         }
 
@@ -410,24 +428,25 @@ internal sealed class Press
         // Sees what the pages so far were about.
         void GoOn()
         {
-            for (seen = Math.Max(seen, 0); seen < pages.Count; seen++) pages[seen].Body.Visit(box => See(box, titles, null));
+            for (seen = Math.Max(seen, 0); seen < pages.Count; seen++) pages[seen].Body.Visit(box => See(box, titles, null, past));
         }
 
         string?[] Titles(Box body)
         {
             var found = titles.ToArray();
             var own = new bool[found.Length];
-            body.Visit(box => See(box, found, own));
+            body.Visit(box => See(box, found, own, past));
             return found;
         }
 
-        // In the end these are the titles that go on. Told which of them the page has of its own, it finds those the page is about, and the first of a level stays.
-        static void See(Box box, string?[] titles, bool[]? own)
+        // In the end these are the titles that go on. Told which of them the page has of its own, it finds those the page is about, and the first of a level stays. A
+        // heading in the header of a table comes back on the pages after it, and is no new one there.
+        static void See(Box box, string?[] titles, bool[]? own, HashSet<int> past)
         {
-            if (box.Marks is not { Bookmark: ({ } level, { Length: > 0 } title), GoesOn: false }) return;
-            if (own is null) Array.Clear(titles, level, titles.Length - level);
-            else if (own[level - 1]) return;
-            else own[level - 1] = true;
+            if (box.Marks is not { Bookmark: ({ } level, { Length: > 0 } title), GoesOn: false, Heading: var number }) return;
+            if (number > 0 && (own is null ? !past.Add(number) : past.Contains(number)) || own?[level - 1] == true) return;
+            for (var i = level; i < titles.Length; i++) if (own is null || !own[i]) titles[i] = null;
+            if (own is not null) own[level - 1] = true;
             titles[level - 1] = title;
         }
     }

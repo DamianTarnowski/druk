@@ -145,10 +145,10 @@ internal sealed class TextBox : Box
     public override int Lines(int most) => Math.Min(most, _end - _start);
 
     /// <summary>Finds the notes whose numbers stand in it.</summary>
-    public void FindNotes(List<int> found)
+    public void FindNotes(List<int> found, HashSet<int> known)
     {
         if (!_shape.HasNotes) return;
-        for (var i = _start; i < _end; i++) _shape.FindNotes(_lines[i], found);
+        for (var i = _start; i < _end; i++) _shape.FindNotes(_lines[i], found, known);
     }
 
     private Cut At(int line)
@@ -599,24 +599,24 @@ internal sealed class CodeBox : Box
 /// <summary>A note at the bottom of a page, or a part of one.</summary>
 internal sealed class NoteBox : Box
 {
-    private readonly int _number;
     private readonly Box _inside;
-    private readonly bool[] _drawn; // whether all of it has been printed before
+    private readonly bool[] _drawn; // one for all boxes of this note: whether all of it has been printed
 
-    public NoteBox(int number, Box inside) : this(number, inside, [false, false]) { }
+    public NoteBox(int number, Box inside, bool[] drawn) => (Number, _inside, _drawn, Height) = (number, inside, drawn, inside.Height);
 
-    private NoteBox(int number, Box inside, bool[] drawn) => (_number, _inside, _drawn, Height) = (number, inside, drawn, inside.Height);
+    /// <summary>Which of the notes of the document it is.</summary>
+    public int Number { get; }
 
     public override void Draw(Painter painter, double x, double y)
     {
-        painter.Note(_number, _drawn[0], _inside, x, y);
+        painter.Note(Number, _drawn[0], _inside, x, y);
         // It ends here, so whatever comes later is the same note once more.
         if (!_parted) _drawn[0] = true;
     }
 
     private bool _parted;
 
-    protected override Cut? Divide(double room, bool force) => _inside.Split(room, force) is { } cut ? new(new NoteBox(_number, cut.First, _drawn) { _parted = true }, new NoteBox(_number, cut.Rest, _drawn)) : null;
+    protected override Cut? Divide(double room, bool force) => _inside.Split(room, force) is { } cut ? new(new NoteBox(Number, cut.First, _drawn) { _parted = true }, new NoteBox(Number, cut.Rest, _drawn)) : null;
 }
 
 /// <summary>The notes of a page under a short line.</summary>

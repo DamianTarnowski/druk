@@ -72,7 +72,7 @@ public class ChapterTests
     {
         var pages = Pages(Document(Lines("a", 3), new PageBreak(), new Heading(1, "One"), Lines("b", 3), new Heading(2, "Sub"), new PageBreak(), Lines("c", 2), new PageBreak(), "d", new Heading(2, "Next"), new Heading(2, "Last"), new PageBreak(), "e", new PageBreak(),
             "f", new Heading(1, "Two"), new PageBreak(), "g", new Heading(1, "Hidden") { Bookmark = false }) with { Page = Titled });
-        Assert.Equal(["[|]", "[One|Sub]", "[One|Sub]", "[One|Next]", "[One|Last]", "[Two|Last]", "[Two|]"], pages.Select(page => page[0]));
+        Assert.Equal(["[|]", "[One|Sub]", "[One|Sub]", "[One|Next]", "[One|Last]", "[Two|]", "[Two|]"], pages.Select(page => page[0]));
         Assert.All(pages.Index(), page => Assert.Equal($"{page.Index + 1}/7", page.Item[^1]));
         Assert.Equal(["[1. One|]"], Pages(Document(new Heading(1, "One")) with { Page = Titled, HeadingNumbers = ["{1}."] }).Select(page => page[0]));
 
@@ -97,7 +97,7 @@ public class ChapterTests
                 var ends = text.IndexOf('>', text.IndexOf('>') + 1) + 1;
                 var said = text[..ends].Split('>').Take(2).Select(title => title.Trim(' ', '<')).ToArray();
                 var here = System.Text.RegularExpressions.Regex.Matches(text[ends..], @"\bh(\d+)(?: wordy)*").Select(match => (Heading: (Heading)body[int.Parse(match.Groups[1].Value)], Said: match.Value)).ToArray();
-                for (var level = 1; level <= 2; level++) Assert.True((here.FirstOrDefault(one => one.Heading.Level == level).Said ?? carried[level - 1]) == said[level - 1], $"seed {seed}, level {level}: '{said[level - 1]}' stands above '{string.Join(' ', page)}'");
+                for (var level = 1; level <= 2; level++) Assert.True((here.FirstOrDefault(one => one.Heading.Level == level).Said ?? (level == 2 && here.Any(one => one.Heading.Level == 1) ? "" : carried[level - 1])) == said[level - 1], $"seed {seed}, level {level}: '{said[level - 1]}' stands above '{string.Join(' ', page)}'");
                 foreach (var (heading, words) in here)
                 {
                     carried[heading.Level - 1] = words;
@@ -225,6 +225,72 @@ public class ChapterTests
             var noteLine = LineHeight * 0.8;
             Assert.Equal((int)Math.Floor((page.Height - 20 - 10.5 + 2) / (LineHeight + noteLine + 2)), here);
         }
+    }
+
+    [Fact]
+    public void A_long_note_leaves_the_page_to_the_text_before_it()
+    {
+        // The note at line 18 takes half a page. The page ends before that line, and not where there would be room for the note as well.
+        var note = new Footnote(string.Join('\n', Enumerable.Range(1, 12).Select(i => $"s{i}")));
+        var lines = Enumerable.Range(1, 30).Select(i => new Paragraph(i == 18 ? [$"t{i}", note] : [new Text($"t{i}")])).ToArray();
+        var file = (Document(lines) with { Page = Small(20), Gap = 0 }).Read();
+        Assert.Equal(Enumerable.Range(1, 17).Select(i => $"t{i}"), file.Lines(1));
+        Assert.Contains(file.Lines(2), line => line.EndsWith("s12", StringComparison.Ordinal));
+        // Something that cannot be divided does not drive away the notes of the text below it.
+        var tall = new Frame(new Spacer(LineHeight * 11)) { Background = Colour.Grey(200), KeepTogether = true, MinHeight = LineHeight * 11 };
+        var mixed = (Document([tall, .. Enumerable.Range(1, 9).Select(i => new Paragraph($"t{i}", new Footnote("s\ns")))]) with { Page = Small(20), Gap = 0 }).Read().Text(1);
+        Assert.InRange(mixed.Count(piece => piece.Text.StartsWith('t')), 2, 5);
+        Assert.Equal(mixed.Count(piece => piece.Text.StartsWith('t')) * 2, mixed.Count(piece => piece.Text.EndsWith('s')));
+    }
+
+    [Fact]
+    public void Notes_do_not_stand_on_the_table_above_them()
+    {
+        // The last row has empty room at its end, which is left out for the note.
+        var table = new Table(Width.Share()) { Padding = 0, Outline = new(1, Colour.Black), Rows = [new(new Cell(new Column(new Paragraph("a", new Footnote("b\nb\nb\nb")), new Spacer(LineHeight * 10))) { Background = Colour.Grey(230) })] };
+        var file = (Document(table) with { Page = Small(13) }).Read();
+        var content = System.Text.Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[0]), "Contents")));
+        var boxes = System.Text.RegularExpressions.Regex.Matches(content, @"(\S+) (\S+) (\S+) (\S+) re").Select(match => (Bottom: Number(match, 2), Height: Number(match, 4))).ToArray();
+        var line = boxes.MinBy(box => Math.Abs(box.Height - 0.5)).Bottom; // of the notes
+        Assert.All(boxes.Where(box => box.Height > 20), box => Assert.True(box.Bottom > line, $"{box} reaches below {line}"));
+
+        static double Number(System.Text.RegularExpressions.Match match, int group) => double.Parse(match.Groups[group].Value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [Fact]
+    public void A_note_stands_once_on_a_page_however_many_times_its_number_does()
+    {
+        var note = new Footnote(string.Join('\n', Enumerable.Range(1, 30).Select(i => $"s{i}")));
+        var file = (Document([new Paragraph("a", note), .. Enumerable.Range(1, 12).Select(i => new Paragraph($"b{i}", note, "\n\n"))]) with { Page = Small(20) }).Read();
+        for (var page = 1; page <= file.Pages.Count; page++) Assert.All(file.Text(page).Where(piece => piece.Text.StartsWith('s')).GroupBy(piece => piece.Text), copies => Assert.Single(copies));
+        // On pages of two widths it is still one thing to read.
+        var wide = new PrintedFile((Document(new Paragraph("a", new Footnote("s") is var one ? one : one), new PageBreak(new() { Width = 500 }), new Paragraph("b", one)) with { Title = "T", Language = "en" }).Print(new() { Accessible = true }).Bytes);
+        Assert.Equal("Document(P('a' Link'1' Note'1\u00A0s') P('b' Link'1'))", wide.Structure().ToString());
+    }
+
+    [Fact]
+    public void Only_notes_that_are_printed_are_counted()
+    {
+        var choice = new FirstThatFits(new Paragraph(string.Concat(Enumerable.Repeat("long ", 40)), new Footnote("x"), new Footnote("y")), new Paragraph("short", new Footnote("z"))) { MaxHeight = 20 };
+        Assert.Equal(["1"], (Document(choice) with { Page = Small(20) }).Read().Text(1).Where(piece => piece.Size is > 6 and < 7).Select(piece => piece.Text)); // the number in the text
+        // A mistake in one note says nothing about the next.
+        var refused = Assert.IsType<PdfResult.Rejected>(Document(new Paragraph("a", new Footnote(new PageNumber())), new Paragraph("b", new Footnote("fine"))).ToPdf());
+        Assert.Empty(refused.Others);
+    }
+
+    [Fact]
+    public void Headings_of_groups_return_after_a_page_without_them()
+    {
+        var table = new Table(Width.Share()) { Padding = 0, Rows = [new("g") { GroupLevel = 1 }, .. Enumerable.Range(1, 5).Select(i => new TableRow($"r{i}")), new(Lines("b", 6)), .. Enumerable.Range(6, 7).Select(i => new TableRow($"r{i}"))] };
+        Assert.Equal(["g r1 r2 r3 r4 r5", "b1 b2 b3 b4 b5 b6", "g r6 r7 r8 r9 r10", "g r11 r12"], Pages(Document(table) with { Page = Small(6) }).Select(page => string.Join(' ', page)));
+    }
+
+    [Fact]
+    public void A_heading_that_comes_back_with_its_table_is_no_new_one()
+    {
+        var table = new Table(Width.Share()) { Padding = 0, Header = [new(new Heading(2, "two") { Style = new() { Size = 10 } })], Rows = [new(new Heading(3, "three") { Style = new() { Size = 10 } }), .. Enumerable.Range(1, 20).Select(i => new TableRow($"r{i}"))] };
+        var pages = Pages(Document(table) with { Page = Small(12) with { Header = new Paragraph("<", new RunningTitle(3), ">") } });
+        Assert.All(pages, page => Assert.Equal("<three>", page[0]));
     }
 
     [Fact]

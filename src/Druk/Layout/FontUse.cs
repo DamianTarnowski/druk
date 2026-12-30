@@ -13,7 +13,8 @@ internal sealed class FontUse(Font font, int index)
     private readonly ushort[] _common = new ushort[0x250]; // Latin letters with accents, looked up without a dictionary
     private readonly Dictionary<int, ushort> _others = [];
     private readonly List<ushort> _glyphs = [];
-    private readonly List<int> _characters = [];
+    private readonly List<int> _characters = []; // of a ligature the place of its letters, less than zero
+    private readonly List<string> _ligatures = [];
     private readonly List<double> _widths = [0];
     private readonly (ulong Pair, int Left, int Right)[] _pairs = new (ulong, int, int)[256]; // a new pair takes the place of another
 
@@ -31,20 +32,75 @@ internal sealed class FontUse(Font font, int index)
         return glyph == 0 ? (ushort)0 : Slot(character, glyph);
     }
 
+    /// <summary>The number of a character in one of the other shapes of the font.</summary>
+    public ushort Slot(int character, FontFeatures features)
+    {
+        if (features == FontFeatures.None) return Slot(character);
+        var key = character | (int)features << 21; // the last character there can be has 21 bits
+        if (_others.TryGetValue(key, out var known)) return known;
+        var plain = font.Glyph(character);
+        if (plain == 0) return 0;
+        var glyph = font.Shapes.Single(plain, features);
+        Ask(new(character), features, glyph != plain);
+        return _others[key] = glyph == plain || glyph >= font.GlyphCount ? Slot(character) : Number(character, glyph);
+    }
+
+    /// <summary>Refuses a shape that the font does not have, if this is a character that ought to have one.</summary>
+    private void Ask(Rune character, FontFeatures features, bool other)
+    {
+        const FontFeatures OfDigits = FontFeatures.TabularFigures | FontFeatures.LiningFigures | FontFeatures.OldStyleFigures;
+        if (character.Value is >= '0' and <= '9')
+        {
+            foreach (var feature in Enum.GetValues<FontFeatures>())
+            {
+                if ((features & feature & (character.Value == '0' ? OfDigits | FontFeatures.SlashedZero : OfDigits)) == 0 || font.Shapes.Has(feature)) continue;
+                if (feature != FontFeatures.TabularFigures || Enumerable.Range('0', 10).Select(digit => font.Advance(font.Glyph(digit))).Distinct().Count() > 1)
+                    throw new RefusedException(PdfRejection.MissingFont, $"The font {font.Name} has no {feature}.");
+            }
+        }
+        else if ((features & FontFeatures.SmallCapitals) != 0 && !other && Rune.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.LowercaseLetter)
+            throw new RefusedException(PdfRejection.MissingFont, $"The font {font.Name} has no small capital for '{character}'.");
+    }
+
+    /// <summary>The number of a ligature that begins with a character: its number, and how many characters it takes. Only as many are given as may be in one.</summary>
+    public (ushort Slot, int Count)? Ligature(ReadOnlySpan<char> text, FontFeatures features)
+    {
+        Span<ushort> glyphs = stackalloc ushort[Math.Min(text.Length, 8)];
+        for (var i = 0; i < glyphs.Length; i++)
+        {
+            glyphs[i] = char.IsSurrogate(text[i]) ? (ushort)0 : font.Shapes.Single(font.Glyph(text[i]), features);
+            if (i == 0 && !font.Shapes.Begins(glyphs[0])) return null;
+            if (glyphs[i] == 0) glyphs = glyphs[..i];
+        }
+        if (glyphs.Length < 2 || font.Shapes.Ligature(glyphs) is not var (glyph, count) || glyph >= font.GlyphCount) return null;
+        var letters = text[..count].ToString();
+        var known = _ligatures.IndexOf(letters);
+        var key = -1 - (known < 0 ? _ligatures.Count : known);
+        if (known < 0) _ligatures.Add(letters);
+        // The same letters may have another ligature among small capitals, so what counts is the glyph too.
+        for (var i = 0; i < _characters.Count && known >= 0; i++) if (_characters[i] == key && _glyphs[i] == glyph) return ((ushort)(i + 1), count);
+        return (Number(key, glyph), count);
+    }
+
     /// <summary>The number of the hyphen that divides a word, or 0. For those who hear the text it is a soft one, which says that the word goes on.</summary>
     public ushort Hyphen(bool soft) => !soft ? Slot('-') : _common[0xAD] is var known and not 0 ? known : font.Glyph('-') is var glyph and not 0 ? Slot(0xAD, glyph) : (ushort)0;
 
     /// <summary>A number for a character drawn with the glyph of another, as for spaces the font does not have.</summary>
     public ushort Slot(int character, ushort glyph)
     {
+        var slot = Number(character, glyph);
+        if (character < _common.Length) _common[character] = slot;
+        else _others[character] = slot;
+        return slot;
+    }
+
+    private ushort Number(int character, ushort glyph)
+    {
         if (_glyphs.Count == ushort.MaxValue - 1) throw new RefusedException(PdfRejection.TooLarge, "The document uses over 65,000 different characters.");
         _glyphs.Add(glyph);
         _characters.Add(character);
         _widths.Add(Math.Round(font.Advance(glyph) * 1000.0 / font.UnitsPerEm, 2));
-        var slot = (ushort)_glyphs.Count;
-        if (character < _common.Length) _common[character] = slot;
-        else _others[character] = slot;
-        return slot;
+        return (ushort)_glyphs.Count;
     }
 
     public ushort Glyph(ushort slot) => _glyphs[slot - 1];
@@ -61,8 +117,10 @@ internal sealed class FontUse(Font font, int index)
         return found;
     }
 
-    /// <summary>The character a number stands for.</summary>
-    public Rune Character(ushort slot) => new(_characters[slot - 1]);
+    /// <summary>The character a number stands for, or the first of a ligature.</summary>
+    public Rune Character(ushort slot) => _characters[slot - 1] < 0 ? new(Meaning(slot - 1)[0]) : new(_characters[slot - 1]);
+
+    private string Meaning(int index) => _characters[index] is var character && character < 0 ? _ligatures[-1 - character] : new Rune(character).ToString();
 
     /// <summary>Width in thousandths of the size, exactly as the file will say it.</summary>
     public double Width(ushort slot) => _widths[slot];
@@ -102,7 +160,7 @@ internal sealed class FontUse(Font font, int index)
             for (var i = from; i < from + count; i++)
             {
                 map.Byte((byte)'<').Hex((ushort)(i + 1)).Text("> <");
-                foreach (var unit in new Rune(_characters[i]).ToString()) map.Hex(unit);
+                foreach (var unit in Meaning(i)) map.Hex(unit);
                 map.Text(">\n");
             }
             map.Text("endbfchar\n");

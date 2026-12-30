@@ -22,6 +22,35 @@ public sealed record FontFamily(Font Regular)
     };
 }
 
+/// <summary>
+/// Other shapes of letters and digits that a font may hold. They can be combined. A document that asks for one its font does not have is refused, as with a missing
+/// bold font; only <see cref="Ligatures"/> are used where there are any.
+/// </summary>
+[Flags]
+public enum FontFeatures
+{
+    /// <summary>The shapes a font shows first.</summary>
+    None = 0,
+
+    /// <summary>Letters that would run into each other as one shape, such as fi and fl. Not where there is room between letters or a word may be divided. Text copied from the file has the letters.</summary>
+    Ligatures = 1,
+
+    /// <summary>Digits of the same width, so that numbers one under another line up. A font whose digits are like that anyway needs nothing for it.</summary>
+    TabularFigures = 2,
+
+    /// <summary>Digits as high as capital letters.</summary>
+    LiningFigures = 4,
+
+    /// <summary>Digits that reach above and below the line like small letters, for numbers in running text.</summary>
+    OldStyleFigures = 8,
+
+    /// <summary>Small letters as small capitals. Text copied from the file has small letters.</summary>
+    SmallCapitals = 16,
+
+    /// <summary>A zero nobody takes for a letter.</summary>
+    SlashedZero = 32,
+}
+
 /// <summary>How text looks. What is left out comes from around it: from the paragraph, the table, and in the end from <see cref="Document.Style"/>.</summary>
 public sealed record TextStyle
 {
@@ -61,6 +90,9 @@ public sealed record TextStyle
     /// <summary>How far above the line it stands, in points. Less than zero is below. With a smaller size this makes m² or a note mark.</summary>
     public double? Rise { get; init; }
 
+    /// <summary>Other shapes of its letters and digits, such as digits that line up in a table.</summary>
+    public FontFeatures? Features { get; init; }
+
     /// <summary>
     /// Whether lines do not end inside it, as in an amount, a date or a name. A column whose width follows its contents then has room for all of it. It gives way only
     /// where a word would have to be cut otherwise.
@@ -95,6 +127,7 @@ public sealed record TextStyle
             Underline = Underline ?? under.Underline,
             Strike = Strike ?? under.Strike,
             Rise = Rise ?? under.Rise,
+            Features = Features ?? under.Features,
             Unbroken = Unbroken ?? under.Unbroken,
             Hyphenation = Hyphenation ?? under.Hyphenation,
             Language = Language ?? under.Language,

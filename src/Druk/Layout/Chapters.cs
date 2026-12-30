@@ -110,7 +110,6 @@ internal sealed class Chapters(Document document, Effort effort)
         Frame frame => [frame.Content],
         List list => list.Items,
         Table table => table.Header.Concat(table.Rows).SelectMany(line => line?.Cells ?? []).Select(cell => cell?.Content),
-        FirstThatFits choice => choice.Variants,
         _ => [],
     };
 
@@ -120,6 +119,18 @@ internal sealed class Chapters(Document document, Effort effort)
         effort.Add(1);
         if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, ref counted);
         else if (block is Heading heading) FindNotes(heading.Content, 0, ref counted);
+        else if (block is FirstThatFits choice)
+        {
+            // Only one of them will be printed, so they all count from the same number.
+            var (before, most) = (counted, counted);
+            foreach (var variant in choice.Variants)
+            {
+                counted = before;
+                FindNotes(variant, depth + 1, ref counted);
+                most = Math.Max(most, counted);
+            }
+            counted = most;
+        }
         else foreach (var inside in Inside(block)) FindNotes(inside, depth + 1, ref counted);
     }
 

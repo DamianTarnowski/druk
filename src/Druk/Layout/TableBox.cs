@@ -172,7 +172,8 @@ internal sealed class TableBox : Box
 {
     private readonly TableLook _look;
     private readonly Parts<RowGroup> _groups;
-    private readonly RowGroup[] _again; // the headings of the groups that began on a page before
+    private readonly RowGroup[] _open; // the headings of the groups that began on a page before
+    private readonly RowGroup[] _again; // those of them that come back here: all, unless there is no room
     private readonly double[] _tops; // of every group in the full list, and the end of the last
     private readonly bool _ends; // whether the table ends here
     private readonly RowGroup? _footer;
@@ -180,9 +181,9 @@ internal sealed class TableBox : Box
 
     public TableBox(TableLook look, RowGroup[] groups) : this(look, new(groups, 0, groups.Length), Tops(groups), true, []) { }
 
-    private TableBox(TableLook look, Parts<RowGroup> groups, double[] tops, bool ends, RowGroup[] again)
+    private TableBox(TableLook look, Parts<RowGroup> groups, double[] tops, bool ends, RowGroup[] open, bool bare = false)
     {
-        (_look, _groups, _tops, _ends, _again) = (look, groups, tops, ends, again);
+        (_look, _groups, _tops, _ends, _open, _again) = (look, groups, tops, ends, open, bare ? [] : open);
         if (look.Footer?.Invoke(PartOf(groups, ends)) is var (footer, tag)) (_footer, _footerTag) = (footer, tag);
         var (start, end) = groups.Whole;
         Height = HeaderHeight + (groups.First?.Height ?? 0) + tops[end] - tops[start] + (groups.Last?.Height ?? 0) + FooterHeight;
@@ -213,7 +214,7 @@ internal sealed class TableBox : Box
     {
         if (!force || _again.Length == 0) return DivideBelow(room, force);
         // Rows matter more than headings that come back: those are left out before a row is divided for them.
-        var without = new TableBox(_look, _groups, _tops, _ends, []) { Shift = Shift };
+        var without = new TableBox(_look, _groups, _tops, _ends, _open, bare: true) { Shift = Shift };
         if (without.Height <= room) return new(without, new ColumnBox([], 0));
         return without.DivideBelow(room, false) ?? DivideBelow(room, true) ?? without.DivideBelow(room, true);
     }
@@ -306,12 +307,12 @@ internal sealed class TableBox : Box
 
     private Cut Halves(Parts<RowGroup> above, Parts<RowGroup> below) => new(Part(above, false), new TableBox(_look, below, _tops, _ends, _look.Grouped ? GoingOn(above, below) : []) { Shift = Shift });
 
-    private TableBox Part(Parts<RowGroup> groups, bool ends) => new(_look, groups, _tops, ends, _again) { Shift = Shift };
+    private TableBox Part(Parts<RowGroup> groups, bool ends) => new(_look, groups, _tops, ends, _open, bare: _again.Length == 0) { Shift = Shift };
 
     /// <summary>The headings of the groups that do not end with these rows.</summary>
     private RowGroup[] GoingOn(Parts<RowGroup> above, Parts<RowGroup> below)
     {
-        var open = _again.ToList();
+        var open = _open.ToList();
         for (var i = 0; i < above.Count; i++) See(above[i]);
         if (below.Count > 0) See(below[0]);
         if (open.Count > 0 && below.Count > 0 && open[^1] == below[0]) open.RemoveAt(open.Count - 1);

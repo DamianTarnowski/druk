@@ -228,7 +228,36 @@ public class JudgeFiles
                 foreach (var left in letters)
                     foreach (var right in letters)
                         if (font.Glyph(left) != 0 && font.Glyph(right) != 0) lines.Append(CultureInfo.InvariantCulture, $"{script} {(int)left} {(int)right} {Kern(font, script, left, right)}\n");
+            foreach (var feature in Enum.GetValues<FontFeatures>())
+            {
+                if (feature == FontFeatures.None || !font.Shapes.Has(feature)) continue;
+                const string Joined = "fijltThbkscgq";
+                IEnumerable<string> texts = feature == FontFeatures.Ligatures ? Joined.SelectMany(one => Joined.SelectMany(two => Joined.Select(three => $"{one}{two}{three}").Append($"{one}{two}"))) : scripts.SelectMany(script => script.Item2).Select(letter => letter.ToString());
+                foreach (var text in texts)
+                    if (text.All(letter => font.Glyph(letter) != 0) && Shapes(text, feature) is { } glyphs) lines.Append(CultureInfo.InvariantCulture, $"{feature} {string.Join(',', text.Select(letter => (int)letter))} {string.Join(',', glyphs)}\n");
+            }
             File.WriteAllText(Path.Combine(folder, name + ".txt"), lines.ToString());
+
+            List<ushort>? Shapes(string text, FontFeatures features)
+            {
+                try
+                {
+                    var use = new Layout.FontUse(font, 1);
+                    var found = new List<ushort>();
+                    for (var i = 0; i < text.Length;)
+                    {
+                        var (slot, count) = features == FontFeatures.Ligatures && use.Ligature(text.AsSpan(i), features) is { } joined ? joined : (use.Slot(text[i], features), 1);
+                        found.Add(use.Glyph(slot));
+                        i += count;
+                    }
+                    return found;
+                }
+                catch (Layout.RefusedException)
+                {
+                    return null;
+                }
+            }
+
             // The same letters printed, for looking into the part of the font that is in the file.
             var known = string.Concat(scripts[0].Item2.Where(letter => font.Glyph(letter) != 0));
             File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), (Document(known) with { Font = new(font) }).Print().Bytes);

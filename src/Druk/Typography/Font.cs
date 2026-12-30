@@ -17,6 +17,7 @@ public sealed class Font
     private readonly Dictionary<string, FontTable> _tables;
     private readonly CompactFont? _compact; // outlines of an .otf; those of a .ttf are in the two tables above
     private readonly Kerning _kerning;
+    private Substitution? _shapes; // two threads may both make it, and it comes out the same
     private readonly bool _longOffsets, _wideMap;
     private readonly int _metrics;
 
@@ -124,6 +125,9 @@ public sealed class Font
         var glyph = _wideMap ? InWideMap(character) : InNarrowMap(character);
         return glyph < GlyphCount ? (ushort)glyph : (ushort)0;
     }
+
+    /// <summary>Other shapes of its letters. They are read when a document first asks for one, so their mistakes are found only then.</summary>
+    internal Substitution Shapes => _shapes ??= new(_tables.GetValueOrDefault("GSUB"));
 
     internal int Advance(ushort glyph) => _hmtx.U16(4 * Math.Min(glyph, _metrics - 1));
 

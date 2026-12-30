@@ -59,10 +59,10 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     public bool HasNotes { get; init; }
 
     /// <summary>Finds the notes whose numbers stand in a line.</summary>
-    public void FindNotes(in Line line, List<int> found)
+    public void FindNotes(in Line line, List<int> found, HashSet<int> known)
     {
         for (var i = line.Start; i < line.End; i++)
-            if (runs[glyphs[i].Run].Lead is { Note: > 0 and var note } && !found.Contains(note)) found.Add(note);
+            if (runs[glyphs[i].Run].Lead is { Note: > 0 and var note } && known.Add(note)) found.Add(note);
     }
 
     private readonly bool _hasLeaders = Array.Exists(runs, run => run.IsLeader);
@@ -498,6 +498,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>Whether the number of all pages has been printed since this was last cleared.</summary>
     public bool SaidCount { get; set; }
 
+    /// <summary>Whether <see cref="TextStyle.Features"/> count for nothing, because another program will choose the shapes.</summary>
+    public bool Plainly { get; init; }
+
     /// <summary>Whether the text laid out now is that of a note.</summary>
     public bool InNote { get; set; }
 
@@ -570,14 +573,23 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             // Two pieces next to each other are kerned as one word, whatever their colours, as long as the letters are of one font and size.
             var changed = lead != currentLead || look != currentLook || leads || runs.Count > 0 && runs[^1].IsLeader;
             var unbroken = look.Unbroken == true;
+            var features = Plainly ? FontFeatures.None : look.Features ?? FontFeatures.None;
+            var ligatures = (features & FontFeatures.Ligatures) != 0 && look.LetterSpacing == 0 && !leads;
+            var (offset, skip) = (place, 0); // of the piece in all the text; how many more characters are in the last ligature
             foreach (var rune in text.EnumerateRunes())
             {
                 var here = place;
                 place += rune.Utf16SequenceLength;
+                if (skip > 0)
+                {
+                    skip--;
+                    continue;
+                }
                 if (!words.IsEmpty && words[here] && !unbroken && glyphs.Count > 0 && glyphs[^1].Kind == GlyphKind.Visible) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.SoftHyphen, 0, 0, Seam: true));
                 if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF) continue; // say nothing in the scripts Druk sets
                 var holds = held[here] || unbroken;
-                var (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD);
+                var (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD, features);
+                if (ligatures && kind == GlyphKind.Visible && slot != 0 && font.Ligature(Together(text.AsSpan(here - offset), words.IsEmpty ? default : words[here..]), features) is var (joined, count)) (slot, skip) = (joined, count - 1);
                 if (unbroken && kind is GlyphKind.MayBreak or GlyphKind.SoftHyphen) continue;
                 if (font != current || changed)
                 {
@@ -625,6 +637,14 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         // Only a line with nothing in it is as high as the style of the paragraph says.
         var (above, below) = !seen || empty ? Heights(Fonts(style)[0].Font, style) : default;
         return new([.. glyphs], runs.Count == 1 ? Only(runs[0]) : [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below) { HasNotes = Notes.Count > 0 };
+    }
+
+    /// <summary>The beginning of a text in which no word may be divided.</summary>
+    private static ReadOnlySpan<char> Together(ReadOnlySpan<char> text, ReadOnlySpan<bool> words)
+    {
+        text = text[..Math.Min(text.Length, 8)];
+        for (var i = 1; i < text.Length; i++) if (!words.IsEmpty && words[i]) return text[..i];
+        return text;
     }
 
     /// <summary>The array for a text of one look, which is what most texts are. The next text mostly has the same.</summary>
@@ -810,7 +830,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             resources.Use(family?.Pick(bold, italic) ?? family?.Regular ?? throw new RefusedException(PdfRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.")))];
     }
 
-    private (FontUse Font, ushort Slot, GlyphKind Kind) Find(FontUse[] fonts, Rune rune, bool held, bool half)
+    private (FontUse Font, ushort Slot, GlyphKind Kind) Find(FontUse[] fonts, Rune rune, bool held, bool half, FontFeatures features)
     {
         var first = fonts[0];
         switch (rune.Value)
@@ -835,7 +855,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             _ => Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator ? GlyphKind.Space : GlyphKind.Visible,
         };
         // Some fonts have an empty glyph for these, but nobody means to print one.
-        if (!half && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value) is var slot and not 0) return (use, slot, kind);
+        if (!half && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value, features) is var slot and not 0) return (use, slot, kind);
         if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator && first.Font.Glyph(' ') is var space and not 0) return (first, first.Slot(rune.Value, space), kind);
         if (Lenient) return (first, 0, kind);
         if (options.Replacement is { } replacement && !Rune.IsControl(replacement))

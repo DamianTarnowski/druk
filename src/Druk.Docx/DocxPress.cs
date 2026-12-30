@@ -30,7 +30,7 @@ internal sealed class DocxPress
         _allowance = new(pages * 100_000L); // a page full of a table takes some 80,000 bytes
         var notes = new Notes(() => Step.Join(_path));
         var measuring = new Effort(pages, ct);
-        var shaper = new Shaper(document, new Resources(), new(), measuring, tagged: false) { Lenient = true };
+        var shaper = new Shaper(document, new Resources(), new(), measuring, tagged: false) { Lenient = true, Plainly = true };
         var effort = new Effort(pages, ct);
         _shared = new(document, new Builder(document, shaper, measuring), shaper, effort, notes, new Faces(document, options, notes), new Styles(), new Numbers(), _path, () => Press.PagesOf(document, pages, ct))
         {

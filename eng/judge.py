@@ -246,6 +246,9 @@ def sizes(file, glyphs, characters, unit):
     return wrong
 
 
+FEATURES = {"Ligatures": "liga", "TabularFigures": "tnum", "LiningFigures": "lnum", "OldStyleFigures": "onum", "SmallCapitals": "smcp", "SlashedZero": "zero"}
+
+
 def kerning(job):
     listing, fonts = job
     import pikepdf
@@ -256,10 +259,23 @@ def kerning(job):
     source = next(one for one in (listing.with_suffix(""), fonts / listing.stem) if one.exists())
     face = hb.Face(hb.Blob.from_file_path(str(source)))
     font = hb.Font(face)
-    off = {tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
+    off = {tag: False for tag in ("rvrn", "liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
     wrong = []
+    shapes, tables = 0, set()
     for line in listing.read_text().splitlines():
         script, *numbers = line.split()
+        if script in FEATURES:
+            text, said = ([int(one) for one in many.split(",")] for many in numbers)
+            buffer = hb.Buffer()
+            buffer.add_str("".join(map(chr, text)))
+            buffer.guess_segment_properties()
+            buffer.language = "en"
+            hb.shape(font, buffer, {**off, "kern": False, **{tag: tag == FEATURES[script] for tag in FEATURES.values()}})
+            found = [one.codepoint for one in buffer.glyph_infos]
+            shapes += 1
+            if found != said:
+                wrong.append(f"{script} {''.join(map(chr, text))} {said} not {found}")
+            continue
         left, right, value = map(int, numbers)
         widths = []
         for kern in (True, False):
