@@ -119,13 +119,7 @@ public class RefusalTests
         var printed = 0;
         Parallel.For(0, 1500, seed =>
         {
-            _words = [];
-            var random = new Random(seed);
-            var document = Document([.. Enumerable.Range(0, random.Next(1, 12)).Select(_ => Any(random, 0, picture))]) with
-            {
-                Language = random.Next(2) == 0 ? "pl" : null,
-                Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
-            };
+            var document = Any(seed, picture);
             if (document.ToPdf(new() { MaxPages = 300 }) is not PdfResult.Done done) return;
             var file = new PrintedFile(done.Bytes);
             Interlocked.Increment(ref printed);
@@ -154,6 +148,18 @@ public class RefusalTests
 
     [ThreadStatic]
     private static List<string>? _words;
+
+    /// <summary>One of very many documents, and always the same for a number.</summary>
+    internal static Document Any(int seed, Picture picture)
+    {
+        _words = [];
+        var random = new Random(seed);
+        return Document([.. Enumerable.Range(0, random.Next(1, 12)).Select(_ => Any(random, 0, picture))]) with
+        {
+            Language = random.Next(2) == 0 ? "pl" : null,
+            Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
+        };
+    }
 
     private static string Words(Random random) => string.Concat(Enumerable.Range(0, random.Next(0, 30)).Select(_ =>
     {
@@ -240,36 +246,37 @@ public class RefusalTests
             if (broken.ToPdf() is PdfResult.Done) prints++;
             else refused++;
         Assert.True(prints > 40 && refused > 5, $"{prints} {refused}");
+    }
 
-        static IEnumerable<object> Without(object whole)
+    /// <summary>What a reader of JSON may make of it: the same thing time after time, with something else missing each time.</summary>
+    internal static IEnumerable<object> Without(object whole)
+    {
+        const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        if (whole is Font or Picture or string or Delegate) yield break;
+        foreach (var property in whole.GetType().GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Where(property => !property.PropertyType.IsValueType && property.GetIndexParameters().Length == 0 && property.GetValue(whole) is not null))
         {
-            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-            if (whole is Font or Picture or string or Delegate) yield break;
-            foreach (var property in whole.GetType().GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Where(property => !property.PropertyType.IsValueType && property.GetIndexParameters().Length == 0 && property.GetValue(whole) is not null))
+            var value = property.GetValue(whole)!;
+            var backing = property.DeclaringType!.GetField($"<{property.Name}>k__BackingField", Any)!;
+            object With(object? other)
             {
-                var value = property.GetValue(whole)!;
-                var backing = property.DeclaringType!.GetField($"<{property.Name}>k__BackingField", Any)!;
-                object With(object? other)
-                {
-                    var copy = whole.GetType().GetMethod("<Clone>$", Any)!.Invoke(whole, null)!;
-                    backing.SetValue(copy, other);
-                    return copy;
-                }
-                if (value is System.Collections.IEnumerable list and not string)
-                {
-                    var items = list.Cast<object>().ToArray();
-                    for (var i = 0; i < items.Length; i++)
-                        foreach (var other in Without(items[i]).Prepend(null!))
-                        {
-                            var changed = Array.CreateInstance(backing.FieldType.GetGenericArguments()[0], items.Length);
-                            for (var j = 0; j < items.Length; j++) changed.SetValue(j == i ? other : items[j], j);
-                            yield return With(typeof(Fixed<>).MakeGenericType(backing.FieldType.GetGenericArguments()).GetMethods().First(method => method.Name == "Of" && method.GetParameters().Length == 2).Invoke(null, [changed, null]));
-                        }
-                    continue;
-                }
-                if (property.SetMethod is not null) yield return With(null);
-                foreach (var other in Without(value)) yield return With(other);
+                var copy = whole.GetType().GetMethod("<Clone>$", Any)!.Invoke(whole, null)!;
+                backing.SetValue(copy, other);
+                return copy;
             }
+            if (value is System.Collections.IEnumerable list and not string)
+            {
+                var items = list.Cast<object>().ToArray();
+                for (var i = 0; i < items.Length; i++)
+                    foreach (var other in Without(items[i]).Prepend(null!))
+                    {
+                        var changed = Array.CreateInstance(backing.FieldType.GetGenericArguments()[0], items.Length);
+                        for (var j = 0; j < items.Length; j++) changed.SetValue(j == i ? other : items[j], j);
+                        yield return With(typeof(Fixed<>).MakeGenericType(backing.FieldType.GetGenericArguments()).GetMethods().First(method => method.Name == "Of" && method.GetParameters().Length == 2).Invoke(null, [changed, null]));
+                    }
+                continue;
+            }
+            if (property.SetMethod is not null) yield return With(null);
+            foreach (var other in Without(value)) yield return With(other);
         }
     }
 

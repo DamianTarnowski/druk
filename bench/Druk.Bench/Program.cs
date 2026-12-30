@@ -9,6 +9,7 @@ CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 [
     ("Druk invoice", DrukFiles.Invoice), ("QuestPDF invoice", QuestFiles.Invoice), ("MigraDoc invoice", MigraFiles.Invoice),
     ("Druk report", DrukFiles.Report), ("QuestPDF report", QuestFiles.Report), ("MigraDoc report", MigraFiles.Report),
+    ("Druk.Docx invoice", DrukFiles.InvoiceInWord), ("Druk.Docx report", DrukFiles.ReportInWord),
 ];
 
 if (args is ["run", var wanted, .. var rest])
@@ -29,7 +30,7 @@ if (args is ["run", var wanted, .. var rest])
     }
     times.Sort();
     allocated.Sort();
-    if (rest is [var folder]) File.WriteAllBytes(Path.Combine(folder, wanted.Replace(' ', '-') + ".pdf"), file);
+    if (rest is [var folder]) File.WriteAllBytes(Path.Combine(folder, wanted.Replace(' ', '-') + (wanted.Contains("Docx") ? ".docx" : ".pdf")), file);
     Console.WriteLine($"| {wanted} | {first:0} | {times[times.Count / 2]:0.0} | {file.Length / 1024.0:0} | {allocated[allocated.Count / 2] / 1048576.0:0.0} | {peak / 1048576.0:0} |");
     return;
 }

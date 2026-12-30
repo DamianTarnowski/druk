@@ -40,6 +40,7 @@ public class FileTests
         foreach (var (name, document) in Samples())
             foreach (var standard in Standards(document))
                 sums.Append(name).Append('-').Append(standard).Append(' ').Append(Convert.ToHexStringLower(SHA256.HashData(document.Print(new() { Standard = standard }).Bytes))).Append('\n');
+        foreach (var (name, document) in Samples()) sums.Append(name).Append("-docx ").Append(Convert.ToHexStringLower(SHA256.HashData(Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes))).Append('\n');
         if (Environment.GetEnvironmentVariable("DRUK_GOLDEN") is { Length: > 0 } path) File.WriteAllText(path, sums.ToString());
         else Assert.Equal(Encoding.UTF8.GetString(PictureTests.File("golden.txt")).ReplaceLineEndings("\n"), sums.ToString());
     }
