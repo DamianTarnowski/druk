@@ -31,6 +31,9 @@ internal abstract class Box
 
     public (int Level, string Title)? Bookmark { get; set; }
 
+    /// <summary>The element of the structure that its text or picture belongs to. Without one it is the one around it.</summary>
+    public Tag? Tag { get; set; }
+
     public abstract void Draw(Painter painter, double x, double y);
 
     /// <summary>
@@ -54,7 +57,7 @@ internal abstract class Box
     {
         if (Least >= Height || height >= Height) return this;
         var box = Shortened(Math.Max(height, Least));
-        (box.Before, box.After, box.KeepWithNext, box.Solid, box.Id, box.Bookmark) = (Before, After, KeepWithNext, Solid, Id, Bookmark);
+        (box.Before, box.After, box.KeepWithNext, box.Solid, box.Id, box.Bookmark, box.Tag) = (Before, After, KeepWithNext, Solid, Id, Bookmark, Tag);
         return box;
     }
 
@@ -70,8 +73,8 @@ internal abstract class Box
     private Cut? Finish(Cut? cut)
     {
         if (cut is not { } parts) return null;
-        (parts.First.Before, parts.First.Id, parts.First.Bookmark, parts.First.Solid) = (Before, Id, Bookmark, Solid);
-        (parts.Rest.After, parts.Rest.KeepWithNext, parts.Rest.Solid) = (After, KeepWithNext, Solid);
+        (parts.First.Before, parts.First.Id, parts.First.Bookmark, parts.First.Solid, parts.First.Tag) = (Before, Id, Bookmark, Solid, Tag);
+        (parts.Rest.After, parts.Rest.KeepWithNext, parts.Rest.Solid, parts.Rest.Tag) = (After, KeepWithNext, Solid, Tag);
         return cut;
     }
 }

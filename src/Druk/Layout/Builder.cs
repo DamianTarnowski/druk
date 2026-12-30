@@ -10,6 +10,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     private readonly TextStyle[] _headings = [.. document.Headings];
     private readonly Dictionary<Block, (TextStyle Style, (int, int)? Page, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
+    private readonly Stack<int> _above = []; // levels of the headings that the next one may stand under
     private int _depth;
 
     /// <summary>What a block takes from around it.</summary>
@@ -21,6 +22,12 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     }
 
     public Effort Effort => effort;
+
+    /// <summary>The element of the structure that blocks laid out now belong to, or nothing when they are not to be read.</summary>
+    public Tag? Parent { get; set; }
+
+    /// <summary>A new element inside the present one.</summary>
+    public Tag? Under(string kind, string about = "", bool takesText = false) => Parent is null ? null : new(kind, Parent, about) { TakesText = takesText };
 
     public Box Build(Block? block, double width, Around around)
     {
@@ -46,10 +53,10 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             case Paragraph paragraph:
                 var look = around.With(paragraph.Style, paragraph.Align);
                 Check(paragraph.LinesTogether, nameof(Paragraph.LinesTogether), 1, 1000);
-                return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether);
+                return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether, Parent is { TakesText: true } ? Parent : Under("P"));
             case Heading heading:
                 var level = HeadingLook(heading, around);
-                var box = Lines(Shape(heading, heading.Content, level.Style, keep: false), width, level.Align, 0, 1);
+                var box = Lines(Shape(heading, heading.Content, level.Style, keep: false), width, level.Align, 0, 1, UnderHeadings(heading.Level));
                 if (heading.Bookmark) box.Bookmark = (heading.Level, Plain(heading.Content));
                 return box;
             case Column column:
@@ -64,7 +71,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return new TableBuilder(this, table, width, around.With(table.Style)).Build();
             case Image image:
                 var (pictureWidth, pictureHeight) = PictureSize(image, width);
-                return new PictureBox(image.Picture, pictureWidth, pictureHeight) { Shift = Shift(image.Align ?? around.Align, width - pictureWidth) };
+                return new PictureBox(image.Picture, pictureWidth, pictureHeight) { Shift = Shift(image.Align ?? around.Align, width - pictureWidth), Tag = Figure(image.Description) };
             case QrCode code:
                 Check(code.Size, "The size of a QR code", 1, width + 0.01);
                 Check(code.QuietZone, nameof(QrCode.QuietZone), 0, 40);
@@ -75,7 +82,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                     else if (char.IsSurrogate(text[i])) throw new RefusedException(PdfRejection.MissingCharacter, "The text of a QR code has half of a character in it.");
                 var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
                 effort.Add(matrix.Size * matrix.Size / 8);
-                return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size) };
+                return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size), Tag = Figure(code.Description ?? text) };
             case Rule rule:
                 var length = Math.Min(Check(rule.Width ?? width, "The length of a rule"), width);
                 Check(rule.Line.Width, "The thickness of a line");
@@ -112,7 +119,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new([.. boxes], gap);
     }
 
-    private static TextBox Lines(TextShape shape, double width, Align align, double indent, int together) => new(shape, shape.Break(width, indent, align == Align.Justify), width, align, together);
+    private static TextBox Lines(TextShape shape, double width, Align align, double indent, int together, Tag? tag) => new(shape, shape.Break(width, indent, align == Align.Justify), width, align, together) { Tag = tag };
 
     private static double Shift(Align align, double spare) => align switch { Align.Centre => spare / 2, Align.Right => spare, _ => 0 };
 
@@ -122,7 +129,28 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return look.With(heading.Style, heading.Align);
     }
 
-    private static string Plain(IReadOnlyList<Inline> content) =>
+    /// <summary>
+    /// The element of a heading. Levels in it never leave one out, because people jump from one to the next: a heading counts as one below the nearest more
+    /// important one before it, as in the bookmarks.
+    /// </summary>
+    private Tag? UnderHeadings(int level)
+    {
+        if (Parent is null) return null;
+        while (_above.Count > 0 && _above.Peek() >= level) _above.Pop();
+        _above.Push(level);
+        return Under("H" + (char)('0' + _above.Count));
+    }
+
+    /// <summary>The element of a picture, or none when it is there only to look nice.</summary>
+    private Tag? Figure(string? description)
+    {
+        if (Parent is null) return null;
+        if (description is null)
+            throw new RefusedException(PdfRejection.NotAccessible, $"A picture has no {nameof(Image.Description)}, so somebody who cannot see it would not know what it shows. Set it, or make it empty when the picture says nothing.");
+        return string.IsNullOrWhiteSpace(description) ? Tag.Decoration : Under("Figure", $" /Alt {Pdf.PdfFile.TextString(description)}");
+    }
+
+    public static string Plain(IReadOnlyList<Inline> content) =>
         string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
 
     private RowBox MakeRow(Row row, double width, Around around)
@@ -183,13 +211,40 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         around = around.With(list.Style);
         var (marks, indent) = Marks(list, around);
         var items = new Box[marks.Length];
+        var outside = Parent;
+        var whole = marks.Length == 0 ? null : Under("L", $" /A <</O /List /ListNumbering /{Numbering(marks)}>>");
         for (var i = 0; i < items.Length; i++)
             try
             {
-                items[i] = new ListItemBox(Build(marks[i], Math.Max(indent, 0.01), around with { Align = Align.Left }), Build(list.Items[i], width - indent, around), indent);
+                Parent = whole;
+                var item = Parent = Under("LI");
+                Parent = Under("Lbl", takesText: true);
+                var mark = Build(marks[i], Math.Max(indent, 0.01), around with { Align = Align.Left });
+                Parent = item;
+                Parent = Under("LBody", takesText: list.Items[i] is Paragraph);
+                items[i] = new ListItemBox(mark, Build(list.Items[i], width - indent, around), indent);
             }
             catch (RefusedException refused) when (refused.In($"{nameof(List.Items)}[{i}]")) { }
+        Parent = outside;
         return new(items, Check(list.Gap, nameof(List.Gap)));
+    }
+
+    /// <summary>What the marks count with, as the standard calls it, judged by the first of them.</summary>
+    private static string Numbering(Paragraph[] marks)
+    {
+        var (first, second) = (Core(0), Core(1));
+        return first switch
+        {
+            "" => "Disc",
+            _ when first.All(char.IsAsciiDigit) => "Decimal",
+            "i" when second is "" or "ii" => "LowerRoman",
+            "I" when second is "" or "II" => "UpperRoman",
+            [>= 'a' and <= 'z'] => "LowerAlpha",
+            [>= 'A' and <= 'Z'] => "UpperAlpha",
+            _ => "None",
+        };
+
+        string Core(int index) => index < marks.Length ? string.Concat(Plain(marks[index].Content).Where(char.IsLetterOrDigit)) : "";
     }
 
     /// <summary>What stands before the items, and how far those stand from the edge: as far as was asked for, or more when a mark needs it.</summary>

@@ -35,7 +35,7 @@ internal enum GlyphKind : byte
 internal readonly record struct Glyph(ushort Slot, ushort Run, GlyphKind Kind, double Advance, double Kern, bool Seam = false);
 
 /// <summary>Text with one font and one look.</summary>
-internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise, bool Underline, bool Strike, string? Target, double Above, double Below);
+internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise, bool Underline, bool Strike, Lead? Lead, double Above, double Below);
 
 /// <summary>A paragraph as glyphs, not yet broken into lines.</summary>
 /// <param name="glyphs">The glyphs.</param>
@@ -354,18 +354,21 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, do
                 glyphsOfRun = (Glyph[])[.. glyphsOfRun[..^1], glyphsOfRun[^1] with { Kern = 0 }, hyphen];
                 end += hyphen.Advance;
             }
+            else if (to == line.End && painter.IsRead && to < glyphs.Length && glyphs[to].Kind is GlyphKind.Space or GlyphKind.Held or GlyphKind.NewLine && run.Font.Slot(' ') is var space and not 0)
+                glyphsOfRun = (Glyph[])[.. glyphsOfRun, new(space, glyphs[from].Run, GlyphKind.Space, 0, 0)]; // read aloud, two lines are one, and words need the space that the end of a line took
+            var around = run.Lead is { } lead ? painter.StartLink(lead, new(start, y, end, y + line.Height)) : null;
             painter.Glyphs(run.Font, run.Size, run.Colour, start, baseline - run.Rise, glyphsOfRun, perSpace);
             var font = run.Font.Font;
             var thickness = run.Size * font.UnderlineThickness / font.UnitsPerEm;
-            if (run.Underline) painter.Rectangle(start, baseline - run.Rise - run.Size * font.UnderlinePosition / font.UnitsPerEm, end - start, thickness, run.Colour);
-            if (run.Strike) painter.Rectangle(start, baseline - run.Rise - run.Size * font.CapHeight * 0.38 / font.UnitsPerEm, end - start, thickness, run.Colour);
-            if (run.Target is { } target) painter.Links.Add((new(start, y, end, y + line.Height), target));
+            if (run.Underline) painter.Rectangle(start, baseline - run.Rise - run.Size * font.UnderlinePosition / font.UnitsPerEm, end - start, thickness, run.Colour, ofText: true);
+            if (run.Strike) painter.Rectangle(start, baseline - run.Rise - run.Size * font.CapHeight * 0.38 / font.UnitsPerEm, end - start, thickness, run.Colour, ofText: true);
+            if (run.Lead is not null) painter.EndLink(around);
         }
     }
 }
 
 /// <summary>Turns the contents of a paragraph into glyphs.</summary>
-internal sealed class Shaper(Document document, Resources resources, PdfOptions options, Effort effort)
+internal sealed class Shaper(Document document, Resources resources, PdfOptions options, Effort effort, bool tagged)
 {
     /// <summary>Characters printed as something else because no font had them.</summary>
     public SortedSet<Rune> Replaced { get; } = [];
@@ -374,7 +377,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private readonly List<Glyph> _glyphs = [];
     private readonly List<Run> _runs = [];
     private readonly List<Glyph?> _hyphens = [];
-    private readonly List<(string Text, TextStyle Style, string? Target)> _pieces = [];
+    private readonly List<(string Text, TextStyle Style, Lead? Lead)> _pieces = [];
     private readonly Dictionary<(FontFamily, bool, bool), FontUse[]> _fonts = [];
     private bool[] _held = [];
 
@@ -410,15 +413,15 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         (int End, bool IsAddress) word = default;
         FontUse? current = null;
         TextStyle? currentLook = null; // of the last thing printed: a piece in which nothing is has no say
-        string? currentTarget = null;
+        Lead? currentLead = null;
         ushort lastGlyph = 0;
         ulong taken = 0;
         Script? script = null;
-        foreach (var (text, look, target) in pieces)
+        foreach (var (text, look, lead) in pieces)
         {
             var fonts = Fonts(look);
             // Two pieces next to each other are kerned as one word, whatever their colours, as long as the letters are of one font and size.
-            var changed = target != currentTarget || look != currentLook;
+            var changed = lead != currentLead || look != currentLook;
             foreach (var rune in text.EnumerateRunes())
             {
                 var here = place;
@@ -428,10 +431,10 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 if (font != current || changed)
                 {
                     if (font != current || look.Size != currentLook?.Size || look.Rise != currentLook?.Rise) lastGlyph = 0;
-                    (current, currentLook, currentTarget, changed) = (font, look, target, false);
+                    (current, currentLook, currentLead, changed) = (font, look, lead, false);
                     var number = Number(runs);
-                    runs.Add(MakeRun(font, look, target));
-                    if (divided) hyphens.Add(font.Slot('-') is var hyphen and not 0 ? new(hyphen, number, GlyphKind.Visible, Advance(font, hyphen, look), 0) : null);
+                    runs.Add(MakeRun(font, look, lead));
+                    if (divided) hyphens.Add(font.Hyphen(tagged) is var hyphen and not 0 ? new(hyphen, number, GlyphKind.Visible, Advance(font, hyphen, look), 0) : null);
                 }
                 seen |= kind is GlyphKind.Visible or GlyphKind.Held;
                 if (kind == GlyphKind.NewLine) (empty, seen) = (empty || !seen, false);
@@ -481,10 +484,10 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private static ushort Number(List<Run> runs) =>
         runs.Count < ushort.MaxValue ? (ushort)runs.Count : throw new RefusedException(PdfRejection.TooLarge, "A paragraph changes its look over 65,000 times.");
 
-    private static Run MakeRun(FontUse font, TextStyle look, string? target)
+    private static Run MakeRun(FontUse font, TextStyle look, Lead? lead)
     {
         var (above, below) = Heights(font.Font, look);
-        return new(font, look.Size!.Value, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, target, above, below);
+        return new(font, look.Size!.Value, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, lead, above, below);
     }
 
     /// <summary>Room for a line above and below its baseline.</summary>
@@ -496,7 +499,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         return (ascent + spare, descent + spare);
     }
 
-    private void Flatten(IReadOnlyList<Inline> content, TextStyle style, string? target, List<(string, TextStyle, string?)> pieces, int depth)
+    private void Flatten(IReadOnlyList<Inline> content, TextStyle style, Lead? lead, List<(string, TextStyle, Lead?)> pieces, int depth)
     {
         if (depth > 32) throw new RefusedException(PdfRejection.Misplaced, "Links stand inside links over 32 deep.");
         for (var i = 0; i < content.Count; i++)
@@ -506,18 +509,18 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             switch (inline)
             {
                 case Text text:
-                    if (!string.IsNullOrEmpty(text.Value)) pieces.Add((Accents.Compose(text.Value), Checked(text.Style, style), target));
+                    if (!string.IsNullOrEmpty(text.Value)) pieces.Add((Accents.Compose(text.Value), Checked(text.Style, style), lead));
                     break;
                 case Link link:
-                    Flatten(link.Content, Checked(link.Style, style), CheckTarget(link.Target), pieces, depth + 1);
+                    Flatten(link.Content, Checked(link.Style, style), new(CheckTarget(link.Target), tagged ? Builder.Plain(link.Content) : ""), pieces, depth + 1);
                     break;
                 case PageNumber number:
                     SaidNumber = true;
-                    pieces.Add((OnPage().Number.ToString(CultureInfo.InvariantCulture), Checked(number.Style, style), target));
+                    pieces.Add((OnPage().Number.ToString(CultureInfo.InvariantCulture), Checked(number.Style, style), lead));
                     break;
                 case PageCount count:
                     SaidCount = true;
-                    pieces.Add((OnPage().Count.ToString(CultureInfo.InvariantCulture), Checked(count.Style, style), target));
+                    pieces.Add((OnPage().Count.ToString(CultureInfo.InvariantCulture), Checked(count.Style, style), lead));
                     break;
                 case null:
                     break;
@@ -583,6 +586,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 rune = new(' ');
                 break;
         }
+        if (tagged && Rune.GetUnicodeCategory(rune) == UnicodeCategory.PrivateUse)
+            throw new RefusedException(PdfRejection.NotAccessible, $"U+{rune.Value:X4} means something in one font only, and nobody can read it aloud. Show it as a picture with a {nameof(Image.Description)}.");
         var kind = rune.Value switch
         {
             ' ' => held ? GlyphKind.Held : GlyphKind.Space,

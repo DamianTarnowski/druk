@@ -41,7 +41,7 @@ public static class Specimen
                     new RowItem(new QrCode("123456789012") { Size = 40 }, 40)) { Gap = 10, Align = VerticalAlign.Middle },
                 new Frame(new Paragraph("Ramka węższa od strony") { Align = Align.Centre }) { Width = Cm(6), Align = Align.Centre, Border = line, Padding = 4 },
                 new List("Pierwszy punkt.", new Column("Drugi punkt z listą w środku:", new List("a", "b") { Marker = List.Letters }) { Gap = 3 }, "Trzeci punkt.") { Marker = List.Numbers },
-                .. shown.Length == 0 ? (Block[])[] : [new Heading(2, "Obrazy"), new Row([.. shown.Select(picture => new RowItem(new Image(picture) { Height = 60 }, Width.Share()))]) { Gap = 6 }],
+                .. shown.Length == 0 ? (Block[])[] : [new Heading(2, "Obrazy"), new Row([.. shown.Select(picture => new RowItem(new Image(picture) { Height = 60, Description = $"Obraz {picture.Width} na {picture.Height} pikseli" }, Width.Share()))]) { Gap = 6 }],
                 new Heading(2, "Tabela z łączeniem komórek") { Id = "tabela" },
                 new Table(new TableColumn(Width.Share()), new TableColumn(Width.Share(), Align.Right), new TableColumn(Width.Share(), Align.Right), new TableColumn(Width.Auto, Align.Centre))
                 {

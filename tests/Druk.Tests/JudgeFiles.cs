@@ -61,6 +61,24 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>Documents of anything in anything for those who hear them, and beside each the words in the order to read them.</summary>
+    [Fact]
+    public void Tagged()
+    {
+        var folder = In("tagged");
+        var picture = Picture.FromPixels(2, 2, new byte[16]);
+        for (int seed = 0, written = 0; written < 160; seed++)
+        {
+            var (document, words) = RefusalTests.Any(seed, picture);
+            var standard = seed % 3 == 0 ? PdfStandard.PdfA3a : PdfStandard.PdfA2a;
+            if ((document with { Title = $"Seed {seed}", Language = "pl" }).ToPdf(new() { MaxPages = 60, Standard = standard }) is not PdfResult.Done done) continue;
+            File.WriteAllBytes(Path.Combine(folder, $"{seed}-{standard}.pdf"), done.Bytes);
+            File.WriteAllText(Path.Combine(folder, $"{seed}-{standard}.txt"), string.Join(' ', words));
+            written++;
+        }
+        Done(folder);
+    }
+
     [Fact]
     public void Text()
     {

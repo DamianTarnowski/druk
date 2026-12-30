@@ -4,8 +4,11 @@ using Druk.Pdf;
 namespace Druk.Layout;
 
 /// <summary>Draws one page. Places are counted from the top left corner; the file counts from the bottom, and only this class knows.</summary>
-internal sealed class Painter(Resources resources, double pageHeight, ByteWriter operations)
+internal sealed class Painter(Resources resources, double pageHeight, ByteWriter operations, Structure? structure = null)
 {
+    /// <summary>What is not read aloud, as the file says it (ISO 32000-1, 14.8.2.2).</summary>
+    public const string Header = "/Pagination /Subtype /Header", Footer = "/Pagination /Subtype /Footer", Watermark = "/Pagination /Subtype /Watermark", Repeated = "/Pagination", Looks = "/Layout";
+
     private readonly record struct State(Colour? Fill, Colour? Stroke, double LineWidth, FontUse? Font, double Size, double Opacity);
 
     private static readonly State Fresh = new(null, null, 1, null, 0, 1);
@@ -13,9 +16,12 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
     private readonly ByteWriter _ops = operations;
     private readonly Stack<State> _saved = [];
     private State _state = Fresh;
+    private Tag? _tag; // whose the text is that is being drawn
+    private string? _aside; // or why it is nobody's
+    private object? _open; // what the last marked piece of the page belongs to: a tag or a reason
 
-    /// <summary>Areas that open something, as left, top, right and bottom.</summary>
-    public List<(Sides Area, string Target)> Links { get; } = [];
+    /// <summary>Areas that open something, as left, top, right and bottom, and the element of the link when the file has tags.</summary>
+    public List<(Sides Area, Lead Lead, Tag? Tag)> Links { get; } = [];
 
     /// <summary>Blocks that start on this page and have a name or a bookmark, with their distance from the top.</summary>
     public List<(Box Box, double Top)> Starts { get; } = [];
@@ -25,10 +31,62 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     public ReadOnlySpan<byte> Operations => _ops.Written;
 
+    /// <summary>Whether what is drawn now will be read aloud, so that a word at the end of a line must not run into the next one.</summary>
+    public bool IsRead => structure is not null && _aside is null;
+
     public void Place(Box box, double x, double y)
     {
         if (box.Id is not null || box.Bookmark is not null) Starts.Add((box, y));
+        var before = _tag;
+        _tag = box.Tag ?? before;
         box.Draw(this, x + box.Shift, y);
+        _tag = before;
+    }
+
+    /// <summary>Draws something that is not part of what the document says, such as what comes back on every page.</summary>
+    public void Aside(string reason, Action draw)
+    {
+        var before = _aside;
+        _aside = reason;
+        draw();
+        _aside = before;
+    }
+
+    /// <summary>Text from here on belongs to a link, until <see cref="EndLink"/> gets back what this returns.</summary>
+    public Tag? StartLink(Lead lead, Sides area)
+    {
+        var before = _tag;
+        if (structure is not null) _tag = before is null ? structure.Edge(lead) : _aside is null ? before.Link(lead) : before.Again(lead);
+        Links.Add((area, lead, structure is null ? null : _tag));
+        return before;
+    }
+
+    public void EndLink(Tag? before) => _tag = before;
+
+    /// <summary>Ends the last marked piece of the page.</summary>
+    public void Finish()
+    {
+        if (_open is not null) _ops.Text("EMC\n");
+        _open = null;
+    }
+
+    /// <summary>Sees to it that what is drawn next belongs to what it should: a tag, or nothing at all.</summary>
+    private void Mark(bool looks = false)
+    {
+        if (structure is null) return;
+        object wanted = _aside is not null ? _aside : looks || _tag is null || _tag == Tag.Decoration ? Looks : _tag;
+        if (ReferenceEquals(wanted, _open)) return;
+        Finish();
+        _open = wanted;
+        if (wanted is Tag tag) _ops.Byte((byte)'/').Text(tag.Kind).Text(" <</MCID ").Int(structure.Mark(tag)).Text(">> BDC\n");
+        else _ops.Text("/Artifact <</Type ").Text((string)wanted).Text(">> BDC\n");
+    }
+
+    /// <summary>Tells where on the page a picture is, once it is known.</summary>
+    private void Locate(double x, double y, double width, double height)
+    {
+        if (_tag is { Kind: "Figure" } tag && IsRead)
+            tag.About += $" /A <</O /Layout /Placement /Block /BBox [{PdfFile.Number(x)} {PdfFile.Number(pageHeight - y - height)} {PdfFile.Number(x + width)} {PdfFile.Number(pageHeight - y)}]>>";
     }
 
     /// <summary>One run of glyphs in one line. The place of each is worked out in full, so rounding in the file never adds up along the line.</summary>
@@ -37,6 +95,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
         var any = false;
         foreach (ref readonly var glyph in glyphs) any |= glyph.Slot != 0;
         if (!any) return;
+        Mark();
         Fill(colour);
         if (_state.Font != font || _state.Size != size)
         {
@@ -67,9 +126,11 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
         _ops.Text(">] TJ ET\n");
     }
 
-    public void Rectangle(double x, double y, double width, double height, Colour colour)
+    /// <summary>A filled rectangle: something to look nice, unless it is a line under text or through it.</summary>
+    public void Rectangle(double x, double y, double width, double height, Colour colour, bool ofText = false)
     {
         if (width <= 0 || height <= 0) return;
+        Mark(!ofText);
         Fill(colour);
         Point(x, y + height).Byte((byte)' ').Number(width).Byte((byte)' ').Number(height).Text(" re f\n");
     }
@@ -77,6 +138,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
     public void Stroke(double x1, double y1, double x2, double y2, Line line)
     {
         if (line.Width <= 0) return;
+        Mark(looks: true);
         Pen(line);
         Point(x1, y1).Text(" m ");
         Point(x2, y2).Text(" l S\n");
@@ -91,12 +153,14 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
             if (radius <= 0) Rectangle(x, y, width, height, colour);
             else
             {
+                Mark(looks: true);
                 Fill(colour);
                 Outline(x, y, width, height, openTop ? 0 : radius, openBottom ? 0 : radius);
                 _ops.Text("h f\n");
             }
         }
         if (border is not { Width: > 0 } line) return;
+        Mark(looks: true);
         Pen(line);
         var half = line.Width / 2;
         (x, y, width, height, radius) = (x + half, y + (openTop ? 0 : half), width - line.Width, height - (openTop ? 0 : half) - (openBottom ? 0 : half), Math.Max(0, radius - half));
@@ -141,6 +205,8 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
     public void Picture(Picture picture, double x, double y, double width, double height)
     {
         if (picture.Data.Mask is not null) Transparent = true;
+        Mark();
+        Locate(x, y, width, height);
         Opacity(1);
         double left = x, bottom = pageHeight - y - height, right = x + width, top = pageHeight - y;
         // The file has the picture as the camera stored it; the matrix turns it the way EXIF says.
@@ -161,7 +227,9 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     public void Code(QrMatrix code, double x, double y, double side, int quiet, Colour colour, Colour? background)
     {
-        if (background is { } behind) Rectangle(x, y, side, side, behind);
+        Mark();
+        Locate(x, y, side, side);
+        if (background is { } behind) Rectangle(x, y, side, side, behind, ofText: true);
         Fill(colour);
         var module = side / (code.Size + 2 * quiet);
         _ops.Text("q ");
@@ -180,6 +248,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
         var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
         (sin, cos) = (Math.Round(sin, 5), Math.Round(cos, 5)); // sine and cosine may differ in the last digit from one processor to another
         double px = x, py = pageHeight - y;
+        Mark(); // all of it is one piece, so none starts or ends while the paper is turned
         _saved.Push(_state);
         _ops.Text("q ");
         Matrix(cos, sin, -sin, cos, px - px * cos + py * sin, py - px * sin - py * cos).Byte((byte)'\n');

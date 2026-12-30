@@ -27,7 +27,7 @@ public class FileTests
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>
-    internal static PdfStandard[] Standards(Document document) => document.Attachments.Count > 0 ? [PdfStandard.PdfA3b, PdfStandard.PdfA3u] : Enum.GetValues<PdfStandard>();
+    internal static PdfStandard[] Standards(Document document) => document.Attachments.Count > 0 ? [PdfStandard.PdfA3b, PdfStandard.PdfA3u, PdfStandard.PdfA3a] : Enum.GetValues<PdfStandard>();
 
     /// <summary>
     /// The heart of the promise: the same bytes on every system, processor and version of .NET. When a change is meant to alter the files, run once with

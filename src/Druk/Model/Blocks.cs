@@ -214,7 +214,7 @@ public sealed record Image(Picture Picture) : Block
     /// <summary>Where it stands.</summary>
     public Align? Align { get; init; }
 
-    /// <summary>What it shows, in words, for people who cannot see it.</summary>
+    /// <summary>What it shows, in words, for people who cannot see it. Empty when it says nothing and is there only to look nice. A file that is <see cref="PdfOptions.Accessible"/> needs one or the other.</summary>
     public string? Description { get; init; }
 }
 
@@ -230,6 +230,9 @@ public sealed record QrCode(string Text) : Block
 
     /// <summary>Empty modules around the code. The standard asks for four; readers need them.</summary>
     public int QuietZone { get; init; } = 4;
+
+    /// <summary>What it is for, in words, for people who cannot see it. Left out, it is what the code says.</summary>
+    public string? Description { get; init; }
 
     /// <summary>Colour of the dark modules.</summary>
     public Colour Colour { get; init; } = Colour.Black;
