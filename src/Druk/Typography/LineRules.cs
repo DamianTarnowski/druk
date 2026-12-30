@@ -58,6 +58,19 @@ internal static class LineRules
     public static bool IsBetweenWords(ReadOnlySpan<char> text, int at) =>
         at >= 2 && at + 2 < text.Length && char.IsLetter(text[at - 2]) && char.IsLetter(text[at - 1]) && char.IsLetter(text[at + 1]) && char.IsLetter(text[at + 2]);
 
+    /// <summary>Whether the word around this place is an address or a path, whose hyphens belong to it, and where the word ends.</summary>
+    public static (int End, bool IsAddress) WordAt(ReadOnlySpan<char> text, int at)
+    {
+        var (start, end) = (at, at);
+        while (start > 0 && !IsSpace(text[start - 1])) start--;
+        while (end < text.Length && !IsSpace(text[end])) end++;
+        for (var i = start + 1; i < end - 1; i++)
+            if (text[i] is '/' or '\\' or '@' or '_' or '=' or '&' or '#' || text[i] is '.' or ':' && char.IsLetterOrDigit(text[i - 1]) && char.IsLetterOrDigit(text[i + 1])) return (end, true);
+        return (end, false);
+
+        static bool IsSpace(char ch) => ch == '\u200B' || char.IsWhiteSpace(ch);
+    }
+
     /// <summary>Whether a word too long for any line, as an address on the web may be, is better cut after this character than between two letters.</summary>
     public static bool IsSeam(ReadOnlySpan<char> text, int at)
     {

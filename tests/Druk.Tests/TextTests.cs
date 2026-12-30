@@ -323,6 +323,8 @@ public class TextTests
         Assert.Equal(["Kowalska-", "Nowak"], Lines(60, "Kowalska-Nowak"));
         Assert.Equal(["Kowalska-Nowak"], Lines(90, "Kowalska-Nowak"));
         Assert.Equal(["aaaa", "e-mail"], Lines(35, "aaaa e-mail"));
+        foreach (var address in new[] { "https://moja-firma.pl", "www.moja-firma.pl", "jan-maria@firma.pl", "dane/moja-firma", "moja-firma_nowa" }) Assert.Equal(["aaaaaaaa", address], Lines(110, "aaaaaaaa " + address));
+        Assert.Equal(["(Kowalska-", "Nowak):"], Lines(60, "(Kowalska-Nowak):"));
         Assert.Equal(["od", "2026-01-02"], Lines(55, "od 2026-01-02"));
     }
 

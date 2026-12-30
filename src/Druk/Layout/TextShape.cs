@@ -379,6 +379,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         var place = 0;
         var divided = all.Contains('\u00AD');
         bool seen = false, broken = false;
+        (int End, bool IsAddress) word = default;
         FontUse? current = null;
         TextStyle? currentLook = null;
         string? currentTarget = null;
@@ -430,7 +431,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 }
                 glyphs.Add(new(slot, (ushort)(runs.Count - 1), kind, Advance(font, slot, look), look.LetterSpacing!.Value + own * look.Size!.Value / font.Font.UnitsPerEm, LineRules.IsSeam(all, here)));
                 lastGlyph = glyph;
-                if (rune.Value is '-' or 0x2010 && LineRules.IsBetweenWords(all, here)) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.MayBreak, 0, 0));
+                if (rune.Value is not ('-' or 0x2010) || !LineRules.IsBetweenWords(all, here)) continue;
+                if (here >= word.End) word = LineRules.WordAt(all, here); // once for every word, however many hyphens it has
+                if (!word.IsAddress) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.MayBreak, 0, 0));
             }
         }
         // Only a line with nothing in it is as high as the style of the paragraph says.
