@@ -1,0 +1,143 @@
+"""Makes some 300 SVG files with shapes, gradients, clips, groups and uses at random, always the same ones, for eng/judge.py to compare with what resvg draws.
+
+    python eng/make_drawings.py folder
+"""
+
+import math
+import random
+import sys
+from pathlib import Path
+
+# In these PDFium leaves out dots at closed points, cuts off the tip of a corner or is a shade off, where Poppler draws the same PDF as resvg draws the SVG.
+WRONG_IN_PDFIUM = {11, 17, 21, 119, 136, 147, 191, 195, 205}
+
+COLOURS = ["#1d3557", "#e63946", "#2a9d8f", "#f4a261", "gold", "purple", "rgb(10, 120, 200)", "hsl(140, 60%, 40%)", "black"]
+
+
+class Maker:
+    def __init__(self, seed):
+        self.random = random.Random(seed)
+        self.defs = []
+        self.count = 0
+
+    def number(self, low, high):
+        return round(self.random.uniform(low, high), self.random.choice([0, 1, 3]))
+
+    def name(self, kind):
+        self.count += 1
+        return f"{kind}{self.count}"
+
+    def transform(self):
+        kinds = [
+            lambda: f"translate({self.number(-40, 40)} {self.number(-40, 40)})",
+            lambda: f"rotate({self.number(-180, 180)}, 150,100)",
+            lambda: f"scale({self.number(0.5, 1.5) or 1})",
+            lambda: f"scale({self.number(0.6, 1.4) or 1},{self.number(0.6, 1.4) or 1})",
+            lambda: f"skewX({self.number(-30, 30)})",
+            lambda: f"skewY({self.number(-20, 20)})",
+            lambda: f"matrix(1 {self.number(-0.4, 0.4)} {self.number(-0.4, 0.4)} 1 {self.number(-20, 20)} {self.number(-20, 20)})",
+        ]
+        return " ".join(self.random.choice(kinds)() for _ in range(self.random.randint(1, 3)))
+
+    def gradient(self):
+        name, r = self.name("g"), self.random
+        own = r.random() < 0.6
+        side = (lambda low, high: round(r.uniform(low, high), 3)) if own else (lambda low, high: round(r.uniform(low, high) * 200, 1))
+        offsets = sorted(round(r.uniform(0, 1), 2) for _ in range(r.randint(2, 5)))
+        fading = r.random() < 0.3
+        stops = "".join(f'<stop offset="{offset}" stop-color="{r.choice(COLOURS)}"{f""" stop-opacity="{r.uniform(0, 1):.2f}" """ if fading else ""}/>' for offset in offsets)
+        rest = f'id="{name}" gradientUnits="{"objectBoundingBox" if own else "userSpaceOnUse"}"'
+        if r.random() < 0.3:
+            rest += f' gradientTransform="rotate({self.number(-90, 90)})"'
+        if r.random() < 0.5:
+            self.defs.append(f'<linearGradient {rest} x1="{side(0, 0.4)}" y1="{side(0, 1)}" x2="{side(0.6, 1)}" y2="{side(0, 1)}">{stops}</linearGradient>')
+        else:
+            x, y, radius = side(0.3, 0.7), side(0.3, 0.7), side(0.3, 0.8)
+            angle, far = r.uniform(0, 2 * math.pi), r.uniform(0, 0.8) * radius
+            focus = f' fx="{x + math.cos(angle) * far:.3f}" fy="{y + math.sin(angle) * far:.3f}"' if r.random() < 0.5 else ""
+            self.defs.append(f'<radialGradient {rest} cx="{x}" cy="{y}" r="{radius}"{focus}>{stops}</radialGradient>')
+        return f"url(#{name})"
+
+    def paint(self):
+        return self.gradient() if self.random.random() < 0.3 else self.random.choice(COLOURS)
+
+    def outline(self):
+        r = self.random
+        place = lambda: f"{self.number(20, 280)} {self.number(20, 180)}"
+        kind = r.randint(0, 6)
+        if kind == 0:
+            return f'rect x="{self.number(0, 200)}" y="{self.number(0, 120)}" width="{self.number(10, 120)}" height="{self.number(10, 90)}" rx="{r.choice([0, 0, 5, 30])}"'
+        if kind == 1:
+            return f'circle cx="{self.number(30, 270)}" cy="{self.number(30, 170)}" r="{self.number(5, 60)}"'
+        if kind == 2:
+            return f'ellipse cx="{self.number(30, 270)}" cy="{self.number(30, 170)}" rx="{self.number(5, 80)}" ry="{self.number(5, 50)}"'
+        if kind == 3:
+            return f'{r.choice(["polygon", "polyline"])} points="{" ".join(place() for _ in range(r.randint(3, 7)))}"'
+        steps = [f"M{place()}"]
+        for _ in range(r.randint(2, 8)):
+            step = r.choice("LlHhVvCcSsQqTtAaZM")
+            near = lambda: f"{self.number(-60, 60)},{self.number(-60, 60)}"
+            put = place if step.isupper() else near
+            if step in "Zz":
+                steps.append("z")
+            elif step in "Hh":
+                steps.append(f"{step}{self.number(20, 280) if step == 'H' else self.number(-60, 60)}")
+            elif step in "Vv":
+                steps.append(f"{step}{self.number(20, 180) if step == 'V' else self.number(-60, 60)}")
+            elif step in "Aa":
+                steps.append(f"{step}{self.number(5, 80)} {self.number(5, 80)} {self.number(0, 180)} {r.randint(0, 1)}{r.randint(0, 1)}{put()}")
+            else:
+                steps.append(step + " ".join(put() for _ in range({"C": 3, "S": 2, "Q": 2}.get(step.upper(), 1))))
+        return f'path d="{"".join(steps)}"'
+
+    def look(self):
+        r = self.random
+        look = {"fill": r.choice(["none", self.paint(), self.paint()]), "fill-rule": r.choice(["nonzero", "evenodd"])}
+        if look["fill"] == "none" or r.random() < 0.5:
+            look |= {"stroke": self.paint(), "stroke-width": self.number(1, 14) or 1, "stroke-linejoin": r.choice(["miter", "round", "bevel"]), "stroke-linecap": r.choice(["butt", "round", "square"])}
+            if r.random() < 0.3:
+                look["stroke-dasharray"] = " ".join(str(r.randint(4, 30)) for _ in range(r.randint(1, 4)))
+                look["stroke-dashoffset"] = r.randint(-10, 20)
+        for name in ("opacity", "fill-opacity", "stroke-opacity"):
+            if r.random() < 0.2:
+                look[name] = round(r.uniform(0.1, 1), 2)
+        return look
+
+    def shape(self, depth):
+        r = self.random
+        extra = f' transform="{self.transform()}"' if r.random() < 0.4 else ""
+        if r.random() < 0.2:
+            extra += f' clip-path="url(#{self.clip()})"'
+        if depth < 3 and r.random() < 0.3:
+            if r.random() < 0.4:
+                extra += f' opacity="{r.uniform(0.2, 0.9):.2f}"'
+            return f"<g{extra}>{''.join(self.shape(depth + 1) for _ in range(r.randint(1, 4)))}</g>"
+        look = self.look()
+        said = " ".join(f'{name}="{value}"' for name, value in look.items()) if r.random() < 0.5 else f'style="{";".join(f"{name}:{value}" for name, value in look.items())}"'
+        element = f"<{self.outline()} {said}"
+        if r.random() < 0.15:
+            name = self.name("u")
+            self.defs.append(f'{element} id="{name}"/>')
+            return f'<use href="#{name}" x="{self.number(-30, 30)}" y="{self.number(-30, 30)}"{extra}/>'
+        return f"{element}{extra}/>"
+
+    def clip(self):
+        name, r = self.name("c"), self.random
+        if r.random() < 0.3:
+            self.defs.append(f'<clipPath id="{name}" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="{r.uniform(0.2, 0.6):.2f}"/></clipPath>')
+        else:
+            shapes = "".join(f"<{self.outline()}{f""" transform="{self.transform()}" """ if r.random() < 0.3 else ""}/>" for _ in range(r.choice([1, 1, 2])))
+            self.defs.append(f'<clipPath id="{name}">{shapes}</clipPath>')
+        return name
+
+    def file(self):
+        shapes = "".join(self.shape(0) + "\n" for _ in range(self.random.randint(2, 6)))
+        return f'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200">\n<defs>{"".join(self.defs)}</defs>\n{shapes}</svg>\n'
+
+
+if __name__ == "__main__":
+    folder = Path(sys.argv[1])
+    folder.mkdir(parents=True, exist_ok=True)
+    for seed in range(300):
+        if seed not in WRONG_IN_PDFIUM:
+            (folder / f"random-{seed:03}.svg").write_text(Maker(seed).file(), "utf-8")

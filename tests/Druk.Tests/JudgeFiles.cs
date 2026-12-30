@@ -9,8 +9,8 @@ using static Druk.Tests.Printing;
 namespace Druk.Tests;
 
 /// <summary>
-/// Writes what outside programs judge in eng/judge.py. Runs only with DRUK_JUDGE set to a folder. DRUK_FONTS and DRUK_PICTURES may name folders with more
-/// fonts (.ttf) and pictures (.png, .jpg).
+/// Writes what outside programs judge in eng/judge.py. Runs only with DRUK_JUDGE set to a folder. DRUK_FONTS, DRUK_PICTURES and DRUK_DRAWINGS may name folders
+/// with more fonts (.ttf), pictures (.png, .jpg) and drawings (.svg, in folders of any depth).
 /// </summary>
 public class JudgeFiles
 {
@@ -176,5 +176,83 @@ public class JudgeFiles
         }
         File.WriteAllText(Path.Combine(folder, "said.txt"), said.ToString());
         Done(folder);
+    }
+
+    /// <summary>SVG files, fifty to a PDF and each on a page of its own size, with a list of which is where and of what was refused.</summary>
+    [Fact]
+    public void Drawings()
+    {
+        var folder = In("drawings");
+        var said = new StringBuilder();
+        var pages = new List<(string Name, Drawing Drawing)>();
+        var root = Environment.GetEnvironmentVariable("DRUK_DRAWINGS") ?? "";
+        foreach (var path in root.Length == 0 ? (IEnumerable<string>)[] : Directory.EnumerateFiles(root, "*.svg", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var name = Path.GetRelativePath(root, path).Replace('\\', '/');
+            var fine = Drawing.TryLoadSvg(File.ReadAllBytes(path), out var drawing, out var problem);
+            if (fine && (Document(drawing!) with { Page = Fit(drawing!) }).ToPdf() is PdfResult.Rejected { Message: var message }) (fine, problem) = (false, "PDF: " + message);
+            said.Append(name).Append('\t').Append(fine ? "fine" : problem!.ReplaceLineEndings(" ")).Append('\n');
+            if (fine) pages.Add((name, drawing!));
+        }
+        foreach (var (number, part) in pages.Chunk(50).Index())
+        {
+            var standard = number % 2 == 0 ? PdfStandard.PdfA2b : PdfStandard.PdfA2u;
+            Block[] body = [.. part.SelectMany((page, i) => i == 0 ? (Block[])[page.Drawing] : [new PageBreak(Fit(page.Drawing)), page.Drawing])];
+            var file = Path.Combine(folder, $"{number:000}-{standard}");
+            File.WriteAllBytes(file + ".pdf", (Document(body) with { Page = Fit(part[0].Drawing) }).Print(new() { Standard = standard }).Bytes);
+            File.WriteAllText(file + ".txt", string.Join('\n', part.Select(page => page.Name)));
+        }
+        File.WriteAllText(Path.Combine(folder, "said.txt"), said.ToString());
+        Done(folder);
+
+        static PageSetup Fit(Drawing drawing) => new() { Width = Math.Max(3, drawing.CanvasWidth), Height = Math.Max(3, drawing.CanvasHeight), Margins = 0 };
+    }
+
+    /// <summary>Barcodes, each on a page, and what they have to say when read.</summary>
+    [Fact]
+    public void Barcodes()
+    {
+        var folder = In("barcodes");
+        var random = new Random(3);
+        string Digits(int count) => string.Concat(Enumerable.Range(0, count).Select(_ => (char)('0' + random.Next(10))));
+        string Mixed(int count) // runs of digits, of capitals with control characters, and of anything
+        {
+            var text = new StringBuilder();
+            while (text.Length < count)
+                for (int kind = random.Next(4), run = random.Next(1, 9); run > 0; run--) text.Append(kind switch { 0 => (char)random.Next('0', '9' + 1), 1 => (char)random.Next(0, 96), 2 => (char)random.Next(32, 127), _ => (char)random.Next(96, 128) });
+            return text.ToString(0, count);
+        }
+
+        string Element() => random.Next(8) switch
+        {
+            0 => "(01)" + Checked(Digits(13)), 1 => "(00)" + Checked(Digits(17)), 2 => "(17)" + Digits(6), 3 => "(3103)" + Digits(6), 4 => "(20)" + Digits(2),
+            5 => "(10)" + Lot(), 6 => "(21)" + Lot(), _ => "(400)" + Lot(),
+        };
+        string Lot() => string.Concat(Enumerable.Range(0, random.Next(1, 14)).Select(_ => "ABCXYZabcxyz0123456789012345678901234-/._"[random.Next(41)]));
+        var codes = new List<(BarcodeKind Kind, string Text)>();
+        for (var value = 0; value < 103; value += 6) codes.Add((BarcodeKind.Code128, string.Concat(Enumerable.Range(value, 6).Select(part => (part % 100).ToString("00", CultureInfo.InvariantCulture))))); // every pair of digits
+        for (var ch = 0; ch < 128; ch += 8) codes.Add((BarcodeKind.Code128, string.Concat(Enumerable.Range(ch, 8).Select(one => (char)one)))); // and every character
+        for (var i = 0; i < 300; i++) codes.Add((BarcodeKind.Code128, Mixed(random.Next(1, 30))));
+        for (var i = 0; i < 150; i++) codes.Add((BarcodeKind.Ean13, i % 10 + Digits(11)));
+        for (var i = 0; i < 60; i++) codes.Add((BarcodeKind.Ean8, Digits(7)));
+        while (codes.Count(code => code.Kind == BarcodeKind.Gs1128) < 150)
+        {
+            var text = string.Concat(Enumerable.Range(0, random.Next(1, 4)).Select(_ => Element()));
+            if (text.Length - 2 * text.Count(ch => ch == '(') + 3 <= 48) codes.Add((BarcodeKind.Gs1128, text));
+        }
+        foreach (var kind in codes.GroupBy(code => code.Kind))
+        {
+            Block[] blocks = [.. kind.SelectMany((code, i) => (Block[])[.. i == 0 ? (Block[])[] : [new PageBreak()], new Barcode(code.Text, kind.Key) { ModuleWidth = 2, Height = 60, Align = Align.Centre }])];
+            File.WriteAllBytes(Path.Combine(folder, $"{kind.Key}-PdfA2u.pdf"), (Document(blocks) with { Page = new() { Width = 1000, Height = 120, Margins = 10 } }).Print(new() { Standard = PdfStandard.PdfA2u }).Bytes);
+            // And the bars alone, as the numbers of modules, for a reader that does not need a page.
+            File.WriteAllLines(Path.Combine(folder, $"{kind.Key}-PdfA2u.txt"), kind.Select(code => JsonSerializer.Serialize(new[] { code.Text, string.Concat(BarPattern.Make(new(code.Text, code.Kind)).Widths.Select(width => (char)('0' + width))) })));
+        }
+        Done(folder);
+
+        static string Checked(string digits)
+        {
+            var sum = digits.Reverse().Select((digit, i) => (digit - '0') * (i % 2 == 0 ? 3 : 1)).Sum();
+            return digits + (10 - sum % 10) % 10;
+        }
     }
 }
