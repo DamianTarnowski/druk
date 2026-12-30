@@ -184,13 +184,14 @@ public class RefusalTests
 
         Table MakeTable()
         {
-            var columns = random.Next(1, 4);
+            int columns = random.Next(1, 4), rows = random.Next(0, 5);
+            var joined = columns > 1 && random.Next(3) == 0; // two rows each, in the first column
             return new(Enumerable.Range(0, columns).Select(_ => new TableColumn(Wide(), (Align)random.Next(4))).ToArray())
             {
                 Padding = random.Next(0, 5),
                 Header = random.Next(2) == 0 ? [new([.. Enumerable.Range(0, columns).Select(_ => (Cell)"H")])] : [],
                 RowLine = random.Next(2) == 0 ? new(1, Colour.Black) : null,
-                Rows = [.. Enumerable.Range(0, random.Next(0, 5)).Select(_ => new TableRow([.. Enumerable.Range(0, columns).Select(_ => new Cell(Inside()))]) { KeepWithNext = random.Next(4) == 0 })],
+                Rows = [.. Enumerable.Range(0, rows).Select(row => new TableRow([.. Enumerable.Range(0, columns).Skip(joined ? row % 2 : 0).Select(column => new Cell(Inside()) { Rows = joined && column == 0 && row + 1 < rows ? 2 : 1 })]) { KeepWithNext = random.Next(4) == 0 })],
             };
         }
     }

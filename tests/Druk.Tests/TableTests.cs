@@ -64,6 +64,25 @@ public class TableTests
         Assert.Matches(@"^110 (\S+) m 210 \1 l S$", Strokes(1));
     }
 
+    private static Table Joined(int joined, Block first, Block second) => new(100, 100) { Padding = None, Rows = [new(new Cell(Lines("L", joined)) { Rows = 2 }, first), new(second)] };
+
+    [Fact]
+    public void A_row_beside_a_cell_over_several_goes_whole_to_the_next_page()
+    {
+        var kept = Lines("b", 3) with { KeepTogether = true };
+        Assert.Equal(["L1a1 L2a2 L3a3 L4a4", "L5b1 L6b2 L7b3"], Pages(6, Joined(7, Lines("a", 4), kept)));
+        Assert.Equal(["L1a1 L2a2 L3a3 L4a4", "L5b1 L6b2 L7b3 b4"], Pages(6, Joined(7, Lines("a", 4), Lines("b", 4))));
+        var heading = new Heading(1, "H") { Style = new() { Size = 10 } };
+        Assert.Equal(["L1a1 L2a2 L3a3 L4a4", "L5H L6d L7"], Pages(6, Joined(7, Lines("a", 4), new Column(heading, new Frame("d") { MinHeight = 2 * LineHeight }) { Gap = 0 })));
+    }
+
+    [Fact]
+    public void A_cell_over_several_rows_fills_the_page_when_what_stands_beside_it_fits()
+    {
+        Assert.Equal(["L1a L2b L3 L4 L5 L6", "L7 L8 L9"], Pages(6, Joined(9, "a", "b")));
+        Assert.Equal(["L1a L2b1 L3b2 L4b3 L5b4 L6b5", "L7b6 L8b7 L9b8"], Pages(6, Joined(9, "a", Lines("b", 8)))); // the second row is too high for any page
+    }
+
     [Fact]
     public void A_column_of_empty_cells_may_have_no_width_at_all()
     {
@@ -198,6 +217,20 @@ public class TableTests
     }
 
     [Fact]
+    public void A_code_over_several_columns_widens_them_no_more_than_it_has_to()
+    {
+        static QrCode Code(double size) => new("OK") { Size = size };
+        var word = new string('i', 60);
+        TableColumn[] columns = [new(Width.Share(1)), new(Width.Share(9)), new(Width.Auto), new(Width.Auto)];
+        var table = new Table(columns) { Padding = 0, Rows = [new(new Cell(Code(60)) { Columns = 2 }, Code(50), word)] };
+        PageSetup page = new() { Width = 120, Height = 700, Margins = 0 };
+        (Document(table) with { Page = page }).Print();
+        (Document(new Row(new RowItem(table, Width.Auto))) with { Page = page }).Print();
+        table = new Table(new(Width.Auto.AtLeast(80)), new(Width.Auto), new(Width.Auto)) { Padding = 0, Rows = [new(new Cell(Code(85)) { Columns = 2 }, Code(30)), new(word, "a", "b")] };
+        (Document(table) with { Page = page }).Print();
+    }
+
+    [Fact]
     public void Long_words_never_make_impossible_what_can_be_printed_with_short_ones()
     {
         var printed = 0;
@@ -245,7 +278,11 @@ public class TableTests
                 return new([.. Enumerable.Range(0, columns).Select(_ => new TableColumn(Wide()))])
                 {
                     Padding = random.Next(0, 4),
-                    Rows = [.. Enumerable.Range(0, 2).Select(_ => new TableRow([.. Enumerable.Range(0, columns).Select(_ => new Cell(Content(depth)))]))],
+                    Rows =
+                    [
+                        .. Enumerable.Range(0, 2).Select(_ => new TableRow([.. Enumerable.Range(0, columns).Select(_ => new Cell(Content(depth)))])),
+                        .. columns > 1 && random.Next(2) == 0 ? [new TableRow([new(Content(depth)) { Columns = 2 }, .. Enumerable.Range(2, columns - 2).Select(_ => new Cell("i"))])] : Array.Empty<TableRow>(),
+                    ],
                 };
             }
         }

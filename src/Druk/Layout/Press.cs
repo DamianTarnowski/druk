@@ -171,6 +171,7 @@ internal sealed class Press
                 if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
                 var here = rest;
                 if (rest.Height <= room + 0.01) rest = null;
+                else if (rest.Least <= room + 0.01) (here, rest) = (rest.Shorten(room), null);
                 else
                 {
                     var cut = rest.Split(room, true)

@@ -154,7 +154,7 @@ public sealed record Frame(Block Content) : Block
     /// <summary>Width in points, or the whole width there is.</summary>
     public double? Width { get; init; }
 
-    /// <summary>The least height in points.</summary>
+    /// <summary>The least height in points. When a page ends inside the frame, all its parts together are at least as high.</summary>
     public double MinHeight { get; init; }
 
     /// <summary>Where a frame narrower than its place stands, and where text inside stands unless it says otherwise.</summary>
@@ -268,7 +268,7 @@ public sealed record Rule(Line Line) : Block
     public Align? Align { get; init; }
 }
 
-/// <summary>Empty room. Unlike <see cref="Block.SpaceBefore"/> it stays at the top of a page as well.</summary>
+/// <summary>Empty room. Unlike <see cref="Block.SpaceBefore"/> it stays at the top of a page as well. When a page ends inside it, the rest is left out.</summary>
 /// <param name="Height">Height in points.</param>
 public sealed record Spacer(double Height) : Block;
 

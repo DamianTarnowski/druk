@@ -8,7 +8,12 @@ internal readonly record struct Cut(Box First, Box Rest);
 /// <summary>Something with its size already known: a block that has been laid out for a certain width.</summary>
 internal abstract class Box
 {
+    private double? _least;
+
     public double Height { get; protected init; }
+
+    /// <summary>The height it needs when the empty room at its end is left out, because the page ends there.</summary>
+    public double Least => _least ??= LeastHeight();
 
     /// <summary>How far it stands from the left edge of its place.</summary>
     public double Shift { get; init; }
@@ -40,6 +45,19 @@ internal abstract class Box
 
     /// <summary>Takes the shortest possible part off the end, to go along with what follows.</summary>
     public Cut? SplitEnd() => Solid ? null : Finish(DivideEnd());
+
+    /// <summary>The same with less empty room at its end, so that it is no higher than this. That has to be enough for <see cref="Least"/>.</summary>
+    public Box Shorten(double height)
+    {
+        var box = Shortened(height);
+        (box.Before, box.After, box.KeepWithNext, box.Solid, box.Id, box.Bookmark) = (Before, After, KeepWithNext, Solid, Id, Bookmark);
+        return box;
+    }
+
+    protected virtual double LeastHeight() => Height;
+
+    /// <summary>Only asked for when <see cref="Least"/> is less than the height.</summary>
+    protected virtual Box Shortened(double height) => this;
 
     protected virtual Cut? Divide(double room, bool force) => null;
 
@@ -113,12 +131,13 @@ internal sealed class ColumnBox : Box
     private readonly Parts<Box> _parts;
     private readonly double _gap;
     private readonly double[] _tops; // of every box in the full list, as if it were never divided
+    private readonly int _seen; // from this place on the full list has nothing to print
 
-    public ColumnBox(Box[] boxes, double gap) : this(new(boxes, 0, boxes.Length), gap, Tops(boxes, gap)) { }
+    public ColumnBox(Box[] boxes, double gap) : this(new(boxes, 0, boxes.Length), gap, Tops(boxes, gap), Seen(boxes)) { }
 
-    private ColumnBox(Parts<Box> parts, double gap, double[] tops)
+    private ColumnBox(Parts<Box> parts, double gap, double[] tops, int seen)
     {
-        (_parts, _gap, _tops) = (parts, gap, tops);
+        (_parts, _gap, _tops, _seen) = (parts, gap, tops, seen);
         var (start, end) = parts.Whole;
         double height = 0;
         if (parts.First is { } first) height += first.Height + (parts.Count > 1 ? Between(first, parts[1]) : 0);
@@ -127,17 +146,30 @@ internal sealed class ColumnBox : Box
         Height = height;
     }
 
-    public override bool Nothing
+    public override bool Nothing => Id is null && Printing == 0;
+
+    /// <summary>Whether the last box wants to stay with whatever comes after this column.</summary>
+    public bool EndKeeps => Printing is > 0 and var count && _parts[count - 1].KeepWithNext;
+
+    /// <summary>How many boxes there are up to the last one that prints something.</summary>
+    private int Printing
     {
         get
         {
-            for (var i = 0; i < _parts.Count; i++) if (!_parts[i].Nothing) return false;
-            return Id is null;
+            var count = _parts.Count;
+            var (start, end) = _parts.Whole;
+            if (_parts.Last is null) count -= Math.Max(0, end - Math.Max(start, _seen));
+            while (count > 0 && _parts[count - 1].Nothing) count--;
+            return count;
         }
     }
 
-    /// <summary>Whether the last box wants to stay with whatever comes after this column.</summary>
-    public bool EndKeeps => _parts.Count > 0 && _parts[_parts.Count - 1].KeepWithNext;
+    private static int Seen(Box[] boxes)
+    {
+        var count = boxes.Length;
+        while (count > 0 && boxes[count - 1].Nothing) count--;
+        return count;
+    }
 
     private static double[] Tops(Box[] boxes, double gap)
     {
@@ -147,6 +179,25 @@ internal sealed class ColumnBox : Box
     }
 
     private double Between(Box above, Box below) => above.After + _gap + below.Before;
+
+    /// <summary>How far below the top of this column a box starts.</summary>
+    private double Top(int index)
+    {
+        if (index == 0) return 0;
+        if (_parts.Last is { } last && index == _parts.Count - 1) return Height - last.Height;
+        var start = _parts.Whole.Start;
+        return _parts.First is { } first ? first.Height + Between(first, _parts.All[start]) + _tops[start + index - 1] - _tops[start] : _tops[start + index] - _tops[start];
+    }
+
+    protected override double LeastHeight() => Printing is > 0 and var count ? Top(count - 1) + _parts[count - 1].Least : 0;
+
+    protected override Box Shortened(double height)
+    {
+        var count = Printing;
+        if (count == 0) return Part(_parts.Before(0));
+        double room = height - Top(count - 1);
+        return Part(_parts[count - 1] is var last && last.Height <= room ? _parts.Before(count) : _parts.Before(count - 1, last.Shorten(room)));
+    }
 
     public override void Draw(Painter painter, double x, double y)
     {
@@ -170,14 +221,13 @@ internal sealed class ColumnBox : Box
                 y += box.Height;
                 continue;
             }
-            if (box.Split(room - y, force && i == 0) is { } cut) return At(i, cut);
-            var at = i;
-            while (at > 0 && _parts[at - 1].KeepWithNext)
+            if (room > y && y + box.Least <= room) // the page ends in the empty room at the end of it
             {
-                if (_parts[at - 1].SplitEnd() is { } end) return At(at - 1, end);
-                at--;
+                var shorter = Part(_parts.Before(i, box.Shorten(room - y)));
+                return EndBefore(i + 1, shorter) ?? (force ? new(shorter, Part(_parts.After(i + 1))) : null);
             }
-            if (at > 0) return new(Part(_parts.Before(at)), Part(_parts.After(at)));
+            if (box.Split(room - y, force && i == 0) is { } cut) return At(i, cut);
+            if (EndBefore(i) is { } before) return before;
             if (!force) return null;
             // Everything here wants to stay together and does not fit on a page, so it cannot have its way.
             if (i > 0 && box.Split(room - y, true) is { } forced) return At(i, forced);
@@ -188,16 +238,36 @@ internal sealed class ColumnBox : Box
 
     protected override Cut? DivideEnd()
     {
-        var at = _parts.Count - 1;
-        if (at < 0) return null;
-        if (_parts[at].SplitEnd() is { } cut) return At(at, cut);
-        for (; at > 0 && _parts[at - 1].KeepWithNext; at--) if (_parts[at - 1].SplitEnd() is { } end) return At(at - 1, end);
-        return at > 0 ? new(Part(_parts.Before(at)), Part(_parts.After(at))) : null;
+        var last = Printing - 1; // empty room alone is no company
+        if (last < 0) return null;
+        return _parts[last].SplitEnd() is { } cut ? At(last, cut) : EndBefore(last);
     }
 
-    private Cut At(int index, Cut cut) => new(Part(_parts.Before(index, cut.First)), Part(_parts.After(index + 1, cut.Rest)));
+    /// <summary>
+    /// Ends the page before a box, or further up when what stands there wants to stay with the next one, be there empty room between them or not. Null when all
+    /// of it wants that.
+    /// </summary>
+    /// <param name="index">Which box.</param>
+    /// <param name="above">What the page holds when it ends right there, if that is not simply all the boxes above.</param>
+    private Cut? EndBefore(int index, ColumnBox? above = null)
+    {
+        var at = index;
+        for (var i = index; i > 0; i--)
+        {
+            var box = _parts[i - 1];
+            if (box.KeepWithNext)
+            {
+                if (box.SplitEnd() is { } end) return At(i - 1, end);
+                at = i - 1;
+            }
+            else if (!box.Nothing) break;
+        }
+        return at == 0 ? null : new(at == index && above is not null ? above : Part(_parts.Before(at)), Part(_parts.After(at)));
+    }
 
-    private ColumnBox Part(Parts<Box> parts) => new(parts, _gap, _tops) { Shift = Shift };
+    private Cut At(int index, Cut cut) => new(Part(_parts.Before(index, cut.First)), Part(_parts.After(index + 1, cut.Rest.Nothing ? null : cut.Rest)));
+
+    private ColumnBox Part(Parts<Box> parts) => new(parts, _gap, _tops, _seen) { Shift = Shift };
 }
 
 /// <summary>Boxes side by side.</summary>
@@ -216,6 +286,13 @@ internal sealed class RowBox : Box
     {
         foreach (var (box, left) in _parts) if (box is not null) painter.Place(box, x + left, y + Lower(_align, Height - box.Height));
     }
+
+    public override bool Nothing => Id is null && _parts.All(part => part.Box is null or { Nothing: true });
+
+    protected override double LeastHeight() => _parts.Length == 0 ? 0 : _parts.Max(part => part.Box?.Least ?? 0);
+
+    protected override Box Shortened(double height) =>
+        new RowBox([.. _parts.Select(part => (part.Box is { } box && box.Height > height ? box.Shorten(height) : part.Box, part.X))], _align) { Shift = Shift };
 
     public static double Lower(VerticalAlign align, double spare) => align switch { VerticalAlign.Middle => spare / 2, VerticalAlign.Bottom => spare, _ => 0 };
 
@@ -236,7 +313,7 @@ internal sealed class RowBox : Box
     }
 
     public static (Box? Above, Box? Below) Halves(Box? box, double room) =>
-        box is null ? (null, null) : box.Height <= room ? (box, null) : box.Split(room, true) is { } cut ? (cut.First, cut.Rest) : (null, box);
+        box is null ? (null, null) : box.Height <= room ? (box, null) : box.Least <= room ? (box.Shorten(room), null) : box.Split(room, true) is { } cut ? (cut.First, cut.Rest) : (null, box);
 }
 
 /// <summary>A box inside padding, on a background, with a border.</summary>
@@ -244,15 +321,21 @@ internal sealed class FrameBox : Box
 {
     private readonly Frame _frame;
     private readonly Box _inside;
-    private readonly double _width;
+    private readonly double _width, _minimum;
     private readonly bool _openTop, _openBottom;
 
-    public FrameBox(Frame frame, Box inside, double width, bool openTop = false, bool openBottom = false)
+    public FrameBox(Frame frame, Box inside, double width) : this(frame, inside, width, frame.MinHeight, false, false) { }
+
+    private FrameBox(Frame frame, Box inside, double width, double minimum, bool openTop, bool openBottom)
     {
-        (_frame, _inside, _width, _openTop, _openBottom) = (frame, inside, width, openTop, openBottom);
-        Height = Top + inside.Height + Bottom;
-        if (!openTop && !openBottom) Height = Math.Max(Height, frame.MinHeight);
+        (_frame, _inside, _width, _minimum, _openTop, _openBottom) = (frame, inside, width, minimum, openTop, openBottom);
+        Height = Math.Max(Top + inside.Height + Bottom, minimum);
     }
+
+    public override bool Nothing => Id is null && _frame is { Background: null, Border: null, LeftBar: null } && _inside.Nothing;
+
+    /// <summary>Whether the height that was asked for is more than the content needs.</summary>
+    private bool Roomy => _minimum > Top + _inside.Least + Bottom;
 
     private double Edge => _frame.Border?.Width ?? 0;
 
@@ -267,19 +350,33 @@ internal sealed class FrameBox : Box
         painter.Place(_inside, x + _frame.Padding.Left + Edge + (_frame.LeftBar?.Width ?? 0), y + Top);
     }
 
+    protected override double LeastHeight() => Math.Max(Top + _inside.Least + Bottom, _minimum);
+
+    protected override Box Shortened(double height) => Part(Shorter(height - Top - Bottom), height, _openTop, _openBottom);
+
     protected override Cut? Divide(double room, bool force)
     {
-        room -= Top;
-        if (_inside.Height > room) return Halves(_inside.Split(room, force));
-        // Only the padding at the bottom, or the height that was asked for, does not fit.
-        var cut = _frame.MinHeight < Height ? Halves(_inside.SplitEnd()) : null;
-        return cut ?? (force ? Halves(_inside.Split(_inside.Height - 0.01, true)) : null);
+        if (Roomy && !force) return null; // a page of its own is better than two halves with little in them
+        var inside = room - Top;
+        if (_inside.Least > inside) return Halves(_inside.Split(inside, force), Roomy ? room : 0);
+        if (Roomy) return new(Part(Shorter(inside), room, _openTop, true), Part(new SpaceBox(0), _minimum - room, true, _openBottom));
+        // Only the padding at the bottom does not fit.
+        return Halves(_inside.SplitEnd()) ?? (force ? Halves(_inside.Split(_inside.Least - 0.01, true)) : null);
     }
 
-    protected override Cut? DivideEnd() => Halves(_inside.SplitEnd());
+    protected override Cut? DivideEnd() => Roomy ? null : Halves(_inside.SplitEnd());
 
-    private Cut? Halves(Cut? cut) => cut is not { } parts ? null
-        : new(new FrameBox(_frame, parts.First, _width, _openTop, true) { Shift = Shift }, new FrameBox(_frame, parts.Rest, _width, true, _openBottom) { Shift = Shift });
+    /// <summary>Two frames for two parts of the content. What the first lacks of the height that was asked for goes to the second.</summary>
+    private Cut? Halves(Cut? cut, double height = 0)
+    {
+        if (cut is not { } parts) return null;
+        var first = Part(parts.First, height, _openTop, true);
+        return new(first, Part(parts.Rest, _minimum - first.Height, true, _openBottom));
+    }
+
+    private Box Shorter(double room) => _inside.Height > room ? _inside.Shorten(room) : _inside;
+
+    private FrameBox Part(Box inside, double minimum, bool openTop, bool openBottom) => new(_frame, inside, _width, minimum, openTop, openBottom) { Shift = Shift };
 }
 
 internal sealed class PictureBox : Box
@@ -312,7 +409,7 @@ internal sealed class RuleBox : Box
     public override void Draw(Painter painter, double x, double y) => painter.Rectangle(x, y, _width, _line.Width, _line.Colour);
 }
 
-/// <summary>Empty room. When a page ends in it, the rest of it is gone.</summary>
+/// <summary>Empty room. When a page ends in it, the rest of it is gone. When a page ends before it, it stays.</summary>
 internal sealed class SpaceBox : Box
 {
     public SpaceBox(double height) => Height = height;
@@ -321,5 +418,7 @@ internal sealed class SpaceBox : Box
 
     public override void Draw(Painter painter, double x, double y) { }
 
-    protected override Cut? Divide(double room, bool force) => new(new SpaceBox(room), new SpaceBox(0));
+    protected override double LeastHeight() => 0;
+
+    protected override Box Shortened(double height) => new SpaceBox(Math.Max(0, height));
 }

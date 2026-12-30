@@ -54,9 +54,28 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
 
     public ReadOnlySpan<RowLook> Looks => _looks;
 
+    /// <summary>The height they need when the empty room at the end of the last row is left out.</summary>
+    public double Least(Sides padding)
+    {
+        var least = tops[^2];
+        foreach (var cell in _cells) if (cell.Row + cell.Rows == Rows) least = Math.Max(least, tops[cell.Row] + (cell.Content?.Least ?? 0) + padding.Down);
+        return least;
+    }
+
+    /// <summary>The same with less empty room at the end.</summary>
+    public RowGroup Shorten(double height, Sides padding)
+    {
+        var cells = Array.ConvertAll(_cells, cell =>
+        {
+            var room = height - tops[cell.Row] - padding.Down;
+            return cell.Row + cell.Rows == Rows && cell.Content is { } content && content.Height > room ? cell with { Content = content.Shorten(room) } : cell;
+        });
+        return new([.. tops.AsSpan(0, Rows), height], cells, _looks, KeepWithNext);
+    }
+
     /// <summary>
-    /// Divides rows too high for a page: inside a row when some of it fits, and otherwise between two rows, through the cells that reach over both.
-    /// Null when not even a line fits.
+    /// Divides rows too high for a page, through the cells that reach over several. A row in which the page ends goes to the next one whole, unless it is too
+    /// high for that as well. Null when not even a line fits.
     /// </summary>
     public (RowGroup First, RowGroup After)? Split(double room, Sides padding)
     {
@@ -65,7 +84,7 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
         var top = tops[row];
         // Every cell is divided only once here: one inside another would double the work with each level.
         var halves = new (Box? Above, Box? Below)[_cells.Length];
-        var within = Try(cell => cell.Row == row, room);
+        var within = top > 0 ? Fits() : Try(cell => cell.Row == row, room);
         if (!within && row == 0) return null;
         var end = within || top <= 0 ? room : top;
         var reaching = Try(cell => cell.Row < row && cell.Row + cell.Rows > row, end);
@@ -92,6 +111,21 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
         if (within) looks[0] = looks[0] with { LineAbove = null };
         return (new(within ? [.. tops.AsSpan(0, row + 1), room] : tops[..(row + 1)], [.. first], _looks[..(within ? row + 1 : row)], false),
             new(TopsFor(rest, looks.Length, padding), [.. rest], looks, KeepWithNext));
+
+        // Whether the page may end inside the row, although it could end above it: when nothing that starts in the row suffers.
+        bool Fits()
+        {
+            var space = room - top - padding.Down;
+            if (space < 0) return false;
+            for (var i = 0; i < _cells.Length; i++)
+            {
+                if (_cells[i].Row != row || _cells[i].Content is not { } content) continue;
+                if (content.Least <= space) halves[i] = RowBox.Halves(content, space);
+                else if (_cells[i].Needs(padding) > room && content.Split(space, false) is { } cut) halves[i] = (cut.First, cut.Rest);
+                else return false;
+            }
+            return true;
+        }
 
         bool Try(Func<PlacedCell, bool> which, double bottom)
         {
@@ -143,11 +177,15 @@ internal sealed class TableBox : Box
         var fits = 0;
         while (fits < _groups.Count && y + _groups[fits].Height <= room) y += _groups[fits++].Height;
         if (fits == _groups.Count) return null;
-        var at = fits;
+        var padding = _look.Table.Padding;
+        var shorter = fits + 1 < _groups.Count && y + _groups[fits].Least(padding) <= room ? _groups[fits].Shorten(room - y, padding) : null; // the page ends in the empty room at the end of it
+        var end = shorter is null ? fits : fits + 1;
+        var at = end;
         while (at > 0 && _groups[at - 1].KeepWithNext) at--;
-        if (at == 0 && force) at = fits;
+        if (at == 0 && force) at = end;
+        if (at > fits) return new(Part(_groups.Before(fits, shorter)), Part(_groups.After(at)));
         if (at > 0) return new(Part(_groups.Before(at)), Part(_groups.After(at)));
-        return force && _groups[0].Split(room - HeaderHeight, _look.Table.Padding) is { } cut ? new(Part(_groups.Before(0, cut.First)), Part(_groups.After(1, cut.After))) : null;
+        return force && _groups[0].Split(room - HeaderHeight, padding) is { } cut ? new(Part(_groups.Before(0, cut.First)), Part(_groups.After(1, cut.After))) : null;
     }
 
     protected override Cut? DivideEnd()
@@ -155,6 +193,14 @@ internal sealed class TableBox : Box
         var at = _groups.Count - 1;
         while (at > 0 && _groups[at - 1].KeepWithNext) at--;
         return at > 0 ? new(Part(_groups.Before(at)), Part(_groups.After(at))) : null;
+    }
+
+    protected override double LeastHeight() => _groups.Count == 0 ? Height : Height - _groups[_groups.Count - 1].Height + _groups[_groups.Count - 1].Least(_look.Table.Padding);
+
+    protected override Box Shortened(double height)
+    {
+        var last = _groups[_groups.Count - 1];
+        return Part(_groups.Before(_groups.Count - 1, last.Shorten(height - Height + last.Height, _look.Table.Padding)));
     }
 
     private TableBox Part(Parts<RowGroup> groups) => new(_look, groups, _tops) { Shift = Shift };

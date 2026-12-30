@@ -407,10 +407,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         var place = 0;
         var divided = all.Contains('\u00AD');
         bool seen = false, empty = false; // on the line so far; whether some line has nothing on it
-        var changed = true; // stays so until something is printed in the new look
         (int End, bool IsAddress) word = default;
         FontUse? current = null;
-        TextStyle? currentLook = null;
+        TextStyle? currentLook = null; // of the last thing printed: a piece in which nothing is has no say
         string? currentTarget = null;
         ushort lastGlyph = 0;
         ulong taken = 0;
@@ -419,9 +418,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         {
             var fonts = Fonts(look);
             // Two pieces next to each other are kerned as one word, whatever their colours, as long as the letters are of one font and size.
-            changed |= target != currentTarget || look != currentLook;
-            if (currentLook is not null && (look.Size != currentLook.Size || look.Rise != currentLook.Rise)) lastGlyph = 0;
-            (currentLook, currentTarget) = (look, target);
+            var changed = target != currentTarget || look != currentLook;
             foreach (var rune in text.EnumerateRunes())
             {
                 var here = place;
@@ -430,8 +427,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 var (font, slot, kind) = Find(fonts, rune, held[here], half: rune == Rune.ReplacementChar && all[here] != 0xFFFD);
                 if (font != current || changed)
                 {
-                    if (font != current) lastGlyph = 0;
-                    (current, changed) = (font, false);
+                    if (font != current || look.Size != currentLook?.Size || look.Rise != currentLook?.Rise) lastGlyph = 0;
+                    (current, currentLook, currentTarget, changed) = (font, look, target, false);
                     var number = Number(runs);
                     runs.Add(MakeRun(font, look, target));
                     if (divided) hyphens.Add(font.Slot('-') is var hyphen and not 0 ? new(hyphen, number, GlyphKind.Visible, Advance(font, hyphen, look), 0) : null);

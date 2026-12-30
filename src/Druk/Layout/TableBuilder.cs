@@ -115,12 +115,46 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             var free = Enumerable.Range(place.Column, place.Cell.Columns).Where(i => table.Columns[i].Width.Kind != WidthKind.Points).ToArray();
             if (free.Length == 0) continue;
             var points = Enumerable.Range(place.Column, place.Cell.Columns).Except(free).Sum(i => table.Columns[i].Width.Value);
-            var musts = Math.Max(0, need.Must - points - free.Sum(i => found[i].Must)) / free.Length;
             var lacks = Math.Max(0, need.Least - points - free.Sum(i => found[i].Least)) / free.Length;
             var likes = Math.Max(0, need.Most - points - free.Sum(i => found[i].Most)) / free.Length;
-            foreach (var i in free) found[i] = new(found[i].Must + musts, found[i].Least + lacks, found[i].Most + likes);
+            foreach (var i in free) found[i] = new(found[i].Must, found[i].Least + lacks, found[i].Most + likes);
+            Widen(found, free, need.Must - points);
         }
         return found;
+    }
+
+    /// <summary>
+    /// Sees to it that some columns are together as wide as a cell over them must have it, and no wider. What is lacking goes to those made for their
+    /// contents, if there are any. Shares cannot grow one by one, only in proportion.
+    /// </summary>
+    private void Widen(Need[] found, int[] columns, double must)
+    {
+        double one = 0, have = 0; // how wide a share of 1 is already, and all of these columns
+        for (var i = 0; i < found.Length; i++)
+            if (table.Columns[i].Width is { Kind: WidthKind.Share } width && found[i].Must > width.Floor) one = Math.Max(one, found[i].Must / width.Value);
+        foreach (var i in columns) have += Has(i);
+        if (have >= must) return;
+        var free = Array.FindAll(columns, i => table.Columns[i].Width.Kind == WidthKind.Auto);
+        if (free.Length > 0)
+        {
+            foreach (var i in free) Raise(i, Has(i) + (must - have) / free.Length);
+            return;
+        }
+        // Those whose own least width is more than their part leave the others less to divide.
+        for (var (count, rest) = (0, must); columns.Length != count;)
+        {
+            count = columns.Length;
+            one = rest / columns.Sum(i => table.Columns[i].Width.Value);
+            rest -= columns.Sum(i => Small(i) ? table.Columns[i].Width.Floor : 0);
+            columns = Array.FindAll(columns, i => !Small(i));
+        }
+        foreach (var i in columns) Raise(i, one * table.Columns[i].Width.Value);
+
+        bool Small(int i) => one * table.Columns[i].Width.Value < table.Columns[i].Width.Floor;
+
+        double Has(int i) => Math.Max(table.Columns[i].Width.Floor, table.Columns[i].Width is { Kind: WidthKind.Share } width ? one * width.Value : found[i].Must);
+
+        void Raise(int i, double to) => found[i] = found[i].Or(new(to, 0, 0));
     }
 
     private static string Step(bool header, int row, int cell) => $"{(header ? nameof(Table.Header) : nameof(Table.Rows))}[{row}].{nameof(TableRow.Cells)}[{cell}]";

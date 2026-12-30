@@ -403,6 +403,12 @@ internal sealed class ListItemBox : Box
         painter.Place(_content, x + _indent, y);
     }
 
+    public override bool Nothing => Id is null && _marker is null && _content.Nothing;
+
+    protected override double LeastHeight() => Math.Max(_marker?.Height ?? 0, _content.Least);
+
+    protected override Box Shortened(double height) => new ListItemBox(_marker, _content.Shorten(height), _indent) { Shift = Shift };
+
     protected override Cut? Divide(double room, bool force)
     {
         if (_marker is null || _marker.Height <= room) return Halves(_content.Split(room, force));

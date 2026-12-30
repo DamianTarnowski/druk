@@ -303,7 +303,7 @@ public class TextTests
     public void Addresses_that_open_nothing_are_refused()
     {
         foreach (var address in new[] { "javascript:alert(1)", "file:///etc/passwd", "example.com", "", "https://" + new string('ż', 70) + ".pl", "#nowhere",
-            "https://ﬁrma.pl", "https://firma①.pl", "https://a℀b.pl", "https://ż／x.pl", "https://ż\u200Dx.pl", "https://ż\uFE0Fx.pl", "https://ż。。pl" })
+            "https://ﬁrma.pl", "https://firma①.pl", "https://a℀b.pl", "https://ż／x.pl", "https://ż\u200Dx.pl", "https://ż\uFE0Fx.pl", "https://ż。。pl", "https://I\u0307ż.pl", "https://İx.pl", "https://ż\u0378.pl", "https://ż\uFFFF.pl" })
             Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph(new Link(address, "x"))).Refuse());
         Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new Link("https://example.com/" + new string('a', 33_000), "x"))).Refuse());
     }
@@ -386,7 +386,9 @@ public class TextTests
             Assert.Collection(links, link => Assert.Contains($"/URI ({First})", link), link => Assert.Contains($"/URI ({Second})", link));
         }
         Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph("A", new Link("#missing", nothing, "B"))).Refuse());
-        var big = new TextStyle { Size = 30 };
+        TextStyle big = new() { Size = 30 };
+        double End(params Inline[] text) => Document(new Paragraph(text)).Read().Text(1) is [.., var last] ? last.X + last.Width : 0;
+        Assert.Equal(End("AV"), End("A", new Text(nothing, big), "V"), 0.002); // and one with nothing else in it does not part two letters
         Assert.Equal([10, 30], Document(new Paragraph("A", new Text(nothing, big), new Text("B", big))).Read().Text(1).Select(piece => piece.Size));
     }
 

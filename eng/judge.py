@@ -205,7 +205,7 @@ def missing(folder, pictures, fonts):
         there = len(list((folder / group).glob("*.pdf")))
         if not wanted or there != wanted:
             problems.append(f"missing: {group}: {there} files, {wanted or 'none'} promised")
-    if "MUSTANG" not in os.environ:
+    if not os.environ.get("MUSTANG"):
         problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoice")
     if pictures is None:
         problems.append("missing: the folder of pictures was not named")
@@ -213,15 +213,19 @@ def missing(folder, pictures, fonts):
         said = folder / "pictures" / "said.txt"
         told = {line.split("\t")[0] for line in said.read_text("utf-8").splitlines()} if said.exists() else set()
         problems += [f"missing: picture: {one.name}" for one in sorted(pictures.iterdir()) if one.suffix in (".png", ".jpg") and one.name not in told]
-    problems += [f"missing: font: {one.name}" for one in sorted(fonts.glob("*.ttf")) if not (folder / "kerning" / f"{one.stem}.txt").exists()]
+    if fonts is None:
+        problems.append("missing: DRUK_FONTS is not set, so nobody has compared the kerning")
+    else:
+        problems += [f"missing: font: {one.name}" for one in sorted(fonts.glob("*.ttf")) if not (folder / "kerning" / f"{one.stem}.txt").exists()]
     return problems
 
 
 def main():
     named = [Path(one) for one in sys.argv[1:] if one != "--part"]
     folder, pictures = named[0], named[1] if len(named) > 1 else None
-    fonts = Path(os.environ.get("DRUK_FONTS", ""))
-    problems = [] if "--part" in sys.argv else missing(folder, pictures, fonts)
+    fonts = Path(os.environ["DRUK_FONTS"]) if os.environ.get("DRUK_FONTS") else None
+    partial = "--part" in sys.argv
+    problems = [] if partial else missing(folder, pictures, fonts)
     every = sorted(folder.rglob("*.pdf"))
     with ThreadPoolExecutor(WORKERS) as threads, ProcessPoolExecutor(WORKERS, get_context("spawn")) as processes:
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
@@ -229,14 +233,14 @@ def main():
         jobs.append(("texts", threads.map(text, texts), len(texts)))
         holders = sorted((folder / "attached").glob("*.pdf"))
         jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
-        if "MUSTANG" in os.environ:
+        if os.environ.get("MUSTANG"):
             invoices = [file for file in holders if file.stem.startswith("electronic")]
             jobs.append(("electronic invoice", threads.map(invoice, invoices), len(invoices)))
         codes = sorted((folder / "codes").glob("*.txt"))
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
-        listings = sorted((folder / "kerning").glob("*.txt"))
+        listings = sorted((folder / "kerning").glob("*.txt")) if fonts else []
         jobs.append(("fonts", processes.map(kerning, [(listing, fonts) for listing in listings]), len(listings)))
         if pictures is not None:
             drawn = sorted((folder / "pictures").glob("*.pdf"))
@@ -248,6 +252,8 @@ def main():
             results = results.result() if hasattr(results, "result") else list(results)
             found = [one for result in results if result for one in (result if isinstance(result, list) else [result])]
             problems += found
+            if not count and not partial:
+                problems.append(f"missing: {name}")
             print(f"{count} {name}: {f'{len(found)} problems' if found else 'fine' if count else 'NOTHING TO JUDGE'}", flush=True)
     if (said := folder / "pictures" / "said.txt").exists():
         # In PngSuite the damaged files start with x. Everything else has to load, except what says it is to be refused.

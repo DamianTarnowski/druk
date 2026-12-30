@@ -208,6 +208,120 @@ public class PageTests
     }
 
     [Fact]
+    public void Room_left_over_at_the_end_of_anything_starts_no_page()
+    {
+        Column content = new(Lines("a", 3), new Spacer(100)) { Gap = 0 };
+        Table table = new(200) { Padding = 0, Header = [new("H")], Rows = [new(content)] };
+        Assert.Equal(["a1 a2 a3"], Pages(3, new Row(content, new Column(new Spacer(70)))));
+        Assert.Equal(["–a1 a2 a3"], Pages(3, new List(content)));
+        Assert.Equal(["1.a1 a2 a3"], Pages(3, new List(content) { Marker = List.Numbers }));
+        Assert.Equal(["H a1 a2 a3"], Pages(4, table));
+        Assert.Equal(["H a1 a2 a3", "H b"], Pages(4, table with { Rows = [.. table.Rows, new("b")] }));
+        Assert.Equal(["a1 a2 a3"], Pages(4, new Frame(new Row(new Frame(new Table(Width.Share()) { Padding = 1, Rows = table.Rows }) { Padding = 2 })) { Padding = 3 }));
+        Assert.Equal(["a1 a2 a3", "b"], Pages(4, new Frame(content) { Padding = 5 }, "b"));
+        // Too little is left for the padding at the bottom, so two lines go along with it.
+        Assert.Equal(["a1 a2 a3", "a4 a5"], Pages(5, new Frame(new Column(Lines("a", 5), new Spacer(100)) { Gap = 0 }) { Padding = 3 }));
+
+        // The frame ends where the page does.
+        var frame = new Frame(content) { Padding = 5, Background = Colour.Grey(200) };
+        Assert.Equal([4 * LineHeight + 0.5], Heights((Document(frame) with { Page = Small(4) }).Read()), (a, b) => Math.Abs(a - b) < 0.02);
+    }
+
+    [Fact]
+    public void Room_that_begins_a_page_stays_but_not_what_is_left_of_it()
+    {
+        Frame high = new(Lines("a", 2)) { MinHeight = 90 }, next = new("b") { MinHeight = 95, Id = "b" };
+        var page = new PageSetup { Width = 200, Height = 100, Margins = 0 };
+        var result = (Document(high, new Spacer(40), next) with { Page = page, Gap = 4 }).Print();
+        Assert.Equal((2, 2), (result.Pages, result.Places["b"]));
+        // Here the page ends in the gap above the empty room.
+        var file = (Document(high, new Spacer(40), "b") with { Page = page, Gap = 12 }).Read();
+        Assert.Equal(file.Text(1)[0].Top + 40 + 12, file.Text(2)[0].Top, 0.02);
+    }
+
+    [Fact]
+    public void Empty_room_does_not_part_a_heading_from_its_text()
+    {
+        var heading = new Heading(1, "H") { Style = new() { Size = 10 } };
+        Assert.Equal(["a1 a2 a3", "H b1 b2"], Pages(5, Lines("a", 3), heading, new Spacer(LineHeight / 2), Lines("b", 2)));
+        Assert.Equal(["a1 a2 a3", "H b1 b2"], Pages(5, Lines("a", 3), heading, new Spacer(LineHeight * 2), Lines("b", 2)));
+        Assert.Equal(["a1 a2 a3", "H b1 b2"], Pages(5, Lines("a", 3), new Column(heading, new Spacer(1), new Spacer(2)), Lines("b", 2)));
+        Assert.Equal(["a1 a2 a3 H"], Pages(4, Lines("a", 3), heading, new Spacer(5))); // nothing follows
+    }
+
+    [Theory]
+    [InlineData(400, false)]
+    [InlineData(450, false)]
+    [InlineData(290, true)]
+    [InlineData(0, false)]
+    public void A_frame_keeps_the_height_it_was_asked_to_have(int above, bool keep)
+    {
+        var frame = new Frame(Lines("a", 6)) { MinHeight = 200, Padding = 10, Background = Colour.Grey(200), KeepWithNext = keep };
+        var file = (Document(new Frame("x") { MinHeight = above }, frame, "y") with { Page = new() { Width = 200, Height = 500, Margins = 0 }, Gap = 0 }).Read();
+        Assert.Equal([200], Heights(file), (a, b) => Math.Abs(a - b) < 0.02);
+    }
+
+    [Fact]
+    public void A_frame_asked_to_be_higher_than_a_page_goes_on_until_it_is()
+    {
+        var page = new PageSetup { Width = 200, Height = 100, Margins = 0 };
+        foreach (var lines in new[] { 1, 2, 5, 8, 12 })
+        {
+            var frame = new Frame(Lines("a", lines)) { MinHeight = 250, Padding = 5, Background = Colour.Grey(200) };
+            var file = (Document(frame, "b") with { Page = page, Gap = 0 }).Read();
+            Assert.Equal([100, 100, 50], Heights(file), (a, b) => Math.Abs(a - b) < 0.02);
+            Assert.Equal("b", file.Lines(3)[^1]);
+            file = (Document(frame with { Content = new Spacer(lines * 30), MinHeight = 220 }) with { Page = page }).Read(); // nothing in it to divide
+            Assert.Equal([100, 100, 20], Heights(file), (a, b) => Math.Abs(a - b) < 0.02);
+            // One that nobody can see leaves no empty page behind.
+            Assert.Equal(lines > 7 ? 2 : 1, (Document(frame with { Background = null }) with { Page = page }).Print().Pages);
+        }
+    }
+
+    /// <summary>The heights of all rectangles that are filled, page after page.</summary>
+    private static double[] Heights(PrintedFile file) =>
+        [.. file.Pages.SelectMany(page => System.Text.Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(page), "Contents"))).Split('\n'))
+            .Where(line => line.EndsWith(" re f", StringComparison.Ordinal)).Select(line => double.Parse(line.Split(' ')[^3], System.Globalization.CultureInfo.InvariantCulture))];
+
+    [Fact]
+    public void The_last_page_always_has_something_on_it()
+    {
+        var several = 0;
+        for (var seed = 0; seed < 1500; seed++)
+        {
+            var random = new Random(seed);
+            var document = Document(Some(-1)) with
+            {
+                Page = new() { Width = 300, Height = random.Next(80, 200), Margins = random.Next(0, 10) }, Gap = random.Next(0, 15),
+            };
+            if (document.ToPdf() is not PdfResult.Done { Pages: > 1 } done) continue;
+            several++;
+            Assert.True(new PrintedFile(done.Bytes).Text(done.Pages).Count > 0, $"{seed}: page {done.Pages} is empty");
+
+            // Whatever holds other blocks holds a text as well, and all kinds of empty room around it.
+            Block Any(int depth) => ((Block)(random.Next(depth > 3 ? 4 : 9) switch
+            {
+                0 or 1 => (Block)Lines("a", random.Next(1, 12)),
+                2 or 3 => new Spacer(random.Next(1, 90)),
+                4 => Some(depth),
+                5 => new Row(Some(depth), Some(depth)) { Align = (VerticalAlign)random.Next(3) },
+                6 when random.Next(2) == 0 => new Frame(Some(depth)) { Padding = random.Next(0, 9), Background = Colour.Grey(200) },
+                6 => new Frame(Some(depth)) { MinHeight = random.Next(0, 70) },
+                7 => new List(Some(depth), Some(depth)) { Indent = 15 },
+                _ => new Table(Width.Share(), Width.Share()) { Padding = random.Next(0, 5), Rows = [.. Enumerable.Range(0, random.Next(1, 4)).Select(_ => new TableRow(new Cell(Some(depth)), new Cell(Some(depth))))] },
+            })) with { KeepWithNext = random.Next(5) == 0, KeepTogether = random.Next(5) == 0 };
+
+            Column Some(int depth)
+            {
+                var blocks = Enumerable.Range(0, random.Next(0, 3)).Select(_ => Any(depth + 1)).ToList();
+                blocks.Insert(random.Next(blocks.Count + 1), Lines("b", random.Next(1, 5)));
+                return new([.. blocks]) { Gap = random.Next(0, 9) };
+            }
+        }
+        Assert.True(several > 500, $"Only {several} had more than one page.");
+    }
+
+    [Fact]
     public void A_mark_wider_than_its_place_moves_the_items()
     {
         var file = (Document(new List("a", "b") { Marker = number => $"Załącznik nr {number}", Indent = 10 }) with { Page = Small(4) }).Read();

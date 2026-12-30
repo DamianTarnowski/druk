@@ -33,7 +33,9 @@ internal static class Address
             if (letter.IsAscii ? !(Rune.IsLetterOrDigit(letter) || letter.Value is '-' or '_' or '.') : IsReadOtherwise(letter)) return null;
             name.Append(letter.ToString());
         }
-        var labels = Accents.Compose(name.ToString()).ToLowerInvariant().Split('.');
+        var composed = Accents.Compose(name.ToString()); // which may make one of those out of two that are not
+        foreach (var letter in composed.EnumerateRunes()) if (!letter.IsAscii && IsReadOtherwise(letter)) return null;
+        var labels = composed.ToLowerInvariant().Split('.');
         for (var i = 0; i < labels.Length; i++)
         {
             if (labels[i].Length > 63 || labels[i].Length == 0 && i < labels.Length - 1) return null;
@@ -45,7 +47,7 @@ internal static class Address
 
     private static bool IsReadOtherwise(Rune rune)
     {
-        if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.PrivateUse or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator || rune == Rune.ReplacementChar) return true;
+        if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.OtherNotAssigned or UnicodeCategory.PrivateUse or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator || rune == Rune.ReplacementChar) return true;
         for (var i = 0; i < Otherwise.Length && Otherwise[i] <= rune.Value; i += 2) if (rune.Value <= Otherwise[i + 1]) return true;
         return false;
     }
