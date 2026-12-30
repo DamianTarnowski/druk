@@ -15,6 +15,8 @@ internal sealed class Fixed<T> : IReadOnlyList<T>, IEquatable<Fixed<T>>
 
     public static Fixed<T> Empty { get; } = new([]);
 
+    public ReadOnlySpan<T> Items => _items;
+
     public int Count => _items.Length;
 
     public T this[int index] => _items[index];
@@ -24,6 +26,8 @@ internal sealed class Fixed<T> : IReadOnlyList<T>, IEquatable<Fixed<T>>
         ArgumentNullException.ThrowIfNull(items, name);
         return items as Fixed<T> ?? (items.Count == 0 ? Empty : new([.. items]));
     }
+
+    public static Fixed<T> Of(ReadOnlySpan<T> items) => items.IsEmpty ? Empty : new(items.ToArray());
 
     public bool Equals(Fixed<T>? other) => ReferenceEquals(this, other) || other is not null && GetHashCode() == other.GetHashCode() && _items.AsSpan().SequenceEqual(other._items);
 

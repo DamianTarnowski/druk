@@ -32,8 +32,27 @@ public class JudgeFiles
     {
         var folder = In("samples");
         foreach (var (name, document) in FileTests.Samples())
-            foreach (var standard in Enum.GetValues<PdfStandard>()) File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), document.Print(new() { Standard = standard }).Bytes);
+            foreach (var standard in FileTests.Standards(document)) File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), document.Print(new() { Standard = standard }).Bytes);
         File.WriteAllBytes(Path.Combine(folder, "srgb.icc"), SrgbProfile.Bytes);
+    }
+
+    /// <summary>Files with others inside, and beside each a folder with what has to come out.</summary>
+    [Fact]
+    public void Attached()
+    {
+        var folder = In("attached");
+        var random = new Random(5);
+        var many = Enumerable.Range(0, 40).Select(i =>
+        {
+            var content = new byte[i == 0 ? 0 : random.Next(1, 90_000)];
+            if (i % 2 == 0) random.NextBytes(content);
+            return new Attachment($"{(char)('a' + i * 7 % 26)}{(i % 3 == 0 ? "żółć " : "")}{(i % 5 == 0 ? "(1)" : "")}{i}.bin", "application/octet-stream", content) { Role = (AttachmentRole)(i % 5), Description = i % 4 == 0 ? $"№ {i}" : null };
+        });
+        foreach (var (name, document) in new[] { ("electronic", Druk.Samples.ElectronicInvoice.Make()), ("many", Document("Forty files") with { Attachments = [.. many] }) })
+        {
+            File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA3b.pdf"), document.Print(new() { Standard = PdfStandard.PdfA3b }).Bytes);
+            foreach (var attachment in document.Attachments) File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(folder, $"{name}-PdfA3b")).FullName, attachment.FileName), attachment.Content);
+        }
     }
 
     [Fact]

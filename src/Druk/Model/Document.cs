@@ -49,6 +49,9 @@ public sealed record Document
     /// <summary>When it was made. Left out, the file does not say, because Druk never looks at the clock.</summary>
     public DateTimeOffset? Created { get; init; }
 
+    /// <summary>Files that travel inside the PDF. PDF/A allows any of them only in its third part, see <see cref="PdfStandard.PdfA3b"/>.</summary>
+    public IReadOnlyList<Attachment> Attachments { get; init => field = Fixed<Attachment>.Of(value); } = Fixed<Attachment>.Empty;
+
     /// <summary>
     /// Language, such as <c>pl-PL</c>, for reading aloud and for line breaks. In Polish, Czech and Slovak a line never ends with a one-letter word, and in
     /// Polish amounts, a day with its month and references such as <c>art. 15</c> are not torn apart either.

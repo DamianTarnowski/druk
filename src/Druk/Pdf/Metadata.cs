@@ -23,12 +23,14 @@ internal static class Metadata
         Entry("Producer", Producer);
         if (document.Created is { } created)
         {
-            var stamp = "D:" + created.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + Offset(created, "'");
+            var stamp = Stamp(created);
             Entry("CreationDate", stamp);
             Entry("ModDate", stamp);
         }
         return text.Append(">>").ToString();
     }
+
+    public static string Stamp(DateTimeOffset time) => "D:" + time.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) + Offset(time, "'");
 
     public static byte[] Xmp(Document document, PdfStandard standard)
     {
@@ -38,7 +40,8 @@ internal static class Metadata
             .Append(" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"")
             .Append(" xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\n");
         if (standard != PdfStandard.Pdf17)
-            text.Append("<pdfaid:part>2</pdfaid:part>\n<pdfaid:conformance>").Append(standard == PdfStandard.PdfA2u ? 'U' : 'B').Append("</pdfaid:conformance>\n");
+            text.Append("<pdfaid:part>").Append(standard is PdfStandard.PdfA3b or PdfStandard.PdfA3u ? 3 : 2).Append("</pdfaid:part>\n<pdfaid:conformance>")
+                .Append(standard is PdfStandard.PdfA2u or PdfStandard.PdfA3u ? 'U' : 'B').Append("</pdfaid:conformance>\n");
         text.Append("<dc:format>application/pdf</dc:format>\n");
         if (Clean(document.Title) is { Length: > 0 } title) text.Append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Escape(title)).Append("</rdf:li></rdf:Alt></dc:title>\n");
         if (Clean(document.Author) is { Length: > 0 } author) text.Append("<dc:creator><rdf:Seq><rdf:li>").Append(Escape(author)).Append("</rdf:li></rdf:Seq></dc:creator>\n");
@@ -52,8 +55,39 @@ internal static class Metadata
             var stamp = created.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) + Offset(created, ":");
             text.Append("<xmp:CreateDate>").Append(stamp).Append("</xmp:CreateDate>\n<xmp:ModifyDate>").Append(stamp).Append("</xmp:ModifyDate>\n");
         }
-        text.Append("</rdf:Description>\n</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"r\"?>");
+        text.Append("</rdf:Description>\n");
+        for (var i = 0; i < document.Attachments.Count; i++) if (document.Attachments[i].Profile is { } profile) Invoice(text, document.Attachments[i].FileName, profile);
+        text.Append("</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"r\"?>");
         return Encoding.UTF8.GetBytes(text.ToString());
+    }
+
+    /// <summary>Says that the document carries the data of an invoice, and explains the words it says that with, as PDF/A asks of everything that is not its own.</summary>
+    private static void Invoice(StringBuilder text, string fileName, FacturXProfile profile)
+    {
+        const string Name = "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#";
+        (string Name, string Value, string Meaning)[] entries =
+        [
+            ("DocumentFileName", fileName, "The name of the attached XML file"), ("DocumentType", "INVOICE", "What the attached file is"), ("Version", "1.0", "The version of the standard for the attached file"),
+            ("ConformanceLevel", profile switch
+            {
+                FacturXProfile.Minimum => "MINIMUM",
+                FacturXProfile.BasicWithoutLines => "BASIC WL",
+                FacturXProfile.Basic => "BASIC",
+                FacturXProfile.EN16931 => "EN 16931",
+                FacturXProfile.Extended => "EXTENDED",
+                _ => "XRECHNUNG",
+            }, "The profile of the attached file"),
+        ];
+        text.Append("<rdf:Description rdf:about=\"\" xmlns:fx=\"").Append(Name).Append("\">\n");
+        foreach (var (name, value, _) in entries) text.Append("<fx:").Append(name).Append('>').Append(value).Append("</fx:").Append(name).Append(">\n");
+        text.Append("</rdf:Description>\n<rdf:Description rdf:about=\"\" xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"")
+            .Append(" xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\" xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\">\n")
+            .Append("<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType=\"Resource\">\n<pdfaSchema:schema>Factur-X</pdfaSchema:schema>\n<pdfaSchema:namespaceURI>").Append(Name)
+            .Append("</pdfaSchema:namespaceURI>\n<pdfaSchema:prefix>fx</pdfaSchema:prefix>\n<pdfaSchema:property><rdf:Seq>\n");
+        foreach (var (name, _, meaning) in entries)
+            text.Append("<rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>").Append(name).Append("</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType>")
+                .Append("<pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>").Append(meaning).Append("</pdfaProperty:description></rdf:li>\n");
+        text.Append("</rdf:Seq></pdfaSchema:property>\n</rdf:li></rdf:Bag></pdfaExtension:schemas>\n</rdf:Description>\n");
     }
 
     private static string Offset(DateTimeOffset time, string separator)

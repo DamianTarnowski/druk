@@ -44,7 +44,16 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | Text | TrueType fonts cut down to what is used, kerning, fallback fonts, justified text with line breaks chosen for the whole paragraph, no single lines left at the end or top of a page |
 | Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, a day with its month and references such as *art. 15* stay in one piece |
 | Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels; QR codes as shapes |
-| File | PDF 1.7, PDF/A-2b and PDF/A-2u, bookmarks, links, metadata |
+| File | PDF 1.7, PDF/A-2b, 2u, 3b and 3u, attached files, electronic invoices as Factur-X (ZUGFeRD 2), bookmarks, links, metadata |
+
+An invoice that carries its own data for the program of the buyer:
+
+```csharp
+var electronic = invoice with { Attachments = [Attachment.FacturX(xml, FacturXProfile.EN16931)] };
+var result = electronic.ToPdf(new() { Standard = PdfStandard.PdfA3b });
+```
+
+You make the XML; Druk puts it in and says in the file what it is.
 
 It does not read PDF files, turn HTML into PDF or make forms. Scripts whose letters join or change places, such as Arabic and Devanagari, are not supported, nor are fonts with PostScript outlines (`.otf`).
 

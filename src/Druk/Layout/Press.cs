@@ -96,6 +96,7 @@ internal sealed class Press
             var profile = file.AddStream("/N 3", SrgbProfile.Bytes);
             root.Append($" /OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /Info (sRGB IEC61966-2.1) /DestOutputProfile {profile} 0 R>>]");
         }
+        root.Append(Attachments.Write(file, _document, _options.Standard));
         root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options.Standard), pack: false)).Append(" 0 R>>");
         file.Set(catalogue, root.ToString());
         return new(file.Finish(catalogue, file.Add(Metadata.Info(_document))), pages.Count, places, [.. _shaper.Replaced]);

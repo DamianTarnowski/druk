@@ -11,6 +11,12 @@ public enum PdfStandard
 
     /// <summary>PDF/A-2u: as PDF/A-2b, and all text can be found and copied.</summary>
     PdfA2u,
+
+    /// <summary>PDF/A-3b (ISO 19005-3): as PDF/A-2b, and any files may be attached.</summary>
+    PdfA3b,
+
+    /// <summary>PDF/A-3u: as PDF/A-2u, and any files may be attached.</summary>
+    PdfA3u,
 }
 
 /// <summary>How to write the file.</summary>
@@ -67,6 +73,9 @@ public enum PdfRejection
 
     /// <summary>Far more to lay out than fits on <see cref="PdfOptions.MaxPages"/>, as when blocks stand in one another again and again.</summary>
     TooMuchWork,
+
+    /// <summary>An attached file has no proper name or type, two have the same name, or the kind of PDF does not allow it.</summary>
+    WrongAttachment,
 }
 
 /// <summary>A finished PDF or the reason there is none. A document that cannot be printed is an ordinary outcome here, not an exception.</summary>

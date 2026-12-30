@@ -23,7 +23,11 @@ public class FileTests
         yield return ("letter", Letter.Make());
         yield return ("report", Report.Make(3, 80));
         yield return ("specimen", Specimen.Make([.. pictures]));
+        yield return ("electronic", ElectronicInvoice.Make());
     }
+
+    /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>
+    internal static PdfStandard[] Standards(Document document) => document.Attachments.Count > 0 ? [PdfStandard.PdfA3b, PdfStandard.PdfA3u] : Enum.GetValues<PdfStandard>();
 
     /// <summary>
     /// The heart of the promise: the same bytes on every system, processor and version of .NET. When a change is meant to alter the files, run once with
@@ -34,7 +38,7 @@ public class FileTests
     {
         var sums = new StringBuilder();
         foreach (var (name, document) in Samples())
-            foreach (var standard in Enum.GetValues<PdfStandard>())
+            foreach (var standard in Standards(document))
                 sums.Append(name).Append('-').Append(standard).Append(' ').Append(Convert.ToHexStringLower(SHA256.HashData(document.Print(new() { Standard = standard }).Bytes))).Append('\n');
         if (Environment.GetEnvironmentVariable("DRUK_GOLDEN") is { Length: > 0 } path) File.WriteAllText(path, sums.ToString());
         else Assert.Equal(Encoding.UTF8.GetString(PictureTests.File("golden.txt")).ReplaceLineEndings("\n"), sums.ToString());

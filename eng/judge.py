@@ -4,8 +4,9 @@
     python eng/judge.py folder [pictures]
 
     qpdf        the structure of every file
-    veraPDF     PDF/A-2b and PDF/A-2u, for files named so and for every file with a picture
-    Poppler     draws every file without a complaint; its text is the text that went in
+    veraPDF     PDF/A-2b, 2u, 3b and 3u, for files named so and for every file with a picture
+    Poppler     draws every file without a complaint; its text and attached files are what went in
+    Mustang     the electronic invoice, its XML and what the file says about it; only with MUSTANG set to Mustang-CLI.jar
     HarfBuzz    kerning of every pair of letters
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
@@ -19,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
@@ -56,6 +58,22 @@ def archive(flavour, files):
 
 
 passed = []
+
+
+def attached(file):
+    wanted = {one.name: one.read_bytes() for one in file.with_suffix("").iterdir()}
+    with tempfile.TemporaryDirectory() as folder:
+        _, said = run("pdfdetach", "-saveall", "-enc", "UTF-8", "-o", folder, file)
+        found = {one.name: one.read_bytes() for one in Path(folder).iterdir()}
+    if said or found != wanted:
+        return f"attached: {file.name}: {said[:200]} {sorted(name for name in wanted.keys() | found.keys() if wanted.get(name) != found.get(name))[:5]}"
+    return None
+
+
+def invoice(file):
+    code, said = run("java", "-jar", os.environ["MUSTANG"], "--action", "validate", "--source", file, "--disable-file-logging")
+    answers = re.findall(r'<summary status="(\w+)"', said)  # of the PDF, of the XML and of both
+    return None if code == 0 and answers == ["valid"] * 3 else f"Mustang: {file.name}: {code} {answers} {re.findall('<error.*', said)[:3]}"
 
 
 def text(file):
@@ -183,6 +201,11 @@ def main():
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
         texts = sorted((folder / "text").glob("*.pdf"))
         jobs.append(("texts", threads.map(text, texts), len(texts)))
+        holders = sorted((folder / "attached").glob("*.pdf"))
+        jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
+        if "MUSTANG" in os.environ:
+            invoices = [file for file in holders if file.stem.startswith("electronic")]
+            jobs.append(("electronic invoice", threads.map(invoice, invoices), len(invoices)))
         codes = sorted((folder / "codes").glob("*.txt"))
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
         jobs.append(("colour profile", processes.map(profile, [folder / "samples" / "srgb.icc"]), 1))
@@ -193,7 +216,7 @@ def main():
             sources = Path(sys.argv[2])
             drawn = sorted((folder / "pictures").glob("*.pdf"))
             jobs.append(("pictures", processes.map(picture, [(file, sources / file.stem) for file in drawn], chunksize=8), len(drawn)))
-        for flavour in ("2b", "2u"):
+        for flavour in ("2b", "2u", "3b", "3u"):
             files = [file for file in every if file.stem.endswith("PdfA" + flavour) or (file.parent.name, flavour) in (("pictures", "2b"), ("text", "2u"))]
             jobs.append((f"files as PDF/A-{flavour}", threads.submit(archive, flavour, files), len(files)))
         for name, results, count in jobs:

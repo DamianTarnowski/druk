@@ -9,6 +9,7 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 | Layout: columns, rows, frames, lists, tables, headers and footers, watermarks, keeping things together | done |
 | Pictures: JPEG as it is, PNG, raw pixels, colour profiles; QR codes of every size | done |
 | PDF 1.7, PDF/A-2b, PDF/A-2u, bookmarks, links, metadata | done |
+| PDF/A-3 with attached files, invoices with their data as XML (Factur-X, ZUGFeRD 2) | done |
 | Own compression, so that files are the same everywhere | done |
 | Use in real programs | under way |
 
@@ -16,9 +17,8 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 
 1. First users: letters and invoices of real programs move over, and what they miss comes first.
 2. First package on NuGet.
-3. PDF/A-3 with an attached file, for invoices that carry their own data as XML (Factur-X, ZUGFeRD).
-4. Tagged PDF (PDF/UA), so that a screen reader knows a heading from a table. Much of what it needs is in the model; what an image or a merged cell means is not.
-5. Text cut to a number of lines, hyphenation, fonts with PostScript outlines, digital signatures.
+3. Tagged PDF (PDF/UA), so that a screen reader knows a heading from a table. Much of what it needs is in the model; what an image or a merged cell means is not.
+4. Text cut to a number of lines, hyphenation, fonts with PostScript outlines, digital signatures.
 
 ## Who checks the files
 
@@ -26,14 +26,18 @@ Tests compare Druk with what we think is right. `eng/judge.py` shows its output 
 
 | Judge | What it looked at | Result |
 |---|---|---|
-| veraPDF 1.30 | 181 files as PDF/A-2b, 9 as PDF/A-2u | all pass |
-| qpdf 11.9, Poppler | structure and drawing of 375 files | no error and no warning |
+| veraPDF 1.30 | 181 files as PDF/A-2b, 9 as 2u, 8 as 3b, 6 as 3u | all pass |
+| qpdf 11.9, Poppler | structure and drawing of 389 files | no error and no warning |
 | Poppler | text of 4 documents, taken out again, in prose with every space | the text that went in |
+| Poppler | 41 attached files in 2 documents, taken out again | the bytes that went in |
+| Mustang 2.27 | an invoice as Factur-X with the EN 16931 profile: the file, the XML and what the file says about it | valid |
 | HarfBuzz | kerning of pairs of Latin, Cyrillic and Greek letters in 20 fonts | the same |
 | fontTools | outlines and widths in the cut-down fonts, 20 fonts | the same |
 | zxing-cpp | 160 QR codes: versions 1 to 40, four levels each, as modules and from a page drawn by PDFium | all read |
 | PDFium | 176 pictures: PngSuite and JPEG files of every kind | at most 3 of 255 per channel from what Pillow shows |
 | Little CMS | the sRGB profile we put into PDF/A | agrees with its own |
+
+For the other profiles of Factur-X we compared what the file says about its attachment with what Mustang writes itself: the same words in all six. We did not check whole invoices in them.
 
 What goes in broken is tested as well: 1500 random documents, 1500 damaged fonts and over a thousand damaged pictures in every run of the tests, and fonts made to ask for endless work. All end in a file or a refusal. In the random documents that print, no letter is missing or doubled, nothing lies on anything else and nothing leaves the page.
 
