@@ -65,7 +65,7 @@ internal sealed class DocxPress
                 foreach (var item in row.Items) if (HasContents(item?.Content, depth + 1, effort)) return true;
                 return false;
             case Table table:
-                foreach (var rows in (ReadOnlySpan<IReadOnlyList<TableRow>>)[table.Header, table.Rows])
+                foreach (var rows in (ReadOnlySpan<IReadOnlyList<TableRow>>)[table.Header, table.Rows, table.Footer?.Invoke(new(0, table.Rows.Count, true)) ?? []])
                     foreach (var row in rows)
                         if (row is not null) foreach (var cell in row.Cells) if (cell?.Content is not null and not Paragraph && HasContents(cell.Content, depth + 1, effort)) return true;
                 return false;

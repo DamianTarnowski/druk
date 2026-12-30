@@ -65,7 +65,9 @@ public class DocxTests
         var refused = new System.Collections.Concurrent.ConcurrentBag<string>();
         Parallel.For(0, 1500, seed =>
         {
-            var result = RefusalTests.Any(seed, picture).Document.ToDocx();
+            var document = RefusalTests.Any(seed, picture).Document;
+            if (seed % 3 == 0) document = document with { Body = [new Contents(), .. document.Body] };
+            var result = document.ToDocx();
             if (result is not DocxResult.Done done)
             {
                 refused.Add($"seed {seed}: {result}");
@@ -73,6 +75,9 @@ public class DocxTests
             }
             Interlocked.Increment(ref written);
             Validate(done.Bytes, $"seed {seed}");
+            var names = Body(done).Descendants(W + "bookmarkStart").Select(one => Value(one, "name")!).ToHashSet();
+            Assert.All(Body(done).Descendants(W + "hyperlink"), one => Assert.Contains(Value(one, "anchor")!, names));
+            Assert.Equal(done.Bytes, Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes);
         });
         Assert.True(written > 1400, $"Only {written} were written.\n{string.Join('\n', refused.Take(20))}");
     }
@@ -86,10 +91,10 @@ public class DocxTests
         Assert.Equal("0", Value(styles["Heading1"].Descendants(W + "outlineLvl").Single()));
         Assert.Equal("120", Value(styles["Normal"].Descendants(W + "spacing").Single(), "after"));
         var paragraphs = Body(done).Elements(W + "p").ToArray();
-        Assert.Equal(["Heading1", null, "Heading2", "Heading3"], paragraphs.Select(one => Value(one.Descendants(W + "pStyle").SingleOrDefault())));
+        Assert.Equal(["Heading1", null, "Heading2", "TOCHeading"], paragraphs.Select(one => Value(one.Descendants(W + "pStyle").SingleOrDefault())));
         Assert.Equal(["One", "Text", "Two", "Three"], paragraphs.Select(Said));
         Assert.Equal("center", Value(paragraphs[2].Descendants(W + "jc").Single()));
-        Assert.Equal("9", Value(paragraphs[3].Descendants(W + "outlineLvl").Single())); // text, and not in the list of headings
+        Assert.Equal("9", Value(styles["TOCHeading"].Descendants(W + "outlineLvl").Single())); // text, and not in the list of headings
         // A plain paragraph says nothing about itself, so a change of the style changes it.
         Assert.Empty(paragraphs[1].Element(W + "pPr")!.Elements());
         Assert.Equal("pl-PL", Value(Part(done, "word/styles.xml").Descendants(W + "lang").Single()));
@@ -343,6 +348,165 @@ public class DocxTests
         var missing = done.Changes.Single(one => one.Kind == DocxChangeKind.Character);
         Assert.Equal(("Body[2]", 2), (missing.Where, missing.Count));
         Assert.Equal("Body[3].Blocks[0]", done.Changes.Single(one => one.Kind == DocxChangeKind.Width).Where);
+    }
+
+    private static (string? Kind, string? Leader, int Place)[] Tabs(XElement element) =>
+        [.. element.Descendants(W + "tab").Where(one => one.Parent!.Name == W + "tabs").Select(one => (Value(one), Value(one, "leader"), int.Parse(Value(one, "pos")!)))];
+
+    [Fact]
+    public void What_fills_a_line_is_a_tab_stop()
+    {
+        var done = Word(Document(new Paragraph("a", new Leader(), "b"), new Paragraph("Date ", new Leader('_'), " Name ", new Leader(' ')), new Column(new Paragraph(new Leader('*')), new Paragraph("a", new Leader(), "\nb", new Leader('-'), "c", new Leader('-'), "d"))) with { Page = new() { Width = 240, Height = 300, Margins = 20 } });
+        var paragraphs = Body(done).Elements(W + "p").ToArray();
+        Assert.Equal([("right", "dot", 4000)], Tabs(paragraphs[0]));
+        Assert.Equal("a\tb", Said(paragraphs[0]));
+        var two = Tabs(paragraphs[1]);
+        Assert.Equal([("left", "underscore"), ("right", "none")], two.Select(one => (one.Kind, one.Leader)));
+        Assert.InRange(two[0].Place, 1900, 2400);
+        Assert.Equal([("right", "middleDot", 4000)], Tabs(paragraphs[2]));
+        Assert.Equal([("right", "dot", 4000)], Tabs(paragraphs[3]));
+        Assert.Equal([(DocxChangeKind.Leader, "Body[2].Blocks[0]"), (DocxChangeKind.Leader, "Body[2].Blocks[1]")], done.Changes.Select(one => (one.Kind, one.Where)));
+    }
+
+    [Fact]
+    public void A_list_of_contents_is_a_field_with_the_lines_in_it()
+    {
+        var document = Document(new Contents { Levels = 2, Styles = [TextStyle.Strong, new() { Size = 8 }], Indent = 10, Gap = 4 }, new Paragraph("See page ", new PageOf("here"), "."), new PageBreak(), new Heading(1, "One"), new PageBreak(), new Heading(2, "Two") { Id = "here" }, new Heading(3, "Three"),
+            new Heading(1, "Not here") { Bookmark = false }, new FirstThatFits(new Heading(1, "Nor here")), new Table(100) { Header = [new(new Heading(2, "In a table"))] });
+        var done = Word(document);
+        Assert.Empty(done.Changes);
+        var paragraphs = Body(done).Elements(W + "p").ToArray();
+        Assert.Equal(["One\t2", "Two\t3", "In a table\t3", "", "See page 3."], paragraphs.Take(5).Select(Said));
+        Assert.Equal(["Toc1", "Toc2", "Toc2", null], paragraphs.Take(4).Select(one => Value(one.Descendants(W + "pStyle").SingleOrDefault())));
+        var fields = Body(done).Descendants(W + "instrText").Select(one => one.Value.Trim()).ToArray();
+        Assert.Equal("TOC \\o \"1-2\" \\h \\z \\u", fields[0]);
+        Assert.Equal("PAGEREF here", fields[^1]);
+        Assert.Equal(fields.Length * 3, Body(done).Descendants(W + "fldChar").Count());
+        var names = Body(done).Descendants(W + "bookmarkStart").Select(one => Value(one, "name")).ToArray();
+        Assert.Equal(["_Toc000000001", "here", "_Toc000000002", "_Toc000000003", "_Toc000000005"], names);
+        Assert.Equal(["_Toc000000001", "_Toc000000002", "_Toc000000005"], Body(done).Descendants(W + "hyperlink").Select(one => Value(one, "anchor")));
+        var style = Part(done, "word/styles.xml").Elements(W + "style").Single(one => Value(one, "styleId") == "Toc2");
+        Assert.Equal(("toc 2", "200", "80"), (Value(style.Element(W + "name")), Value(style.Descendants(W + "ind").Single(), "left"), Value(style.Descendants(W + "spacing").Single(), "after")));
+        Assert.Equal([("right", "dot")], Tabs(style).Select(one => (one.Kind, one.Leader)));
+        Assert.Empty(Part(done, "word/settings.xml").Elements(W + "updateFields"));
+        // A list with no headings is nothing, and one in a document that cannot be printed leaves the counting to Word.
+        Assert.Equal("a", Said(Body(Word(Document(new Contents(), "a")))));
+        done = Word(Document(new Table(300, 300) { Rows = [new("a", "b")] }, new Paragraph(new PageOf("c")), new Heading(1, "c") { Id = "c" }) with { Page = PageSetup.A5 });
+        Assert.Equal("ab1c", Said(Body(done)));
+        Assert.Single(Part(done, "word/settings.xml").Elements(W + "updateFields"));
+        Assert.Equal(DocxRejection.WrongLink, Refuse(Document(new Paragraph(new PageOf("nowhere")))));
+        Assert.Equal(DocxRejection.WrongLink, Refuse(Document(new Paragraph(new PageOf("")))));
+    }
+
+    [Fact]
+    public void The_variant_is_the_one_that_fits()
+    {
+        static string Chosen(Block block) => Said(Body(Word(Document(block) with { Page = new() { Width = 140, Height = 300, Margins = 20 } })));
+        var wide = new Paragraph("Wwwwwwwwwwwwwwwwwwwwwwww");
+        Assert.Equal("b", Chosen(new FirstThatFits(wide, "b", "c")));
+        Assert.Equal("b", Chosen(new FirstThatFits(new Table(200) { Rows = [new("a")] }, "b")));
+        Assert.Equal(Said(new XElement("a", new XElement(W + "t", "Wwwwwwwwwwwwwwwwwwwwwwww"))), Chosen(new FirstThatFits(wide, wide)));
+        Assert.Equal("b", Chosen(new FirstThatFits("a\na\na", "b") { MaxHeight = 20 }));
+        Assert.Equal("a\na", Chosen(new Column(new FirstThatFits("a\na", "b") { MaxHeight = 40 })));
+        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new FirstThatFits())));
+        Assert.Equal("Body[0].Variants[1]", Assert.IsType<DocxResult.Rejected>(Document(new FirstThatFits(new Table(2000) { Rows = [new("a")] }, new Paragraph("a") { SpaceBefore = -1 })).ToDocx()).Where);
+    }
+
+    [Fact]
+    public void Text_may_be_whole_foreign_or_divided()
+    {
+        var hyphenation = Hyphenations.Polish;
+        var done = Word(Document(new Paragraph("aa ", new Text("1\u00AD-2 3\t4", new() { Unbroken = true }), new Text("five", new() { Language = "en-GB" })), new Paragraph("b") { Style = new() { Hyphenation = hyphenation } }) with { Language = "pl" });
+        var runs = Body(done).Descendants(W + "r").ToArray();
+        Assert.Equal("aa 12\u00A03\u00A04five", Said(runs[0].Parent!));
+        Assert.Single(runs[1].Descendants(W + "noBreakHyphen"));
+        Assert.Empty(runs[1].Descendants(W + "softHyphen"));
+        Assert.Single(runs[1].Descendants(W + "noProof"));
+        Assert.Equal("en-GB", Value(runs[2].Descendants(W + "lang").Single()));
+        // Only the second paragraph has its words divided: the style says no, and it says yes.
+        Assert.Single(Part(done, "word/settings.xml").Elements(W + "autoHyphenation"));
+        Assert.Null(Value(Part(done, "word/styles.xml").Descendants(W + "suppressAutoHyphens").Single()));
+        Assert.Equal("0", Value(Body(done).Descendants(W + "suppressAutoHyphens").Single()));
+        Assert.Empty(done.Changes);
+        var all = Document("a", new Paragraph("b") { Style = new() { Hyphenation = Hyphenation.Load("a1b") } }) with { Style = new() { Hyphenation = hyphenation } };
+        Assert.Empty(Body(Word(all)).Descendants(W + "suppressAutoHyphens"));
+        Assert.Empty(Part(Word(Document("a")), "word/settings.xml").Elements(W + "autoHyphenation"));
+        Assert.Equal(DocxChangeKind.Hyphenation, Assert.Single(Word(Document(new Paragraph("a", new Text("b", new() { Hyphenation = hyphenation })))).Changes).Kind);
+        Assert.Equal(DocxChangeKind.Language, Assert.Single(Word(Document(new Paragraph(new Text("b", new() { Language = "po polsku" })))).Changes).Kind);
+    }
+
+    [Fact]
+    public void Columns_have_looks_names_and_numbers_in_line()
+    {
+        var done = Word(Document(new Table(new TableColumn(100) { NamesRows = true, Style = TextStyle.Strong }, new TableColumn(100) { LineUpAt = ',' }, new TableColumn(100, Align.Right) { LineUpAt = '/' })
+        {
+            Padding = 0, Header = [new("H", "1,5", "I")], Rows = [new("a", "12,75 kg", "1/2"), new(new Cell("b") { Style = new() { Bold = false } }, "3", new("4") { Align = Align.Centre })],
+        }));
+        Assert.Equal(("1", "1"), (Value(Body(done).Descendants(W + "tblLook").Single(), "firstColumn"), Value(Body(done).Descendants(W + "tblLook").Single(), "firstRow")));
+        var cells = Body(done).Descendants(W + "tc").ToArray();
+        Assert.Empty(Tabs(cells[1]));
+        var tab = Assert.Single(Tabs(cells[4]));
+        Assert.Equal(tab, Assert.Single(Tabs(cells[7])));
+        Assert.Equal("decimal", tab.Kind);
+        Assert.InRange(tab.Place, 1200, 1500);
+        Assert.Equal(["right", "center"], [Value(cells[5].Descendants(W + "jc").Single()), Value(cells[8].Descendants(W + "jc").Single())]);
+        var styles = Part(done, "word/styles.xml").Elements(W + "style").ToDictionary(one => Value(one, "styleId")!);
+        Assert.Equal([true, false, false], new[] { cells[3], cells[4], cells[6] }.Select(cell => styles[Value(cell.Descendants(W + "pStyle").Single())!].Descendants(W + "b").Any()));
+        var change = Assert.Single(done.Changes);
+        Assert.Equal((DocxChangeKind.LineUp, "Body[0].Rows[0].Cells[2]"), (change.Kind, change.Where));
+    }
+
+    [Fact]
+    public void The_footer_of_a_table_is_its_last_rows()
+    {
+        var line = new Line(1, Colour.Black);
+        var table = new Table(100, 100) { Rows = [new("a", "1"), new("b", "2")], FooterLine = line, FooterBackground = Colour.Hex("#112233"), Footer = part => [new(part.IsLast ? "all" : "so far", $"{part.End}")] };
+        var done = Word(Document(table));
+        var rows = Body(done).Descendants(W + "tr").ToArray();
+        Assert.Equal(["a1", "b2", "all2"], rows.Select(Said));
+        Assert.Equal(["112233", "112233"], rows[2].Descendants(W + "shd").Select(one => Value(one, "fill")));
+        Assert.Equal("TableFooter", Value(rows[2].Descendants(W + "pStyle").First()));
+        Assert.Equal(["8", "8"], rows[1].Descendants(W + "bottom").Select(one => Value(one, "sz")));
+        Assert.Equal(DocxChangeKind.TableFooter, Assert.Single(done.Changes).Kind);
+        Assert.Empty(Word(Document(table with { Footer = part => part.IsLast ? [new("all", "")] : [] })).Changes);
+        Assert.Equal("a1b2", Said(Body(Word(Document(table with { Footer = _ => null! })))));
+        Assert.Equal("all0", Said(Body(Word(Document(table with { Rows = [] })))));
+        Assert.Equal(DocxRejection.WrongTable, Refuse(Document(table with { Footer = _ => [null!] })));
+        Assert.Equal(DocxRejection.WrongTable, Refuse(Document(table with { Footer = _ => [new("a")] })));
+        var lined = new Table(50, new TableColumn(100) { LineUpAt = ',' }) { Rows = [new("a", "1,25"), new("b", "10,5")], Footer = _ => [new("c", "11,75"), new("d", "1,23456")] };
+        var tabs = Body(Word(Document(lined))).Descendants(W + "tr").Select(row => Tabs(row).Single().Place).ToArray();
+        Assert.Equal((tabs[0], tabs[0]), (tabs[1], tabs[2]));
+        Assert.True(tabs[3] < tabs[0]); // it has more behind the comma than the rows, and stays in its cell
+    }
+
+    [Fact]
+    public void A_block_that_wants_lines_keeps_the_end_of_what_is_above()
+    {
+        var done = Word(Document("a", "b", new Column(new Paragraph("c") { LinesBefore = 2 }), new Paragraph("d d d d") { MaxLines = 1 }, new Paragraph("e\ne") { MaxLines = 1 }, new Paragraph("f") { LinesBefore = 3 }));
+        Assert.Equal([0, 1, 0, 0, 1, 0], Body(done).Elements(W + "p").Select(one => one.Descendants(W + "keepNext").Count()));
+        Assert.Equal([(DocxChangeKind.MaxLines, "Body[4]"), (DocxChangeKind.LinesTogether, "Body[5]")], done.Changes.Select(one => (one.Kind, one.Where)));
+        Assert.Equal(DocxRejection.WrongNumber, Refuse(Document(new Paragraph("a") { MaxLines = 0 })));
+        Assert.Equal(DocxRejection.WrongNumber, Refuse(Document(new Paragraph("a") { LinesBefore = -1 })));
+    }
+
+    [Fact]
+    public void Pictures_say_what_they_show_or_that_they_show_nothing()
+    {
+        var picture = Picture.FromPixels(1, 1, new byte[4]);
+        var done = Word(Document(new Image(picture) { Description = "a dot" }, new Image(picture) { Description = "" }, new Image(picture), new QrCode("x"), new QrCode("x") { Description = "the way in" }));
+        var about = Body(done).Descendants().Where(one => one.Name.LocalName == "docPr").ToArray();
+        Assert.Equal(["a dot", null, null, "x", "the way in"], about.Select(one => one.Attribute("descr")?.Value));
+        Assert.Equal([0, 1, 0, 0, 0], about.Select(one => one.Descendants().Count(inside => inside.Name.LocalName == "decorative" && inside.Attribute("val")!.Value == "1")));
+    }
+
+    [Fact]
+    public void A_font_with_PostScript_outlines_goes_by_its_name_too()
+    {
+        var font = OutlineTests.Capitals(numbered: false);
+        var done = Word(Document("LOT VIA") with { Font = new(font), Headings = [] });
+        Assert.Equal(font.Family ?? font.Name, Value(Part(done, "word/fontTable.xml").Elements().Single(), "name"));
+        Assert.Equal("LOT VIA", Said(Body(done)));
+        Assert.Empty(done.Changes);
     }
 
     [Fact]

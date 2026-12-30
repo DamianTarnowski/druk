@@ -18,7 +18,8 @@ internal sealed partial class Flow
     {
         var builder = new TableBuilder(_builder, table, place.Width, place.Around);
         var (header, body) = builder.Arrange();
-        if (header.Length + body.Length == 0)
+        var (foot, footer) = builder.LastFooter(out var others);
+        if (header.Length + body.Length + footer.Length == 0)
         {
             _room += before + after;
             return;
@@ -28,28 +29,38 @@ internal sealed partial class Flow
         BeforeTable(place, before);
         var grid = OpenTable(place.Left, widths, new(Border.Of(table.TopLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), Border.Of(table.BottomLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), null),
             Border.Of(table.RowLine, _notes), Border.Of(table.ColumnLine, _notes), table.Padding, names: table.Columns[0].NamesRows, header: header.Length > 0);
-        var line = body.Length > 0 ? table.HeaderLine : null;
+        if (others) _notes.Add(DocxChangeKind.TableFooter, "The footer of a table stands only at its end. Those of the pages before are only in the PDF, because Word does not count what stands on a page.");
+        var line = body.Length + footer.Length > 0 ? table.HeaderLine : null;
+        var lower = foot.FirstOrDefault()?.LineAbove ?? (footer.Length > 0 ? table.FooterLine : null);
         builder.LineUp(body);
-        Rows(table, builder, table.Header, header, grid, place.With(table.HeaderStyle), "Table Heading", null, table.Rows.FirstOrDefault()?.LineAbove ?? line, body.Length > 0 || next);
-        Rows(table, builder, table.Rows, body, grid, place, "Table Text", header.Length > 0 ? line : null, null, next);
+        Rows(table, builder, TableBuilder.Zone.Header, table.Header, header, grid, place.With(table.HeaderStyle), null, table.Rows.FirstOrDefault()?.LineAbove ?? (body.Length == 0 ? lower : null) ?? line, body.Length + footer.Length > 0 || next);
+        Rows(table, builder, TableBuilder.Zone.Body, table.Rows, body, grid, place, header.Length > 0 ? line : null, lower, footer.Length > 0 || next);
+        _choices++; // headings in it are not in a list of contents either
+        Rows(table, builder, TableBuilder.Zone.Footer, foot, footer, grid, place.With(table.FooterStyle), header.Length + body.Length == 0 ? null : table.FooterLine ?? (body.Length == 0 ? line : null), null, next);
+        _choices--;
         CloseTable(after);
     }
 
-    /// <summary>The header or the rest of a table.</summary>
+    /// <summary>The header, the rows or the footer of a table.</summary>
     /// <param name="table">The table.</param>
     /// <param name="builder">What has laid it out.</param>
-    /// <param name="rows">Its rows.</param>
+    /// <param name="zone">Which of the three.</param>
+    /// <param name="rows">The rows.</param>
     /// <param name="places">Their cells in their places.</param>
     /// <param name="grid">Widths of the columns.</param>
     /// <param name="place">What cells take from around them.</param>
-    /// <param name="style">The name for the style of text.</param>
     /// <param name="above">The line above the first row, unless it has its own.</param>
     /// <param name="below">The line below the last row.</param>
     /// <param name="next">Whether the last row stays with what follows.</param>
-    private void Rows(Table table, TableBuilder builder, IReadOnlyList<TableRow> rows, List<TableBuilder.Place>[] places, int[] grid, Place place, string style, Line? above, Line? below, bool next)
+    private void Rows(Table table, TableBuilder builder, TableBuilder.Zone zone, IReadOnlyList<TableRow> rows, List<TableBuilder.Place>[] places, int[] grid, Place place, Line? above, Line? below, bool next)
     {
-        var header = ReferenceEquals(rows, table.Header);
-        var name = header ? nameof(Druk.Table.Header) : nameof(Druk.Table.Rows);
+        var header = zone == TableBuilder.Zone.Header;
+        var (name, style) = zone switch
+        {
+            TableBuilder.Zone.Header => (nameof(Druk.Table.Header), "Table Heading"),
+            TableBuilder.Zone.Body => (nameof(Druk.Table.Rows), "Table Text"),
+            _ => (nameof(Druk.Table.Footer), "Table Footer"),
+        };
         var taken = new Taken[grid.Length];
         var columns = header ? [] : table.Columns.Select(column => column.Style is null ? place : place.With(column.Style)).ToArray();
         var group = 0; // the row after the last one that a cell reaches into from here
@@ -59,7 +70,7 @@ internal sealed partial class Flow
             var end = row == rows.Count - 1;
             var keep = end ? next : place.Together || group > row + 1 || rows[row].KeepWithNext || rows[row + 1].KeepWithPrevious || header;
             var look = place.With(rows[row].Style);
-            var behind = rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null);
+            var behind = rows[row].Background ?? zone switch { TableBuilder.Zone.Header => table.HeaderBackground, TableBuilder.Zone.Footer => table.FooterBackground, _ => row % 2 == 1 ? table.Stripe : null };
             var fill = behind is { } colour ? _notes.Solid(colour) : (int?)null;
             var top = Edge(rows[row].LineAbove ?? (row == 0 ? above : null));
             var bottom = Edge(end ? below : rows[row + 1].LineAbove);
@@ -76,13 +87,14 @@ internal sealed partial class Flow
                     column += higher.Cell.Columns;
                     continue;
                 }
-                var (_, cell, index) = places[row][at++];
+                var here = places[row][at++];
+                var (_, cell, index) = here;
                 _path.Add(new(name, row, nameof(TableRow.Cells), index));
                 var own = cell.Background is { } mine ? _notes.Solid(mine) : fill;
                 Open(cell, cell.Rows > 1 ? "restart" : null, new(top, null, cell.Rows == 1 ? bottom : null, null, null), own);
                 var around = header || table.Columns[column].Style is null ? look : columns[column].With(rows[row].Style);
                 var inside = around.With(cell.Style, cell.Align ?? table.Columns[column].Align).Cell(Sum(column, cell.Columns) / 20.0 - table.Padding.Across, keep);
-                if (!header && builder.Tail(row, column) is { } tail) inside = LineUp(inside, table.Columns[column].LineUpAt!.Value, tail);
+                if (builder.Behind(zone, rows[row], row, here) is { } tail) inside = LineUp(inside, table.Columns[column].LineUpAt!.Value, tail);
                 Cell(cell.Content, inside with { Style = shared.Style(style, inside.Around.Style, 0) }, keep);
                 part.End();
                 _path.RemoveAt(_path.Count - 1);

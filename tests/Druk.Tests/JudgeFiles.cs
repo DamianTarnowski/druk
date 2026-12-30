@@ -135,15 +135,15 @@ public class JudgeFiles
         foreach (var (name, document) in FileTests.Samples())
         {
             Write(name, document);
-            Write("text-" + name, document with { Page = document.Page with { Header = null, FirstHeader = null, Footer = null, FirstFooter = null, Watermark = null }, Body = [.. document.Body.Select(block => block is PageBreak { Page: { } page } ? new PageBreak(page with { Header = null, Footer = null, Watermark = null }) : block)] });
+            Write("text-" + name, document with { Page = document.Page with { Header = null, FirstHeader = null, Footer = null, FirstFooter = null, Watermark = null }, Body = [.. document.Body.Select(AsInWord)] });
             var headers = document.Body.OfType<Table>().Where(table => table.Header.Count > 0).Select(table => string.Concat(table.Header.SelectMany(row => row.Cells).Select(cell => Plain(cell.Content))));
             File.WriteAllText(Path.Combine(folder, $"text-{name}.repeats"), string.Join('\n', headers));
             File.WriteAllText(Path.Combine(folder, $"{name}.json"), JsonSerializer.Serialize(new
             {
                 title = document.Title,
                 author = document.Author ?? "",
-                headings = document.Body.OfType<Heading>().Select(heading => new { level = heading.Level, text = Plain(heading) }),
-                tables = document.Body.OfType<Table>().Select(table => new { rows = table.Header.Count + table.Rows.Count, columns = table.Columns.Count }),
+                headings = document.Body.OfType<Heading>().Where(heading => heading.Bookmark).Select(heading => new { level = heading.Level, text = Plain(heading) }),
+                tables = document.Body.OfType<Table>().Select(table => new { rows = table.Header.Count + table.Rows.Count + (table.Footer?.Invoke(new(0, table.Rows.Count, true)).Count ?? 0), columns = table.Columns.Count }),
                 sections = document.Body.OfType<PageBreak>().Where(one => one.Page is not null).Select(one => one.Page!).Prepend(document.Page).Select(page => new { width = page.Width, height = page.Height }),
             }));
         }
@@ -166,6 +166,19 @@ public class JudgeFiles
             File.WriteAllBytes(Path.Combine(folder, name + ".docx"), DocxTests.Word(document).Bytes);
             File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), (document with { Attachments = [] }).Print().Bytes);
         }
+
+        // The same text for both: nothing that is on every page, and no line that only the PDF leaves out.
+        static Block AsInWord(Block block) => block switch
+        {
+            PageBreak { Page: { } page } => new PageBreak(page with { Header = null, Footer = null, Watermark = null }),
+            Table table => table with
+            {
+                Rows = [.. table.Rows.Select(row => new TableRow([.. row.Cells.Select(cell => cell.Content is Paragraph { MaxLines: not null } text ? cell with { Content = text with { MaxLines = null } } : cell)])
+                    { KeepWithNext = row.KeepWithNext, KeepWithPrevious = row.KeepWithPrevious, Style = row.Style, LineAbove = row.LineAbove, Background = row.Background })],
+                Footer = table.Footer is { } footer ? part => part.IsLast ? footer(part) : [] : null,
+            },
+            _ => block,
+        };
 
         static string Plain(Block? block) => string.Concat((block switch { Paragraph one => one.Content, Heading one => one.Content, _ => [] }).Select(inline => inline is Text text ? text.Value : ""));
     }

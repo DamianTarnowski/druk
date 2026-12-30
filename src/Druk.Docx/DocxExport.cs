@@ -127,6 +127,9 @@ public enum DocxChangeKind
 
     /// <summary>Words were to be divided in a part of a paragraph, where Word has one answer for all of it.</summary>
     Hyphenation,
+
+    /// <summary>A table has its footer only at its end. On the other pages it is only in the PDF, because Word does not count what stands on a page.</summary>
+    TableFooter,
 }
 
 /// <summary>Something the file shows otherwise than the document asks.</summary>

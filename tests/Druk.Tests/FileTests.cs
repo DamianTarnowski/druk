@@ -25,6 +25,7 @@ public class FileTests
         yield return ("specimen", Specimen.Make([.. pictures]));
         yield return ("electronic", ElectronicInvoice.Make());
         yield return ("handbook", Handbook.Make());
+        yield return ("statement", Statement.Make());
         // Fonts with PostScript outlines, one whose glyphs have names and one whose glyphs have numbers.
         yield return ("outlines", Document([.. new[] { 48, 24, 12 }.SelectMany(size => new[] { false, true }.Select(numbered =>
             (Block)new Paragraph("LOT VIA AVIÓN, NOVI LATINO") { Style = new() { Size = size, Font = new(OutlineTests.Capitals(numbered)) } }))]) with { Fallback = [Fonts.Liberation.Sans], Title = "Outlines", Language = "pl" });

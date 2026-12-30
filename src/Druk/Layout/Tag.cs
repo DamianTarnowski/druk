@@ -30,7 +30,7 @@ internal sealed class Tag
 
     public string Kind { get; }
 
-    public Tag? Parent { get; }
+    public Tag? Parent { get; private set; }
 
     /// <summary>The rest of its dictionary, ready for the file.</summary>
     public string About { get; set; }
@@ -53,6 +53,13 @@ internal sealed class Tag
     public bool IsEmpty => Kind is not ("TR" or "TD" or "TH") && _kids.TrueForAll(kid => kid.Element is { IsEmpty: true });
 
     public void Add(int page, int number, bool isObject) => _kids.Add(new(null, page, number, isObject));
+
+    /// <summary>Takes an element that was made on its own, because nobody knew yet whether it would be printed.</summary>
+    public void Adopt(Tag child)
+    {
+        child.Parent = this;
+        _kids.Add(new(child, 0, 0, false));
+    }
 
     /// <summary>Drops the elements after the first so many, because what they were made for is not going to be printed.</summary>
     public void Forget(int from) => _kids.RemoveRange(from, _kids.Count - from);

@@ -15,7 +15,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     /// <summary>By how much a cell ends before the edge of its column, so that its number stands under the others.</summary>
     private Dictionary<(int Row, int Column), double>? _lacks;
 
-    private double[]? _tails; // the most that is behind that character in each column
+    private double[] _behind = []; // how much there is at the most behind the character that the numbers of a column stand with
+
+    public enum Zone { Header, Body, Footer }
 
     /// <summary>The cells in their places.</summary>
     public (List<Place>[] Header, List<Place>[] Body) Arrange()
@@ -38,15 +40,62 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         var headerAround = around.With(table.HeaderStyle);
         var outside = builder.Parent;
         var whole = builder.Parent = builder.Under("Table");
-        var parted = table.Header.Count > 0 && table.Rows.Count > 0; // the standard has no header without a body
-        if (parted) builder.Parent = builder.Under("THead");
-        var headerGroups = Groups(table.Header, header, edges, headerAround, header: true);
+        var parted = table.Header.Count > 0 && table.Rows.Count > 0 || table.Footer is not null; // the standard has no header without a body
+        if (parted && table.Header.Count > 0) builder.Parent = builder.Under("THead");
+        var headerGroups = Groups(table.Header, header, edges, headerAround, Zone.Header);
         builder.Parent = whole;
-        if (parted) builder.Parent = builder.Under("TBody");
-        RowGroup[] groups = [.. Groups(table.Rows, body, edges, around, header: false)];
+        if (parted && table.Rows.Count > 0) builder.Parent = builder.Under("TBody");
+        RowGroup[] groups = [.. Groups(table.Rows, body, edges, around, Zone.Body)];
         builder.Parent = outside;
         var single = headerGroups.Count == 0 ? null : headerGroups.Count == 1 ? headerGroups[0] : Merge(headerGroups);
-        return new(new(table, edges, single), groups);
+        return new(new(table, edges, single, table.Footer is null ? null : Footers(edges, whole), whole), groups);
+    }
+
+    /// <summary>What makes the footer of a part. It is asked while the document is divided into pages, long after everything around the table has been laid out.</summary>
+    private Func<TablePart, (RowGroup, Tag?)?> Footers(double[] edges, Tag? whole)
+    {
+        var place = builder.Way.ToString();
+        (TablePart Part, (RowGroup, Tag?)? Made)? last = null;
+        return part =>
+        {
+            if (last is var (known, made) && known == part) return made;
+            var (outside, length, headings) = (builder.Parent, builder.Way.Length, builder.Headings);
+            if (length == 0 && place.Length > 0) builder.Way.Enter(place);
+            var rows = FooterRows(part);
+            var element = whole is not null && part.IsLast && rows.Count > 0 ? new Tag(table.Rows.Count > 0 ? "TFoot" : "TBody", null) : null;
+            (builder.Parent, builder.Headings) = (element, -1);
+            var found = Groups(rows, Arrange(rows, "footer row"), edges, around.With(table.FooterStyle), Zone.Footer);
+            (builder.Parent, builder.Headings) = (outside, headings);
+            builder.Way.Back(length);
+            if (!part.IsLast) foreach (var group in found) foreach (var cell in group.Cells) cell.Content?.Visit(Unname);
+            var footer = found.Count == 0 ? ((RowGroup, Tag?)?)null : (found.Count == 1 ? found[0] : Merge(found), element);
+            last = (part, footer);
+            return footer;
+        };
+
+        // Only the footer that ends the table is part of the document; the others would give its names again.
+        static void Unname(Box box)
+        {
+            if (box.Marks is { } marks) box.Marks = new(null, marks.Width);
+        }
+    }
+
+    /// <summary>The rows under the last one of the table, and their cells in their places.</summary>
+    /// <param name="others">Whether there would be a footer on a page before.</param>
+    public (IReadOnlyList<TableRow> Rows, List<Place>[] Places) LastFooter(out bool others)
+    {
+        others = false;
+        if (table.Footer is null) return ([], []);
+        others = table.Rows.Count > 1 && FooterRows(new(0, table.Rows.Count - 1, false)).Count > 0;
+        var rows = FooterRows(new(0, table.Rows.Count, true));
+        return (rows, Arrange(rows, "footer row"));
+    }
+
+    private IReadOnlyList<TableRow> FooterRows(TablePart part)
+    {
+        var rows = table.Footer!(part) ?? [];
+        foreach (var row in rows) Check((row ?? throw Wrong("The footer of a table has a row that is null.")).LineAbove?.Width ?? 0, "The thickness of a line");
+        return rows;
     }
 
     public Need Measure()
@@ -60,7 +109,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         if (table.Columns.Count is 0 or > MostColumns) throw Wrong($"A table needs from 1 to {MostColumns} columns and has {table.Columns.Count}.");
         if (table.Columns.Contains(null!)) throw Wrong("A table has a column that is null.");
         Builder.CheckSides(table.Padding, "The padding of a table");
-        foreach (var line in new[] { table.RowLine, table.ColumnLine, table.Outline, table.HeaderLine, table.TopLine, table.BottomLine }) Check(line?.Width ?? 0, "The thickness of a line");
+        foreach (var line in new[] { table.RowLine, table.ColumnLine, table.Outline, table.HeaderLine, table.FooterLine, table.TopLine, table.BottomLine }) Check(line?.Width ?? 0, "The thickness of a line");
         foreach (var row in table.Header.Concat(table.Rows)) Check((row ?? throw Wrong("A table has a row that is null.")).LineAbove?.Width ?? 0, "The thickness of a line");
     }
 
@@ -110,20 +159,36 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     {
         if (_lacks is not null || !table.Columns.Any(column => column.LineUpAt is not null)) return;
         _lacks = [];
-        var most = _tails = new double[table.Columns.Count];
+        var most = new double[table.Columns.Count];
         var known = new Dictionary<(string, TextStyle), double>(); // most of them end alike
         for (var row = 0; row < body.Length; row++)
             foreach (var place in body[row])
-                if (table.Columns[place.Column].LineUpAt is { } mark && place.Cell is { Columns: 1, Align: null, Content: Paragraph { Align: null } text } && Tail(text, mark) is { } tail)
+                if (Behind(place, CellLook(around, Zone.Body, table.Rows[row], place), known) is { } own)
                 {
-                    var look = CellLook(around, false, row, place);
-                    var only = text.Content is [Text { Style: { } own }] ? new Text(tail, own) : new Text(tail);
-                    var key = (tail, look.With(text.Style).With(only.Style).Style);
-                    if (tail.Length > 0 && !known.ContainsKey(key)) known[key] = builder.Measure(new Paragraph(only) { Style = text.Style }, look).Most;
-                    _lacks[(row, place.Column)] = tail.Length > 0 ? known[key] : 0;
-                    most[place.Column] = Math.Max(most[place.Column], _lacks[(row, place.Column)]);
+                    _lacks[(row, place.Column)] = own;
+                    most[place.Column] = Math.Max(most[place.Column], own);
                 }
         foreach (var (place, own) in _lacks) _lacks[place] = most[place.Column] - own;
+        _behind = most;
+    }
+
+    /// <summary>How far before the edge of its cell a number has the character that its column lines numbers up at, or nothing when it is not one of those numbers.</summary>
+    public double? Behind(Zone zone, TableRow row, int number, Place place)
+    {
+        if (_lacks is null || zone == Zone.Header) return null;
+        if (zone == Zone.Body) return _lacks.ContainsKey((number, place.Column)) ? _behind[place.Column] : null;
+        return Behind(place, CellLook(around.With(table.FooterStyle), zone, row, place), []) is { } own ? Math.Max(own, _behind[place.Column]) : null;
+    }
+
+    /// <summary>How much of a cell stands behind the character that its column lines numbers up at, or nothing when it is not one of those numbers.</summary>
+    private double? Behind(Place place, Builder.Around look, Dictionary<(string, TextStyle), double> known)
+    {
+        if (table.Columns[place.Column].LineUpAt is not { } mark || place.Cell is not { Columns: 1, Align: null, Content: Paragraph { Align: null } text } || Tail(text, mark) is not { } tail) return null;
+        if (tail.Length == 0) return 0;
+        var only = text.Content is [Text { Style: { } own }] ? new Text(tail, own) : new Text(tail);
+        var key = (tail, look.With(text.Style).With(only.Style).Style);
+        if (!known.TryGetValue(key, out var width)) known[key] = width = builder.Measure(new Paragraph(only) { Style = text.Style }, look).Most;
+        return width;
 
         static string? Tail(Paragraph paragraph, char mark)
         {
@@ -134,26 +199,35 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         }
     }
 
-    /// <summary>How far from the edge of its cell the character stands that this number has in common with others, or nothing when the cell is not one of them.</summary>
-    public double? Tail(int row, int column) => _lacks?.ContainsKey((row, column)) == true ? _tails![column] : null;
-
     private Need[] MeasureAll(List<Place>[] header, List<Place>[] body)
     {
         LineUp(body);
         var found = new Need[table.Columns.Count];
         Array.Fill(found, new(0, table.Padding.Across, table.Padding.Across));
         var wide = new List<(Place Place, Need Need)>();
-        for (var part = 0; part < 2; part++)
+        var parts = new List<(Zone Zone, IReadOnlyList<TableRow> Rows, List<Place>[] Places, Builder.Around Look)> { (Zone.Header, table.Header, header, around.With(table.HeaderStyle)), (Zone.Body, table.Rows, body, around) };
+        if (table.Footer is not null)
         {
-            var (places, rows, look) = part == 0 ? (header, table.Header, around.With(table.HeaderStyle)) : (body, table.Rows, around);
+            // There may be other words in the footers of pages in the middle, and nobody knows yet where those end.
+            Foot(new(0, table.Rows.Count, true));
+            if (table.Rows.Count > 1) Foot(new(0, table.Rows.Count - 1, false));
+
+            void Foot(TablePart part)
+            {
+                var rows = FooterRows(part);
+                parts.Add((Zone.Footer, rows, Arrange(rows, "footer row"), around.With(table.FooterStyle)));
+            }
+        }
+        foreach (var (zone, rows, places, look) in parts)
+        {
             for (var row = 0; row < places.Length; row++)
                 foreach (var place in places[row])
                 {
                     if (place.Cell.Columns == 1 && table.Columns[place.Column].Width.Kind == WidthKind.Points) continue;
-                    Enter(part == 0, row, place.Index);
-                    var need = builder.Measure(place.Cell.Content, CellLook(look, part == 0, row, place));
+                    Enter(zone, row, place.Index);
+                    var need = builder.Measure(place.Cell.Content, CellLook(look, zone, rows[row], place));
                     Leave();
-                    if (part == 1 && _lacks?.GetValueOrDefault((row, place.Column)) is > 0 and var lack) need += lack;
+                    if (zone == Zone.Body && _lacks?.GetValueOrDefault((row, place.Column)) is > 0 and var lack) need += lack;
                     need = place.Cell.Content is null ? new(0, table.Padding.Across, table.Padding.Across) : need + table.Padding.Across;
                     if (place.Cell.Columns > 1) wide.Add((place, need));
                     else found[place.Column] = found[place.Column].Or(need);
@@ -207,16 +281,17 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         void Raise(int i, double to) => found[i] = found[i].Or(new(to, 0, 0));
     }
 
-    private void Enter(bool header, int row, int cell)
+    private void Enter(Zone zone, int row, int cell)
     {
-        builder.Way.Enter(header ? nameof(Table.Header) : nameof(Table.Rows), row);
+        builder.Way.Enter(zone switch { Zone.Header => nameof(Table.Header), Zone.Body => nameof(Table.Rows), _ => nameof(Table.Footer) }, row);
         builder.Way.Enter(nameof(TableRow.Cells), cell);
     }
 
     private void Leave() => builder.Way.Back(builder.Way.Length - 2);
 
-    private List<RowGroup> Groups(IReadOnlyList<TableRow> rows, List<Place>[] places, double[] edges, Builder.Around under, bool header)
+    private List<RowGroup> Groups(IReadOnlyList<TableRow> rows, List<Place>[] places, double[] edges, Builder.Around under, Zone zone)
     {
+        var known = new Dictionary<(string, TextStyle), double>();
         var groups = new List<RowGroup>();
         var cells = new List<PlacedCell>();
         var part = builder.Parent;
@@ -228,7 +303,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             var looks = new RowLook[end - start];
             for (var row = start; row < end; row++)
             {
-                looks[row - start] = new(rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null), rows[row].LineAbove);
+                looks[row - start] = new(rows[row].Background ?? zone switch { Zone.Header => table.HeaderBackground, Zone.Footer => table.FooterBackground, _ => row % 2 == 1 ? table.Stripe : null }, rows[row].LineAbove);
                 builder.Parent = part;
                 var line = builder.Under("TR");
                 foreach (var place in places[row])
@@ -239,13 +314,14 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     if (line is not null)
                     {
                         builder.Parent = line;
-                        builder.Parent = CellTag(cell, header, column);
+                        builder.Parent = CellTag(cell, zone, column);
                     }
                     if (cell.Content is { } block)
                     {
-                        Enter(header, row, index);
-                        var look = CellLook(under, header, row, place) with { Align = cell.Align ?? table.Columns[column].Align };
-                        if (!header && _lacks is not null && _lacks.TryGetValue((row, column), out var lack))
+                        Enter(zone, row, index);
+                        var look = CellLook(under, zone, rows[row], place) with { Align = cell.Align ?? table.Columns[column].Align };
+                        var lack = 0.0;
+                        if (_lacks is not null && (zone == Zone.Body ? _lacks.TryGetValue((row, column), out lack) : zone == Zone.Footer && Behind(place, look, known) is { } own && (lack = Math.Max(0, _behind[column] - own)) >= 0))
                         {
                             look = look with { Align = Align.Right };
                             room -= Math.Min(lack, Math.Max(0, room - builder.Measure(block, look).Least)); // but no number is broken for it
@@ -257,18 +333,19 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 }
             }
             var keep = end < rows.Count && (rows[end - 1].KeepWithNext || rows[end].KeepWithPrevious);
-            groups.Add(new(RowGroup.TopsFor(cells, end - start, table.Padding), [.. cells], looks, keep));
+            groups.Add(new(RowGroup.TopsFor(cells, end - start, table.Padding), [.. cells], looks, keep) { Begin = start, End = end });
         }
         builder.Parent = part;
         return groups;
     }
 
     /// <summary>The look of a cell: what its column says, then its row, and then the cell itself.</summary>
-    private Builder.Around CellLook(Builder.Around look, bool header, int row, Place place) =>
-        (header || table.Columns[place.Column].Style is not { } style ? look : look.With(style)).With((header ? table.Header : table.Rows)[row].Style).With(place.Cell.Style);
+    private Builder.Around CellLook(Builder.Around look, Zone zone, TableRow row, Place place) =>
+        (zone == Zone.Header || table.Columns[place.Column].Style is not { } style ? look : look.With(style)).With(row.Style).With(place.Cell.Style);
 
-    private Tag? CellTag(Cell cell, bool header, int column)
+    private Tag? CellTag(Cell cell, Zone zone, int column)
     {
+        var header = zone == Zone.Header;
         var names = !header && table.Columns[column].NamesRows && cell.Columns < table.Columns.Count; // over the whole row it names nothing
         var about = (header, names) switch { (true, _) => " /Scope /Column", (_, true) => " /Scope /Row", _ => "" };
         if (cell.Columns > 1) about += FormattableString.Invariant($" /ColSpan {cell.Columns}");
