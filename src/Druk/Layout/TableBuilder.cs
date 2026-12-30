@@ -42,6 +42,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         if (table.Columns.Count is 0 or > MostColumns) throw Wrong($"A table needs from 1 to {MostColumns} columns and has {table.Columns.Count}.");
         Builder.CheckSides(table.Padding, "The padding of a table");
         foreach (var line in new[] { table.RowLine, table.ColumnLine, table.Outline, table.HeaderLine }) Check(line?.Width ?? 0, "The thickness of a line");
+        foreach (var row in table.Header.Concat(table.Rows)) Check(row.LineAbove?.Width ?? 0, "The thickness of a line");
     }
 
     private static RefusedException Wrong(string message) => new(PdfRejection.WrongTable, message);
@@ -58,6 +59,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             var column = 0;
             foreach (var cell in rows[row].Cells)
             {
+                builder.Effort.Add(Effort.Cell);
                 while (column < columns && taken[column] > 0) column++;
                 if (cell.Columns < 1 || cell.Rows < 1) throw Wrong($"In {name} {row + 1} a cell takes {cell.Columns} columns and {cell.Rows} rows.");
                 if (cell.Rows > rows.Count - row) throw Wrong($"In {name} {row + 1} a cell reaches below the last row.");
@@ -135,22 +137,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 }
             }
             var keep = end < rows.Count && (rows[end - 1].KeepWithNext || rows[end].KeepWithPrevious);
-            groups.Add(new(Heights(cells, end - start), [.. cells], looks, keep));
+            groups.Add(new(RowGroup.HeightsFor(cells, end - start, table.Padding), [.. cells], looks, keep));
         }
         return groups;
-    }
-
-    private double[] Heights(List<PlacedCell> cells, int rows)
-    {
-        var heights = new double[rows];
-        foreach (var cell in cells) if (cell.Rows == 1) heights[cell.Row] = Math.Max(heights[cell.Row], cell.Needs(table.Padding));
-        foreach (var cell in cells.Where(cell => cell.Rows > 1).OrderBy(cell => cell.Row + cell.Rows))
-        {
-            double have = 0;
-            for (var i = cell.Row; i < cell.Row + cell.Rows; i++) have += heights[i];
-            heights[cell.Row + cell.Rows - 1] += Math.Max(0, cell.Needs(table.Padding) - have);
-        }
-        return heights;
     }
 
     private static RowGroup Merge(List<RowGroup> groups)

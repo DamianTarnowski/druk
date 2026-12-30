@@ -4,11 +4,12 @@ using static Druk.Layout.RefusedException;
 namespace Druk.Layout;
 
 /// <summary>Lays blocks out for the width they have: turns what was asked for into boxes with places and sizes.</summary>
-internal sealed class Builder(Document document, Shaper shaper)
+internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 {
     private const int Deepest = 64;
 
     private readonly TextStyle[] _headings = [.. document.Headings];
+    private readonly Dictionary<Block, (TextStyle Style, (int, int)? Page, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
     private int _depth;
 
     /// <summary>What a block takes from around it.</summary>
@@ -19,10 +20,15 @@ internal sealed class Builder(Document document, Shaper shaper)
         public Around With(TextStyle? style, Align? align = null) => new(Shaper.Combine(style, Style), align ?? Align);
     }
 
-    public Box Build(Block block, double width, Around around)
+    public Effort Effort => effort;
+
+    public Box Build(Block? block, double width, Around around)
     {
+        effort.Add(Effort.Block);
+        if (block is null) return new SpaceBox(0);
         if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
-        if (width <= 0) throw new RefusedException(PdfRejection.TooLarge, $"No width is left for a {block.GetType().Name.ToLowerInvariant()}. Margins, padding, gaps or fixed widths take it all.");
+        if (!(width > 0) && width > -0.01 && Measure(block, around).Least <= 0) width = 0.01; // nothing to see there, as in a column of empty cells
+        if (!(width > 0)) throw new RefusedException(PdfRejection.TooLarge, $"No width is left for a {block.GetType().Name.ToLowerInvariant()}. Margins, padding, gaps or fixed widths take it all.");
         var box = Make(block, width, around);
         box.Before = Check(block.SpaceBefore, nameof(Block.SpaceBefore));
         box.After = Check(block.SpaceAfter, nameof(Block.SpaceAfter));
@@ -40,10 +46,10 @@ internal sealed class Builder(Document document, Shaper shaper)
             case Paragraph paragraph:
                 var look = around.With(paragraph.Style, paragraph.Align);
                 Check(paragraph.LinesTogether, nameof(Paragraph.LinesTogether), 1, 1000);
-                return Text(shaper.Shape(paragraph.Content, look.Style), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether);
+                return Text(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether);
             case Heading heading:
                 var level = HeadingLook(heading, around);
-                var box = Text(shaper.Shape(heading.Content, level.Style), width, level.Align, 0, 1);
+                var box = Text(Shape(heading, heading.Content, level.Style, keep: false), width, level.Align, 0, 1);
                 if (heading.Bookmark) box.Bookmark = (heading.Level, Plain(heading.Content));
                 return box;
             case Column column:
@@ -63,6 +69,7 @@ internal sealed class Builder(Document document, Shaper shaper)
             case QrCode code:
                 Check(code.Size, "The size of a QR code", 1, width + 0.01);
                 Check(code.QuietZone, nameof(QrCode.QuietZone), 0, 40);
+                if (!Enum.IsDefined(code.Correction)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no correction {code.Correction} of QR codes.");
                 var matrix = QrMatrix.Make(code.Text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{code.Text.Length} characters are too many for one QR code.");
                 return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size) };
             case Rule rule:
@@ -76,6 +83,16 @@ internal sealed class Builder(Document document, Shaper shaper)
             default:
                 throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {block.GetType().Name}.");
         }
+    }
+
+    /// <summary>The glyphs of a block. What was needed to find the width of a column is kept until the block itself is laid out.</summary>
+    private TextShape Shape(Block block, IReadOnlyList<Inline> content, TextStyle style, bool keep)
+    {
+        var known = _measured.TryGetValue(block, out var found) && found.Style == style && found.Page == shaper.Page;
+        var shape = known ? found.Shape : shaper.Shape(content, style);
+        if (!keep) _measured.Remove(block);
+        else if (!known) _measured[block] = (style, shaper.Page, shape);
+        return shape;
     }
 
     private static TextBox Text(TextShape shape, double width, Align align, double indent, int together)
@@ -135,6 +152,7 @@ internal sealed class Builder(Document document, Shaper shaper)
     private ColumnBox MakeList(List list, double width, Around around)
     {
         var indent = Check(list.Indent, nameof(List.Indent));
+        if (list.Start > int.MaxValue - list.Items.Count) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
         var items = new Box[list.Items.Count];
         for (var i = 0; i < items.Length; i++)
         {
@@ -163,11 +181,12 @@ internal sealed class Builder(Document document, Shaper shaper)
     /// <summary>The least width a block can do with, and the width it would like best.</summary>
     public (double Least, double Most) Measure(Block? block, Around around)
     {
+        effort.Add(Effort.Block);
         if (block is null) return (0, 0);
         if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
-        var result = MeasureInside(block, around);
+        var (least, most) = MeasureInside(block, around);
         _depth--;
-        return result;
+        return (Check(least, "The width of a block", 0, double.MaxValue), Check(most, "The width of a block", 0, double.MaxValue));
     }
 
     private (double Least, double Most) MeasureInside(Block block, Around around)
@@ -175,9 +194,9 @@ internal sealed class Builder(Document document, Shaper shaper)
         switch (block)
         {
             case Paragraph paragraph:
-                return shaper.Shape(paragraph.Content, around.With(paragraph.Style).Style).Widths(paragraph.FirstLineIndent);
+                return Shape(paragraph, paragraph.Content, around.With(paragraph.Style).Style, keep: true).Widths(paragraph.FirstLineIndent);
             case Heading heading:
-                return shaper.Shape(heading.Content, HeadingLook(heading, around).Style).Widths(0);
+                return Shape(heading, heading.Content, HeadingLook(heading, around).Style, keep: true).Widths(0);
             case Column column:
                 return Widest(column.Blocks, around.With(column.Style));
             case List list:
@@ -254,7 +273,7 @@ internal sealed class Builder(Document document, Shaper shaper)
         for (var i = 0; i < widths.Length; i++)
         {
             if (wanted[i].Kind != WidthKind.Auto || mosts <= 0) continue;
-            if (mosts > forAuto) widths[i] = leasts >= forAuto ? least[i] * forAuto / leasts : least[i] + (widths[i] - least[i]) * (forAuto - leasts) / (mosts - leasts);
+            if (mosts > forAuto) widths[i] = leasts > 0 && leasts >= forAuto ? least[i] * forAuto / leasts : least[i] + (widths[i] - least[i]) * (forAuto - leasts) / (mosts - leasts);
             else if (shares == 0) widths[i] *= forAuto / mosts;
         }
         for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Auto) rest -= widths[i];
@@ -283,7 +302,15 @@ internal sealed class ListItemBox : Box
         painter.Place(_content, x + _indent, y);
     }
 
-    protected override Cut? Divide(double room, bool force) => Halves(_content.Split(room, force));
+    protected override Cut? Divide(double room, bool force)
+    {
+        if (_marker is null || _marker.Height <= room) return Halves(_content.Split(room, force));
+        if (!force) return null;
+        var (markAbove, markBelow) = RowBox.Halves(_marker, room);
+        var (above, below) = RowBox.Halves(_content, room);
+        if (markAbove is null && above is null) return null;
+        return new(new ListItemBox(markAbove, above ?? new SpaceBox(0), _indent), new ListItemBox(markBelow, below ?? new SpaceBox(0), _indent));
+    }
 
     protected override Cut? DivideEnd() => Halves(_content.SplitEnd());
 

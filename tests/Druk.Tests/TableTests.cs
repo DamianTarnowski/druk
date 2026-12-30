@@ -51,6 +51,34 @@ public class TableTests
         Assert.Equal(tops["a4"] + LineHeight, tops["d"], 0.011);
     }
 
+    [Fact]
+    public void Tied_rows_higher_than_a_page_are_divided_between_rows()
+    {
+        var table = new Table(100, 100) { Padding = None, Rows = [new(new Cell(Lines("a", 5)) { Rows = 2 }, Lines("b", 3)), new(Lines("c", 3)) { LineAbove = new(2, Colour.Black) }] };
+        Assert.Equal(["a1b1 a2b2 a3b3", "a4c1 a5c2 c3"], Pages(3, table));
+        // The line above the second row is on the page where that row is, and not across the cell beside it.
+        var file = (Document(table) with { Page = Small(3), Gap = 0 }).Read();
+        string Strokes(int page) => string.Join('|', System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[page - 1]), "Contents"))), @"\S+ \S+ m \S+ \S+ l S").Select(match => match.Value));
+        Assert.Equal("", Strokes(1));
+        file = (Document(table) with { Page = Small(9), Gap = 0 }).Read();
+        Assert.Matches(@"^110 (\S+) m 210 \1 l S$", Strokes(1));
+    }
+
+    [Fact]
+    public void A_column_of_empty_cells_may_have_no_width_at_all()
+    {
+        var table = new Table(Width.Auto, Width.Share(), Width.Auto) { Padding = None, Rows = [new("", "ab", " "), new("", "cd", "")] };
+        Assert.Equal(["ab", "cd"], (Document(table) with { Page = Small(9) }).Read().Lines(1).Select(line => line.Trim()));
+    }
+
+    [Fact]
+    public void Very_many_rows_without_height_are_quick()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Document(new Table(100) { Padding = None, RowLine = new(1, Colour.Black), Rows = [.. Enumerable.Repeat(new TableRow("") { LineAbove = new(1, Colour.Black) }, 60_000)] }).Print();
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), clock.Elapsed.ToString());
+    }
+
     [Theory]
     [InlineData(PdfRejection.WrongTable, "too few")]
     [InlineData(PdfRejection.WrongTable, "too many")]

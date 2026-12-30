@@ -23,6 +23,20 @@ internal sealed class RowGroup
         Height = heights.Sum();
     }
 
+    /// <summary>Rows as high as their cells need. What a cell over several rows lacks goes to the last of them.</summary>
+    public static double[] HeightsFor(IEnumerable<PlacedCell> cells, int rows, Sides padding)
+    {
+        var heights = new double[rows];
+        foreach (var cell in cells) if (cell.Rows == 1) heights[cell.Row] = Math.Max(heights[cell.Row], cell.Needs(padding));
+        foreach (var cell in cells.Where(cell => cell.Rows > 1).OrderBy(cell => cell.Row + cell.Rows))
+        {
+            double have = 0;
+            for (var i = cell.Row; i < cell.Row + cell.Rows; i++) have += heights[i];
+            heights[cell.Row + cell.Rows - 1] += Math.Max(0, cell.Needs(padding) - have);
+        }
+        return heights;
+    }
+
     public double Height { get; }
 
     public bool KeepWithNext { get; }
@@ -33,37 +47,38 @@ internal sealed class RowGroup
 
     public ReadOnlySpan<RowLook> Looks => _looks;
 
-    /// <summary>Divides rows too high for a page. Null when not even a line fits.</summary>
+    /// <summary>
+    /// Divides rows too high for a page: inside a row when some of it fits, and otherwise between two rows, through the cells that reach over both.
+    /// Null when not even a line fits.
+    /// </summary>
     public (RowGroup First, RowGroup After)? Split(double room, Sides padding)
     {
         var row = 0;
         double top = 0;
         while (row < _heights.Length - 1 && top + _heights[row] <= room) top += _heights[row++];
+        var within = _cells.Any(cell => cell.Row == row && RowBox.Halves(cell.Content, room - top - padding.Down).Above is not null);
+        if (!within && row == 0) return null;
+
+        var end = within ? room : top;
         var first = new List<PlacedCell>();
         var rest = new List<PlacedCell>();
-        var any = row > 0;
-        double left = 0;
         foreach (var cell in _cells)
         {
             if (cell.Row + cell.Rows <= row) first.Add(cell);
-            else if (cell.Row > row) rest.Add(cell with { Row = cell.Row - row });
+            else if (cell.Row > row || cell.Row == row && !within) rest.Add(cell with { Row = cell.Row - row });
             else
             {
                 double cellTop = 0;
                 for (var i = 0; i < cell.Row; i++) cellTop += _heights[i];
-                var (above, below) = RowBox.Halves(cell.Content, room - cellTop - padding.Down);
-                any |= above is not null;
-                first.Add(cell with { Rows = row - cell.Row + 1, Content = above, Vertical = VerticalAlign.Top });
-                var tail = cell with { Row = 0, Rows = cell.Row + cell.Rows - row, Content = below, Vertical = VerticalAlign.Top };
-                rest.Add(tail);
-                var later = 0.0;
-                for (var i = row + 1; i < cell.Row + cell.Rows; i++) later += _heights[i];
-                if (below is not null) left = Math.Max(left, tail.Needs(padding) - later);
+                var (above, below) = RowBox.Halves(cell.Content, end - cellTop - padding.Down);
+                first.Add(cell with { Rows = row - cell.Row + (within ? 1 : 0), Content = above, Vertical = VerticalAlign.Top });
+                rest.Add(cell with { Row = 0, Rows = cell.Row + cell.Rows - row, Content = below, Vertical = VerticalAlign.Top });
             }
         }
-        if (!any) return null;
-        return (new([.. _heights.AsSpan(0, row), room - top], [.. first], [.. _looks.AsSpan(0, row + 1)], false),
-            new([left, .. _heights.AsSpan(row + 1)], [.. rest], [_looks[row] with { LineAbove = null }, .. _looks.AsSpan(row + 1)], KeepWithNext));
+        var looks = _looks.AsSpan(row).ToArray();
+        if (within) looks[0] = looks[0] with { LineAbove = null };
+        return (new(within ? [.. _heights.AsSpan(0, row), room - top] : _heights[..row], [.. first], _looks[..(within ? row + 1 : row)], false),
+            new(HeightsFor(rest, looks.Length, padding), [.. rest], looks, KeepWithNext));
     }
 }
 
@@ -126,12 +141,14 @@ internal sealed class TableBox : Box
         double width = edges[^1], top = y;
         var columns = edges.Length - 1;
         var across = new List<(double Y, double From, double To, Line Line)>();
+        var above = new List<(double Y, double From, double To, Line Line)>(); // asked for by single rows, instead of those between all rows
         var down = new List<(double X, double From, double To, Line Line)>();
         var count = _groups.Count + (_look.Header is null ? 0 : 1);
         for (var i = 0; i < count; i++)
         {
             var header = _look.Header is not null && i == 0;
-            var group = header ? _look.Header! : _groups[i - (_look.Header is null ? 0 : 1)];
+            var group = Group(i);
+            var next = i + 1 < count ? Group(i + 1) : null;
             var tops = new double[group.Heights.Length + 1];
             tops[0] = y;
             for (var row = 0; row < group.Heights.Length; row++)
@@ -144,19 +161,15 @@ internal sealed class TableBox : Box
                 double left = edges[cell.Column], right = edges[cell.Column + cell.Columns], cellTop = tops[cell.Row], bottom = tops[cell.Row + cell.Rows];
                 if (cell.Background is { } behind) painter.Rectangle(x + left, cellTop, right - left, bottom - cellTop, behind);
                 var lastRow = cell.Row + cell.Rows == group.Heights.Length;
-                if (table.RowLine is { } rowLine && !(lastRow && i == count - 1) && !(header && lastRow && table.HeaderLine is not null)) Join(across, bottom, left, right, rowLine);
+                if (group.Looks[cell.Row].LineAbove is { } own && (i > 0 || cell.Row > 0)) Join(above, cellTop, left, right, own);
+                var under = lastRow ? next?.Looks[0].LineAbove : group.Looks[cell.Row + cell.Rows].LineAbove;
+                if (table.RowLine is { } rowLine && under is null && !(lastRow && (next is null || header && table.HeaderLine is not null))) Join(across, bottom, left, right, rowLine);
                 if (table.ColumnLine is { } columnLine && cell.Column + cell.Columns < columns) down.Add((right, cellTop, bottom, columnLine));
             }
-            for (var row = 0; row < group.Heights.Length; row++)
-                if (group.Looks[row].LineAbove is { } above && (i > 0 || row > 0))
-                {
-                    across.RemoveAll(line => Math.Abs(line.Y - tops[row]) < 0.001);
-                    across.Add((tops[row], 0, width, above));
-                }
-            if (header && table.HeaderLine is { } under) across.Add((tops[^1], 0, width, under));
+            if (header && table.HeaderLine is { } headerLine) across.Add((tops[^1], 0, width, headerLine));
             y = tops[^1];
         }
-        foreach (var (lineY, from, to, line) in across) painter.Stroke(x + from, lineY, x + to, lineY, line);
+        foreach (var (lineY, from, to, line) in across.Concat(above)) painter.Stroke(x + from, lineY, x + to, lineY, line);
         down.Sort((a, b) => (a.X, a.From).CompareTo((b.X, b.From)));
         for (var i = 0; i < down.Count; i++)
         {
@@ -171,6 +184,8 @@ internal sealed class TableBox : Box
             painter.Panel(x - half, top - half, width + outline.Width, y - top + outline.Width, 0, null, outline, false, false);
         }
         DrawContents(painter, x, top);
+
+        RowGroup Group(int index) => _look.Header is { } header ? index == 0 ? header : _groups[index - 1] : _groups[index];
     }
 
     /// <summary>Joins a piece of line with the one before when they meet, so a line across the table is one line in the file.</summary>

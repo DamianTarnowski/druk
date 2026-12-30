@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using Druk.Fonts;
+using Druk.Pdf;
 
 namespace Druk.Tests;
 
@@ -89,6 +90,126 @@ public class FontTests
             if (new Document { Font = new(font), Body = [new Paragraph(Sample), new Table(Width.Auto) { HeaderStyle = new(), Header = [new(Sample)] }] }.ToPdf(new() { Replacement = ' ' }) is PdfResult.Done) Interlocked.Increment(ref printed);
         });
         Assert.InRange(printed, 50, 1490);
+    }
+
+    /// <summary>The font with one table changed for another, or only made shorter.</summary>
+    private static byte[] With(byte[] font, string tag, byte[]? table = null, int? length = null)
+    {
+        var data = table is null ? [.. font] : (byte[])[.. font, .. table];
+        for (var i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(4)); i++)
+        {
+            var record = data.AsSpan(12 + 16 * i, 16);
+            if (!record[..4].SequenceEqual(Encoding.ASCII.GetBytes(tag.PadRight(4)))) continue;
+            if (table is not null) BinaryPrimitives.WriteInt32BigEndian(record[8..], font.Length);
+            BinaryPrimitives.WriteInt32BigEndian(record[12..], length ?? table!.Length);
+            return data;
+        }
+        throw new ArgumentException(tag);
+    }
+
+    private static byte[] Table(Action<ByteWriter> write)
+    {
+        var table = new ByteWriter(1024);
+        write(table);
+        return table.ToArray();
+    }
+
+    /// <summary>A GPOS table with these scripts, features of a script, lookups of a feature, and one lookup.</summary>
+    private static byte[] Kerns(int scripts, int features, int lookups, byte[] lookup) => Table(table =>
+    {
+        int feature = 10 + 2 + 6 * scripts + 4 + 6 + 2 * features, list = feature + 8 + 4 + 2 * lookups;
+        table.U32(0x00010000).U16(10).U16(feature).U16(list).U16(scripts);
+        for (var i = 0; i < scripts; i++) table.Text("latn").U16(2 + 6 * scripts);
+        table.U16(4).U16(0).U16(0).U16(0xFFFF).U16(features);
+        for (var i = 0; i < features; i++) table.U16(0);
+        table.U16(1).Text("kern").U16(8).U16(0).U16(lookups);
+        for (var i = 0; i < lookups; i++) table.U16(i);
+        table.U16(lookups);
+        for (var i = 0; i < lookups; i++) table.U16(2 + 2 * lookups);
+        table.Bytes(lookup);
+    });
+
+    private static byte[] Lookup(int subtables, byte[] subtable) => Table(table =>
+    {
+        table.U16(2).U16(0).U16(subtables);
+        for (var i = 0; i < subtables; i++) table.U16(6 + 2 * subtables);
+        table.Bytes(subtable);
+    });
+
+    [Fact]
+    public void Small_fonts_that_ask_for_endless_work_are_refused_quickly()
+    {
+        var font = Liberation("LiberationSans-Regular");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var hostile in new[] { Kerns(4000, 4000, 4000, Lookup(1, new byte[20])), Kerns(1, 1, 5000, Lookup(5000, new byte[20])) })
+        {
+            Assert.InRange(hostile.Length, 10_000, 65_000);
+            Assert.False(Font.TryLoad(With(font, "GPOS", hostile), out _, out var problem));
+            Assert.Contains("far too many", problem);
+        }
+        // Every one of these names is the same 65,000 letters, too long to be a name.
+        var names = Table(table =>
+        {
+            table.U16(0).U16(65_535).U16(6 + 12);
+            for (var i = 0; i < 65_535; i++) table.U16(1).U16(0).U16(0).U16(6).U16(65_535).U16(0);
+        });
+        Assert.True(Font.TryLoad(With(font, "name", names), out var unnamed, out _));
+        Assert.Equal("Font", unnamed.Name);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void Kerning_beyond_the_end_of_its_table_is_damage()
+    {
+        var plain = Liberation("LiberationSans-Regular");
+        var letter = Font.Load(plain).Glyph('A');
+        // Class 8192 of 16384 with 32 bytes for each pair: 2 to the 32nd, which in 32 bits is 0 again.
+        var pairs = Table(table => table.U16(2).U16(16).U16(0xFF).U16(0xFF).U16(22).U16(30).U16(16_384).U16(16_384)
+            .U16(1).U16(1).U16(letter).U16(1).U16(letter).U16(1).U16(8192).U16(1).U16(0).U16(0).U16(0));
+        var font = Font.Load(With(plain, "GPOS", Kerns(1, 1, 1, Lookup(1, pairs))));
+        Assert.Equal(PdfRejection.DamagedFont, (Printing.Document("AV") with { Font = new(font) }).Refuse());
+    }
+
+    [Fact]
+    public void An_outline_may_end_with_the_last_byte_and_a_header_may_not_be_cut()
+    {
+        var plain = Liberation("LiberationSans-Regular");
+        Assert.False(Font.TryLoad(With(plain, "head", length: 52), out _, out var problem));
+        Assert.Contains("head", problem);
+
+        // One point at 0, 0, described by a single byte.
+        var font = OneOutline(plain, [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30], "A");
+        (Printing.Document("A") with { Font = new(font) }).Print();
+    }
+
+    [Fact]
+    public void One_large_outline_under_very_many_characters_does_not_take_all_memory()
+    {
+        var points = new byte[14 + 20_001 * 5];
+        (points[1], points[10], points[11]) = (1, 20_000 >> 8, 20_000 & 255);
+        var characters = string.Concat(Enumerable.Range(0x4E00, 800).Select(value => (char)value));
+        var font = OneOutline(Liberation("LiberationSans-Regular"), points, characters);
+        Assert.Equal(PdfRejection.DamagedFont, (Printing.Document(characters) with { Font = new(font) }).Refuse());
+    }
+
+    /// <summary>A font in which all these characters look the same.</summary>
+    private static Font OneOutline(byte[] font, byte[] outline, string characters)
+    {
+        const int Glyph = 5;
+        var count = Font.Load(font).GlyphCount;
+        var places = Table(table =>
+        {
+            for (var i = 0; i <= count; i++) table.U32(i <= Glyph ? 0 : (uint)outline.Length);
+        });
+        var map = Table(table =>
+        {
+            table.U16(0).U16(1).U16(0).U16(4).U32(12).U16(12).U16(0).U32((uint)(16 + 12 * characters.Length)).U32(0).U32((uint)characters.Length);
+            foreach (var ch in characters) table.U32(ch).U32(ch).U32(Glyph);
+        });
+        var changed = With(With(With(font, "glyf", outline), "loca", places), "cmap", map);
+        for (var i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(changed.AsSpan(4)); i++)
+            if (changed.AsSpan(12 + 16 * i, 4).SequenceEqual("head"u8)) changed[BinaryPrimitives.ReadInt32BigEndian(changed.AsSpan(12 + 16 * i + 8)) + 51] = 1; // four bytes for every place
+        return Font.Load(changed);
     }
 
     [Fact]

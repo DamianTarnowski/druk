@@ -61,6 +61,43 @@ public class PageTests
     public void A_frame_goes_on_on_the_next_page() => Assert.Equal(["a1 a2 a3 a4", "a5 a6 b1"], Pages(5, new Frame(Lines("a", 6)) { Padding = LineHeight }, "b1"));
 
     [Fact]
+    public void A_mark_of_a_list_higher_than_its_item_stays_on_the_page()
+    {
+        var list = new List(Lines("a", 2)) { Marker = _ => "1\n2\n3", Indent = 20 };
+        Assert.Equal(["x y", "1a1 2a2 3"], Pages(4, "x", "y", list));
+        Assert.Equal(["1a1 2a2", "3"], Pages(2, list));
+    }
+
+    [Fact]
+    public void A_column_that_would_like_width_but_can_do_without_leaves_it_to_others() =>
+        Assert.Equal(["ab"], Pages(4, new Row(new RowItem("a", 200), new RowItem(new Column(new Spacer(1), new Paragraph("   ")), Width.Auto)), "b").Select(page => page.Replace(" ", "")));
+
+    [Fact]
+    public void Pages_over_ten_thousand_have_room_for_their_numbers()
+    {
+        // The header is as wide as four digits. With five it takes two lines, which leaves one line of the text on a page instead of two.
+        var file = Document(Lines("a", 20_100)) with { Page = Small(3) with { Gap = 0, Header = new Frame(new Paragraph(new PageNumber())) { Width = 23 } } };
+        var done = file.Print(new() { MaxPages = 30_000 });
+        Assert.Equal(20_100, done.Pages);
+    }
+
+    [Fact]
+    public void A_watermark_is_bold_only_when_its_own_typeface_can_be_and_says_everything_in_one_line()
+    {
+        var plain = new FontFamily(Fonts.Liberation.Serif.Regular);
+        var file = (Document("a") with { Page = new() { Watermark = new("DO\nUZGODNIENIA") { Style = new() { Font = plain } } } }).Read();
+        Assert.Contains("DO UZGODNIENIA", file.Lines(1));
+        Document("a").Print();
+        (Document("a") with { Page = new() { Watermark = new("") } }).Print();
+    }
+
+    [Fact]
+    public void A_frame_whose_padding_alone_does_not_fit_is_divided() => Assert.Equal(["a1", "a2"], Pages(4, new Frame(Lines("a", 2)) { Padding = LineHeight * 1.2 }));
+
+    [Fact]
+    public void A_frame_with_a_height_of_its_own_moves_whole() => Assert.Equal(["x", "a1 a2 a3 a4"], Pages(9, "x", new Frame(Lines("a", 4)) { MinHeight = LineHeight * 8.5 }));
+
+    [Fact]
     public void A_row_moves_whole_unless_it_is_higher_than_a_page()
     {
         Assert.Equal(["a1 a2", "b1c1 b2 b3"], Pages(4, Lines("a", 2), new Row(Lines("b", 3), "c1")));

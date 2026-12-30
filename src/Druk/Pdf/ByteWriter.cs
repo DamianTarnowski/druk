@@ -1,4 +1,5 @@
 using System.Text;
+using Druk.Layout;
 
 namespace Druk.Pdf;
 
@@ -17,6 +18,7 @@ internal sealed class ByteWriter(int capacity = 1024)
 
     public Span<byte> Take(int count)
     {
+        if (count > Array.MaxLength - Length) throw new RefusedException(PdfRejection.TooLarge, "The file would be over 2 GB.");
         if (_buffer.Length - Length < count) Array.Resize(ref _buffer, (int)Math.Min(Array.MaxLength, Math.Max(_buffer.Length * 2L, (long)Length + count)));
         var span = _buffer.AsSpan(Length, count);
         Length += count;
@@ -52,6 +54,7 @@ internal sealed class ByteWriter(int capacity = 1024)
     /// <summary>A number with at most <paramref name="decimals"/> places and no needless zeros.</summary>
     public ByteWriter Number(double value, int decimals = 2)
     {
+        RefusedException.Check(value, "A number in the file", -1e12, 1e12); // sizes are checked where they come in; this is for what they add up to
         var scale = decimals switch { 0 => 1, 1 => 10, 2 => 100, 3 => 1000, _ => 10_000 };
         var scaled = (long)Math.Round(value * scale, MidpointRounding.AwayFromZero);
         if (scaled < 0)

@@ -10,9 +10,6 @@ internal sealed class Press
 {
     private static readonly TextStyle Plain = new() { Size = 10, Bold = false, Italic = false, Colour = Colour.Black, LineHeight = 1.15, LetterSpacing = 0, Underline = false, Strike = false, Rise = 0 };
 
-    /// <summary>Widest numbers a header is measured with, so that the real ones always fit in the same lines.</summary>
-    private const int AnyPage = 8888;
-
     private sealed record Page(PageSetup Setup, Block? Header, Block? Footer, double Top, Box? Body);
 
     private readonly Document _document;
@@ -21,12 +18,15 @@ internal sealed class Press
     private readonly Shaper _shaper;
     private readonly Builder _builder;
     private readonly Builder.Around _around;
+    private readonly Effort _effort;
+    private int _anyPage = 8888; // headers are measured with a number no shorter than any real one, so that the real ones fit in the same lines
 
-    private Press(Document document, PdfOptions options)
+    private Press(Document document, PdfOptions options, CancellationToken ct)
     {
         (_document, _options) = (document, options);
-        _shaper = new(document, _resources, options);
-        _builder = new(document, _shaper);
+        _effort = new(options.MaxPages, ct);
+        _shaper = new(document, _resources, options, _effort);
+        _builder = new(document, _shaper, _effort);
         _around = new(Shaper.Combine(document.Style with { Font = document.Style.Font ?? document.Font }, Plain), Align.Left);
     }
 
@@ -34,7 +34,7 @@ internal sealed class Press
     {
         try
         {
-            return new Press(document, options).Print(ct);
+            return new Press(document, options, ct).Print(ct);
         }
         catch (RefusedException refusal)
         {
@@ -49,6 +49,12 @@ internal sealed class Press
     private PdfResult.Done Print(CancellationToken ct)
     {
         var pages = Paginate(ct);
+        for (var longest = 9999L; pages.Count > longest; longest = longest * 10 + 9)
+        {
+            _anyPage = (int)Math.Min(_anyPage * 10L + 8, int.MaxValue);
+            _effort.Renew();
+            pages = Paginate(ct);
+        }
         var file = new PdfFile();
         int catalogue = file.Reserve(), tree = file.Reserve(), resources = file.Reserve();
         var numbers = new int[pages.Count];
@@ -120,7 +126,7 @@ internal sealed class Press
         while (rest is not null)
         {
             ct.ThrowIfCancellationRequested();
-            if (pages.Count == _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
+            if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
             var first = pages.Count == 0;
             var (header, footer) = (first ? setup.FirstHeader ?? setup.Header : setup.Header, first ? setup.FirstFooter ?? setup.Footer : setup.Footer);
             var above = Reserve(header, setup, width);
@@ -141,7 +147,7 @@ internal sealed class Press
     private double Reserve(Block? block, PageSetup setup, double width)
     {
         if (block is null) return 0;
-        _shaper.Page = (AnyPage, AnyPage);
+        _shaper.Page = (_anyPage, _anyPage);
         var height = _builder.Build(block, width, _around).Height;
         _shaper.Page = null;
         return height > 0 ? height + setup.Gap : 0;
@@ -168,8 +174,9 @@ internal sealed class Press
 
     private void DrawWatermark(Painter painter, PageSetup setup, Watermark watermark)
     {
-        var style = watermark.Style.Over(new() { Size = 60, Bold = _around.Style.Font!.Bold is not null, Colour = Colour.Grey(228), LineHeight = 1 });
-        var shape = _shaper.Shape([watermark.Text], Shaper.Combine(style, _around.Style));
+        var bold = (watermark.Style.Font ?? _around.Style.Font!).Pick(true, watermark.Style.Italic ?? _around.Style.Italic!.Value) is not null;
+        var style = watermark.Style.Over(new() { Size = 60, Bold = bold, Colour = Colour.Grey(228), LineHeight = 1 });
+        var shape = _shaper.Shape([watermark.Text.ReplaceLineEndings(" ")], Shaper.Combine(style, _around.Style));
         var line = shape.Break(double.PositiveInfinity, 0, false)[0];
         double x = setup.Width / 2, y = setup.Height / 2;
         painter.Turned(x, y, Check(watermark.Angle, "The angle of a watermark", -360, 360), () => shape.Draw(painter, line, Align.Left, x - line.Width / 2, y - line.Height / 2, line.Width));

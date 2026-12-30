@@ -105,6 +105,21 @@ public class FileTests
     }
 
     [Fact]
+    public void Both_places_with_metadata_say_the_same()
+    {
+        var file = (Document("a") with { Title = "A\r\nB\0C\uFFFE", Author = "\u0001" }).Read();
+        var info = file.Object(PrintedFile.Reference(file.Trailer, "Info"));
+        Assert.Equal("A\nBC", Outside(info));
+        Assert.DoesNotContain("Author", info);
+        var xmp = System.Xml.Linq.XDocument.Parse(Encoding.UTF8.GetString(file.Stream(PrintedFile.Reference(file.Root, "Metadata"))));
+        Assert.Equal("A\nBC", xmp.Descendants().Single(element => element.Name.LocalName == "title").Value);
+        Assert.DoesNotContain(xmp.Descendants(), element => element.Name.LocalName == "creator");
+
+        static string Outside(string info) => Regex.Match(info, @"/Title (\(([^)]*)\)|<([0-9A-Fa-f]+)>)") is var match && match.Groups[2].Success ? match.Groups[2].Value.Replace("\\n", "\n")
+            : Encoding.BigEndianUnicode.GetString(Convert.FromHexString(match.Groups[3].Value)).TrimStart('\uFEFF');
+    }
+
+    [Fact]
     public void PDF_A_says_so_and_carries_the_colour_profile()
     {
         var plain = Document("a").Read();

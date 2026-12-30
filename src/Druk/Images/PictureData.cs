@@ -18,11 +18,17 @@ internal static class IccHeader
     /// <summary>The profile, if it is one that PDF allows for this kind of picture. Otherwise the picture is taken as sRGB, as programs do that ignore profiles.</summary>
     public static byte[]? Accept(byte[] profile, int channels)
     {
-        if (profile.Length < 132 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(profile) != profile.Length) return null;
+        if (profile.Length < 132 || U32(0) != profile.Length) return null;
         var space = profile.AsSpan(16, 4);
         var kind = profile.AsSpan(12, 4);
         var fits = channels == 3 ? space.SequenceEqual("RGB "u8) : space.SequenceEqual("GRAY"u8);
         var known = kind.SequenceEqual("mntr"u8) || kind.SequenceEqual("scnr"u8) || kind.SequenceEqual("prtr"u8) || kind.SequenceEqual("spac"u8);
-        return fits && known && profile[8] is >= 2 and <= 4 && profile.AsSpan(36, 4).SequenceEqual("acsp"u8) ? profile : null;
+        if (!fits || !known || profile[8] is < 2 or > 4 || !profile.AsSpan(36, 4).SequenceEqual("acsp"u8)) return null;
+        var tags = U32(128);
+        if (tags == 0 || tags > (profile.Length - 132) / 12) return null;
+        for (var i = 0; i < tags; i++) if (U32(132 + 12 * i + 4) + (ulong)U32(132 + 12 * i + 8) > (ulong)profile.Length) return null;
+        return profile;
+
+        uint U32(int at) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(profile.AsSpan(at));
     }
 }

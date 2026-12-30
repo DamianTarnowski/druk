@@ -29,10 +29,10 @@ internal sealed class Resources
     public void Write(PdfFile file, int self)
     {
         var text = new StringBuilder("<<");
-        if (_fonts.Count > 0)
+        if (_fonts.Values.Any(use => use.IsUsed))
         {
             text.Append("/Font <<");
-            foreach (var use in _fonts.Values)
+            foreach (var use in _fonts.Values.Where(use => use.IsUsed))
             {
                 var number = file.Reserve();
                 use.Write(file, number);

@@ -238,7 +238,14 @@ internal sealed class FrameBox : Box
         painter.Place(_inside, x + _frame.Padding.Left + Edge + (_frame.LeftBar?.Width ?? 0), y + Top);
     }
 
-    protected override Cut? Divide(double room, bool force) => Halves(_inside.Height <= room - Top ? _inside.SplitEnd() : _inside.Split(room - Top, force));
+    protected override Cut? Divide(double room, bool force)
+    {
+        room -= Top;
+        if (_inside.Height > room) return Halves(_inside.Split(room, force));
+        // Only the padding at the bottom, or the height that was asked for, does not fit.
+        var cut = _frame.MinHeight < Height ? Halves(_inside.SplitEnd()) : null;
+        return cut ?? (force ? Halves(_inside.Split(_inside.Height - 0.01, true)) : null);
+    }
 
     protected override Cut? DivideEnd() => Halves(_inside.SplitEnd());
 

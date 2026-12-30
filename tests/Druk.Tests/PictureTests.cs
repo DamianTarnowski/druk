@@ -206,5 +206,11 @@ public class PictureTests
         Assert.NotNull(IccHeader.Accept(profile, 3));
         Assert.Null(IccHeader.Accept(profile, 1));
         Assert.Null(IccHeader.Accept(profile[..^1], 3));
+        foreach (var at in new[] { 128, 137, 141 }) // the number of parts, and where the first one lies and how long it is
+        {
+            var damaged = profile.ToArray();
+            damaged[at] = 0x7F;
+            Assert.Null(IccHeader.Accept(damaged, 3));
+        }
     }
 }

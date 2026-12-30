@@ -60,6 +60,40 @@ public class RefusalTests
     public void Too_much_for_a_QR_code_is_refused() => Assert.Equal(PdfRejection.TooMuchForQrCode, Document(new QrCode(new string('ą', 1500))).Refuse());
 
     [Fact]
+    public void A_few_blocks_that_stand_for_very_many_are_refused_quickly()
+    {
+        // Every level holds the one below it twice: fifty objects, and a thousand million million blocks.
+        Block twice = "a", table = "a", row = "a";
+        Inline link = "a", nothing = "";
+        for (var i = 0; i < 50; i++) twice = new Column(twice, twice);
+        for (var i = 0; i < 50; i++) table = new Table(Width.Auto, Width.Auto) { Rows = [new(table, table)] };
+        for (var i = 0; i < 50; i++) row = new Row(new RowItem(row, Width.Auto), new RowItem(row, Width.Auto));
+        for (var i = 0; i < 30; i++) (link, nothing) = (new Link("#a", link, link), new Link("#a", nothing, nothing));
+        foreach (var block in new[] { twice, table, row, new Heading(1, link), new Paragraph(nothing) }) Assert.Equal(PdfRejection.TooManyPages, Document(block).Refuse(new() { MaxPages = 100 }));
+        Assert.Equal(PdfRejection.TooManyPages, Document(new Table(Width.Auto) { Rows = [.. Enumerable.Repeat(new TableRow(new string('a', 5000)), 1000)] }).Refuse(new() { MaxPages = 100 }));
+        foreach (var none in new[] { 0, -1 }) Assert.Equal(PdfRejection.TooManyPages, Document("a").Refuse(new() { MaxPages = none }));
+    }
+
+    [Fact]
+    public void Numbers_out_of_place_are_refused_where_widths_follow_contents_too()
+    {
+        foreach (var wrong in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity, -100, 1e300 })
+        {
+            Block[] blocks =
+            [
+                new Frame("a") { Width = wrong }, new Rule(new(1, Colour.Black)) { Width = wrong }, new QrCode("a") { Size = wrong }, new List("a") { Indent = wrong }, new Row("a", "b") { Gap = wrong },
+                new Table(wrong) { Rows = [new("a")] }, new Row(new RowItem("a", wrong)), new Paragraph("a") { FirstLineIndent = wrong }, new Frame("a") { Padding = wrong },
+            ];
+            foreach (var block in blocks)
+                foreach (var around in new Block[] { new Row(new RowItem(block, Width.Auto), new RowItem("b", Width.Auto)), new Row(new RowItem(block, Width.Auto), "b"), new Table(Width.Auto, Width.Share()) { Rows = [new(block, "b")] } })
+                    Assert.True(Document(around).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge }, $"{wrong}: {block}");
+            Assert.Equal(PdfRejection.WrongNumber, Document(new Table(100) { Rows = [new("a"), new("b") { LineAbove = new(wrong, Colour.Black) }] }).Refuse());
+        }
+        Assert.Equal(PdfRejection.WrongNumber, Document(new List("a", "b") { Start = int.MaxValue }).Refuse());
+        Assert.Equal(PdfRejection.WrongNumber, Document(new QrCode("a") { Correction = (QrCorrection)4 }).Refuse());
+    }
+
+    [Fact]
     public void Work_can_be_stopped()
     {
         using var source = new CancellationTokenSource();

@@ -8,6 +8,8 @@ namespace Druk.Typography;
 /// </summary>
 internal sealed class Kerning
 {
+    private const int MostSubtables = 2000; // the largest fonts have a few hundred
+
     private readonly FontTable _gpos, _pairs;
     private readonly int[][] _lookups = [];
     private readonly int _pairCount;
@@ -66,6 +68,7 @@ internal sealed class Kerning
         var features = gpos.From(gpos.U16(6));
         var lookups = gpos.From(gpos.U16(8));
         var used = new SortedSet<int>();
+        var steps = 0;
         for (var i = 0; i < scripts.U16(0); i++)
         {
             if (scripts.U32(2 + 6 * i) is not (0x44464C54 or 0x6C61746E or 0x6379726C or 0x6772656B)) continue; // DFLT, latn, cyrl, grek
@@ -74,13 +77,19 @@ internal sealed class Kerning
             var language = script.From(script.U16(0));
             for (var j = 0; j < language.U16(4); j++)
             {
+                Step();
                 var record = 2 + 6 * language.U16(6 + 2 * j);
                 if (features.U32(record) != 0x6B65726E) continue; // kern
                 var feature = features.From(features.U16(record + 4));
-                for (var k = 0; k < feature.U16(2); k++) used.Add(feature.U16(4 + 2 * k));
+                for (var k = 0; k < feature.U16(2); k++)
+                {
+                    Step();
+                    used.Add(feature.U16(4 + 2 * k));
+                }
             }
         }
         var found = new List<int[]>();
+        var subtables = 0;
         foreach (var index in used)
         {
             if (index >= lookups.U16(0)) continue;
@@ -97,11 +106,19 @@ internal sealed class Kerning
                     if (gpos.U16(place + 2) != 2) continue;
                     place = checked(place + gpos.From(place).Size(4));
                 }
-                if (place < gpos.Length) places.Add(place);
+                if (place >= gpos.Length) continue;
+                if (++subtables > MostSubtables) throw new DamagedFontException("The font has far too many kerning tables.");
+                places.Add(place);
             }
             if (places.Count > 0) found.Add([.. places]);
         }
         return [.. found];
+
+        // Any number of entries may point to one place, so a small table can ask for a great deal of work.
+        void Step()
+        {
+            if (++steps > 100_000) throw new DamagedFontException("The font has far too many kerning features.");
+        }
     }
 
     private static int? InSubtable(FontTable table, ushort left, ushort right)
@@ -129,7 +146,7 @@ internal sealed class Kerning
             case 2:
                 int leftClass = Class(table.From(table.U16(8)), left), rightClass = Class(table.From(table.U16(10)), right);
                 if (leftClass >= table.U16(12) || rightClass >= table.U16(14)) return null;
-                return advance < 0 ? 0 : table.S16(16 + (leftClass * table.U16(14) + rightClass) * (firstSize + secondSize) + advance);
+                return advance < 0 ? 0 : table.S16((int)Math.Min(int.MaxValue, 16 + ((long)leftClass * table.U16(14) + rightClass) * (firstSize + secondSize) + advance));
             default:
                 return null;
         }

@@ -10,21 +10,26 @@ public static class Invoice
     private static readonly Colour Accent = Colour.Hex("#1f5fa8"), Quiet = Colour.Grey(105), Pale = Colour.Hex("#f3f6fa");
     private static readonly CultureInfo Polish = CultureInfo.GetCultureInfo("pl-PL");
 
-    private sealed record Item(string Name, decimal Quantity, string Unit, decimal Price, int Rate)
+    public sealed record Item(string Name, decimal Quantity, string Unit, decimal Price, int Rate)
     {
         public decimal Net => Math.Round(Quantity * Price, 2);
 
         public decimal Tax => Math.Round(Net * Rate / 100, 2);
     }
 
-    public static Document Make(int items = 6)
+    public static Item[] Items(int count)
     {
         string[] names =
         [
             "Projekt stałej organizacji ruchu wraz z uzgodnieniami", "Znak drogowy A-7 „Ustąp pierwszeństwa przejazdu”, folia II generacji", "Słupek prowadzący U-1a",
             "Montaż oznakowania pionowego", "Malowanie przejścia dla pieszych farbą cienkowarstwową", "Dojazd ekipy montażowej (Łódź – Żyrardów)",
         ];
-        var rows = Enumerable.Range(0, items).Select(i => new Item(names[i % names.Length], 1 + i * 7 % 24, i % 3 == 1 ? "szt." : "usł.", 49.99m + 137.35m * (i % 9), i % 5 == 4 ? 8 : 23)).ToArray();
+        return [.. Enumerable.Range(0, count).Select(i => new Item(names[i % names.Length], 1 + i * 7 % 24, i % 3 == 1 ? "szt." : "usł.", 49.99m + 137.35m * (i % 9), i % 5 == 4 ? 8 : 23))];
+    }
+
+    public static Document Make(int items = 6)
+    {
+        var rows = Items(items);
         decimal net = rows.Sum(item => item.Net), tax = rows.Sum(item => item.Tax);
 
         TextStyle small = new() { Size = 8 }, label = new() { Size = 7.5, Colour = Quiet, LetterSpacing = 0.3 };
@@ -95,5 +100,5 @@ public static class Invoice
     }
 
     // The no-break space between groups of digits is U+00A0 or U+202F, depending on the version of ICU. Druk's output must not depend on it.
-    private static string Money(decimal amount) => amount.ToString("#,0.00", CultureInfo.InvariantCulture).Replace(',', '\u00A0').Replace('.', ',');
+    public static string Money(decimal amount) => amount.ToString("#,0.00", CultureInfo.InvariantCulture).Replace(',', '\u00A0').Replace('.', ',');
 }

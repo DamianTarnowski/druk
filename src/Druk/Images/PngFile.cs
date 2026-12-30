@@ -251,8 +251,7 @@ internal static class PngFile
         var size = width * channels;
         var filtered = new ByteWriter((int)Math.Min(Array.MaxLength, (size + 1L) * height));
         ReadOnlySpan<byte> above = new byte[size];
-        var rows = new byte[5][];
-        for (var i = 0; i < 5; i++) rows[i] = new byte[size];
+        byte[] chosen = new byte[size], tried = new byte[size];
         for (var y = 0; y < height; y++)
         {
             ReadOnlySpan<byte> line = samples.AsSpan(y * size, size);
@@ -262,12 +261,13 @@ internal static class PngFile
                 var least = long.MaxValue;
                 for (var filter = 0; filter < 5; filter++)
                 {
-                    var sum = Filter(filter, line, above, channels, rows[filter]);
+                    var sum = Filter(filter, line, above, channels, tried);
                     if (sum >= least) continue;
                     (least, best) = (sum, filter);
+                    (chosen, tried) = (tried, chosen);
                 }
             }
-            filtered.Byte((byte)best).Bytes(plain ? line : rows[best]);
+            filtered.Byte((byte)best).Bytes(plain ? line : chosen);
             above = line;
         }
         return ($"/Width {width} /Height {height} /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms <</Predictor 15 /Colors {channels} /Columns {width}>>", Deflate.Zlib(filtered.Written));

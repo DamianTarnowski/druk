@@ -120,6 +120,51 @@ public class TextTests
     }
 
     [Fact]
+    public void A_replacement_that_is_missing_too_is_refused()
+    {
+        foreach (var replacement in new[] { '\0', '\t', '\n', '\uD800', '\uFFFE', '漢' }) Assert.Equal(PdfRejection.MissingCharacter, Document("a字").Refuse(new() { Replacement = replacement }));
+    }
+
+    [Theory]
+    [InlineData("foo \u200Bbar foo \u200Bbar foo")]
+    [InlineData("foo \u00ADbar foo\u00AD bar foo")]
+    [InlineData(" \u00ADnnnnnnnnnnnnnnnnnnnnnnnnnnnn")]
+    [InlineData("\u200B\u200B \u200B")]
+    public void Odd_mixtures_of_spaces_and_soft_hyphens_leave_no_stray_hyphen(string text)
+    {
+        for (var width = 12; width < 90; width += 3)
+            foreach (var align in Enum.GetValues<Align>())
+                Assert.All(Lines(width, text, align: align), line => Assert.True(line != "-" && !line.Contains(" -", StringComparison.Ordinal), $"{width} {align}: {line}"));
+    }
+
+    [Fact]
+    public void A_hyphen_belongs_to_the_letters_before_it_and_stays_inside_the_line()
+    {
+        var file = (Document(new Paragraph(new Text("hel", TextStyle.Strong), "\u00ADlo") { Style = new() { LetterSpacing = 4 }, Align = Align.Right }) with { Page = new() { Width = 54, Height = 100, Margins = 10 } }).Read();
+        var pieces = file.Text(1);
+        Assert.Equal(["hel-", "lo"], pieces.Select(piece => piece.Text));
+        Assert.Equal("LiberationSans-Bold", pieces[0].Font);
+        Assert.All(pieces, piece => Assert.Equal(44, piece.X + piece.Width, 0.02));
+    }
+
+    [Fact]
+    public void A_column_that_follows_its_contents_counts_letter_spacing_as_lines_do()
+    {
+        foreach (var spacing in new[] { -3, 6 })
+        {
+            var file = (Document(new Table(Width.Auto, Width.Share()) { Padding = 0, Style = new() { LetterSpacing = spacing }, Rows = [new("słowo", string.Join(' ', Enumerable.Repeat("słowo", 60)))] }) with { Page = Small(60) }).Read();
+            Assert.Equal("słowo", file.Text(1)[0].Text);
+        }
+    }
+
+    [Fact]
+    public void Lines_can_stand_very_close()
+    {
+        var file = Document(new Paragraph("a\nb") { Style = new() { LineHeight = 0.1 } }).Read();
+        Assert.Equal(LineHeight / 11.5, file.Text(1)[1].Top - file.Text(1)[0].Top, 0.011);
+    }
+
+    [Fact]
     public void Half_a_surrogate_pair_is_refused_not_thrown()
     {
         Assert.Equal(PdfRejection.MissingCharacter, Document("a\uD83D").Refuse());

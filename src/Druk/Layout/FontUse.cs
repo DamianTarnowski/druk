@@ -19,6 +19,8 @@ internal sealed class FontUse(Font font, int index)
 
     public int Index => index;
 
+    public bool IsUsed => _glyphs.Count > 0;
+
     /// <summary>The number of a character in this document, from 1, or 0 when the font does not have it.</summary>
     public ushort Slot(int character)
     {

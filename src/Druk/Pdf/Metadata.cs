@@ -13,7 +13,7 @@ internal static class Metadata
         var text = new StringBuilder("<<");
         void Entry(string key, string? value)
         {
-            if (!string.IsNullOrEmpty(value)) text.Append('/').Append(key).Append(' ').Append(PdfFile.TextString(value));
+            if (Clean(value) is { Length: > 0 } clean) text.Append('/').Append(key).Append(' ').Append(PdfFile.TextString(clean));
         }
         Entry("Title", document.Title);
         Entry("Author", document.Author);
@@ -40,13 +40,13 @@ internal static class Metadata
         if (standard != PdfStandard.Pdf17)
             text.Append("<pdfaid:part>2</pdfaid:part>\n<pdfaid:conformance>").Append(standard == PdfStandard.PdfA2u ? 'U' : 'B').Append("</pdfaid:conformance>\n");
         text.Append("<dc:format>application/pdf</dc:format>\n");
-        if (!string.IsNullOrEmpty(document.Title)) text.Append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Escape(document.Title)).Append("</rdf:li></rdf:Alt></dc:title>\n");
-        if (!string.IsNullOrEmpty(document.Author)) text.Append("<dc:creator><rdf:Seq><rdf:li>").Append(Escape(document.Author)).Append("</rdf:li></rdf:Seq></dc:creator>\n");
-        if (!string.IsNullOrEmpty(document.Subject)) text.Append("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Escape(document.Subject)).Append("</rdf:li></rdf:Alt></dc:description>\n");
-        if (!string.IsNullOrEmpty(document.Language)) text.Append("<dc:language><rdf:Bag><rdf:li>").Append(Escape(document.Language)).Append("</rdf:li></rdf:Bag></dc:language>\n");
-        if (!string.IsNullOrEmpty(document.Keywords)) text.Append("<pdf:Keywords>").Append(Escape(document.Keywords)).Append("</pdf:Keywords>\n");
+        if (Clean(document.Title) is { Length: > 0 } title) text.Append("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Escape(title)).Append("</rdf:li></rdf:Alt></dc:title>\n");
+        if (Clean(document.Author) is { Length: > 0 } author) text.Append("<dc:creator><rdf:Seq><rdf:li>").Append(Escape(author)).Append("</rdf:li></rdf:Seq></dc:creator>\n");
+        if (Clean(document.Subject) is { Length: > 0 } subject) text.Append("<dc:description><rdf:Alt><rdf:li xml:lang=\"x-default\">").Append(Escape(subject)).Append("</rdf:li></rdf:Alt></dc:description>\n");
+        if (Clean(document.Language) is { Length: > 0 } language) text.Append("<dc:language><rdf:Bag><rdf:li>").Append(Escape(language)).Append("</rdf:li></rdf:Bag></dc:language>\n");
+        if (Clean(document.Keywords) is { Length: > 0 } keywords) text.Append("<pdf:Keywords>").Append(Escape(keywords)).Append("</pdf:Keywords>\n");
         text.Append("<pdf:Producer>").Append(Producer).Append("</pdf:Producer>\n");
-        if (!string.IsNullOrEmpty(document.Creator)) text.Append("<xmp:CreatorTool>").Append(Escape(document.Creator)).Append("</xmp:CreatorTool>\n");
+        if (Clean(document.Creator) is { Length: > 0 } creator) text.Append("<xmp:CreatorTool>").Append(Escape(creator)).Append("</xmp:CreatorTool>\n");
         if (document.Created is { } created)
         {
             var stamp = created.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) + Offset(created, ":");
@@ -63,21 +63,14 @@ internal static class Metadata
         return (time.Offset < TimeSpan.Zero ? "-" : "+") + offset.Hours.ToString("00", CultureInfo.InvariantCulture) + separator + offset.Minutes.ToString("00", CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Text for XML: markup escaped, characters XML has no place for left out.</summary>
-    private static string Escape(string value)
+    /// <summary>Text without characters XML has no place for, so that both places can say the same.</summary>
+    private static string Clean(string? value)
     {
+        if (value is null) return "";
         var text = new StringBuilder(value.Length);
-        foreach (var rune in value.EnumerateRunes())
-        {
-            _ = rune.Value switch
-            {
-                '<' => text.Append("&lt;"),
-                '>' => text.Append("&gt;"),
-                '&' => text.Append("&amp;"),
-                < ' ' and not '\t' and not '\n' and not '\r' or 0xFFFE or 0xFFFF => text,
-                _ => text.Append(rune.ToString()),
-            };
-        }
+        foreach (var rune in value.ReplaceLineEndings("\n").EnumerateRunes()) if (rune.Value is >= ' ' and not (0xFFFE or 0xFFFF) or '\t' or '\n') text.Append(rune.ToString());
         return text.ToString();
     }
+
+    private static string Escape(string value) => value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 }

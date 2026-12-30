@@ -23,6 +23,7 @@ public sealed class Font
     {
         _tables = Directory(data);
         var head = Table("head");
+        if (head.Length < 54) throw new DamagedFontException("The font has a 'head' table that is cut short.");
         UnitsPerEm = head.U16(18);
         if (UnitsPerEm is < 16 or > 16_384) throw new DamagedFontException("The font has an impossible size of the em square.");
         Box = (head.S16(36), head.S16(38), head.S16(40), head.S16(42));
@@ -155,7 +156,7 @@ public sealed class Font
         for (var i = 0; i < names.U16(2); i++)
         {
             var record = 6 + 12 * i;
-            if (names.U16(record + 6) != 6) continue;
+            if (names.U16(record + 6) != 6 || names.U16(record + 8) > 200) continue;
             var bytes = strings.Slice(names.U16(record + 10), names.U16(record + 8));
             var text = names.U16(record) == 1 ? Encoding.Latin1.GetString(bytes) : Encoding.BigEndianUnicode.GetString(bytes);
             // Only what a PDF name can hold without escapes; the name is for people, nothing is looked up by it.
@@ -253,6 +254,7 @@ public sealed class Font
         {
             WriteOutline(glyf, GlyphData(order[i]), order, parts);
             while (glyf.Length % 4 != 0) glyf.Byte(0);
+            if (glyf.Length > MostBytes) throw new DamagedFontException("The outlines of the font take over 64 MB."); // many characters may share one glyph
             offsets.Add(glyf.Length);
         }
 
@@ -318,7 +320,7 @@ public sealed class Font
         int at = 0, coordinates = 0;
         while (count > 0)
         {
-            if (at + 2 > data.Length) throw new DamagedFontException("The font has a damaged outline.");
+            if (at >= data.Length || (data[at] & Repeat) != 0 && at + 1 >= data.Length) throw new DamagedFontException("The font has a damaged outline.");
             var flags = data[at++];
             var times = (flags & Repeat) != 0 ? data[at++] + 1 : 1;
             count -= times;
