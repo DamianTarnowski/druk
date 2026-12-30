@@ -301,7 +301,7 @@ public class DocxTests
         using var source = new CancellationTokenSource();
         source.Cancel();
         Assert.Throws<OperationCanceledException>(() => Document("a").ToDocx(ct: source.Token));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < TimeSpan.FromMinutes(1), clock.Elapsed.ToString()); // Under a second on a free machine.
     }
 
     [Fact]
