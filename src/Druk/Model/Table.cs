@@ -62,6 +62,9 @@ public sealed record TableColumn(Width Width, Align Align = Align.Left)
     /// <summary>Whether its cells say what their rows are about, as a column of names does. It changes nothing on the page; in a file that is <see cref="PdfOptions.Accessible"/> they are read together with the other cells of the row.</summary>
     public bool NamesRows { get; init; }
 
+    /// <summary>The look of text in its cells below the header, where the row and the cell say nothing else.</summary>
+    public TextStyle? Style { get; init; }
+
     /// <summary>A column of this width with text at the left.</summary>
     public static implicit operator TableColumn(Width width) => new(width);
 

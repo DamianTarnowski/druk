@@ -75,7 +75,10 @@ internal sealed class Structure
     private Tag? _edges;
 
     /// <summary>The whole document.</summary>
-    public Tag Root { get; } = new("Document", null);
+    public Tag Root { get; private set; } = new("Document", null);
+
+    /// <summary>Forgets the elements, because the document is laid out anew.</summary>
+    public Tag Restart() => Root = new("Document", null);
 
     public int Page => _pages.Count - 1;
 

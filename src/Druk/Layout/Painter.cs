@@ -36,7 +36,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     public void Place(Box box, double x, double y)
     {
-        if (box.Id is not null || box.Bookmark is not null) Starts.Add((box, y));
+        if (box.Id is not null || box.Bookmark is not null || box.Heading > 0) Starts.Add((box, y));
         var before = _tag;
         _tag = box.Tag ?? before;
         box.Draw(this, x + box.Shift, y);

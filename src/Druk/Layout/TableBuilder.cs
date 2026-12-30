@@ -106,7 +106,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     Need need;
                     try
                     {
-                        need = builder.Measure(place.Cell.Content, look.With(rows[row].Style).With(place.Cell.Style));
+                        need = builder.Measure(place.Cell.Content, ColumnLook(look, part == 0, place.Column).With(rows[row].Style).With(place.Cell.Style));
                     }
                     catch (RefusedException refused) when (refused.In(Step(part == 0, row, place.Index)))
                     {
@@ -181,7 +181,6 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             for (var row = start; row < end; row++)
             {
                 looks[row - start] = new(rows[row].Background ?? (header ? table.HeaderBackground : row % 2 == 1 ? table.Stripe : null), rows[row].LineAbove);
-                var look = under.With(rows[row].Style);
                 builder.Parent = part;
                 var line = builder.Under("TR");
                 foreach (var (column, cell, index) in places[row])
@@ -195,7 +194,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     }
                     try
                     {
-                        if (cell.Content is { } block) content = builder.Build(block, room, look.With(cell.Style, cell.Align ?? table.Columns[column].Align));
+                        if (cell.Content is { } block) content = builder.Build(block, room, ColumnLook(under, header, column).With(rows[row].Style).With(cell.Style, cell.Align ?? table.Columns[column].Align));
                     }
                     catch (RefusedException refused) when (refused.In(Step(header, row, index))) { }
                     cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical));
@@ -207,6 +206,9 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         builder.Parent = part;
         return groups;
     }
+
+    /// <summary>The look of a cell before its row and the cell itself have their say.</summary>
+    private Builder.Around ColumnLook(Builder.Around look, bool header, int column) => header || table.Columns[column].Style is not { } style ? look : look.With(style);
 
     private Tag? CellTag(Cell cell, bool header, int column)
     {

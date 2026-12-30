@@ -207,6 +207,13 @@ internal sealed class TableBox : Box
         return Part(_groups.Before(_groups.Count - 1, last.Shorten(height - Height + last.Height, _look.Table.Padding)));
     }
 
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        if (_look.Header is { } header) foreach (var cell in header.Cells) cell.Content?.Visit(see);
+        for (var i = 0; i < _groups.Count; i++) foreach (var cell in _groups[i].Cells) cell.Content?.Visit(see);
+    }
+
     private TableBox Part(Parts<RowGroup> groups) => new(_look, groups, _tops) { Shift = Shift };
 
     public override void Draw(Painter painter, double x, double y)

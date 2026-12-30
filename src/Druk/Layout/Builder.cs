@@ -11,6 +11,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     private readonly TextStyle[] _headings = [.. document.Headings];
     private readonly Dictionary<Block, (TextStyle Style, (int, int)? Page, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
     private readonly Stack<int> _above = []; // levels of the headings that the next one may stand under
+    private List<(int Number, int Level, string Text)>? _contents; // the headings a list of contents shows
     private int _depth;
 
     /// <summary>What a block takes from around it.</summary>
@@ -25,6 +26,19 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     /// <summary>The element of the structure that blocks laid out now belong to, or nothing when they are not to be read.</summary>
     public Tag? Parent { get; set; }
+
+    /// <summary>How many headings of the body have been laid out, or less than 0 in headers and footers, where they do not count.</summary>
+    public int Headings { get; set; } = -1;
+
+    /// <summary>Gets ready to lay the same document out once more.</summary>
+    public void Restart()
+    {
+        _measured.Clear();
+        _above.Clear();
+    }
+
+    /// <summary>What a heading is called when the list of contents points to it. No block can have such an Id.</summary>
+    public static string NameOf(int heading) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"\0{heading}");
 
     /// <summary>A new element inside the present one.</summary>
     public Tag? Under(string kind, string about = "", bool takesText = false) => Parent is null ? null : new(kind, Parent, about) { TakesText = takesText };
@@ -53,12 +67,16 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             case Paragraph paragraph:
                 var look = around.With(paragraph.Style, paragraph.Align);
                 Check(paragraph.LinesTogether, nameof(Paragraph.LinesTogether), 1, 1000);
-                return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether, Parent is { TakesText: true } ? Parent : Under("P"));
+                Check(paragraph.MaxLines ?? 1, nameof(Paragraph.MaxLines), 1, int.MaxValue);
+                return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether, Parent is { TakesText: true } ? Parent : Under("P"), paragraph.MaxLines);
             case Heading heading:
                 var level = HeadingLook(heading, around);
                 var box = Lines(Shape(heading, heading.Content, level.Style, keep: false), width, level.Align, 0, 1, UnderHeadings(heading.Level));
+                if (Headings >= 0) box.Heading = ++Headings;
                 if (heading.Bookmark) box.Bookmark = (heading.Level, Plain(heading.Content));
                 return box;
+            case Contents contents:
+                return MakeContents(contents, width, around);
             case Column column:
                 return Stack(column.Blocks, nameof(Column.Blocks), 0, column.Blocks.Count, width, around.With(column.Style), Check(column.Gap, nameof(Column.Gap)));
             case Row row:
@@ -100,7 +118,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     private TextShape Shape(Block block, IReadOnlyList<Inline> content, TextStyle style, bool keep)
     {
         var known = _measured.TryGetValue(block, out var found) && found.Style == style && found.Page == shaper.Page;
-        var shape = known ? found.Shape : shaper.Shape(content, style);
+        var shape = known ? found.Shape : shaper.Shape(content, style, block is Paragraph { MaxLines: not null });
         if (!keep) _measured.Remove(block);
         else if (!known) _measured[block] = (style, shaper.Page, shape);
         return shape;
@@ -119,7 +137,12 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new([.. boxes], gap);
     }
 
-    private static TextBox Lines(TextShape shape, double width, Align align, double indent, int together, Tag? tag) => new(shape, shape.Break(width, indent, align == Align.Justify), width, align, together) { Tag = tag };
+    private static TextBox Lines(TextShape shape, double width, Align align, double indent, int together, Tag? tag, int? most = null)
+    {
+        var lines = shape.Break(width, indent, align == Align.Justify);
+        if (most is { } limit) shape.Limit(lines, limit, width);
+        return new(shape, lines, width, align, together) { Tag = tag };
+    }
 
     private static double Shift(Align align, double spare) => align switch { Align.Centre => spare / 2, Align.Right => spare, _ => 0 };
 
@@ -152,6 +175,73 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
 
     public static string Plain(IReadOnlyList<Inline> content) =>
         string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+
+    private ColumnBox MakeContents(Contents contents, double width, Around around)
+    {
+        var entries = Entries(contents);
+        var boxes = new Box[entries.Length];
+        var outside = Parent;
+        var whole = entries.Length == 0 ? null : Under("TOC");
+        for (var i = 0; i < boxes.Length; i++)
+        {
+            Parent = whole;
+            Parent = Under("TOCI");
+            Parent = Under("Reference", takesText: true);
+            boxes[i] = Build(entries[i], width, around with { Align = Align.Left });
+        }
+        Parent = outside;
+        return new(boxes, Check(contents.Gap, nameof(Contents.Gap)));
+    }
+
+    /// <summary>The lines of a list of contents.</summary>
+    private Frame[] Entries(Contents contents)
+    {
+        Check(contents.Levels, nameof(Contents.Levels), 1, 1000);
+        Check(contents.Indent, nameof(Contents.Indent));
+        if (_contents is null)
+        {
+            _contents = [];
+            var number = 0;
+            foreach (var block in document.Body) Collect(block, 0, ref number);
+        }
+        if (_contents.Count == 0) return [];
+        var first = _contents.Min(heading => heading.Level);
+        return [.. _contents.Where(heading => heading.Level - first < contents.Levels).Select(heading => new Frame(
+            new Paragraph(new Link("#" + NameOf(heading.Number), heading.Text, new Leader(contents.Leader), new PageOf(NameOf(heading.Number))))
+            {
+                Style = contents.Styles.Count == 0 ? null : contents.Styles[Math.Min(heading.Level - first, contents.Styles.Count - 1)],
+            }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0) })];
+    }
+
+    /// <summary>Finds the headings in a block in the order in which they are laid out.</summary>
+    private void Collect(Block? block, int depth, ref int number)
+    {
+        if (block is null || depth > Deepest) return; // too deep is refused when it comes to that
+        effort.Add(1);
+        switch (block)
+        {
+            case Heading heading:
+                number++;
+                if (heading.Bookmark && Plain(heading.Content) is { Length: > 0 } text) _contents!.Add((number, heading.Level, text));
+                break;
+            case Column column:
+                foreach (var inside in column.Blocks) Collect(inside, depth + 1, ref number);
+                break;
+            case Row row:
+                foreach (var item in row.Items) Collect(item?.Content, depth + 1, ref number);
+                break;
+            case Frame frame:
+                Collect(frame.Content, depth + 1, ref number);
+                break;
+            case List list:
+                foreach (var item in list.Items) Collect(item, depth + 1, ref number);
+                break;
+            case Table table:
+                foreach (var line in table.Header.Concat(table.Rows))
+                    if (line is not null) foreach (var cell in line.Cells) Collect(cell?.Content, depth + 1, ref number);
+                break;
+        }
+    }
 
     private RowBox MakeRow(Row row, double width, Around around)
     {
@@ -297,6 +387,8 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return Shape(paragraph, paragraph.Content, around.With(paragraph.Style).Style, keep: true).Widths(paragraph.FirstLineIndent);
             case Heading heading:
                 return Shape(heading, heading.Content, HeadingLook(heading, around).Style, keep: true).Widths(0);
+            case Contents contents:
+                return Widest(Entries(contents), nameof(Contents), around);
             case Column column:
                 return Widest(column.Blocks, nameof(Column.Blocks), around.With(column.Style));
             case List list:
@@ -450,6 +542,12 @@ internal sealed class ListItemBox : Box
         (_marker, _content, _indent) = (marker, content, indent);
         Height = Math.Max(marker?.Height ?? 0, content.Height);
         (Before, After, KeepWithNext) = (content.Before, content.After, content.KeepWithNext);
+    }
+
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        _content.Visit(see);
     }
 
     public override void Draw(Painter painter, double x, double y)

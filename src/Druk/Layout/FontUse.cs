@@ -47,6 +47,9 @@ internal sealed class FontUse(Font font, int index)
 
     public ushort Glyph(ushort slot) => _glyphs[slot - 1];
 
+    /// <summary>The character a number stands for.</summary>
+    public Rune Character(ushort slot) => new(_characters[slot - 1]);
+
     /// <summary>Width in thousandths of the size, exactly as the file will say it.</summary>
     public double Width(ushort slot) => _widths[slot];
 

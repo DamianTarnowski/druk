@@ -130,7 +130,7 @@ public class RefusalTests
             // Read aloud, they come in the very order of the document, whatever pages and columns they stand in.
             var read = new PrintedFile((document with { Title = "t", Language = "pl" }).Print(new() { MaxPages = 300, Accessible = true }).Bytes);
             Assert.Equal(done.Pages, read.Pages.Count);
-            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '1', '2', '3', '4', '.', '–', 'H'], StringSplitOptions.RemoveEmptyEntries)));
+            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H'], StringSplitOptions.RemoveEmptyEntries)));
             foreach (var page in pages)
             {
                 var pieces = page.Where(piece => piece.Text.AsSpan().Trim().Length > 0).Select(piece => (piece.X, piece.Top, piece.Size, piece.Text, End: piece.X + piece.Width - (piece.Text.Length - piece.Text.TrimEnd().Length) * 0.278 * piece.Size)).ToArray();
@@ -158,7 +158,7 @@ public class RefusalTests
     {
         _words = [];
         var random = new Random(seed);
-        var document = Document([.. Enumerable.Range(0, random.Next(1, 12)).Select(_ => Any(random, 0, picture))]) with
+        var document = Document([.. Enumerable.Range(0, random.Next(1, 12)).Select(_ => Any(random, 0, picture)), new Spacer(0) { Id = "end" }]) with
         {
             Language = random.Next(2) == 0 ? "pl" : null,
             Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
@@ -180,7 +180,8 @@ public class RefusalTests
         Width Wide() => random.Next(3) switch { 0 => Width.Auto, 1 => Width.Share(random.Next(1, 4)), _ => random.Next(10, 80) };
         Block block = kind switch
         {
-            0 or 1 => new Paragraph(Words(random)) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
+            0 => new Paragraph(new Text(Words(random), new() { Unbroken = random.Next(4) == 0 }), new Leader(random.Next(2) == 0 ? '.' : ' '), new PageOf("end")) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4) },
+            1 => new Paragraph(Words(random)) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
             2 => new Rule(new(random.Next(1, 4), Colour.Black)),
             3 => new Spacer(random.Next(0, 60)),
             4 => new Image(picture) { Width = random.Next(1, 90), Description = random.Next(2) == 0 ? "" : "7" },

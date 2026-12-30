@@ -12,6 +12,9 @@ internal sealed class Effort(int pages, CancellationToken ct)
 
     private long _left = Math.Max(100, pages) * OnPage;
 
+    /// <summary>Starts to count anew, because the same document is laid out again.</summary>
+    public void Restart() => _left = Math.Max(100, pages) * OnPage;
+
     public void Add(int amount)
     {
         ct.ThrowIfCancellationRequested();

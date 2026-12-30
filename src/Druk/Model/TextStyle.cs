@@ -61,6 +61,12 @@ public sealed record TextStyle
     /// <summary>How far above the line it stands, in points. Less than zero is below. With a smaller size this makes m² or a note mark.</summary>
     public double? Rise { get; init; }
 
+    /// <summary>
+    /// Whether lines do not end inside it, as in an amount, a date or a name. A column whose width follows its contents then has room for all of it. It gives way only
+    /// where a word would have to be cut otherwise.
+    /// </summary>
+    public bool? Unbroken { get; init; }
+
     /// <summary>This style, with everything it leaves out taken from another one.</summary>
     public TextStyle Over(TextStyle under)
     {
@@ -77,6 +83,7 @@ public sealed record TextStyle
             Underline = Underline ?? under.Underline,
             Strike = Strike ?? under.Strike,
             Rise = Rise ?? under.Rise,
+            Unbroken = Unbroken ?? under.Unbroken,
         };
     }
 }

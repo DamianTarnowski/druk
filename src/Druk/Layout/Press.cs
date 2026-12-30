@@ -18,6 +18,7 @@ internal sealed class Press
     private readonly Document _document;
     private readonly PdfOptions _options;
     private readonly Resources _resources = new();
+    private readonly Effort _effort;
     private readonly Shaper _shaper;
     private readonly Builder _builder;
     private readonly Builder.Around _around;
@@ -29,7 +30,7 @@ internal sealed class Press
     private Press(Document document, PdfOptions options, CancellationToken ct, string? lost = null)
     {
         (_document, _options) = (document, options);
-        var effort = new Effort(options.MaxPages, ct);
+        var effort = _effort = new Effort(options.MaxPages, ct);
         if (options.IsAccessible) _structure = new();
         _shaper = new(document, _resources, options, effort, _structure is not null) { Lost = lost };
         _builder = new(document, _shaper, effort);
@@ -59,7 +60,7 @@ internal sealed class Press
     {
         if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no standard {_options.Standard}.");
         if (_structure is not null) CheckAccessible();
-        var pages = Paginate(ct);
+        var pages = Settle(ct);
         var file = new PdfFile();
         int catalogue = file.Reserve(), tree = file.Reserve(), resources = file.Reserve();
         var numbers = new int[pages.Count];
@@ -82,6 +83,7 @@ internal sealed class Press
                 var (box, top) = painter.Starts[j];
                 if (j >= edges && !drawn.Add(box)) continue;
                 var target = $"[{numbers[i]} 0 R /XYZ null {PdfFile.Number(page.Setup.Height - Math.Max(0, top - 6))} null]";
+                if (box.Heading > 0 && _shaper.Places.Count > 0) targets[Builder.NameOf(box.Heading)] = target;
                 if (box.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target));
                 if (box.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
                 if (j < edges) repeated[id] = i;
@@ -129,11 +131,61 @@ internal sealed class Press
         }
     }
 
+    /// <summary>The refusal of a target that nothing has as its name. Which block points to it was not written down, so the document is laid out once more, to be refused when it comes to that.</summary>
+    private RefusedException Lost(string target, CancellationToken ct)
+    {
+        new Press(_document, _options, ct, target).Paginate(ct);
+        return Shaper.LeadsNowhere(target); // only when the marker of a list says something else each time it is asked
+    }
+
+    /// <summary>
+    /// Divides the document into pages, again and again until every <see cref="PageOf"/> says the page on which its block really is: a longer number may move the
+    /// very block it speaks of. Almost always the second time is the last.
+    /// </summary>
+    private List<Page> Settle(CancellationToken ct)
+    {
+        const int Free = 4, Most = 12;
+        for (var round = 1; ; round++)
+        {
+            var pages = Paginate(ct);
+            if (_shaper.Places.Count == 0) return pages;
+            var found = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < pages.Count; i++)
+            {
+                pages[i].Header?.Visit(See);
+                pages[i].Footer?.Visit(See);
+                pages[i].Body.Visit(See);
+
+                void See(Box box)
+                {
+                    if (box.Id is { } id) found.TryAdd(id, i + 1);
+                    if (box.Heading > 0) found.TryAdd(Builder.NameOf(box.Heading), i + 1);
+                }
+            }
+            var settled = true;
+            foreach (var (id, known) in _shaper.Places.ToArray())
+            {
+                if (!found.TryGetValue(id, out var page)) throw Lost("#" + id, ct);
+                settled &= page == known.Page;
+                // From some point on a number never gets shorter, so two answers cannot take turns for ever.
+                _shaper.Places[id] = (page, round < Free ? 1 : Math.Max(known.Length, PdfFile.Number(page, 0).Length));
+            }
+            if (settled) return pages;
+            if (round == Most) throw new RefusedException(PdfRejection.TooLarge, "The pages that the text speaks of move with every number it says.");
+            _effort.Restart();
+            _builder.Restart();
+            _same.Clear();
+            _counted = false;
+        }
+    }
+
     private List<Page> Paginate(CancellationToken ct)
     {
-        _builder.Parent = _structure?.Root;
+        _builder.Parent = _structure?.Restart();
+        _builder.Headings = 0;
         var sections = Sections();
         _builder.Parent = null; // headers and footers are not read
+        _builder.Headings = -1;
         // How high a header is may depend on the number of all the pages, which depends on how high it is. So they are counted until the answer stays the
         // same. Room once given to a header is not taken back, or two answers could take turns for ever. It is given to a page of one section: another section
         // that reaches that page in the next round has headers of its own.
@@ -266,12 +318,7 @@ internal sealed class Press
             string action;
             if (!target.StartsWith('#')) action = $"/A <</S /URI /URI {PdfFile.Literal(target)}>>";
             else if (targets.TryGetValue(target[1..], out var place)) action = "/Dest " + place;
-            else
-            {
-                // Which block it was is forgotten by now, so the document is laid out once more, to be refused when it comes to the link.
-                new Press(_document, _options, ct, target).Paginate(ct);
-                throw Shaper.LeadsNowhere(target); // only when the marker of a list says something else each time it is asked
-            }
+            else throw Lost(target, ct);
             var number = file.Reserve();
             if (tag is not null) action += $" /Contents {PdfFile.TextString(Short(said.Length > 0 ? said : target))}{_structure!.Annotate(tag, page, number)}";
             file.Set(number, $"<</Type /Annot /Subtype /Link /F 4 /Border [0 0 0] /Rect [{PdfFile.Number(area.Left)} {PdfFile.Number(height - area.Bottom)} {PdfFile.Number(area.Right)} {PdfFile.Number(height - area.Top)}] {action}>>");

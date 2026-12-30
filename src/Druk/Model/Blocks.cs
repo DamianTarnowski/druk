@@ -51,6 +51,9 @@ public sealed record Paragraph : Block
 
     /// <summary>The fewest lines that may stay at the bottom of a page or go over to the top of the next one.</summary>
     public int LinesTogether { get; init; } = 2;
+
+    /// <summary>The most lines it may take. What does not fit in them is left out, and an ellipsis says so. Left out, it takes as many as it needs.</summary>
+    public int? MaxLines { get; init; }
 }
 
 /// <summary>A heading. It stays with what follows and becomes a bookmark in the file.</summary>
@@ -80,6 +83,28 @@ public sealed record Heading : Block
 
     /// <summary>Whether it becomes a bookmark. In headers and footers it never does.</summary>
     public bool Bookmark { get; init; } = true;
+}
+
+/// <summary>
+/// A list of the headings of the document with the pages they are on, each a link. Headings whose <see cref="Heading.Bookmark"/> is off are not in it, which is how to
+/// keep out the one above the list itself.
+/// </summary>
+public sealed record Contents : Block
+{
+    /// <summary>How many levels it shows, counted from the most important.</summary>
+    public int Levels { get; init; } = 6;
+
+    /// <summary>The look of its lines, the most important level first. Levels without an entry use the last one.</summary>
+    public IReadOnlyList<TextStyle> Styles { get; init => field = Fixed<TextStyle>.Of(value); } = Fixed<TextStyle>.Empty;
+
+    /// <summary>How far each level stands from the one above it, in points.</summary>
+    public double Indent { get; init; } = 14;
+
+    /// <summary>Room between lines, in points.</summary>
+    public double Gap { get; init; } = 3;
+
+    /// <summary>What leads from a heading to the number of its page. A space for nothing.</summary>
+    public char Leader { get; init; } = '.';
 }
 
 /// <summary>Blocks one under another.</summary>
