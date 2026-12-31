@@ -129,6 +129,36 @@ public class KsefTests
     }
 
     [Fact]
+    public void Text_where_elements_belong_is_listed()
+    {
+        Assert.Equal(["Fa/Platnosc/Skonto[1]: 2% w 7 dni"], Fine(Change("vat", "<FormaPlatnosci>6</FormaPlatnosci>", "<FormaPlatnosci>6</FormaPlatnosci><Skonto>2% w 7 dni</Skonto>")).Unshown.Select(one => one.ToString()));
+        Assert.Contains("Podmiot2/DaneKontaktowe[2]: a@b.example", Fine(Change("vat", "</DaneKontaktowe>\n    <NrKlienta>", "</DaneKontaktowe><DaneKontaktowe>a@b.example</DaneKontaktowe>\n    <NrKlienta>")).Unshown.Select(one => one.ToString()));
+    }
+
+    [Fact]
+    public void Odd_amounts_are_written_as_they_are()
+    {
+        static string Said(string xml) => Text(Fine(xml).ToDocument(Liberation.Sans));
+        // Nothing is divided by a net amount that is next to nothing.
+        var tiny = Said(Change("simplified", "<P_15>246</P_15>", "<P_13_1>0.0000000000000000000000000001</P_13_1><P_14_1>999999999999999999</P_14_1><P_15>246</P_15>").Replace("<P_12>23</P_12>", ""));
+        Assert.Contains("22%", tiny); // both rates, because nobody can tell which
+        Assert.Contains("100,123456789", Said(Change("vat", "<P_15>8280.73<", "<P_15>100.123456789<")));
+        Assert.Contains("\u2212500,00", Said(Change("vat", "<SumaOdliczen>500<", "<SumaOdliczen>+500.00<")));
+        Assert.Contains("-abc", Said(Change("vat", "<SumaOdliczen>500<", "<SumaOdliczen>-abc<")));
+        // The price of something sold under the margin scheme is not a net amount.
+        Assert.Contains("procedura marży––1 450,00", Said(Xml("margin")));
+    }
+
+    [Fact]
+    public void Charges_that_nobody_added_up_stand_below_the_amount()
+    {
+        var settled = Text(Fine(Change("vat", "<DoZaplaty>7840.73</DoZaplaty>", "")).ToDocument(Liberation.Sans));
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Count(settled, "Kwota należności ogółem"));
+        Assert.True(settled.IndexOf("Kwota należności ogółem", StringComparison.Ordinal) < settled.IndexOf("Opłata za opakowania", StringComparison.Ordinal), settled);
+        Assert.DoesNotContain("Do zapłaty", settled);
+    }
+
+    [Fact]
     public void Other_files_are_refused_with_a_reason()
     {
         Assert.Equal(KsefRejection.NotXml, Refused("").Reason);

@@ -99,7 +99,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         }
     }
 
-    private static string Cut(string text) => Node.Line(text) is not { } line ? "" : line.Length <= 1000 ? line : line[..1000] + "…";
+    private static string Cut(string text) => Node.Line(text) is not { } line ? "" : line.Length <= 1000 ? line : line[..(char.IsHighSurrogate(line[999]) ? 999 : 1000)] + "…";
 
     private static string All(Node node)
     {
@@ -141,12 +141,17 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         return string.Join('\n', found.Text.ReplaceLineEndings("\n").Split('\n').Select(line => Node.Line(line) ?? "")).Trim('\n') is { Length: > 0 } text ? text : null;
     }
 
-    /// <summary>An element with others in it. Those have to be taken one by one.</summary>
+    /// <summary>An element with others in it. Those have to be taken one by one. One that has text where they belong is left, and so listed as not shown.</summary>
     protected Node? In(Node? at, string name)
     {
-        if (Next(at, name) is not { } found) return null;
-        _shown[found.Number] = true;
-        return found;
+        if (at is not null)
+            foreach (var part in at.Parts)
+                if (part.Name == name && !_shown[part.Number] && !part.IsOnlyText)
+                {
+                    _shown[part.Number] = true;
+                    return part;
+                }
+        return null;
     }
 
     /// <summary>All elements of this name with others in them.</summary>
@@ -155,7 +160,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         var all = new List<Node>();
         if (at is not null)
             foreach (var part in at.Parts)
-                if (part.Name == name && !_shown[part.Number])
+                if (part.Name == name && !_shown[part.Number] && !part.IsOnlyText)
                 {
                     _shown[part.Number] = true;
                     all.Add(part);
@@ -221,7 +226,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
     {
         var digits = number.AsSpan();
         var below = digits.Length > 0 && digits[0] == '-';
-        if (below) digits = digits[1..];
+        if (below || digits.Length > 0 && digits[0] == '+') digits = digits[1..];
         var point = digits.IndexOf('.');
         var whole = point < 0 ? digits : digits[..point];
         var rest = point < 0 ? [] : digits[(point + 1)..];
@@ -241,11 +246,14 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
 
     protected char Mark => look.Language == KsefLanguage.English ? '.' : ',';
 
-    protected string Written(decimal number) => Written(number.ToString("0.00######", CultureInfo.InvariantCulture), 2);
+    protected string Written(decimal number) => Written(All(number), 2);
+
+    /// <summary>With every digit there is.</summary>
+    private static string All(decimal number) => number.ToString("0.00##########################", CultureInfo.InvariantCulture);
 
     protected string Money(string number, string currency) => Written(number, 2) + Nbsp + (currency == "PLN" && look.Language != KsefLanguage.English ? "zł" : currency);
 
-    protected string Money(decimal number, string currency) => Money(number.ToString("0.00######", CultureInfo.InvariantCulture), currency);
+    protected string Money(decimal number, string currency) => Money(All(number), currency);
 
     protected string Day(string text) => Values.Try(text, out var day, out var offset) ? Day(day) + (offset.Length == 0 ? "" : $"{Nbsp}({Zone(offset)})") : text;
 

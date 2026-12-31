@@ -67,6 +67,8 @@ internal sealed partial class InvoiceSheet
         var soFar = summed.Select(_ => new decimal[lines.Count + 1]).ToArray();
         var before = summed.Select(_ => new decimal[lines.Count + 1]).ToArray();
         var rows = new List<TableRow>(lines.Count);
+        // What is told about a line belongs to how it is now, when it is there before and after a correction.
+        var now = lines.Where(line => line.Say(names.Before) != "1").Select(line => line.Say(names.Number)).OfType<string>().ToHashSet();
         for (var i = 0; i < lines.Count; i++)
         {
             var line = lines[i];
@@ -86,7 +88,7 @@ internal sealed partial class InvoiceSheet
             var place = Take(line, names.Number);
             cells.Add(place);
             Put(states, () => old ? Short(("przed", "before")) : Short(("po", "after")));
-            cells.Add(Item(line, names, place is not null && notes.OfLines.Remove(place, out var own) ? own : null));
+            cells.Add(Item(line, names, place is not null && (!old || !now.Contains(place)) && notes.OfLines.Remove(place, out var own) ? own : null));
             Put(Has(names.Quantity), () => Amount(names.Quantity, 0));
             Put(Has(names.Unit), () => Take(line, names.Unit));
             Put(Has(names.NetPrice), () => Amount(names.NetPrice, 2));
@@ -97,14 +99,14 @@ internal sealed partial class InvoiceSheet
             rows.Add(new(cells) { Background = old ? Pale : null, Style = old ? new() { Colour = Grey } : null });
         }
 
-        TableRow Sum(string label, decimal[][] sums, int end) => new([new Cell(label) { Columns = first, Align = Align.Right }, .. sums.Select(sum => (Cell)Written(sum[end]))]);
+        TableRow Sum(string label, Func<int, decimal> sum) => new([new Cell(label) { Columns = first, Align = Align.Right }, .. summed.Select((_, i) => (Cell)Written(sum(i)))]);
         IReadOnlyList<TableRow> Foot(TablePart part)
         {
             if (summed.Length == 0 || lines.Count < 2) return [];
-            if (!states) return [Sum(part.IsLast ? Say("Suma pozycji", "Sum of the lines") : Say("Do przeniesienia", "Carried forward"), soFar, part.End)];
+            if (!states) return [Sum(part.IsLast ? Say("Suma pozycji", "Sum of the lines") : Say("Do przeniesienia", "Carried forward"), i => soFar[i][part.End])];
             return part.IsLast
-                ? [Sum(Say("Razem przed korektą", "Before the correction"), before, part.End), Sum(Say("Razem po korekcie", "After the correction"), soFar, part.End),
-                   Sum(Say("Różnica", "Difference"), [.. soFar.Select((sum, i) => (decimal[])[.. sum.Select((one, at) => one - before[i][at])])], part.End)]
+                ? [Sum(Say("Razem przed korektą", "Before the correction"), i => before[i][part.End]), Sum(Say("Razem po korekcie", "After the correction"), i => soFar[i][part.End]),
+                   Sum(Say("Różnica", "Difference"), i => soFar[i][part.End] - before[i][part.End])]
                 : [];
         }
 

@@ -55,6 +55,9 @@ internal sealed class Node(string name, int number)
 
     public IEnumerable<Node> All(string wanted) => Parts.Where(part => part.Name == wanted);
 
+    /// <summary>Whether it has text and nothing else, not even an attribute.</summary>
+    public bool IsOnlyText => Parts.Count == 0 && Line(Text) is not null;
+
     /// <summary>What it says, on one line, or nothing.</summary>
     public string? Said => HasElements ? null : Line(Text);
 

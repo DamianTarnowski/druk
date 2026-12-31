@@ -25,8 +25,8 @@ internal sealed partial class InvoiceSheet
         var used = rates.Where(rate => _invoice.Lines.Concat(_invoice.Order).Any(line => line.Rate == rate.ToString("0", System.Globalization.CultureInfo.InvariantCulture))).ToArray();
         if (used.Length == 1) return used;
         if (sum.Net == 0 || sum.Tax is not { } tax) return rates;
-        var counted = tax / sum.Net * 100;
-        return rates.Where(rate => Math.Abs(rate - counted) < 0.4m).ToArray() is { Length: 1 } one ? one : rates;
+        // Not divided by the net amount, because that may be very small.
+        return rates.Where(rate => Math.Abs(sum.Net * rate - tax * 100) < 0.4m * Math.Abs(sum.Net)).ToArray() is { Length: 1 } one ? one : rates;
     }
 
     /// <summary>The sums for every rate on the left, and the amount on the right.</summary>
@@ -41,10 +41,11 @@ internal sealed partial class InvoiceSheet
             Take(fa, net);
             if (tax is not null && one.Tax is not null) Take(fa, tax);
             if (zloty is not null && one.TaxInZloty is not null) Take(fa, zloty);
-            rows.Add(new(RateOf(one), Written(one.Net), one.Tax is { } vat ? Written(vat) : "–", zlotys ? one.TaxInZloty is { } foreign ? Written(foreign) : "–" : Written(one.Net + (one.Tax ?? 0))));
+            // Under the margin scheme the amount has the VAT in it, and nobody is told how much.
+            rows.Add(new(RateOf(one), one.Kind == KsefVatKind.Margin && !zlotys ? "–" : Written(one.Net), one.Tax is { } vat ? Written(vat) : "–", zlotys ? one.TaxInZloty is { } foreign ? Written(foreign) : "–" : Written(one.Net + (one.Tax ?? 0))));
         }
         if (rows.Count > 1)
-            rows.Add(new(Say("Razem", "Total"), Written(_invoice.Net), Written(_invoice.Tax), Written(zlotys ? _invoice.Vat.Sum(one => one.TaxInZloty ?? 0) : _invoice.Net + _invoice.Tax)) { Style = TextStyle.Strong, LineAbove = new(0.5, Thin), KeepWithPrevious = true });
+            rows.Add(new(Say("Razem", "Total"), Written(zlotys ? _invoice.Net : _invoice.Vat.Sum(one => one.Kind == KsefVatKind.Margin ? 0 : one.Net)), Written(_invoice.Tax), Written(zlotys ? _invoice.Vat.Sum(one => one.TaxInZloty ?? 0) : _invoice.Net + _invoice.Tax)) { Style = TextStyle.Strong, LineAbove = new(0.5, Thin), KeepWithPrevious = true });
         TableColumn amount = new(Width.Auto, Align.Right) { Style = new() { Unbroken = true } };
         Block left = rows.Count == 0 ? new Spacer(0) : new Table(Width.Share(), amount, amount, amount)
         {
@@ -85,7 +86,7 @@ internal sealed partial class InvoiceSheet
         var total = _invoice.Total;
         if (due is not null || over is not null || charges.Count + deductions.Count > 0)
         {
-            sums.Add(new(name, Written(total)));
+            if (due is not null || over is not null) sums.Add(new(name, Written(total)));
             sums.AddRange(charges);
             sums.AddRange(deductions);
         }
@@ -99,7 +100,9 @@ internal sealed partial class InvoiceSheet
         _payment = paid;
         var highlight = new Frame(new Row(new Column(words), new RowItem(new Paragraph(new Text(Money(total, currency), new() { Unbroken = true })) { Align = Align.Right, Style = new() { Size = 14, Bold = true, Colour = Look.Accent } }, Width.Auto)) { Gap = 8, Align = VerticalAlign.Middle })
         { Id = "ksef-total", Background = Pale, LeftBar = new(3, Look.Accent), Padding = new(8, 7) };
-        Block right = sums.Count == 0 ? highlight : new Column(new Table(Width.Share(), amount) { Rows = sums, Padding = new(8, 2.5) }, highlight) { Gap = 4 };
+        // What is to be paid stands below what leads to it. When the file does not say how much that is, the charges and deductions follow the amount they are not in.
+        var table = new Table(Width.Share(), amount) { Rows = sums, Padding = new(8, 2.5) };
+        Block right = sums.Count == 0 ? highlight : new Column(due is null && over is null && charges.Count + deductions.Count > 0 ? [highlight, table] : [table, highlight]) { Gap = 4 };
         return new(new RowItem(left, Width.Share(1.1)), new RowItem(right, Width.Share())) { Id = "ksef-sums", Gap = 24, KeepTogether = true, LinesBefore = 2 };
     }
 
@@ -109,7 +112,7 @@ internal sealed partial class InvoiceSheet
     {
         var rows = new List<TableRow>();
         var sum = Take(settled, sumName);
-        string Signed(string amount) => Written(!less ? amount : amount[0] == '-' ? amount[1..] : Values.Try(amount) is null or 0 ? amount : "-" + amount, 2);
+        string Signed(string amount) => Written(!less || Values.Try(amount) is not { } number || number == 0 ? amount : number < 0 ? amount[1..] : "-" + amount.TrimStart('+'), 2);
         var all = All(settled, name).Select(one => (Amount: Take(one, "Kwota"), Reason: Take(one, "Powod"))).ToArray();
         foreach (var (amount, reason) in all) rows.Add(new($"{label}{(reason is null ? "" : $": {reason}")}", amount is null ? "" : Signed(amount)));
         if (sum is not null && (all.Length != 1 || Written(sum, 2) != Written(all[0].Amount ?? "", 2))) rows.Add(new(sumLabel, Signed(sum)));
@@ -177,9 +180,9 @@ internal sealed partial class InvoiceSheet
             if (words is null && In(one, "TerminOpis") is { } said)
             {
                 var (count, unit, from) = (Take(said, "Ilosc"), Take(said, "Jednostka"), Take(said, "ZdarzeniePoczatkowe"));
-                words = string.Join(' ', new[] { count, unit }.OfType<string>()) + (from is null ? "" : $", {Say("od", "from")}: {from}");
+                words = string.Join(", ", new[] { count is null && unit is null ? null : string.Join(' ', new[] { count, unit }.OfType<string>()), from is null ? null : $"{Say("od", "from")}: {from}" }.OfType<string>());
             }
-            Fact(facts, Say("Termin płatności", "Due"), string.Join(", ", new[] { day, words }.OfType<string>()));
+            Fact(facts, Say("Termin płatności", "Due"), string.Join(", ", new[] { day, words is "" ? null : words }.OfType<string>()));
         }
         Fact(facts, Say("Forma płatności", "Means of payment"), Means(pay));
         foreach (var (name, label) in new[] { ("RachunekBankowy", Say("Rachunek", "Account")), ("RachunekBankowyFaktora", Say("Rachunek faktora", "Account of the factor")) })
