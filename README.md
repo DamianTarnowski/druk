@@ -54,6 +54,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, a day with its month and references such as *art. 15* stay in one piece |
 | Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels |
 | Drawings | shapes, gradients and words; logos, icons and charts from SVG files, words included, also in a line of text; QR codes, Code 128, GS1-128, EAN-13 and EAN-8 |
+| Contracts and letters | two versions compared word by word, on the page and as tracked changes of Word; comments; blanks that are filled in later, and a refusal to send out what still has some |
 | File | PDF 1.7, PDF/A-2 and 3 (a, b and u), attached files, electronic invoices as Factur-X (ZUGFeRD 2), bookmarks, links, metadata, a password (AES-256) |
 | For everybody | PDF/UA-1: with one option the file says what is a heading, a table or a picture, so that it can be read aloud |
 
@@ -109,11 +110,22 @@ new PageBreak(new() { Numbers = NumberStyle.LowerRoman, FirstNumber = 1, Footer 
 new Paragraph(new InlineDrawing(tick with { Height = 9 }, 1), " The brakes work", new Footnote("Tested on 4 May 2026.")),
 ```
 
+Two versions of a contract, compared word by word:
+
+```csharp
+var compared = second.ChangesSince(first, author: "Robin Example");
+var page = compared.Document.ToPdf();                              // new words are blue and underlined, old ones red and struck out
+var word = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked changes, to accept or to reject one by one
+foreach (var change in compared.Changes) Console.WriteLine($"{change.Section}: {change.Before} -> {change.After}");
+```
+
+Documents are data, so nothing has to be guessed from pages: tables are compared row by row, numbers and dates stay whole, and headings, points and totals keep the numbers of the version they belong to.
+
 It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Variable fonts with PostScript outlines do not work.
 
 ## With language models
 
-- **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk in 9000 tokens, with tested recipes and all types.
+- **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk in 10,000 tokens, with tested recipes and all types.
 - **A model that writes documents** in your program answers with JSON by the schema of `Druk.AI`, or with Markdown for `Druk.Markdown`. It says what stands in the document. Druk adds up the columns, writes numbers and dates as the language has them and decides how it looks. What cannot be printed comes back as sentences that the model understands, each with its place.
 - **An assistant**, such as Claude, makes PDF and Word files by itself through the MCP server in `Druk.Tool`, and sees small pictures of the pages to check its work.
 - **A model that reads documents** gets them as text: `ToMarkdown()` of `Druk.AI` writes any document of Druk as Markdown, and `WithMarkdown()` puts that text into the PDF beside the pages.

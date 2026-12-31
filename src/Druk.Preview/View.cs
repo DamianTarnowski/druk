@@ -87,7 +87,7 @@ internal sealed class View
             json.WriteString("version", _version);
             json.WriteString("title", look.Press?.Title ?? "");
             json.WriteStartArray("pages");
-            foreach (var (setup, _, _, _) in look.Press?.Sheets ?? [])
+            foreach (var (setup, _, _, _, _) in look.Press?.Sheets ?? [])
             {
                 json.WriteStartArray();
                 json.WriteNumberValue(Rounding.To(setup.Width, 2));

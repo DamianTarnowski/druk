@@ -113,6 +113,9 @@ public sealed record TextStyle
     /// <summary>Its colour.</summary>
     public Colour? Colour { get; init; }
 
+    /// <summary>The colour behind it, as from a marker pen.</summary>
+    public Colour? Highlight { get; init; }
+
     /// <summary>Distance between lines, as a multiple of what the font asks for.</summary>
     public double? LineHeight { get; init; }
 
@@ -154,6 +157,12 @@ public sealed record TextStyle
     /// </summary>
     public string? Language { get; init; }
 
+    /// <summary>Whether it is new or gone since another version of the document. Like all of a style it holds for everything inside: for a paragraph, a list or a row.</summary>
+    public TextChange? Change { get; init; }
+
+    /// <summary>A remark about it that is not printed. Works in the body of the document.</summary>
+    public Comment? Comment { get; init; }
+
     /// <summary>This style, with everything it leaves out taken from another one.</summary>
     public TextStyle Over(TextStyle under)
     {
@@ -165,6 +174,7 @@ public sealed record TextStyle
             Bold = Bold ?? under.Bold,
             Italic = Italic ?? under.Italic,
             Colour = Colour ?? under.Colour,
+            Highlight = Highlight ?? under.Highlight,
             LineHeight = LineHeight ?? under.LineHeight,
             LetterSpacing = LetterSpacing ?? under.LetterSpacing,
             Underline = Underline ?? under.Underline,
@@ -175,6 +185,8 @@ public sealed record TextStyle
             Unbroken = Unbroken ?? under.Unbroken,
             Hyphenation = Hyphenation ?? under.Hyphenation,
             Language = Language ?? under.Language,
+            Change = Change ?? under.Change,
+            Comment = Comment ?? under.Comment,
         };
     }
 }

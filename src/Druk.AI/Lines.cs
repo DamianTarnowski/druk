@@ -20,6 +20,12 @@ internal readonly record struct Bit(string Text, Marks Marks)
 
     /// <summary>What is written for something that is no text, such as <c>[^1]</c>.</summary>
     public string? Written { get; init; }
+
+    /// <summary>Whether it is new or gone since another version. Written in signs of its own before a line is made of it.</summary>
+    public ChangeKind? Change { get; init; }
+
+    /// <summary>The remark on it, which is written in signs of its own too.</summary>
+    public Comment? About { get; init; }
 }
 
 /// <summary>Where a line stands: on the page, where it may be broken and its beginning may make it a list, somewhere in one line, or in the cell of a table, where bars count too.</summary>

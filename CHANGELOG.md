@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+For contracts, letters and everything that goes back and forth:
+
+- `newer.ChangesSince(older)` compares two versions of a document word by word and gives one with both in it, and a list of the changes. Numbers, dates and amounts stay whole, tables are compared row by row, and headings, points of lists, notes and sums keep the numbers of the version they belong to. The page shows what is new and what is gone (`Document.Markup` says how), `ToDocx` writes tracked changes of Word, and `ToMarkdown` writes them in the signs of CriticMarkup. `AcceptChanges()` and `RejectChanges()` give either version back.
+- `TextStyle.Comment` puts a remark on some text: a note in the PDF, a comment in Word. `TextStyle.Highlight` is a colour behind the letters.
+- `Blank` is a place that is still to be filled in. `Document.Blanks()` lists the ones that are left, `Document.Fill(…)` fills them in, and in a Word file they are fields to type into.
+- `PdfOptions.Final` refuses a document that still has changes, comments or blanks, and says where they are.
+
+Besides:
+
 - `SECURITY.md` says for every package what counts as a security bug, and what does not.
 - `Druk.Tool` has what the MCP Registry asks for: its name in the README, the address of the feed and a description that is short enough.
 - The tests run on GitHub, on Windows, Linux and macOS, with .NET 10 and 11.

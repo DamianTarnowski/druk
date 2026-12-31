@@ -38,7 +38,7 @@ public sealed record Link : Inline
     public string Target { get; }
 
     /// <summary>What it says.</summary>
-    public IReadOnlyList<Inline> Content { get; }
+    public IReadOnlyList<Inline> Content { get; internal init => field = Fixed<Inline>.Of(value); }
 
     /// <summary>What differs from the paragraph.</summary>
     public TextStyle? Style { get; init; }
@@ -72,10 +72,28 @@ public sealed record Footnote : Inline
     }
 
     /// <summary>What it says.</summary>
-    public IReadOnlyList<Inline> Content { get; }
+    public IReadOnlyList<Inline> Content { get; internal init => field = Fixed<Inline>.Of(value); }
 
     /// <summary>A sign of its own, such as <c>*</c>. A note that has one is not counted.</summary>
     public string? Mark { get; init; }
+
+    /// <summary>Whether the note is new or gone since another version of the document. Unless given, it goes with the text around it.</summary>
+    public TextChange? Change { get; init; }
+}
+
+/// <summary>
+/// A place that is still to be filled in, such as a date or an amount nobody has given yet. The page shows its name in brackets; in a Word file it is a field to type
+/// into. <see cref="Document.Blanks"/> tells which ones are left, <see cref="Document.Fill(IReadOnlyDictionary{string, string})"/> puts something there, and a document with one of them is refused as
+/// <see cref="PdfOptions.Final"/>.
+/// </summary>
+/// <param name="Name">What belongs there, such as <c>date of the hearing</c>. All blanks with one name are filled in together.</param>
+/// <param name="Style">What differs from the paragraph. It holds for what is put there as well.</param>
+public sealed record Blank(string Name, TextStyle? Style = null) : Inline
+{
+    /// <summary>What stands there meanwhile, such as a row of dots. Left out, it is the name in brackets.</summary>
+    public string? Text { get; init; }
+
+    internal string Shown => string.IsNullOrEmpty(Text) ? $"[{Name}]" : Text;
 }
 
 /// <summary>The number of a heading, as in "see section 2.3". A full stop at its end is left out.</summary>
@@ -108,6 +126,9 @@ public sealed record InlineDrawing(Drawing Drawing, double Depth = 0) : Inline
     /// Unless given, it is always as large as it was drawn.
     /// </summary>
     public double? TextSize { get; init; }
+
+    /// <summary>Whether it is new or gone since another version of the document. Unless given, it goes with the text around it.</summary>
+    public TextChange? Change { get; init; }
 }
 
 /// <summary>

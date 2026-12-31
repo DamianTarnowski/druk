@@ -63,7 +63,7 @@ internal sealed partial class Flow
         BeforeTable(place, before);
         var side = Border.Of(line, _notes);
         var grid = OpenTable(place.Left, [own], new(side, Border.Of(bar, _notes), side, side, null), null, null, padding);
-        OpenRow(header: false, place.Together, frame.MinHeight - padding.Down - right); // Word adds the room at the edges and the line
+        OpenRow(header: false, place.Together, frame.MinHeight - padding.Down - right, place.Around.Style.Change); // Word adds the room at the edges and the line
         OpenCell(grid[0], 1, null, null, fill, padding, padding, VerticalAlign.Top);
         _path.Add(new(nameof(Druk.Frame.Content)));
         next |= place.Together;
@@ -209,7 +209,7 @@ internal sealed partial class Flow
         look.Line = 240; // more room for a line would be more room for the picture
         Open(place.Style, look, place);
         Say(place);
-        Picture(file, width * scale, height * scale, description, turn, outlines);
+        Track(look.Change, () => Picture(file, width * scale, height * scale, description, turn, outlines));
         Close();
     }
 

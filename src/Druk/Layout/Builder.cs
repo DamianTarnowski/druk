@@ -82,8 +82,8 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public NoteBox Note(int number, double width)
     {
         if (_notes.TryGetValue((number, width), out var known)) return known;
-        var (note, mark) = shaper.Chapters.Note(number);
-        var style = Shaper.Combine(document.NoteStyle, Shaper.Combine((document.Style ?? new()) with { Font = document.Style?.Font ?? document.Font }, Press.Plain));
+        var (note, mark, change) = shaper.Chapters.Note(number);
+        var style = Shaper.Marked(change, Shaper.Combine(document.NoteStyle, Shaper.Combine((document.Style ?? new()) with { Font = document.Style?.Font ?? document.Font }, Press.Plain)));
         TextShape shape;
         shaper.InNote = true;
         try
@@ -117,6 +117,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         try
         {
             box = Make(block, width, around);
+            if (box is IPicture && around.Style.Change is { } change) box = shaper.Changed(box, change.Kind, around.Style);
             (box.Before, box.After) = CheckedRoom(document, block);
         }
         catch (RefusedException refused) when (GoesOn(refused))
@@ -511,13 +512,46 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         var indent = Check(list.Indent, nameof(List.Indent));
         if ((long)list.Start + list.Items.Count - 1 > int.MaxValue) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
         var marks = new Paragraph[list.Items.Count];
+        var numbers = list.Marker is null || shaper.Plainly ? null : Count(list, around.Style.Change);
         for (var i = 0; i < marks.Length; i++)
         {
-            marks[i] = new(list.Marker?.Invoke(list.Start + i) ?? "–");
+            marks[i] = new(list.Marker?.Invoke(list.Start + (numbers is null ? i : numbers[i])) ?? "–") { Style = numbers is not null && ChangeOf(list.Items[i]) is { } change ? new() { Change = change } : null };
             if (Measure(marks[i], around).Most is var wide and > 0) indent = Math.Max(indent, wide + around.Style.Size!.Value * 0.3);
         }
         return (marks, indent);
     }
+
+    /// <summary>
+    /// How far from the start each item of a list counts, when some came or went since another version: one that is gone has the number it had, and the others have
+    /// those of the new version. Nothing when there are none.
+    /// </summary>
+    public static int[]? Count(List list, TextChange? around)
+    {
+        int[]? numbers = null;
+        int before = 0, now = 0;
+        for (var i = 0; i < list.Items.Count; i++)
+        {
+            var kind = (ChangeOf(list.Items[i]) ?? around)?.Kind;
+            if (kind is not null) numbers ??= [.. Enumerable.Range(0, list.Items.Count)];
+            numbers?[i] = kind == ChangeKind.Deleted ? before : now;
+            if (kind != ChangeKind.Inserted) before++;
+            if (kind != ChangeKind.Deleted) now++;
+        }
+        return numbers;
+    }
+
+    /// <summary>Whether a whole block came or went. Text around it may say so as well.</summary>
+    public static TextChange? ChangeOf(Block? block) => (block switch
+    {
+        Paragraph paragraph => paragraph.Style,
+        Heading heading => heading.Style,
+        Column column => column.Style,
+        MultiColumn columns => columns.Style,
+        List list => list.Style,
+        Frame frame => frame.Style,
+        Table table => table.Style,
+        _ => null,
+    })?.Change;
 
     public (double Width, double Height) PictureSize(Image image, double room)
     {

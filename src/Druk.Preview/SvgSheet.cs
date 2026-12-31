@@ -40,6 +40,7 @@ internal sealed class SvgSheet(SvgPress press, Sheet sheet, int number, long mos
         }
         Run(sheet.Operations, null, Fresh with { Outer = new(1, 0, 0, -1, 0, Rounding.To(setup.Height, 2)) }, 0);
         Links();
+        Remarks();
         if (press.Options.ShowBlocks) Blocks();
 
         var head = new ByteWriter(512).Text("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" id=\"").Text(press.Prefix).Text("page-").Int(number)
@@ -538,6 +539,20 @@ internal sealed class SvgSheet(SvgPress press, Sheet sheet, int number, long mos
             _body.Text("/></a>\n");
             Fits(_shared.Length + _body.Length);
         }
+    }
+
+    /// <summary>Remarks open as in any other picture on a page of the web: as the title of what the pointer is on.</summary>
+    private void Remarks()
+    {
+        foreach (var (comment, _, areas) in sheet.Remarks)
+            foreach (var area in areas)
+            {
+                Area(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, "");
+                _body.Text("><title>");
+                Write(_body, string.IsNullOrEmpty(comment.Author) ? comment.Text ?? "" : $"{comment.Author}: {comment.Text}");
+                _body.Text("</title></rect>\n");
+                Fits(_shared.Length + _body.Length);
+            }
     }
 
     private void Blocks()

@@ -23,6 +23,7 @@ internal sealed class MarkdownWriter
     private readonly Dictionary<string, int> _times = new(StringComparer.Ordinal);
     private readonly SortedDictionary<int, (string Name, Footnote Note)> _notes = [];
     private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase); // of the notes
+    private readonly HashSet<Comment> _said = new(ReferenceEqualityComparer.Instance); // remarks that have been written
     private Chapters _chapters = null!;
     private Effort _effort = null!;
     private Dictionary<string, (string Number, NumberStyle Style)>? _pages;
@@ -37,16 +38,27 @@ internal sealed class MarkdownWriter
         _cells = new(text => Bits(Markdown.ReadInline(text.Replace("\\|", "|", StringComparison.Ordinal), _again)));
         _headings = new(text => Markdown.Read(text, _again) is [Heading one] ? Bits(one.Content) : null);
 
-        List<Bit> Bits(IReadOnlyList<Inline> content) => Pieces(content, Marks.None, again: true);
+        List<Bit> Bits(IReadOnlyList<Inline> content) => Pieces(content, default, again: true);
+    }
+
+    /// <summary>What is known of some text besides its words.</summary>
+    /// <param name="Marks">Its look, as far as Markdown has it.</param>
+    /// <param name="Change">Whether it is new or gone since another version of the document.</param>
+    /// <param name="About">A remark on it.</param>
+    private readonly record struct Manner(Marks Marks, ChangeKind? Change = null, Comment? About = null)
+    {
+        public Manner Light => this with { Marks = Marks & ~Marks.Bold };
+
+        public Manner Bare => this with { Marks = Marks.None };
     }
 
     /// <summary>What a block takes from around it.</summary>
-    /// <param name="Marks">The look of its text, as far as Markdown has it.</param>
+    /// <param name="Marks">What its text is like.</param>
     /// <param name="Depth">How deep it stands.</param>
     /// <param name="Inside">Whether it stands in a list or a quote.</param>
-    private readonly record struct Around(Marks Marks, int Depth, bool Inside)
+    private readonly record struct Around(Manner Marks, int Depth, bool Inside)
     {
-        public Around Deeper(Marks marks) => this with { Marks = marks, Depth = Depth + 1 };
+        public Around Deeper(Manner marks) => this with { Marks = marks, Depth = Depth + 1 };
     }
 
     private enum Kind { Paragraph, Heading, Bullets, Numbers, Fence, Quote, Table, Rule, Comment }
@@ -74,6 +86,7 @@ internal sealed class MarkdownWriter
         _times.Clear();
         _notes.Clear();
         _names.Clear();
+        _said.Clear();
         _places.Clear();
         var parts = new List<Part>();
         var whole = true;
@@ -81,7 +94,7 @@ internal sealed class MarkdownWriter
         {
             foreach (var block in _document.Body) Add(parts, block, default);
             // A note may stand only in the text, so nothing new is found here.
-            foreach (var (name, note) in _notes.Values.ToArray()) parts.Add(new($"[^{name}]: " + _lines.Write(Pieces(note.Content, Marks.None), Room.Page).Replace("\n", "\n    ", StringComparison.Ordinal), Kind.Comment));
+            foreach (var (name, note) in _notes.Values.ToArray()) parts.Add(new($"[^{name}]: " + _lines.Write(Pieces(note.Content, new(Marks.None, note.Change?.Kind)), Room.Page).Replace("\n", "\n    ", StringComparison.Ordinal), Kind.Comment));
         }
         catch (RefusedException refused) when (refused.Reason == PdfRejection.TooMuchWork)
         {
@@ -136,11 +149,11 @@ internal sealed class MarkdownWriter
         {
             case Paragraph paragraph:
                 var marks = Look(paragraph.Style, around.Marks);
-                if ((marks & Marks.Code) != 0 && paragraph.Content.Count > 0 && paragraph.Content.All(one => one is Text)) Fenced(parts, paragraph);
+                if (marks is { Change: null, About: null } && (marks.Marks & Marks.Code) != 0 && paragraph.Content.Count > 0 && paragraph.Content.All(one => one is Text { Style: null or { Change: null, Comment: null } })) Fenced(parts, paragraph);
                 else Put(parts, _lines.Write(Pieces(paragraph.Content, marks), Room.Page), Kind.Paragraph);
                 break;
             case Heading heading:
-                Heading(parts, heading);
+                Heading(parts, heading, around);
                 break;
             case Contents contents:
                 Listed(parts, contents);
@@ -163,7 +176,7 @@ internal sealed class MarkdownWriter
                 if (quoted.Count > 0) Put(parts, string.Join('\n', Join(quoted, tight: false, out _).Split('\n').Select(line => line.Length == 0 ? ">" : "> " + line)), Kind.Quote);
                 break;
             case Chart or Shares:
-                Numbers(parts, (Canvas)block);
+                Numbers(parts, (Canvas)block, around.Marks);
                 break;
             case Drawing { Description: { Length: > 0 } source, Align: var align } drawing when _look?.Formulas is { } set && set(source, true, out _) is { } formula && !source.Contains("$$", StringComparison.Ordinal) && drawing.Equals(formula.Drawing with { Align = align }):
                 // A paragraph of its own, or the formula stood in the middle of the words around it.
@@ -175,7 +188,7 @@ internal sealed class MarkdownWriter
                 _choices--;
                 break;
             default:
-                if (Shown(block) is { } picture) Put(parts, _lines.Write([picture], Room.Page), Kind.Paragraph);
+                if (Shown(block) is { } picture) Put(parts, _lines.Write(Marked([picture with { Change = around.Marks.Change, About = around.Marks.About }]), Room.Page), Kind.Paragraph);
                 else foreach (var (inside, style) in Within(block)) Add(parts, inside, around.Deeper(Look(style, around.Marks)));
                 break;
         }
@@ -190,16 +203,17 @@ internal sealed class MarkdownWriter
     };
 
     /// <summary>The look of text, with the one around it. What is large or red has no marks.</summary>
-    private Marks Look(TextStyle? style, Marks under)
+    private Manner Look(TextStyle? style, Manner around)
     {
-        if (style is null) return under;
+        if (style is null) return around;
+        var under = around.Marks;
         Set(style.Bold, Marks.Bold);
         Set(style.Italic, Marks.Italic);
         Set(style.Strike, Marks.Strike);
         if (style.Script is { } script) under = under & ~(Marks.Raised | Marks.Lowered) | (script == TextScript.Superscript ? Marks.Raised : script == TextScript.Subscript ? Marks.Lowered : Marks.None);
         if (IsCode(style)) under |= Marks.Code;
         else if (style.Font is not null) under &= ~Marks.Code;
-        return under;
+        return new(under, style.Change?.Kind ?? around.Change, style.Comment ?? around.About);
 
         void Set(bool? asked, Marks mark)
         {
@@ -226,20 +240,29 @@ internal sealed class MarkdownWriter
     }
 
     /// <summary>The content of a paragraph in pieces that are easy to write.</summary>
-    private List<Bit> Pieces(IReadOnlyList<Inline> content, Marks marks, bool again = false)
+    /// <param name="content">The content.</param>
+    /// <param name="marks">What the paragraph is like.</param>
+    /// <param name="again">Whether it was read from what is written here.</param>
+    /// <param name="number">What stands before it.</param>
+    private List<Bit> Pieces(IReadOnlyList<Inline> content, Manner marks, bool again = false, string? number = null)
     {
         var bits = new List<Bit>(content.Count);
+        if (number is { Length: > 0 }) bits.Add(new(number + " ", Marks.None) { Change = marks.Change, About = marks.About });
         _effort.Add(Effort.Inline * content.Count);
         foreach (var one in content) Take(bits, one, marks, 0);
-        return bits;
+        return again ? bits : Marked(bits);
 
-        void Take(List<Bit> into, Inline? one, Marks marks, int depth)
+        void Take(List<Bit> into, Inline? one, Manner marks, int depth)
         {
+            void Put(Bit bit, Manner? own = null) => into.Add(bit with { Change = (own ?? marks).Change, About = (own ?? marks).About });
+
+            Manner look;
             switch (one)
             {
                 case Text text:
                     if (!again) Spend(text.Value.Length);
-                    into.Add(new(again ? text.Value : Clean(text.Value), Look(text.Style, marks)));
+                    look = Look(text.Style, marks);
+                    Put(new(again ? text.Value : Clean(text.Value), look.Marks), look);
                     break;
                 case Link link when depth <= Shaper.Deepest:
                     _effort.Add(Effort.Inline * link.Content.Count);
@@ -250,34 +273,95 @@ internal sealed class MarkdownWriter
                     if (inside != into) into.Add(new("", Marks.None) { Target = target, Inside = inside });
                     break;
                 case Footnote note when again:
-                    into.Add(new("^" + (note.Content is [Text { Value: var called }, ..] ? called : ""), marks) { Written = "" });
+                    Put(new("^" + (note.Content is [Text { Value: var called }, ..] ? called : ""), marks.Marks) { Written = "" });
                     break;
                 case Footnote note:
-                    if (Name(note) is { } name) into.Add(new("^" + name, marks) { Written = $"[^{name}]" });
+                    if (Name(note) is { } name) Put(new("^" + name, marks.Marks) { Written = $"[^{name}]" }, marks with { Change = note.Change?.Kind ?? marks.Change });
                     break;
-                case InlineDrawing { Drawing.Description: { Length: 1 } sign } when char.IsSymbol(sign[0]) && sign[0] > '\u2000': // a box to tick, an arrow: what it is called is what it is
-                    into.Add(new(Clean(sign), marks & ~Marks.Code));
+                case Blank blank:
+                    look = Look(blank.Style, marks);
+                    Put(new(Clean(blank.Shown), look.Marks), look);
+                    break;
+                case InlineDrawing { Drawing.Description: { Length: 1 } sign } symbol when char.IsSymbol(sign[0]) && sign[0] > '\u2000': // a box to tick, an arrow: what it is called is what it is
+                    Put(new(Clean(sign), marks.Marks & ~Marks.Code), marks with { Change = symbol.Change?.Kind ?? marks.Change });
                     break;
                 case InlineDrawing { Drawing: { Description: { Length: > 0 } said } drawing } shown:
                     var line = again ? said : said.ReplaceLineEndings(" "); // a formula goes on in the next line as after a space
-                    if (_look?.Formulas is not { } set) into.Add(Picture(said, marks));
-                    else if (again) into.Add(new("$" + said, marks) { Written = "" });
-                    else if (Same(set(said, false, out _))) into.Add(new("$" + line, marks) { Written = said.StartsWith('`') || said.Contains('$', StringComparison.Ordinal) ? $"\\({line}\\)" : $"${line}$" });
-                    else if (Same(set(said, true, out _))) into.Add(new("$" + line, marks) { Written = $"$${line}$$" });
-                    else into.Add(Picture(said, marks));
+                    var own = marks with { Change = shown.Change?.Kind ?? marks.Change };
+                    if (_look?.Formulas is not { } set) Put(Picture(said, marks.Marks), own);
+                    else if (again) Put(new("$" + said, marks.Marks) { Written = "" });
+                    else if (Same(set(said, false, out _))) Put(new("$" + line, marks.Marks) { Written = said.StartsWith('`') || said.Contains('$', StringComparison.Ordinal) ? $"\\({line}\\)" : $"${line}$" }, own);
+                    else if (Same(set(said, true, out _))) Put(new("$" + line, marks.Marks) { Written = $"$${line}$$" }, own);
+                    else Put(Picture(said, marks.Marks), own);
                     break;
 
                     bool Same(InlineDrawing? formula) => formula is not null && formula.Drawing.Equals(drawing) && formula.Depth.Equals(shown.Depth);
                 case Leader:
-                    into.Add(new(" ", Marks.None));
+                    Put(new(" ", Marks.None));
                     break;
                 case NumberOf number:
-                    into.Add(new(Known(() => _chapters.Number(number.Id)) ?? "?", Look(number.Style, marks)));
+                    look = Look(number.Style, marks);
+                    Put(new(Known(() => _chapters.Number(number.Id)) ?? "?", look.Marks), look);
                     break;
                 case PageOf page:
-                    into.Add(new(PageOf(page.Id), Look(page.Style, marks)));
+                    look = Look(page.Style, marks);
+                    Put(new(PageOf(page.Id), look.Marks), look);
                     break;
             }
+        }
+    }
+
+    /// <summary>
+    /// Puts what came and what went into the signs of CriticMarkup, which people who edit text know and models as well: <c>{++new++}</c>, <c>{--gone--}</c> and
+    /// <c>{==text==}{&gt;&gt;a remark on it&lt;&lt;}</c>.
+    /// </summary>
+    private List<Bit> Marked(List<Bit> bits)
+    {
+        if (bits.TrueForAll(bit => bit is { Change: null, About: null, Inside: null })) return bits;
+        var made = new List<Bit>(bits.Count + 4);
+        ChangeKind? change = null;
+        Comment? about = null;
+        var kept = Marks.None; // the look of the last sign that opened something
+        foreach (var one in bits)
+        {
+            var bit = one;
+            if (bit.Inside is { Count: > 0 } inside)
+            {
+                // A link of one kind goes with the text around it. In another one the signs stand among its words.
+                var (first, alike) = (inside[0], true);
+                foreach (var word in inside) alike &= word.Change == first.Change && ReferenceEquals(word.About, first.About);
+                bit = alike ? bit with { Change = first.Change, About = first.About } : bit with { Inside = Marked(inside) };
+                if (alike && (first.Change is not null || first.About is not null)) bit = bit with { Inside = inside.ConvertAll(word => word with { Change = null, About = null }) };
+            }
+            Turn(bit.Change, bit.About, bit.Marks);
+            made.Add(bit with { Change = null, About = null });
+        }
+        Turn(null, null, Marks.None);
+        return made;
+
+        void Turn(ChangeKind? next, Comment? remark, Marks marks)
+        {
+            var other = !ReferenceEquals(remark, about);
+            if (next == change && !other) return;
+            // Signs around bold text are bold too, or it would be in pieces.
+            var before = made.Count == 0 || made[^1].Inside is not null ? Marks.None : made[^1].Marks;
+            var common = before & kept;
+            if (change is not null) Sign(change == ChangeKind.Inserted ? "++}" : "--}");
+            if (other && about is not null)
+            {
+                Sign("==}");
+                if (_said.Add(about) && Clean(about.Text ?? "").ReplaceLineEndings(" ").Trim() is { Length: > 0 } text)
+                {
+                    Spend(text.Length);
+                    Sign(string.IsNullOrWhiteSpace(about.Author) ? $"{{>>{text}<<}}" : $"{{>>{Clean(about.Author).ReplaceLineEndings(" ").Trim()}: {text}<<}}");
+                }
+            }
+            common = kept = (made.Count == 0 || made[^1] is { Inside: null, Text: var last } && (last.Length == 0 || char.IsWhiteSpace(last[^1])) ? marks : (change is null && about is null ? before : common) & marks) & ~Marks.Code;
+            if (other && remark is not null) Sign("{==");
+            if (next is not null) Sign(next == ChangeKind.Inserted ? "{++" : "{--");
+            (change, about) = (next, remark);
+
+            void Sign(string sign) => made.Add(new(sign, common));
         }
     }
 
@@ -365,7 +449,7 @@ internal sealed class MarkdownWriter
         return name;
     }
 
-    private void Heading(List<Part> parts, Heading heading)
+    private void Heading(List<Part> parts, Heading heading, Around around)
     {
         string? number = null;
         if (_choices == 0)
@@ -373,8 +457,7 @@ internal sealed class MarkdownWriter
             _passed++;
             number = Known(() => _chapters.Number(_passed));
         }
-        var bits = Pieces(heading.Content, Marks.None);
-        if (number is { Length: > 0 }) bits.Insert(0, new(number + " ", Marks.None));
+        var bits = Pieces(heading.Content, Look(heading.Style, around.Marks).Bare, number: number);
         var hashes = new string('#', Math.Clamp(heading.Level, 1, 6)) + " ";
         var text = _headings.Write(bits, Room.Line, hashes);
         var slug = Slug(bits);
@@ -446,9 +529,10 @@ internal sealed class MarkdownWriter
         var usual = _look ?? _again;
         var tight = !(list.Gap >= usual.Gap && usual.Gap > 2);
         var kinds = new List<(string Mark, string? Said)>(list.Items.Count);
-        for (var i = 0; i < list.Items.Count; i++) kinds.Add(Mark(list, list.Start + i));
+        var numbers = Builder.Count(list, list.Style?.Change);
+        for (var i = 0; i < list.Items.Count; i++) kinds.Add(Mark(list, list.Start + (numbers?[i] ?? i)));
         // Numbers are counted by whoever reads them, so either all of them follow one another or none is a number.
-        var counted = kinds.TrueForAll(kind => kind.Mark.Length > 1 && kind.Mark[^1] == kinds[0].Mark[^1]) && list.Start is >= 0 and var first && (long)first + list.Items.Count < 1_000_000_000;
+        var counted = (numbers is null || numbers.Index().All(number => number.Item == number.Index)) && kinds.TrueForAll(kind => kind.Mark.Length > 1 && kind.Mark[^1] == kinds[0].Mark[^1]) && list.Start is >= 0 and var first && (long)first + list.Items.Count < 1_000_000_000;
         var bullet = parts.Count > 0 && parts[^1] is { Kind: Kind.Bullets, Text: ['-', ..] } ? "*" : "-"; // another one than that of the list before it
         var items = new List<(string Mark, string Text)>();
         var (empty, line) = (false, false);
@@ -502,9 +586,9 @@ internal sealed class MarkdownWriter
         var count = table.Columns.Count;
         if (count == 0) return;
         var marks = Look(table.Style, around.Marks);
-        var header = Grid(table, table.Header, marks & ~Marks.Bold, plain: true, around.Depth);
+        var header = Grid(table, table.Header, marks.Light, plain: true, around.Depth);
         var body = Grid(table, table.Rows, marks, plain: false, around.Depth);
-        if (table.Footer is not null) body.AddRange(Grid(table, table.Footer(new(0, table.Rows.Count, true)) ?? [], marks & ~Marks.Bold, plain: true, around.Depth));
+        if (table.Footer is not null) body.AddRange(Grid(table, table.Footer(new(0, table.Rows.Count, true)) ?? [], marks.Light, plain: true, around.Depth));
         if (header.Count + body.Count == 0) return;
         // There is only one row of names, so those of several come under one another in it.
         Put(parts, Written([.. Enumerable.Range(0, count).Select(i => string.Join("<br>", header.Select(row => row[i]).Where(cell => cell.Length > 0)))], table.Columns.Select(column => column.Align), body), Kind.Table);
@@ -531,7 +615,7 @@ internal sealed class MarkdownWriter
     }
 
     /// <summary>The cells of some rows, each in its column. One that goes over several stands in the first of them.</summary>
-    private List<string[]> Grid(Table table, IReadOnlyList<TableRow> rows, Marks marks, bool plain, int depth)
+    private List<string[]> Grid(Table table, IReadOnlyList<TableRow> rows, Manner marks, bool plain, int depth)
     {
         var count = table.Columns.Count;
         var taken = new int[count]; // how many more rows a cell from above goes down in a column
@@ -542,7 +626,7 @@ internal sealed class MarkdownWriter
             var cells = new string[count];
             Array.Fill(cells, "");
             var at = 0;
-            var look = plain ? marks : Look(row?.Style, marks);
+            var look = plain ? Look(row?.Style, marks) with { Marks = marks.Marks } : Look(row?.Style, marks);
             foreach (var cell in row?.Cells ?? [])
             {
                 while (at < count && taken[at] > 0) at++;
@@ -553,7 +637,7 @@ internal sealed class MarkdownWriter
                     continue;
                 }
                 var own = Look(cell.Style, Look(table.Columns[at].Style, look));
-                cells[at] = InCell(cell.Content, plain ? own & ~Marks.Bold : own, depth + 1);
+                cells[at] = InCell(cell.Content, plain ? own.Light : own, depth + 1);
                 Spend(cells[at].Length + 3);
                 for (var i = Math.Clamp(cell.Columns, 1, count - at); i > 0; i--, at++) taken[at] = Math.Max(1, cell.Rows);
             }
@@ -564,7 +648,7 @@ internal sealed class MarkdownWriter
     }
 
     /// <summary>All that stands in a cell in one line, because a table in Markdown has no others.</summary>
-    private string InCell(Block? block, Marks marks, int depth)
+    private string InCell(Block? block, Manner marks, int depth)
     {
         if (block is null || depth > Builder.Deepest) return "";
         _effort.Add(Effort.Cell);
@@ -575,17 +659,17 @@ internal sealed class MarkdownWriter
             case Heading heading:
                 string? number = null;
                 if (_choices == 0) number = Known(() => _chapters.Number(++_passed));
-                var bits = Pieces(heading.Content, Marks.None);
-                if (number is { Length: > 0 }) bits.Insert(0, new(number + " ", Marks.None));
+                var bits = Pieces(heading.Content, Look(heading.Style, marks).Bare, number: number);
                 if (_choices == 0) _places.Add("");
                 return _cells.Write(bits, Room.Cell);
             case List list:
-                return Together(list.Items.Select((item, i) => _cells.Write([new(Clean(list.Marker?.Invoke(list.Start + i) ?? "–"), Marks.None)], Room.Cell) + " " + InCell(item, Look(list.Style, marks), depth + 1)));
+                var numbers = Builder.Count(list, list.Style?.Change);
+                return Together(list.Items.Select((item, i) => _cells.Write([new(Clean(list.Marker?.Invoke(list.Start + (numbers?[i] ?? i)) ?? "–"), Marks.None)], Room.Cell) + " " + InCell(item, Look(list.Style, marks), depth + 1)));
             case Table table:
                 var rows = Grid(table, [.. table.Header, .. table.Rows, .. table.Footer?.Invoke(new(0, table.Rows.Count, true)) ?? []], Look(table.Style, marks), plain: false, depth);
                 return Together(rows.Select(row => string.Join(" ", row.Where(cell => cell.Length > 0))));
             case Chart or Shares:
-                var (names, values) = Data((Canvas)block);
+                var (names, values) = Data((Canvas)block, marks);
                 return Together(values.Select(row => string.Join(" ", row.Where(cell => cell.Length > 0))).Prepend(string.Join(" ", names.Where(name => name.Length > 0))));
             case FirstThatFits choice:
                 _choices++;
@@ -593,7 +677,7 @@ internal sealed class MarkdownWriter
                 _choices--;
                 return first;
             default:
-                if (Shown(block) is { } picture) return _cells.Write([picture], Room.Cell);
+                if (Shown(block) is { } picture) return _cells.Write(Marked([picture with { Change = marks.Change, About = marks.About }]), Room.Cell);
                 return Together(Within(block).Select(one => InCell(one.Block, Look(one.Style, marks), depth + 1)));
         }
 
@@ -606,14 +690,14 @@ internal sealed class MarkdownWriter
     }
 
     /// <summary>A chart is what it says about itself, and a table of its numbers.</summary>
-    private void Numbers(List<Part> parts, Canvas chart)
+    private void Numbers(List<Part> parts, Canvas chart, Manner marks)
     {
-        if (chart.Description is { Length: > 0 } said) Put(parts, _lines.Write([Picture(said, Marks.None)], Room.Page), Kind.Paragraph);
-        var (names, rows) = Data(chart);
+        if (chart.Description is { Length: > 0 } said) Put(parts, _lines.Write(Marked([Picture(said, Marks.None) with { Change = marks.Change, About = marks.About }]), Room.Page), Kind.Paragraph);
+        var (names, rows) = Data(chart, marks);
         if (rows.Count > 0) Put(parts, Written(names, Enumerable.Range(0, names.Length).Select(i => i == 0 ? Align.Left : Align.Right), rows), Kind.Table);
     }
 
-    private (string[] Names, List<string[]> Rows) Data(Canvas canvas)
+    private (string[] Names, List<string[]> Rows) Data(Canvas canvas, Manner marks)
     {
         var language = _document.Language ?? "en";
         if (canvas is Shares shares)
@@ -625,7 +709,7 @@ internal sealed class MarkdownWriter
         _effort.Add((int)Math.Min(int.MaxValue, Effort.Cell * (chart.Series.Count + 1L) * (chart.Names.Count + 1L)));
         return (["", .. chart.Series.Select(series => Say(series?.Name))], [.. chart.Names.Select((name, i) => (string[])[Say(name), .. chart.Series.Select(series => series is null || i >= series.Values.Count ? "" : Say(Value(series.Values[i], chart.Format)))])]);
 
-        string Say(string? text) => _cells.Write([new(Clean(text ?? ""), Marks.None)], Room.Cell);
+        string Say(string? text) => string.IsNullOrEmpty(text) ? "" : _cells.Write(Marked([new(Clean(text), Marks.None) { Change = marks.Change, About = marks.About }]), Room.Cell);
 
         string Value(double value, Func<double, string>? format) => !double.IsFinite(value) ? "" : format is not null ? format(value) ?? "" : Values.Write(value, language);
     }

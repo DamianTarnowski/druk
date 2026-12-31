@@ -135,14 +135,14 @@ internal sealed class Press
         var targets = new Dictionary<string, (int Page, string Place)>(StringComparer.Ordinal);
         var drawn = new HashSet<Box>(ReferenceEqualityComparer.Instance); // the header of a table comes back on every page, and starts where it is seen first
         var bookmarks = new List<(int Level, string Title, string Target)>();
-        var links = new List<(int Page, List<(Sides Area, Lead Lead, Tag? Tag)> Links, string Dictionary)>();
+        var links = new List<(int Page, Painter Painter, string Dictionary)>();
         for (var i = 0; i < pages.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
             var page = pages[i];
             var (painter, edges) = Draw(page);
             var content = _drawn is null ? file.AddStream("", painter.Operations) : 0;
-            _drawn?.Sheets.Add(new(page.Setup, painter.Operations.ToArray(), painter.Links, painter.Marked));
+            _drawn?.Sheets.Add(new(page.Setup, painter.Operations.ToArray(), painter.Links, painter.Marked, painter.Remarks));
             for (var j = 0; j < painter.Marked.Count; j++)
             {
                 var (box, left, top) = painter.Marked[j];
@@ -163,10 +163,10 @@ internal sealed class Press
                 targets[id] = target;
                 stands[id] = [new(i + 1, left, top, marks.Width, box.Height)];
             }
-            links.Add((i, painter.Links, $"<</Type /Page /Parent {tree} 0 R /MediaBox [0 0 {PdfFile.Number(page.Setup.Width)} {PdfFile.Number(page.Setup.Height)}] /Resources {resources} 0 R /Contents {content} 0 R" +
+            links.Add((i, painter, $"<</Type /Page /Parent {tree} 0 R /MediaBox [0 0 {PdfFile.Number(page.Setup.Width)} {PdfFile.Number(page.Setup.Height)}] /Resources {resources} 0 R /Contents {content} 0 R" +
                 (painter.Transparent ? " /Group <</S /Transparency /CS /DeviceRGB>>" : "") + (_structure is null ? "" : $" /StructParents {i} /Tabs /S")));
         }
-        foreach (var (page, areas, dictionary) in links) file.Set(numbers[page], dictionary + Annotations(file, areas, targets, page, pages[page].Setup.Height, ct) + ">>");
+        foreach (var (page, painter, dictionary) in links) file.Set(numbers[page], dictionary + Annotations(file, painter, targets, page, pages[page].Setup.Height, ct) + ">>");
         file.Set(tree, $"<</Type /Pages /Count {numbers.Length} /Kids [{string.Join(' ', numbers.Select(number => $"{number} 0 R"))}]>>");
         if (_drawn is null) _resources.Write(file, resources);
         else foreach (var (name, target) in targets) _drawn.Targets[name] = target.Page;
@@ -598,11 +598,11 @@ internal sealed class Press
         painter.Aside(Painter.Watermark, () => painter.Turned(x, y, angle, () => shape.Draw(painter, line, Align.Left, x - line.Width / 2, y - line.Height / 2, line.Width)));
     }
 
-    private string Annotations(PdfFile file, List<(Sides Area, Lead Lead, Tag? Tag)> links, Dictionary<string, (int Page, string Place)> targets, int page, double height, CancellationToken ct)
+    private string Annotations(PdfFile file, Painter painter, Dictionary<string, (int Page, string Place)> targets, int page, double height, CancellationToken ct)
     {
-        if (links.Count == 0) return "";
+        if (painter.Links.Count + painter.Remarks.Count == 0) return "";
         var text = new StringBuilder(" /Annots [");
-        foreach (var (area, lead, tag) in links)
+        foreach (var (area, lead, tag) in painter.Links)
         {
             var (target, said) = (lead.Target, lead.Text);
             string action;
@@ -614,10 +614,39 @@ internal sealed class Press
             file.Set(number, $"<</Type /Annot /Subtype /Link /F 4 /Border [0 0 0] /Rect [{PdfFile.Number(area.Left)} {PdfFile.Number(height - area.Bottom)} {PdfFile.Number(area.Right)} {PdfFile.Number(height - area.Top)}] {action}>>");
             text.Append(number).Append(" 0 R ");
         }
+        foreach (var (comment, tag, areas) in painter.Remarks) text.Append(Remark(file, comment, tag, areas, page, height)).Append(" 0 R ");
         return text.Append(']').ToString();
 
         static string Short(string said) => said.Length <= 300 ? said : said[..(char.IsHighSurrogate(said[299]) ? 299 : 300)] + "…";
     }
+
+    /// <summary>
+    /// A remark, as an annotation that highlights text (ISO 32000-1, 12.5.6.10). The colour is on the page already, so its own look is empty; without one a reader
+    /// would make up its own, and PDF/A forbids that.
+    /// </summary>
+    private int Remark(PdfFile file, Comment comment, Tag? tag, List<Sides> areas, int page, double height)
+    {
+        var number = file.Reserve();
+        if (_blank == 0) _blank = file.AddStream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources <<>>", "\n"u8);
+        var corners = new StringBuilder();
+        double left = double.PositiveInfinity, top = left, right = 0, bottom = 0;
+        foreach (var area in areas)
+        {
+            (left, top, right, bottom) = (Math.Min(left, area.Left), Math.Min(top, area.Top), Math.Max(right, area.Right), Math.Max(bottom, area.Bottom));
+            foreach (var (x, y) in (ReadOnlySpan<(double, double)>)[(area.Left, area.Top), (area.Right, area.Top), (area.Left, area.Bottom), (area.Right, area.Bottom)])
+                corners.Append(PdfFile.Number(x)).Append(' ').Append(PdfFile.Number(height - y)).Append(' ');
+        }
+        var colour = _document.Markup.Comment.Highlight ?? new(255, 224, 178);
+        var said = new StringBuilder($"<</Type /Annot /Subtype /Highlight /F 4 /Rect [{PdfFile.Number(left)} {PdfFile.Number(height - bottom)} {PdfFile.Number(right)} {PdfFile.Number(height - top)}] /QuadPoints [{corners}]");
+        said.Append($" /C [{PdfFile.Number(colour.Red / 255.0, 3)} {PdfFile.Number(colour.Green / 255.0, 3)} {PdfFile.Number(colour.Blue / 255.0, 3)}] /AP <</N {_blank} 0 R>> /Contents {PdfFile.TextString(comment.Text ?? "")}");
+        if ((comment.Author ?? _document.Author) is { Length: > 0 } author) said.Append(" /T ").Append(PdfFile.TextString(author));
+        if (comment.Time is { } time) said.Append(" /M ").Append(PdfFile.TextString(Metadata.Stamp(time)));
+        if (tag is not null) said.Append(_structure!.Annotate(tag, page, number));
+        file.Set(number, said.Append(">>").ToString());
+        return number;
+    }
+
+    private int _blank; // the look of all remarks
 
     /// <summary>Bookmarks as a tree: each goes under the nearest one before it that is more important.</summary>
     private static int Outlines(PdfFile file, List<(int Level, string Title, string Target)> bookmarks)

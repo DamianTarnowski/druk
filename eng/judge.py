@@ -30,7 +30,8 @@
                 same from the table MATH
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
-    LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
+    LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is. It accepts and rejects all changes in files with two versions
+                in one (eng/judge_changes.py), after which they say what the new and the old one say
     pyHanko     signatures: whole, by the right certificate, with the attributes of PAdES, and nothing suspicious added after them; so do pdfsig of Poppler and
                 openssl cms, and none of the three may pass a file with a changed byte
     EU DSS      the level of every signature, PAdES-BASELINE-B or T; DSS says where its jars are, as a class path
@@ -419,6 +420,28 @@ def office(files):
             if len(a) != len(b) or any(x != y and x + y != "I1" for x, y in zip(a, b)):
                 at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
                 problems.append(f"LibreOffice: {file.name}: from character {at} of {len(a)}: {a[max(0, at - 10):at + 30]!r} became {b[max(0, at - 10):at + 30]!r}")
+    return problems
+
+
+def versions(folder):
+    """Word files with two versions in one: LibreOffice accepts or rejects everything, and then they say what the new or the old one says, numbers of lists included."""
+    files = sorted(folder.glob("*.both.docx"))
+    problems = []
+    with tempfile.TemporaryDirectory() as out:
+        code, said = run(Path(os.environ["SOFFICE"]).resolve().parent / "python", Path(__file__).with_name("judge_changes.py"), out, *files)
+        if code:
+            problems.append(f"LibreOffice: {code} {said[-300:]}")
+        for file in files:
+            name = file.name.split(".")[0]
+            for kind in ("new", "old"):
+                made, wanted = Path(out) / f"{name}.{kind}.made.txt", Path(out) / f"{name}.{kind}.txt"
+                if not made.exists() or not wanted.exists():
+                    problems.append(f"changes: {name}: {kind}: not written")
+                    continue
+                a, b = (" ".join(one.read_text("utf-8-sig").replace("\u00a0", " ").split()) for one in (wanted, made))
+                if a != b:
+                    at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                    problems.append(f"changes: {name}: {kind}: from character {at} of {len(a)}: {a[max(0, at - 30):at + 30]!r} became {b[max(0, at - 30):at + 30]!r}")
     return problems
 
 
@@ -1158,7 +1181,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "images", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "changes", "svg", "images", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1416,6 +1439,8 @@ def main():
         if os.environ.get("SOFFICE"):
             compared = [file for file in words if file.stem.startswith(("text-", "random-"))]
             jobs.append(("Word files printed", threads.submit(office, compared) if compared else [], len(compared)))
+            compared = sorted((folder / "changes").glob("*.both.docx"))
+            jobs.append(("Word files with two versions in one", threads.submit(versions, folder / "changes") if compared else [], len(compared)))
         if not partial or find_spec("docx"):
             described = [file for file in words if file.with_suffix(".json").exists()]
             jobs.append(("Word files read", threads.map(word, described), len(described)))

@@ -20,13 +20,14 @@ internal sealed class DocxPress
     private readonly Dictionary<(Block? Block, bool Footer, double Width, double Gap, Watermark? Watermark, (Block, double, double)? Under), string> _edges = [];
     private readonly List<Step> _path = []; // where in the document the work is
     private bool _headers, _footers; // whether some section so far has them
+    private readonly bool _tracks;
     private readonly bool _even, _mirrored; // whether pages with an even number have headers or margins of their own; Word knows that only of the whole document
     private readonly Shared _shared;
     private readonly Builder.Around _around;
 
     private DocxPress(Document document, DocxOptions options, CancellationToken ct)
     {
-        _document = document;
+        (_document, _tracks) = (document, options.TrackChanges);
         var pages = Math.Clamp(options.MaxPages, 100, 10_000);
         _allowance = new(pages * 100_000L); // a page full of a table takes some 80,000 bytes
         var notes = new Notes(() => Step.Join(_path));
@@ -37,12 +38,14 @@ internal sealed class DocxPress
         {
             Language = string.IsNullOrEmpty(document.Language) ? null : Words.Language(document.Language),
             Footnotes = null!, // it needs the rest
+            Comments = null!,
             Lists = document.Body.Any(block => HasContents(block, 0, effort)) || Setups(document).Any(setup => new[] { setup.Header, setup.FirstHeader, setup.EvenHeader, setup.Footer, setup.FirstFooter, setup.EvenFooter }.Any(block => HasContents(block, 0, effort))),
         };
         _even = Setups(document).Any(setup => (setup.EvenHeader ?? setup.EvenFooter) is not null);
         _mirrored = Setups(document).Any(setup => setup.Mirrored);
         _shared.Lettered = Setups(document).Any(setup => setup.Numbers != NumberStyle.Arabic);
         _shared.Footnotes = new(_shared, () => Reach(_parts[0], "footnotes", "footnotes"));
+        _shared.Comments = new(_shared, () => Reach(_parts[0], "comments", "comments"));
         var style = document.Style ?? new();
         var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
         _around = new(Shaper.Combine(style with { Font = font }, Press.Plain), Align.Left);
@@ -163,6 +166,7 @@ internal sealed class DocxPress
             if (i + 1 < sections.Count && _document.Body[to].Id is { } id) body.Name(id);
         }
         _shared.Footnotes.Finish();
+        _shared.Comments.Finish();
         main.End();
         main.End();
         _shared.CheckLinks();
@@ -171,7 +175,7 @@ internal sealed class DocxPress
         styles.Write(Reach(main, "styles", "styles"), divides, _shared.Outline, _shared.Footnotes.Any);
         _shared.Faces.Write(Reach(main, "fontTable", "fontTable"));
         if (_shared.Numbers.Any || _shared.Outline is not null) _shared.Numbers.Write(Reach(main, "numbering", "numbering"), _shared.Outline, styles);
-        Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses, _shared.Footnotes.Any, _even, _mirrored);
+        Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses, _shared.Footnotes.Any, _even, _mirrored, _tracks);
         return new(Pack(main, ct), notes.All);
     }
 
@@ -368,10 +372,12 @@ internal sealed class DocxPress
     /// <param name="notes">Whether there are notes at the bottom of pages.</param>
     /// <param name="even">Whether pages with an even number have headers and footers of their own.</param>
     /// <param name="mirrored">Whether the margins change places on them.</param>
-    private static void Settings(Part part, bool divides, bool guesses, bool notes, bool even, bool mirrored)
+    /// <param name="tracks">Whether Word goes on marking changes.</param>
+    private static void Settings(Part part, bool divides, bool guesses, bool notes, bool even, bool mirrored, bool tracks)
     {
         part.Root("settings");
         if (mirrored) part.Empty("mirrorMargins");
+        if (tracks) part.Empty("trackRevisions");
         part.Value("defaultTabStop", 720);
         if (divides)
         {

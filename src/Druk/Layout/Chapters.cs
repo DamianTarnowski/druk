@@ -3,18 +3,25 @@ using System.Text;
 
 namespace Druk.Layout;
 
-/// <summary>The headings and the notes of a document in the order in which they are laid out, with their numbers. It is found out only when something asks.</summary>
-internal sealed class Chapters(Document document, Effort effort)
+/// <summary>
+/// The headings and the notes of a document in the order in which they are laid out, with their numbers. It is found out only when something asks. Those that are gone
+/// since another version of the document have the numbers they had there, and all others those of the new version.
+/// </summary>
+/// <param name="document">The document.</param>
+/// <param name="effort">What it may cost.</param>
+/// <param name="all">Whether what is gone is counted like everything else, as Word does it.</param>
+internal sealed class Chapters(Document document, Effort effort, bool all = false)
 {
     private readonly record struct Entry(Heading Heading, string? Number);
 
     private readonly List<Entry> _entries = [];
     private readonly Dictionary<Heading, string> _first = new(ReferenceEqualityComparer.Instance); // the number of the first place where a heading stands
     private readonly Dictionary<string, string> _named = new(StringComparer.Ordinal);
-    private readonly int[] _counts = new int[6];
+    private readonly int[] _counts = new int[6], _before = new int[6]; // in this version, and in the one before it
+    private int _notesNow, _notesBefore;
     private bool _known;
     private Dictionary<Footnote, int>? _places; // of the notes
-    private readonly List<(Footnote Note, string Mark)> _notes = [];
+    private readonly List<(Footnote Note, string Mark, TextChange? Change)> _notes = [];
     private readonly HashSet<Footnote> _repeated = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Whether any heading has a number.</summary>
@@ -77,8 +84,7 @@ internal sealed class Chapters(Document document, Effort effort)
         if (_places is null)
         {
             _places = new(ReferenceEqualityComparer.Instance);
-            var counted = 0;
-            foreach (var block in document.Body) FindNotes(block, 0, ref counted);
+            foreach (var block in document.Body) FindNotes(block, 0, document.Style?.Change);
         }
         return _places.GetValueOrDefault(note);
     }
@@ -86,8 +92,8 @@ internal sealed class Chapters(Document document, Effort effort)
     /// <summary>Whether a note stands in more than one place.</summary>
     public bool IsRepeated(Footnote note) => Place(note) > 0 && _repeated.Contains(note);
 
-    /// <summary>A note and its number.</summary>
-    public (Footnote Note, string Mark) Note(int place) => _notes[place - 1];
+    /// <summary>A note, its number, and whether it came or went.</summary>
+    public (Footnote Note, string Mark, TextChange? Change) Note(int place) => _notes[place - 1];
 
     /// <summary>What bookmarks and lists of contents call a heading.</summary>
     public static string Title(Heading heading, string? number) => Builder.Plain(heading.Content) is { Length: > 0 } text ? string.IsNullOrEmpty(number) ? text : $"{number} {text}" : "";
@@ -96,24 +102,24 @@ internal sealed class Chapters(Document document, Effort effort)
     {
         if (_known) return;
         _known = true;
-        foreach (var block in document.Body) Collect(block, 0);
+        foreach (var block in document.Body) Collect(block, 0, document.Style?.Change);
     }
 
-    private void Collect(Block? block, int depth)
+    private void Collect(Block? block, int depth, TextChange? around)
     {
         if (block is null || depth > Builder.Deepest) return; // too deep is refused when it comes to that
         effort.Add(1);
         switch (block)
         {
             case Heading heading:
-                var number = Counts && heading.Numbered ? Next(heading.Level) : null;
+                var number = Counts && heading.Numbered ? Next(heading.Level, (Builder.ChangeOf(heading) ?? around)?.Kind) : null;
                 _entries.Add(new(heading, number));
                 if (number is null) break;
                 _first.TryAdd(heading, number);
                 if (heading.Id is { } id) _named.TryAdd(id, number);
                 break;
             case not FirstThatFits: // nobody knows beforehand which of its variants will be printed
-                foreach (var inside in Inside(block)) Collect(inside, depth + 1);
+                foreach (var (inside, change) in Changed(block, around)) Collect(inside, depth + 1, change);
                 break;
         }
     }
@@ -130,45 +136,69 @@ internal sealed class Chapters(Document document, Effort effort)
         _ => [],
     };
 
-    private void FindNotes(Block? block, int depth, ref int counted)
+    /// <summary>The same, each with what is said around it of whether it came or went.</summary>
+    private static IEnumerable<(Block? Block, TextChange? Change)> Changed(Block block, TextChange? around)
+    {
+        around = Builder.ChangeOf(block) ?? around;
+        return block is not Table table ? Inside(block).Select(inside => (inside, around))
+            : table.Header.Select(row => (Row: row, Style: (TextStyle?)table.HeaderStyle)).Concat(table.Rows.Select(row => (Row: row, Style: (TextStyle?)null)))
+                .SelectMany(line => (line.Row?.Cells ?? []).Select(cell => (cell?.Content, cell?.Style?.Change ?? line.Row?.Style?.Change ?? line.Style?.Change ?? around)));
+    }
+
+    private void FindNotes(Block? block, int depth, TextChange? around)
     {
         if (block is null || depth > Builder.Deepest) return;
         effort.Add(1);
-        if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, ref counted);
-        else if (block is Heading heading) FindNotes(heading.Content, 0, ref counted);
+        if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, paragraph.Style?.Change ?? around);
+        else if (block is Heading heading) FindNotes(heading.Content, 0, heading.Style?.Change ?? around);
         else if (block is FirstThatFits choice)
         {
             // Only one of them will be printed, so they all count from the same number.
-            var (before, most) = (counted, counted);
+            var (start, most) = ((_notesNow, _notesBefore), (Now: _notesNow, Before: _notesBefore));
             foreach (var variant in choice.Variants)
             {
-                counted = before;
-                FindNotes(variant, depth + 1, ref counted);
-                most = Math.Max(most, counted);
+                (_notesNow, _notesBefore) = start;
+                FindNotes(variant, depth + 1, around);
+                most = (Math.Max(most.Now, _notesNow), Math.Max(most.Before, _notesBefore));
             }
-            counted = most;
+            (_notesNow, _notesBefore) = most;
         }
-        else foreach (var inside in Inside(block)) FindNotes(inside, depth + 1, ref counted);
+        else foreach (var (inside, change) in Changed(block, around)) FindNotes(inside, depth + 1, change);
     }
 
-    private void FindNotes(IReadOnlyList<Inline> content, int depth, ref int counted)
+    private void FindNotes(IReadOnlyList<Inline> content, int depth, TextChange? around)
     {
         effort.Add(content.Count);
         for (var i = 0; i < content.Count; i++)
-            if (content[i] is Link link && depth < Shaper.Deepest) FindNotes(link.Content, depth + 1, ref counted);
+            if (content[i] is Link link && depth < Shaper.Deepest) FindNotes(link.Content, depth + 1, link.Style?.Change ?? around);
             else if (content[i] is Footnote note)
             {
-                if (_places!.TryAdd(note, _places.Count + 1)) _notes.Add((note, string.IsNullOrEmpty(note.Mark) ? (++counted).ToString(CultureInfo.InvariantCulture) : note.Mark));
-                else _repeated.Add(note);
+                if (!_places!.TryAdd(note, _places.Count + 1))
+                {
+                    _repeated.Add(note);
+                    continue;
+                }
+                var change = note.Change ?? around;
+                var mark = note.Mark;
+                if (string.IsNullOrEmpty(mark))
+                {
+                    var kind = all ? null : change?.Kind;
+                    if (kind != ChangeKind.Inserted) _notesBefore++;
+                    if (kind != ChangeKind.Deleted) _notesNow++;
+                    mark = (kind == ChangeKind.Deleted ? _notesBefore : _notesNow).ToString(CultureInfo.InvariantCulture);
+                }
+                _notes.Add((note, mark, change));
             }
     }
 
     /// <summary>Counts one more heading and writes its number, or nothing when headings of its level have none.</summary>
-    private string? Next(int level)
+    private string? Next(int level, ChangeKind? change)
     {
         if (level > document.HeadingNumbers.Count || document.HeadingNumbers[level - 1] is not { Format: { Length: > 0 } format }) return null;
-        _counts[level - 1]++;
-        for (var i = level; i < _counts.Length; i++) if (i >= document.HeadingNumbers.Count || document.HeadingNumbers[i] is not { Restarts: false }) _counts[i] = 0;
+        if (all) change = null;
+        if (change != ChangeKind.Inserted) Count(_before);
+        if (change != ChangeKind.Deleted) Count(_counts);
+        var counts = change == ChangeKind.Deleted ? _before : _counts;
         effort.Add(format.Length);
         var text = new StringBuilder();
         for (var i = 0; i < format.Length; i++)
@@ -181,10 +211,16 @@ internal sealed class Chapters(Document document, Effort effort)
             var end = format.IndexOf('}', i);
             if (end < 0 || Place(format.AsSpan((i + 1)..end)) is not var (from, kind) || from > level)
                 throw new RefusedException(PdfRejection.WrongNumber, $"The numbers of headings of level {level} are written as '{format}'. In braces there may be a level from 1 to {level}, and after a colon one of 1, I, i, A and a, as in {{1:I}}.");
-            text.Append(Write(_counts[from - 1], kind));
+            text.Append(Write(counts[from - 1], kind));
             i = end;
         }
         return text.ToString();
+
+        void Count(int[] counts)
+        {
+            counts[level - 1]++;
+            for (var i = level; i < counts.Length; i++) if (i >= document.HeadingNumbers.Count || document.HeadingNumbers[i] is not { Restarts: false }) counts[i] = 0;
+        }
     }
 
     /// <summary>What stands in braces in a format: the level whose number is meant, and how it is written.</summary>

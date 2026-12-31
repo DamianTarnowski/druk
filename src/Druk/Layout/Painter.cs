@@ -26,6 +26,9 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
     /// <summary>Areas that open something, as left, top, right and bottom, and the element of the link when the file has tags.</summary>
     public List<(Sides Area, Lead Lead, Tag? Tag)> Links { get; } = [];
 
+    /// <summary>What somebody has to say about text on this page, and where that stands.</summary>
+    public List<(Comment Comment, Tag? Tag, List<Sides> Areas)> Remarks { get; } = [];
+
     /// <summary>Blocks on this page that have a name or a bookmark, and where they stand.</summary>
     public List<(Box Box, double Left, double Top)> Marked { get; } = [];
 
@@ -77,12 +80,22 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
         return before;
     }
 
-    /// <summary>Text from here on is in another language than the document, until <see cref="End"/> gets back what this returns.</summary>
-    public Tag? StartLanguage(string language)
+    /// <summary>Text from here on is in another language than the document, or came or went, until <see cref="End"/> gets back what this returns.</summary>
+    public Tag? StartSpan(string? language, ChangeKind? change)
     {
         var before = _tag;
-        if (_aside is null) _tag = before?.Span(language);
+        if (_aside is null) _tag = before?.Span(language, change);
         return before;
+    }
+
+    /// <summary>Remembers where a text stands that somebody has to say something about. Pieces of it one after another are one place.</summary>
+    public void Remark(Comment comment, Sides area)
+    {
+        if (_aside is not null) return; // what comes back on every page needs no remark on every page
+        if (Remarks.Count == 0 || !ReferenceEquals(Remarks[^1].Comment, comment) && Remarks[^1].Comment != comment) Remarks.Add((comment, _tag is null ? null : new Tag("Annot", _tag), []));
+        var areas = Remarks[^1].Areas;
+        if (areas.Count > 0 && areas[^1] is var last && last.Top == area.Top && Math.Abs(last.Right - area.Left) < 1) areas[^1] = last with { Right = area.Right };
+        else if (areas.Count < 1000) areas.Add(area);
     }
 
     public void End(Tag? before) => _tag = before;

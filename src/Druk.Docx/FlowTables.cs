@@ -90,7 +90,7 @@ internal sealed partial class Flow
             var fill = behind is { } colour ? _notes.Solid(colour) : (int?)null;
             var top = Edge(rows[row].LineAbove ?? (row == 0 ? above : null));
             var bottom = Edge(end ? below : rows[row + 1].LineAbove);
-            OpenRow(header, whole: true, 0);
+            OpenRow(header, whole: true, 0, look.Around.Style.Change);
             var least = double.IsFinite(leasts[row]) ? leasts[row] : 0;
             var high = places[row].Any(one => one.Cell is { Vertical: VerticalAlign.Stretch, Rows: 1, Content: Druk.Frame }) ? Height(row) : 0;
             var at = 0;
@@ -180,7 +180,7 @@ internal sealed partial class Flow
         for (var i = 0; i < count - 1; i++) widths[i] += gap;
         BeforeTable(place, before);
         var grid = OpenTable(place.Left, widths, new(null, null, null, null, null), null, null, NoSides);
-        OpenRow(header: false, whole: true, 0);
+        OpenRow(header: false, whole: true, 0, place.Around.Style.Change);
         var high = row.Align == VerticalAlign.Stretch ? Height(row, place) : 0;
         next |= place.Together;
         for (var i = 0; i < count; i++)
@@ -330,10 +330,10 @@ internal sealed partial class Flow
         Forget();
     }
 
-    private void OpenRow(bool header, bool whole, double height)
+    private void OpenRow(bool header, bool whole, double height, TextChange? change)
     {
         part.Start("tr");
-        if (!header && !whole && height <= 0) return;
+        if (!header && !whole && height <= 0 && change is null) return;
         part.Start("trPr");
         if (whole) part.Empty("cantSplit");
         if (height > 0)
@@ -343,6 +343,7 @@ internal sealed partial class Flow
             part.End();
         }
         if (header) part.Empty("tblHeader");
+        if (change is not null) Track(change, () => { });
         part.End();
     }
 

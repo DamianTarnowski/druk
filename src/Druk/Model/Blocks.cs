@@ -47,7 +47,7 @@ public sealed record Paragraph : Block
     }
 
     /// <summary>What it says.</summary>
-    public IReadOnlyList<Inline> Content { get; }
+    public IReadOnlyList<Inline> Content { get; internal init => field = Fixed<Inline>.Of(value); }
 
     /// <summary>What differs from the text around it.</summary>
     public TextStyle? Style { get; init; }
@@ -88,7 +88,7 @@ public sealed record Heading : Block
     public int Level { get; }
 
     /// <summary>What it says.</summary>
-    public IReadOnlyList<Inline> Content { get; }
+    public IReadOnlyList<Inline> Content { get; internal init => field = Fixed<Inline>.Of(value); }
 
     /// <summary>What differs from <see cref="Document.Headings"/>.</summary>
     public TextStyle? Style { get; init; }
@@ -143,7 +143,7 @@ public sealed record FirstThatFits : Block
     }
 
     /// <summary>The variants, the best first. Headings in them are not in <see cref="Contents"/>.</summary>
-    public IReadOnlyList<Block> Variants { get; }
+    public IReadOnlyList<Block> Variants { get; internal init => field = Fixed<Block>.Of(value); }
 
     /// <summary>How high it may be, in points, to fit. Left out, only the width counts.</summary>
     public double? MaxHeight { get; init; }
@@ -159,7 +159,7 @@ public sealed record Column : Block
     }
 
     /// <summary>The blocks, from the top.</summary>
-    public IReadOnlyList<Block> Blocks { get; }
+    public IReadOnlyList<Block> Blocks { get; internal init => field = Fixed<Block>.Of(value); }
 
     /// <summary>Room between them, in points.</summary>
     public double Gap { get; init; }
@@ -187,7 +187,7 @@ public sealed record MultiColumn : Block
     public int Count { get; init; }
 
     /// <summary>The blocks, in their order.</summary>
-    public IReadOnlyList<Block> Blocks { get; }
+    public IReadOnlyList<Block> Blocks { get; internal init => field = Fixed<Block>.Of(value); }
 
     /// <summary>Room between two blocks in a column, in points.</summary>
     public double Gap { get; init; }
@@ -212,7 +212,7 @@ public sealed record Row : Block
     }
 
     /// <summary>The parts, from the left.</summary>
-    public IReadOnlyList<RowItem> Items { get; }
+    public IReadOnlyList<RowItem> Items { get; internal init => field = Fixed<RowItem>.Of(value); }
 
     /// <summary>Room between them, in points.</summary>
     public double Gap { get; init; }
@@ -278,7 +278,7 @@ public sealed record List : Block
     }
 
     /// <summary>The items.</summary>
-    public IReadOnlyList<Block> Items { get; }
+    public IReadOnlyList<Block> Items { get; internal init => field = Fixed<Block>.Of(value); }
 
     /// <summary>
     /// What stands before an item, given its number, which starts with <see cref="Start"/>. Left out, it is a dash. An exception thrown here comes out of

@@ -815,6 +815,23 @@ public class JudgeFiles
         }
     }
 
+    /// <summary>Two versions in one, as PDF and as a Word file, and beside it each version alone. An office program that accepts or rejects everything has to come to one of them.</summary>
+    [Fact]
+    public void Changes()
+    {
+        var folder = In("changes");
+        var pairs = Enumerable.Range(0, 120).Select(seed => (Name: $"any-{seed}", ChangeTests.Pair(seed).Before, ChangeTests.Pair(seed).After))
+            .Append(("agreement", Druk.Samples.Agreement.First(), Druk.Samples.Agreement.Second()));
+        foreach (var (name, before, after) in pairs)
+        {
+            var made = after.ChangesSince(before, "Somebody", new(2026, 12, 31, 18, 0, 0, TimeSpan.Zero)).Document;
+            if (made.Body is [Paragraph first, ..]) made = made with { Body = [first with { Style = (first.Style ?? new()) with { Comment = new("A remark\nin two lines") } }, .. made.Body.Skip(1)] };
+            foreach (var standard in new[] { PdfStandard.PdfA2a, PdfStandard.PdfA2b }) File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), made.Print(new() { Standard = standard }).Bytes);
+            foreach (var (kind, document) in new[] { ("both", made), ("old", before), ("new", after) }) File.WriteAllBytes(Path.Combine(folder, $"{name}.{kind}.docx"), DocxTests.Word(document).Bytes);
+        }
+        Done(folder);
+    }
+
     /// <summary>Random Markdown and what it is in HTML, for the reader that GitHub uses.</summary>
     [Fact]
     public void Marked()

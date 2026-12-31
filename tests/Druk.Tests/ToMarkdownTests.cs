@@ -14,6 +14,35 @@ public class ToMarkdownTests
 
     private static Document From(string text, MarkdownLook? look = null) => Printing.Document([.. Markdown.Read(text, look ?? Look)]) with { Fallback = [Noto.Emoji] };
 
+    [Fact]
+    public void Changes_and_remarks_are_written_in_signs()
+    {
+        static Document Make(string sum, params Block[] more) => Printing.Document([new Heading(1, "Terms"), new Paragraph("Pay ", new Text(sum, TextStyle.Strong), " in ", new Link("https://example.com", "euro"), "."), .. more]) with { HeadingNumbers = ["{1}."] };
+        var before = Make("5,00 zł", new Heading(1, "Secrets"), "None of this leaves the room.", new List("the first of them", "the second of them", "the third of them") { Marker = List.Numbers });
+        var after = Make("7,50 zł", new List("the first of them", "the third of them") { Marker = List.Numbers }, new Table(Width.Auto, Width.Auto) { Header = [new("a", "b")], Rows = [new("c", "d")] },
+            new Paragraph("Signed on ", new Text("3 May", new() { Comment = new("Is it a\nSunday?") { Author = "Anna" } }), " by ", new Blank("who"), "."));
+        Assert.Equal("""
+            # 1. Terms
+
+            Pay **{--5,00--}{++7,50++} zł** in [euro](https://example.com).
+
+            # {--2. Secrets--}
+
+            {--None of this leaves the room.--}
+
+            - 1\. the first of them
+            - 2\. {--the second of them--}
+            - 2\. the third of them
+
+            | {++a++} | {++b++} |
+            | --- | --- |
+            | {++c++} | {++d++} |
+
+            {++Signed on ++}{=={++3 May++}==}{>>Anna: Is it a Sunday?<<}{++ by [who].++}
+
+            """.ReplaceLineEndings("\n"), after.ChangesSince(before).Document.ToMarkdown());
+    }
+
     /// <summary>What was read from Markdown is written so that the same is read from it: the same pages, and the same text the second time.</summary>
     private static string Both(string source, MarkdownLook? look = null)
     {

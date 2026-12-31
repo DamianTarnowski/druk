@@ -39,6 +39,11 @@ public sealed record DocxOptions
     public IReadOnlyDictionary<string, string> Substitutes { get; init; } =
         new Dictionary<string, string> { ["Liberation Sans"] = "Arial", ["Liberation Serif"] = "Times New Roman", ["Liberation Mono"] = "Courier New" }.ToFrozenDictionary();
 
+    /// <summary>
+    /// Whether Word goes on marking what people change in the file, so that whoever gets it back sees everything. They can turn it off in Word.
+    /// </summary>
+    public bool TrackChanges { get; init; }
+
     /// <summary>A document that holds far more than fits on this many pages is refused.</summary>
     public int MaxPages { get; init; } = 10_000;
 }
@@ -151,6 +156,9 @@ public enum DocxChangeKind
 
     /// <summary>The margins of some pages change places, because they do so elsewhere in the document.</summary>
     Margins,
+
+    /// <summary>A <see cref="Druk.Comment"/> stands in a header, a footer or a note, where Word has none.</summary>
+    Comment,
 }
 
 /// <summary>Something the file shows otherwise than the document asks.</summary>

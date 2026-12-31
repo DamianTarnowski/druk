@@ -12,6 +12,7 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 | Pictures: JPEG as it is, PNG, raw pixels, colour profiles | done |
 | Drawings: shapes, gradients, SVG, QR codes, Code 128, GS1-128, EAN; also in a line of text | done; no pictures, masks, patterns and markers in SVG |
 | PDF 1.7, PDF/A-2 and 3 in the levels a, b and u, PDF/UA-1, bookmarks, links, metadata, AES-256 | done |
+| Two versions in one document, comments, blanks to fill in | done; a paragraph that was moved is gone in one place and new in the other |
 | Attached files, invoices with their data as XML (Factur-X, ZUGFeRD 2) | done |
 | Electronic invoices from plain data: the XML of EN 16931 and XRechnung, and the pages | done, a package of its own; no UBL and no reading |
 | Invoices of the Polish KSeF as pages: FA(3), FA(2) and the official receipt | done, a package of its own; no FA(1), FA_RR and PEF |

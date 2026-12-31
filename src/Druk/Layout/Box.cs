@@ -604,8 +604,10 @@ internal sealed class FrameBox : Box
     private FrameBox Part(Box inside, double minimum, bool openTop, bool openBottom) => new(_frame, inside, _width, minimum, openTop, openBottom) { Shift = Shift };
 }
 
-internal sealed class PictureBox : Box
+internal sealed class PictureBox : Box, IPicture
 {
+    public double Across => _width;
+
     private readonly Picture _picture;
     private readonly double _width;
 
@@ -616,8 +618,10 @@ internal sealed class PictureBox : Box
     public override void Draw(Painter painter, double x, double y) => painter.Picture(_picture, x, y, _width, Height);
 }
 
-internal sealed class CodeBox : Box
+internal sealed class CodeBox : Box, IPicture
 {
+    public double Across => _look.Size;
+
     private readonly QrMatrix _code;
     private readonly QrCode _look;
 
@@ -626,6 +630,38 @@ internal sealed class CodeBox : Box
     public override int Lines(int most) => 1;
 
     public override void Draw(Painter painter, double x, double y) => painter.Code(_code, x, y, _look.Size, _look.QuietZone, _look.Colour, _look.Background);
+}
+
+/// <summary>Something that is no text and has a width of its own.</summary>
+internal interface IPicture
+{
+    double Across { get; }
+}
+
+/// <summary>A picture that is new or gone since another version of the document. A bar beside it says so, and one that is gone is crossed out.</summary>
+internal sealed class ChangedBox : Box
+{
+    private readonly Box _picture;
+    private readonly Colour _colour;
+    private readonly bool _gone;
+
+    public ChangedBox(Box picture, Colour colour, bool gone) => (_picture, _colour, _gone, Height) = (picture, colour, gone, picture.Height);
+
+    public override int Lines(int most) => 1;
+
+    public override void Visit(Action<Box> see)
+    {
+        see(this);
+        _picture.Visit(see);
+    }
+
+    public override void Draw(Painter painter, double x, double y)
+    {
+        painter.Place(_picture, x, y);
+        var (left, width) = (x + _picture.Shift, ((IPicture)_picture).Across);
+        painter.Rectangle(left - 6, y, 2, Height, _colour);
+        if (_gone) painter.Stroke(left, y + Height, left + width, y, new(1.5, _colour));
+    }
 }
 
 /// <summary>A note at the bottom of a page, or a part of one.</summary>

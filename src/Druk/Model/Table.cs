@@ -108,7 +108,7 @@ public sealed record TableRow
     }
 
     /// <summary>The cells, from the left.</summary>
-    public IReadOnlyList<Cell> Cells { get; }
+    public IReadOnlyList<Cell> Cells { get; internal init => field = Fixed<Cell>.Of(value); }
 
     /// <summary>The colour behind the row.</summary>
     public Colour? Background { get; init; }

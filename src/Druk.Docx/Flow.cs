@@ -194,7 +194,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         if (block.Id is { } id) Name(id);
         next |= block.KeepWithNext;
         if (block.KeepTogether) place = place with { Together = true };
-        var look = new Look { Before = before, After = after, Next = next, Whole = place.Together, Last = last };
+        var look = new Look { Before = before, After = after, Next = next, Whole = place.Together, Last = last, Change = place.Around.Style.Change };
         switch (block)
         {
             case Paragraph paragraph:
@@ -521,7 +521,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         {
             _path.Add(new(nameof(Druk.List.Items), i));
             var (item, end) = (list.Items[i], i == marks.Length - 1);
-            _mark = number is null && texts[i].Length == 0 ? null : new(number, Math.Min(place.Lists, Numbers.Levels - 1), texts[i], place.Around.Style, indent);
+            _mark = number is null && texts[i].Length == 0 ? null : new(number, Math.Min(place.Lists, Numbers.Levels - 1), texts[i], Shaper.Marked(Builder.ChangeOf(item), place.Around.Style), indent);
             var room = item is null ? default : shared.Room(item);
             var above = i == 0 ? before : room.Before;
             var below = end ? after : gap + room.After;

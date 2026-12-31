@@ -4,8 +4,10 @@ using static Druk.Layout.RefusedException;
 
 namespace Druk.Layout;
 
-internal sealed class DrawingBox : Box
+internal sealed class DrawingBox : Box, IPicture
 {
+    public double Across => _width;
+
     private readonly Form _form;
     private readonly double _scale, _width;
 
@@ -25,8 +27,10 @@ internal sealed class DrawingBox : Box
 internal sealed record Within(Form Form, double Scale, double Width, double Height, string? Description);
 
 /// <summary>Bars with the text under them.</summary>
-internal sealed class BarcodeBox : Box
+internal sealed class BarcodeBox : Box, IPicture
 {
+    public double Across => Width;
+
     /// <param name="bars">The bars.</param>
     /// <param name="look">How they look.</param>
     /// <param name="width">Width with both quiet zones.</param>

@@ -45,6 +45,15 @@ internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise
 {
     /// <summary>What stands there instead of letters.</summary>
     public Within? Drawing { get; init; }
+
+    /// <summary>The colour behind it.</summary>
+    public Colour? Highlight { get; init; }
+
+    /// <summary>What somebody has to say about it.</summary>
+    public Comment? Comment { get; init; }
+
+    /// <summary>Whether it came or went, for those who hear it. Nothing when the file has no tags.</summary>
+    public ChangeKind? Change { get; init; }
 }
 
 /// <summary>A paragraph as glyphs, not yet broken into lines.</summary>
@@ -72,7 +81,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             if (runs[glyphs[i].Run].Lead is { Note: > 0 and var note } && known.Add(note)) found.Add(note);
     }
 
-    private readonly bool _hasLeaders = Array.Exists(runs, run => run.IsLeader);
+    private readonly bool _hasLeaders = Array.Exists(runs, run => run.IsLeader), _hasColours = Array.Exists(runs, run => run.Highlight is not null);
 
     public ReadOnlySpan<Glyph> Glyphs => glyphs;
 
@@ -432,6 +441,9 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             Align.Centre => (width - line.Width + line.Indent) / 2,
             _ => line.Indent,
         };
+        // The colours lie under all letters of the line, because a letter may reach over the edge of its own.
+        var edge = x;
+        for (var step = _hasColours ? 0 : 1; step < 2; step++, x = edge)
         for (int from = line.Start, to; from < line.End; from = to)
         {
             var run = runs[glyphs[from].Run];
@@ -453,8 +465,15 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             }
             else if (to == line.End && painter.IsRead && to < glyphs.Length && glyphs[to].Kind is GlyphKind.Space or GlyphKind.Held or GlyphKind.NewLine && run.Font.Slot(' ') is var space and not 0)
                 glyphsOfRun = (Glyph[])[.. glyphsOfRun, new(space, glyphs[from].Run, GlyphKind.Space, 0, 0)]; // read aloud, two lines are one, and words need the space that the end of a line took
+            if (step == 0)
+            {
+                if (run.Highlight is { } behind) painter.Rectangle(start, y, end - start, line.Height, behind);
+                continue;
+            }
+            if (run.Comment is { } comment) painter.Remark(comment, new(start, y, end, y + line.Height));
             var around = run.Lead is { } lead ? painter.StartLink(lead, new(start, y, end, y + line.Height)) : null;
-            var speaking = run.Language is { } language ? painter.StartLanguage(language) : null;
+            var apart = run.Language is not null || run.Change is not null;
+            var speaking = apart ? painter.StartSpan(run.Language, run.Change) : null;
             if (run.Drawing is { } drawing)
             {
                 painter.Drawing(drawing, start, baseline - run.Above - run.Rise);
@@ -466,7 +485,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             var thickness = run.Size * font.UnderlineThickness / font.UnitsPerEm;
             if (run.Underline) painter.Rectangle(start, baseline - run.Rise - run.Size * font.UnderlinePosition / font.UnitsPerEm, end - start, thickness, run.Colour, ofText: true);
             if (run.Strike) painter.Rectangle(start, baseline - run.Rise - run.Size * font.CapHeight * 0.38 / font.UnitsPerEm, end - start, thickness, run.Colour, ofText: true);
-            if (run.Language is not null) painter.End(speaking);
+            if (apart) painter.End(speaking);
             if (run.Lead is not null) painter.End(around);
         }
     }
@@ -551,7 +570,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     public Sketcher Sketcher => _sketcher ??= new(this, effort, Way);
 
     /// <summary>The headings of the document.</summary>
-    public Chapters Chapters { get; } = new(document, effort);
+    public Chapters Chapters => field ??= new(document, effort, all: Plainly);
 
     /// <summary>Whether the number of the page has been printed since this was last cleared.</summary>
     public bool SaidNumber { get; set; }
@@ -611,6 +630,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         pieces.Clear();
         Notes.Clear();
         Flatten(content, style, null, pieces, 0);
+        if (!Plainly) Show(pieces);
         var all = pieces.Count == 1 ? pieces[0].Text : string.Concat(pieces.Select(piece => piece.Text));
         if (_held.Length < all.Length) _held = new bool[Math.Max(256, all.Length)];
         var held = _held.AsSpan(0, all.Length);
@@ -719,6 +739,40 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         return new([.. glyphs], runs.Count == 1 ? Only(runs[0]) : [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below) { HasNotes = Notes.Count > 0 };
     }
 
+    /// <summary>Gives what was changed, and what somebody has to say something about, the look the document has for it.</summary>
+    private void Show(List<Piece> pieces)
+    {
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            if (pieces[i] is not { Style: { } style, Drawing: var drawing } piece || (style.Change ?? (object?)style.Comment) is null) continue;
+            if (options.Final) throw NotFinal(style.Change is null ? "Somebody still has something to say about this text. Take the comment away" : "The text is still marked as new or as gone. Accept or reject the changes");
+            if (_shown.From != (object)style)
+            {
+                var look = style;
+                if (style.Comment is not null) look = Checked(document.Markup.Comment, look);
+                if (style.Change is { } change) look = Checked(change.Kind == ChangeKind.Deleted ? document.Markup.Deleted : document.Markup.Inserted, look);
+                _shown = (style, look);
+            }
+            piece = piece with { Style = _shown.To };
+            pieces[i] = drawing is null ? piece : piece with
+            {
+                Drawing = drawing with { Colour = _shown.To.Colour!.Value, Underline = style.Change is not null && _shown.To.Underline == true, Strike = style.Change is not null && _shown.To.Strike == true, Highlight = _shown.To.Highlight, Comment = style.Comment },
+            };
+        }
+    }
+
+    private (TextStyle? From, TextStyle To) _shown;
+
+    /// <summary>A picture that came or went, with the signs of that.</summary>
+    public Box Changed(Box picture, ChangeKind kind, TextStyle around)
+    {
+        if (options.Final) throw NotFinal("The picture is still marked as new or as gone. Accept or reject the changes");
+        var look = Checked(kind == ChangeKind.Deleted ? document.Markup.Deleted : document.Markup.Inserted, around);
+        return new ChangedBox(picture, look.Colour!.Value, kind == ChangeKind.Deleted);
+    }
+
+    public static RefusedException NotFinal(string what) => new(PdfRejection.NotFinal, $"{what}, or leave out {nameof(PdfOptions)}.{nameof(PdfOptions.Final)}.");
+
     /// <summary>Makes emoji. It stands apart because it takes the style along, and where it is written every text would have to make room for that.</summary>
     private Func<Drawing, Form> Drawer(TextStyle style) => drawing => new Sketcher(this, effort, new()).Make(drawing, style);
 
@@ -806,7 +860,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         var language = tagged && look.Language is { Length: > 0 } own && !string.Equals(own, document.Language, StringComparison.OrdinalIgnoreCase) ? own : null;
         if (language is not null && !LineRules.IsLanguage(language)) throw new RefusedException(PdfRejection.NotAccessible, $"The text is in '{language}', which is not a language, such as pl or en-GB.");
         var (above, below) = Heights(font.Font, look);
-        return new(font, look.Size!.Value, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, lead, above, below, leads, language);
+        return new(font, look.Size!.Value, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, lead, above, below, leads, language) { Highlight = look.Highlight, Comment = look.Comment, Change = tagged ? look.Change?.Kind : null };
     }
 
     /// <summary>Room for a line above and below its baseline.</summary>
@@ -838,7 +892,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     break;
                 case InlineDrawing drawing:
                     Way.Enter(nameof(Link.Content), i);
-                    pieces.Add(new(Object, style, lead, Drawing: Stand(drawing, style, lead)));
+                    pieces.Add(new(Object, Marked(drawing.Change, style), lead, Drawing: Stand(drawing, style, lead)));
                     Way.Back(Way.Length - 1);
                     break;
                 case PageNumber here:
@@ -855,6 +909,10 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     // Room for more digits is made of spaces as wide as one.
                     pieces.Add(new(known.Number.PadLeft(known.Length, '\u2007'), Checked(place.Style, style), lead));
                     break;
+                case Blank blank:
+                    if (options.Final) throw NotFinal($"'{blank.Name}' is still to be filled in. Fill it in");
+                    pieces.Add(new(Accents.Compose(blank.Shown), Checked(blank.Style, Checked(document.Markup.Blank, style)), lead));
+                    break;
                 case NumberOf number:
                     pieces.Add(new(Chapters.Number(number), Checked(number.Style, style), lead));
                     break;
@@ -863,7 +921,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     if (Page is not null || Chapters.Place(note) is not (> 0 and var its)) throw NoPlaceForNote();
                     Notes.Add(its);
                     HasNotes = true;
-                    pieces.Add(new(Accents.Compose(Chapters.Note(its).Mark), Raised(style), new("#" + Builder.NameOfNote(its), tagged ? Builder.Plain(note.Content) : "", its)));
+                    pieces.Add(new(Accents.Compose(Chapters.Note(its).Mark), Raised(Marked(note.Change, style)), new("#" + Builder.NameOfNote(its), tagged ? Builder.Plain(note.Content) : "", its)));
                     break;
                 case RunningTitle title:
                     CheckTitle(title, Page is not null);
@@ -881,6 +939,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             }
         }
     }
+
+    /// <summary>A style with a change of its own.</summary>
+    public static TextStyle Marked(TextChange? change, TextStyle style) => change is null || change == style.Change ? style : style with { Change = change };
 
     /// <summary>Has a drawing stand in a line of text.</summary>
     private Run Stand(InlineDrawing shown, TextStyle style, Lead? lead)

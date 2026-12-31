@@ -42,6 +42,9 @@ public sealed record Document
     /// <summary>The look of every <see cref="Footnote"/> at the bottom of its page. Size 8 unless set.</summary>
     public TextStyle NoteStyle { get; init; } = new() { Size = 8 };
 
+    /// <summary>How pages show changes, remarks and what is still to be filled in.</summary>
+    public MarkupStyles Markup { get; init; } = new();
+
     /// <summary>Room between the blocks of the body, in points.</summary>
     public double Gap { get; init; } = 6;
 
@@ -90,6 +93,53 @@ public sealed record Document
     /// <param name="ct">Stops the work.</param>
     /// <returns>The file, or the reason there is none. What a document says never causes an exception; only what you gave it to call can: a <see cref="List.Marker"/>, a <see cref="Table.Footer"/> or a <see cref="Canvas"/> of yours.</returns>
     public PdfResult ToPdf(PdfOptions? options = null, CancellationToken ct = default) => Layout.Press.Print(this, options ?? new(), ct);
+
+    /// <summary>
+    /// Compares this version of a document with an older one and shows in one document what came and what went, word for word. In a PDF that is coloured text, and in a
+    /// Word file it is tracked changes, to be accepted or rejected one by one. What only looks different is not shown, and a paragraph that moved is gone in one place
+    /// and new in the other. Marks that one of the two has already count as accepted. It works the same for a document made from data, from a template or by an AI.
+    /// </summary>
+    /// <param name="older">The older version.</param>
+    /// <param name="author">Whose changes they are.</param>
+    /// <param name="time">When they were made.</param>
+    public Comparison ChangesSince(Document older, string? author = null, DateTimeOffset? time = null)
+    {
+        ArgumentNullException.ThrowIfNull(older);
+        return new Versions.Comparer(older, this, author, time).Compare();
+    }
+
+    /// <summary>The document without what is marked as gone, and with what is marked as new as if it had always been there. Remarks stay.</summary>
+    public Document AcceptChanges() => new Versions.Settler(ChangeKind.Deleted).Write(this);
+
+    /// <summary>The document without what is marked as new, and with what is marked as gone as if nothing had happened.</summary>
+    public Document RejectChanges() => new Versions.Settler(ChangeKind.Inserted).Write(this);
+
+    /// <summary>The names of all <see cref="Blank"/> places that are still to be filled in, in the order of the document and each once.</summary>
+    public IReadOnlyList<string> Blanks()
+    {
+        var finder = new Versions.Finder();
+        finder.Write(this);
+        return finder.Names.AsReadOnly();
+    }
+
+    /// <summary>
+    /// Fills in the <see cref="Blank"/> places of the document. So a template, or a letter that an AI wrote, never needs to see a name or an amount: it says where they
+    /// belong, and they are put there at the end.
+    /// </summary>
+    /// <param name="values">What to put into the blanks of each name. Those it does not have are left.</param>
+    public Document Fill(IReadOnlyDictionary<string, string> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        return Fill(name => values.TryGetValue(name, out var value) ? new Text(value) : null);
+    }
+
+    /// <summary>The same, with whatever may stand in a paragraph: a link, bold text or a drawing.</summary>
+    /// <param name="value">What to put into the blanks of this name. Null leaves them.</param>
+    public Document Fill(Func<string, Inline?> value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new Versions.Filler(value).Write(this);
+    }
 }
 
 /// <summary>What part an AI had in a document.</summary>

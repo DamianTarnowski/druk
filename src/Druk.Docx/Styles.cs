@@ -10,7 +10,8 @@ namespace Druk.Docx;
 /// <param name="Strike">Whether they are struck through.</param>
 /// <param name="Whole">Whether nobody is to look for words in them, neither to correct nor to divide them.</param>
 /// <param name="Language">The language, as Word writes it.</param>
-internal readonly record struct Letters(Face Face, int Colour, int Spacing, int Position, int Size, bool Underline, bool Strike, bool Whole, string? Language);
+/// <param name="Behind">The colour behind them, or nothing.</param>
+internal readonly record struct Letters(Face Face, int Colour, int Spacing, int Position, int Size, bool Underline, bool Strike, bool Whole, string? Language, int? Behind = null);
 
 /// <summary>What the lines of a list of contents have besides their letters: where they start and end, in twentieths of a point, and what leads to the number of the page.</summary>
 internal sealed record Entry(int Left, int End, string Leader);
@@ -109,10 +110,11 @@ internal sealed class Styles
     public static int Line(TextStyle look) => Math.Max(1, (int)Math.Round(look.LineHeight!.Value * 240, MidpointRounding.AwayFromZero));
 
     /// <summary>What is different about these letters, in the order the standard has.</summary>
-    public static void Write(Part part, Letters look, Letters? under, string? link = null)
+    public static void Write(Part part, Letters look, Letters? under, string? link = null, Action? first = null)
     {
-        if (look == under && link is null) return;
+        if (look == under && link is null && first is null) return;
         part.Start("rPr");
+        first?.Invoke();
         if (link is not null) part.Value("rStyle", link);
         if (look.Face.Name != under?.Face.Name) Fonts(part, look.Face.Name);
         if (look.Face.Bold != (under?.Face.Bold ?? false)) part.Switch("b", look.Face.Bold);
@@ -128,6 +130,12 @@ internal sealed class Styles
             part.Value("szCs", look.Size);
         }
         if (look.Underline != (under?.Underline ?? false)) part.Value("u", look.Underline ? "single" : "none");
+        if (look.Behind != under?.Behind)
+        {
+            part.Start("shd");
+            part.With("val", "clear").With("color", "auto").With("fill", look.Behind is { } behind ? Hex(behind) : "auto");
+            part.End();
+        }
         if (under is { } around && look.Language is { } language && language != around.Language) part.Value("lang", language); // that of the whole document stands with the defaults
         part.End();
     }

@@ -78,7 +78,16 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
         for (var level = 1; level <= Math.Min(document.Headings.Count, 6); level++) Heading(level);
     }
 
-    public ParagraphStyle Style(string name, TextStyle look, int after) => styles.Of(name, look, Letters, after);
+    public ParagraphStyle Style(string name, TextStyle look, int after) => styles.Of(name, Plain(look), Letters, after);
+
+    /// <summary>A look without what belongs to a place in the text and not to a style.</summary>
+    private static TextStyle Plain(TextStyle look) => (look.Change ?? (object?)look.Comment) is null ? look : look with { Change = null, Comment = null };
+
+    /// <summary>Whose work something is when nobody says so. Word itself writes this where a name has been taken out, and shows no change without one.</summary>
+    public string Author(string? own) => Words.InAttribute(own) is { Length: > 0 } name ? name : Words.InAttribute(document.Author) is { Length: > 0 } author ? author : "Author";
+
+    /// <summary>The remarks that stand beside the text in Word.</summary>
+    public required Comments Comments { get; set; }
 
     /// <summary>
     /// The style of headings of this level, for a place where text looks as in the body. Word puts everything that has the style of a heading into its lists of
@@ -96,10 +105,10 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     /// <param name="look">What the paragraph is like.</param>
     /// <param name="before">The room above that it asks for, in twentieths of a point. The first on a page has none.</param>
     public ParagraphStyle? Own(string name, TextStyle text, Look look, int before) => styles.Own(name, (id, full) =>
-        new(id, full, text, Letters(text), Lengths.Twips(look.After), Styles.Line(text), 0, null) { Before = before, First = Lengths.Twips(look.First), Align = look.Align });
+        new(id, full, Plain(text), Letters(text), Lengths.Twips(look.After), Styles.Line(text), 0, null) { Before = before, First = Lengths.Twips(look.First), Align = look.Align });
 
     /// <summary>The style of the lines of a list of contents that lead to headings of this level.</summary>
-    public ParagraphStyle Entry(int level, TextStyle look, double gap, Entry entry) => styles.Of($"toc {level}", look, Letters, Lengths.Twips(gap), entry: entry);
+    public ParagraphStyle Entry(int level, TextStyle look, double gap, Entry entry) => styles.Of($"toc {level}", Plain(look), Letters, Lengths.Twips(gap), entry: entry);
 
     /// <summary>The room above and below a block.</summary>
     public (double Before, double After) Room(Block block) => Builder.Room(document, block);
@@ -125,7 +134,7 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     {
         var size = look.Size!.Value;
         if (size > 1638) notes.Add(DocxChangeKind.Size, "Letters are larger than 1638 points, the most that Word can have.");
-        return new(face, notes.Solid(look.Colour!.Value), Lengths.Twips(look.LetterSpacing!.Value), Lengths.Halves(Math.Clamp(look.Rise!.Value, -Lengths.Most, Lengths.Most)), Math.Clamp(Lengths.Halves(size), 2, 3276), look.Underline!.Value, look.Strike!.Value, look.Unbroken == true, Spoken(look.Language));
+        return new(face, notes.Solid(look.Colour!.Value), Lengths.Twips(look.LetterSpacing!.Value), Lengths.Halves(Math.Clamp(look.Rise!.Value, -Lengths.Most, Lengths.Most)), Math.Clamp(Lengths.Halves(size), 2, 3276), look.Underline!.Value, look.Strike!.Value, look.Unbroken == true, Spoken(look.Language), look.Highlight is { } behind ? notes.Solid(behind) : null);
     }
 
     private string? Spoken(string? own)

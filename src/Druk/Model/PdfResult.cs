@@ -50,6 +50,12 @@ public sealed record PdfOptions
     /// <summary>The most pages a document may have.</summary>
     public int MaxPages { get; init; } = 10_000;
 
+    /// <summary>
+    /// Whether this is the version that goes out. Then a document is refused as <see cref="PdfRejection.NotFinal"/> while a <see cref="Blank"/> in it is not filled in
+    /// or a <see cref="TextChange"/> or a <see cref="Comment"/> is left.
+    /// </summary>
+    public bool Final { get; init; }
+
     /// <summary>Draws a thin line around every block, to see while a template is being made why the page looks as it does.</summary>
     public bool ShowBlocks { get; init; }
 
@@ -64,7 +70,7 @@ public sealed record PdfOptions
 
     /// <summary>Everything but the password, so that it does not get into a log.</summary>
     public override string ToString() =>
-        $"{nameof(PdfOptions)} {{ {nameof(Standard)} = {Standard}, {nameof(Accessible)} = {Accessible}, {nameof(Replacement)} = {Replacement}, {nameof(MaxPages)} = {MaxPages}, {nameof(ShowBlocks)} = {ShowBlocks}, {nameof(ShowBookmarks)} = {ShowBookmarks}, {nameof(Password)} = {(Password is null ? "" : "***")} }}";
+        $"{nameof(PdfOptions)} {{ {nameof(Standard)} = {Standard}, {nameof(Accessible)} = {Accessible}, {nameof(Replacement)} = {Replacement}, {nameof(MaxPages)} = {MaxPages}, {nameof(Final)} = {Final}, {nameof(ShowBlocks)} = {ShowBlocks}, {nameof(ShowBookmarks)} = {ShowBookmarks}, {nameof(Password)} = {(Password is null ? "" : "***")} }}";
 }
 
 /// <summary>Why a document was refused.</summary>
@@ -120,6 +126,9 @@ public enum PdfRejection
 
     /// <summary>Something is missing that people who cannot see the page need: a title, a language or what a picture shows. Only when the file is to be <see cref="PdfOptions.Accessible"/>.</summary>
     NotAccessible,
+
+    /// <summary>Something is left that belongs to work on the document: a <see cref="Blank"/>, a <see cref="TextChange"/> or a <see cref="Comment"/>. Only when it is to be <see cref="PdfOptions.Final"/>.</summary>
+    NotFinal,
 }
 
 /// <summary>Where something stands on the paper, in points from the left and the top edge.</summary>

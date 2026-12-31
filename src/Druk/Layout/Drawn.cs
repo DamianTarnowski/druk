@@ -5,7 +5,8 @@ namespace Druk.Layout;
 /// <param name="Operations">The operators. <see cref="Painter"/> and <see cref="Sketcher"/> use only a few of those that PDF has.</param>
 /// <param name="Links">Areas that open something.</param>
 /// <param name="Marked">Blocks that have a name, or all of them when lines are drawn around them, the outer ones first.</param>
-internal sealed record Sheet(PageSetup Setup, byte[] Operations, IReadOnlyList<(Sides Area, Lead Lead, Tag? Tag)> Links, IReadOnlyList<(Box Box, double Left, double Top)> Marked);
+/// <param name="Remarks">What somebody has to say about text on the page.</param>
+internal sealed record Sheet(PageSetup Setup, byte[] Operations, IReadOnlyList<(Sides Area, Lead Lead, Tag? Tag)> Links, IReadOnlyList<(Box Box, double Left, double Top)> Marked, IReadOnlyList<(Comment Comment, Tag? Tag, List<Sides> Areas)> Remarks);
 
 /// <summary>All pages of a document as they are drawn, for whoever makes something else of them than a PDF.</summary>
 internal sealed class Drawn

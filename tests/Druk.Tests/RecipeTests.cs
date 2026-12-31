@@ -321,6 +321,43 @@ public partial class RecipeTests
     }
 
     [Fact]
+    public void Two_versions()
+    {
+        // guide: a template filled in, and two versions compared
+        Document Contract(string term, params Block[] more) => new()
+        {
+            Font = Liberation.Serif,
+            Title = "Contract",
+            Author = "Signpost Ltd",
+            Language = "en-GB",
+            Gap = 7,
+            HeadingNumbers = ["{1}."],
+            Body = [new Paragraph("Signed on ", new Blank("date"), " by ", new Blank("buyer", TextStyle.Strong), "."), new Heading(1, "Payment"), new Paragraph($"The buyer pays within {term}."), .. more],
+        };
+        var template = Contract("14 days");
+        var values = new Dictionary<string, string> { ["date"] = "4 May 2026", ["buyer"] = "Robin Example" };
+        var first = template.Fill(values); // first.Blanks() lists what is still missing; blanks stand in brackets until then, and in Word they are fields to type into
+
+        var second = Contract("30 days", new Heading(1, "Delivery"), "The seller brings the signs to the buyer.").Fill(values);
+        var compared = second.ChangesSince(first, author: "Robin Example", time: new DateTimeOffset(2026, 5, 6, 12, 0, 0, TimeSpan.Zero));
+        foreach (var change in compared.Changes) Console.WriteLine($"{change.Section}: {change.Before} -> {change.After}"); // 1. Payment: 14 -> 30
+
+        var marked = compared.Document.ToPdf(); // what is new is underlined and blue, what is gone struck out and red; see Document.Markup
+        var tracked = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked changes of Word, to accept or to reject one by one
+        var final = compared.Document.AcceptChanges().ToPdf(new() { Final = true }); // refused as long as a change, a comment or a blank is left
+
+        var remark = new Text("30 days", new() { Comment = new("Why so long?") { Author = "Anna" } }); // a note in the PDF, a comment in Word
+        // end
+        Assert.Equal(["date", "buyer"], template.Blanks());
+        Assert.Empty(first.Blanks());
+        Assert.Equal([("1. Payment", "14", "30"), ("2. Delivery", "", "Delivery"), ("2. Delivery", "", "The seller brings the signs to the buyer.")], compared.Changes.Select(change => (change.Section, change.Before, change.After)));
+        Assert.IsType<PdfResult.Done>(marked);
+        Assert.IsType<DocxResult.Done>(tracked);
+        Assert.IsType<PdfResult.Done>(final);
+        Assert.Equal(PdfRejection.NotFinal, Assert.IsType<PdfResult.Rejected>((second with { Body = [new Paragraph(remark)] }).ToPdf(new() { Final = true })).Reason);
+    }
+
+    [Fact]
     public void A_protocol()
     {
         var checks = Enumerable.Range(1, 8).Select(i => (Name: $"Check {i}", Passed: i % 3 != 0)).ToArray();

@@ -47,6 +47,9 @@ internal sealed class Look
 
     /// <summary>Whether long words are divided at the ends of lines. Left out, it is as the style says.</summary>
     public bool? Divides { get; set; }
+
+    /// <summary>Whether the whole paragraph came or went, its end included.</summary>
+    public TextChange? Change { get; set; }
 }
 
 internal sealed partial class Flow
@@ -59,6 +62,9 @@ internal sealed partial class Flow
     {
         /// <summary>What Word is asked for to put there instead of the text.</summary>
         public string? Field { get; init; }
+
+        /// <summary>What is still to be filled in there.</summary>
+        public Blank? Blank { get; init; }
 
         /// <summary>The note whose number it is.</summary>
         public Footnote? Note { get; init; }
@@ -99,6 +105,7 @@ internal sealed partial class Flow
     {
         look.Line ??= Styles.Line(style);
         look.Divides = style.Hyphenation is not null;
+        look.Change = shared.Shaper.InNote ? null : style.Change; // the last paragraph of a note cannot go without the note
         shared.Divides |= look.Divides.Value;
         // Word gives a number the look of the end of the paragraph. Druk gives it the look of the list, which is the style.
         Open(place.Style, look, place, _mark?.Number is null ? shared.Letters(style) : null);
@@ -210,7 +217,7 @@ internal sealed partial class Flow
 
     private void Code(string code)
     {
-        part.Start("instrText");
+        part.Start(_struck ? "delInstrText" : "instrText");
         part.Xml.WriteAttributeString("xml", "space", null, "preserve");
         part.Xml.WriteString($" {code} ");
         part.End();
@@ -273,7 +280,8 @@ internal sealed partial class Flow
         Indent();
         if (look.Align != style.Align) part.Value("jc", Styles.Side(look.Align));
         if (look.Level != style.Level) part.Value("outlineLvl", look.Level - 1);
-        if (end is { } letters) Styles.Write(part, letters, style.Letters);
+        if (look.Change is { } change) Styles.Write(part, end ?? style.Letters, style.Letters, first: () => Track(change, () => { }));
+        else if (end is { } letters) Styles.Write(part, letters, style.Letters);
         if (look.Last && _section is { } section)
         {
             section();
@@ -360,8 +368,45 @@ internal sealed partial class Flow
         _mark = null;
         if (mark.Number is not null) return;
         if (mark.Text.Length > 0) Write([new(mark.Text, mark.Look, null)], mark.Look, place.Style.Letters);
-        part.Start("r");
-        part.Empty("tab");
+        Track(mark.Look.Change, () =>
+        {
+            part.Start("r");
+            part.Empty("tab");
+            part.End();
+        });
+    }
+
+    private bool _struck; // whether what is written now is gone
+
+    /// <summary>Writes something that came or went, so that whoever opens the file can accept or reject it.</summary>
+    private void Track(TextChange? change, Action write)
+    {
+        if (change is null)
+        {
+            write();
+            return;
+        }
+        _struck = change.Kind == ChangeKind.Deleted;
+        part.Start(_struck ? "del" : "ins");
+        Signed(part, shared.Next(), shared.Author(change.Author), change.Time);
+        write();
+        part.End();
+        _struck = false;
+    }
+
+    /// <summary>Who did something and when. Word takes the time as that of the clock on the wall, whatever is said of its zone.</summary>
+    public static void Signed(Part part, int id, string author, DateTimeOffset? time)
+    {
+        part.With("id", id).With("author", author);
+        if (time is { } known) part.With("date", known.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>A few words as they are.</summary>
+    private void Plain(string text)
+    {
+        part.Start(_struck ? "delText" : "t");
+        if (text.StartsWith(' ') || text.EndsWith(' ')) part.Xml.WriteAttributeString("xml", "space", null, "preserve");
+        part.Xml.WriteString(text);
         part.End();
     }
 
@@ -397,6 +442,9 @@ internal sealed partial class Flow
                     var (page, code) = Number(place.Id, shared.Bookmark(place.Id));
                     _pieces.Add(new(page, Shaper.Combine(place.Style, style), target) { Field = code });
                     break;
+                case Blank blank:
+                    _pieces.Add(new(Accents.Compose(blank.Shown), Shaper.Combine(blank.Style, Shaper.Combine(shared.Document.Markup.Blank, style)), target) { Blank = blank });
+                    break;
                 case NumberOf number:
                     var said = shared.Shaper.Chapters.Number(number);
                     if (said.Length == 0) break;
@@ -410,13 +458,13 @@ internal sealed partial class Flow
                 case Footnote note:
                     if (shared.Shaper.InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
                     if (footer is not null || shared.Shaper.Chapters.Place(note) is not (> 0 and var its)) throw Shaper.NoPlaceForNote();
-                    _pieces.Add(new(Accents.Compose(shared.Shaper.Chapters.Note(its).Mark), Shaper.Combine(new() { Underline = false, Strike = false, LetterSpacing = 0 }, style), null) { Note = note });
+                    _pieces.Add(new(Accents.Compose(shared.Shaper.Chapters.Note(its).Mark), Shaper.Combine(new() { Underline = false, Strike = false, LetterSpacing = 0, Change = note.Change }, style), null) { Note = note });
                     break;
                 case InlineDrawing drawing:
                     _path.Add(new(nameof(Link.Content), i));
                     Measure(drawing, style);
                     _path.RemoveAt(_path.Count - 1);
-                    _pieces.Add(new("\uFFFC", style, target) { Drawing = drawing });
+                    _pieces.Add(new("\uFFFC", Shaper.Marked(drawing.Change, style), target) { Drawing = drawing });
                     break;
                 case Leader leader:
                     _pieces.Add(new(char.IsWhiteSpace(leader.Mark) || char.IsControl(leader.Mark) ? " " : leader.Mark.ToString(), Shaper.Combine(leader.Style, style), target) { Leads = true });
@@ -466,7 +514,7 @@ internal sealed partial class Flow
     public void Note(Footnote note, Footnotes.Entry entry)
     {
         var normal = shared.Styles.Normal.Look;
-        var style = Shaper.Combine(shared.Document.NoteStyle, normal);
+        var style = Shaper.Marked(shared.Shaper.Chapters.Note(shared.Shaper.Chapters.Place(note)).Change, Shaper.Combine(shared.Document.NoteStyle, normal));
         part.Start("footnote");
         part.With("id", entry.Id);
         shared.Shaper.InNote = true;
@@ -479,10 +527,10 @@ internal sealed partial class Flow
             Raised(style, () =>
             {
                 if (entry.Counted) part.Empty("footnoteRef");
-                else part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark);
+                else Plain(entry.Mark);
             });
             part.Start("r");
-            part.Xml.WriteElementString("w", "t", Names.Word, "\u00A0");
+            Plain("\u00A0");
             part.End();
         }
     }
@@ -506,26 +554,26 @@ internal sealed partial class Flow
                 if (!entry.Counted) part.With("customMarkFollows", 1);
                 part.With("id", entry.Id);
                 part.End();
-                if (!entry.Counted) part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark);
+                if (!entry.Counted) Plain(entry.Mark);
             });
             if (entry.Bookmark is null) return;
             part.Start("bookmarkEnd");
             part.With("id", id);
             part.End();
         }
-        else if (entry.Counted)
+        else if (entry.Counted && !_struck)
         {
             Raised(piece.Look, () => Character("begin"));
             Raised(piece.Look, () => Code($"NOTEREF {entry.Bookmark} \\f \\h"));
             Raised(piece.Look, () => Character("separate"));
-            Raised(piece.Look, () => part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark));
+            Raised(piece.Look, () => Plain(entry.Mark));
             Raised(piece.Look, () => Character("end"));
         }
         else
         {
             part.Start("hyperlink");
             part.With("anchor", entry.Bookmark!);
-            Raised(piece.Look, () => part.Xml.WriteElementString("w", "t", Names.Word, entry.Mark));
+            Raised(piece.Look, () => Plain(entry.Mark));
             part.End();
         }
 
@@ -558,9 +606,15 @@ internal sealed partial class Flow
         LineRules.Hold(all, shared.Document.Language, held);
 
         string? target = null;
+        (Comment Comment, int? Id)? about = null;
         var place = 0;
         foreach (var piece in pieces)
         {
+            if (piece.Look.Comment != about?.Comment)
+            {
+                EndComment();
+                if (piece.Look.Comment is { } comment) about = (comment, StartComment(comment));
+            }
             if (piece.Target != target)
             {
                 if (target is not null) part.End();
@@ -569,12 +623,81 @@ internal sealed partial class Flow
             }
             if (piece.Look.LineHeight != style.LineHeight) _notes.Add(DocxChangeKind.LineHeight, "Part of a paragraph has a height of lines of its own, and in Word all of it has one.");
             if (piece.Look.Hyphenation is not null && style.Hyphenation is null) _notes.Add(DocxChangeKind.Hyphenation, "Only a part of a paragraph was to have its words divided. Word divides those of a whole paragraph or none.");
+            var tracked = piece.Look.Change;
+            if (piece.Blank is { } blank && tracked?.Kind != ChangeKind.Deleted) OpenField(blank, piece.Look, under);
+            if (tracked is not null)
+            {
+                _struck = tracked.Kind == ChangeKind.Deleted;
+                part.Start(_struck ? "del" : "ins");
+                Signed(part, shared.Next(), shared.Author(tracked.Author), tracked.Time);
+            }
             if (piece.Note is { } note) Refer(note, piece);
             else if (piece.Drawing is { } drawing) Drawing(drawing, piece.Look);
             else Write(piece, held.Slice(place, piece.Text.Length), under);
+            if (tracked is not null) part.End();
+            _struck = false;
+            if (piece.Blank is not null && tracked?.Kind != ChangeKind.Deleted)
+            {
+                part.End();
+                part.End();
+            }
             place += piece.Text.Length;
         }
         if (target is not null) part.End();
+        EndComment();
+
+        void EndComment()
+        {
+            if (about?.Id is { } id) CloseComment(id);
+            about = null;
+        }
+    }
+
+    /// <summary>Starts a remark. It has no number when it stands somewhere else already, or where Word has none.</summary>
+    private int? StartComment(Comment comment)
+    {
+        if (footer is not null || shared.Shaper.InNote)
+        {
+            _notes.Add(DocxChangeKind.Comment, "A remark is left out, because Word has none in headers, footers and notes.");
+            return null;
+        }
+        if (shared.Comments.Add(comment) is not { } id) return null;
+        part.Start("commentRangeStart");
+        part.With("id", id);
+        part.End();
+        return id;
+    }
+
+    private void CloseComment(int id)
+    {
+        part.Start("commentRangeEnd");
+        part.With("id", id);
+        part.End();
+        part.Start("r");
+        part.Start("commentReference");
+        part.With("id", id);
+        part.End();
+        part.End();
+    }
+
+    /// <summary>Starts a field to type into. What stands in it now goes as soon as somebody does, and what is typed looks like the text around.</summary>
+    private void OpenField(Blank blank, TextStyle look, Letters under)
+    {
+        var name = Words.InAttribute(blank.Name);
+        if (name.Length > 64) name = name[..(char.IsHighSurrogate(name[63]) ? 63 : 64)]; // Word has room for no more
+        part.Start("sdt");
+        part.Start("sdtPr");
+        Styles.Write(part, shared.Letters(Shaper.Combine(blank.Style, look with { Highlight = null })), under);
+        if (name.Length > 0)
+        {
+            part.Value("alias", name);
+            part.Value("tag", name);
+        }
+        part.Value("id", shared.Next());
+        part.Empty("showingPlcHdr");
+        part.Empty("text");
+        part.End();
+        part.Start("sdtContent");
     }
 
     private void OpenLink(string target, bool inside)
@@ -598,7 +721,7 @@ internal sealed partial class Flow
             part.End();
             return;
         }
-        if (piece.Field is { } field)
+        if (piece.Field is { } field && !_struck)
         {
             var letters = shared.Letters(look, fonts[0]);
             foreach (var step in (ReadOnlySpan<string>)["begin", "", "separate", "1", "end"])
@@ -606,7 +729,7 @@ internal sealed partial class Flow
                 part.Start("r");
                 Styles.Write(part, letters, under, link);
                 if (step == "") Code(field);
-                else if (step == "1") Plain(piece.Text);
+                else if (step == "1") Plain(Words.InAttribute(piece.Text)); // it stands in one piece, and Word soon writes it anew
                 else
                 {
                     part.Start("fldChar");
@@ -616,15 +739,6 @@ internal sealed partial class Flow
                 part.End();
             }
             return;
-        }
-
-        // What a field shows stands in one piece, and Word soon writes it anew.
-        void Plain(string text)
-        {
-            part.Start("t");
-            if (text.StartsWith(' ') || text.EndsWith(' ')) part.Xml.WriteAttributeString("xml", "space", null, "preserve");
-            part.Xml.WriteString(Words.InAttribute(text));
-            part.End();
         }
 
         var (current, at, whole) = (0, 0, look.Unbroken == true);
@@ -670,7 +784,7 @@ internal sealed partial class Flow
                 to = to < 0 ? text.Length : from + to;
                 if (to > from)
                 {
-                    part.Start("t");
+                    part.Start(_struck ? "delText" : "t");
                     if (char.IsWhiteSpace(text[from]) || char.IsWhiteSpace(text[to - 1])) part.Xml.WriteAttributeString("xml", "space", null, "preserve");
                     part.Xml.WriteString(text[from..to]);
                     part.End();
