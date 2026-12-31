@@ -157,6 +157,8 @@ public sealed class ToolTests : IDisposable
         Assert.DoesNotContain("no italic", outcome.Text);
         Assert.Equal(["LiberationMono", "LiberationMono-Bold", "LiberationMono-Italic"], Printed("b.pdf").Text(1).Where(piece => piece.Text.Trim() is "a" or "b" or "c").Select(piece => piece.Font[(piece.Font.IndexOf('+') + 1)..]).Order(StringComparer.Ordinal));
         Assert.True(Report.Make(Confined, Confined, "a", "c.pdf", Said(("font", "All.ttc#LiberationSans-Bold")), false).Done);
+        File.WriteAllBytes(Path.Combine(_folder, "Twice.TTC"), FontTests.Collected(Fonts("LiberationSans-Bold"), Fonts("LiberationSans-Bold")));
+        Assert.True(Report.Make(Confined, Confined, "a", "e.pdf", Said(("font", "Twice.TTC#LiberationSans-Bold#2")), false).Done);
         outcome = Report.Make(Confined, Confined, "a", "d.pdf", Said(("font", "All.ttc#Arial")), false);
         Assert.Contains("There is no font 'Arial' in the file. There is: LiberationSans-Bold, LiberationMono-Bold", outcome.Text);
 

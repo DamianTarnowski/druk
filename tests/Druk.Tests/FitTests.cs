@@ -53,6 +53,27 @@ public class FitTests
     }
 
     [Fact]
+    public void What_wants_lines_before_it_gets_them_in_a_frame_too()
+    {
+        // The frame would begin low on the first page, and the paragraph at its end wants three lines above it, so all of it goes to the next.
+        var frame = new Frame(new Column(new Paragraph("a\nb") { LinesTogether = 1 }, new Paragraph("e") { LinesBefore = 3 })) { Border = new(1, Colour.Black) };
+        foreach (var height in new[] { 100, 110, 120, 130 })
+            Assert.Equal(["1", "2", "3", "4", "5"], (Document(new Paragraph("1\n2\n3\n4\n5"), frame) with { Page = Small(4) with { Height = height, Width = 200 } }).Read().Text(1).Select(piece => piece.Text));
+    }
+
+    [Fact]
+    public void No_empty_frame_follows_columns_that_hold_everything()
+    {
+        Paragraph Of(string text, bool with = true) => new(text) { KeepWithNext = with };
+        var frame = new Frame(new MultiColumn(2, Of("a\na\na"), Of("b\nb\nb"), Of("c", false))) { Background = Colour.Grey(200), Padding = 0 };
+        for (var height = 36; height < 120; height++)
+        {
+            var file = (Document(frame) with { Page = Small(4) with { Height = height, Width = 200 } }).Read();
+            Assert.All(Enumerable.Range(1, file.Pages.Count), page => Assert.NotEmpty(file.Text(page)));
+        }
+    }
+
+    [Fact]
     public void The_first_variant_that_fits_is_printed()
     {
         Table Of(double size) => new(Width.Auto, Width.Auto) { Padding = 2, Style = new() { Size = size, Unbroken = true }, Rows = [new("1 234 567.89", "9 876 543.21") ] };

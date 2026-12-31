@@ -900,8 +900,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             full = script switch
             {
                 TextScript.Normal => full with { Script = null },
-                TextScript.Superscript => full with { Script = null, Size = whole * Smaller, Rise = full.Rise + whole * Higher },
-                TextScript.Subscript => full with { Script = null, Size = whole * Smaller, Rise = full.Rise - whole * 0.15 },
+                TextScript.Superscript => full with { Script = null, Size = Math.Max(Math.Min(whole, 0.5), whole * Smaller), Rise = full.Rise + whole * Higher },
+                TextScript.Subscript => full with { Script = null, Size = Math.Max(Math.Min(whole, 0.5), whole * Smaller), Rise = full.Rise - whole * 0.15 },
                 _ => throw new RefusedException(PdfRejection.WrongNumber, $"There is no script {script}."),
             };
         }

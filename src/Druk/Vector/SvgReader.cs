@@ -512,7 +512,7 @@ internal sealed class SvgReader
             }
             chain.Add(next);
         }
-        string? Said(string name) => chain.Select(one => one[name]).FirstOrDefault(value => value is not null && (value != "none" || name == "gradientTransform"));
+        string? Said(string name) => chain.Select(one => one[name]).FirstOrDefault(value => value is not (null or "none")); // browsers agree that a gradient whose transform is none takes that of the other
         _ = Handed(node, port); // says so if colours are to be mixed in another way
         var stops = Stops(chain.FirstOrDefault(one => one.Children.Any(child => child.Name == "stop")), port);
         if (stops.Count == 0) return null;

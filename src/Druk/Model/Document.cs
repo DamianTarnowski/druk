@@ -119,7 +119,10 @@ public sealed record PageSetup
     /// <summary>How the numbers of its pages are written.</summary>
     public NumberStyle Numbers { get; init; }
 
-    /// <summary>The number of its first page, 1 or more. Left out, pages are counted on from those before.</summary>
+    /// <summary>
+    /// The number of its first page, 1 or more. Left out, pages are counted on from those before. An odd number means the right side of an open book, so where the
+    /// numbers of a book start again, <see cref="PageBreak.Side"/> keeps them true to the paper.
+    /// </summary>
     public int? FirstNumber { get; init; }
 
     /// <summary>Room between the header, the text and the footer, in points.</summary>

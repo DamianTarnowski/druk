@@ -302,6 +302,7 @@ public sealed class Font
     /// <param name="data">The file.</param>
     public static IReadOnlyList<string> NamesIn(ReadOnlySpan<byte> data)
     {
+        if (data.Length > MostBytes) return [];
         try
         {
             return Array.AsReadOnly(Names(data, Starts(data)));
@@ -385,7 +386,7 @@ public sealed class Font
     /// <summary>What they are called. Every name is there once.</summary>
     private static string[] Names(ReadOnlySpan<byte> data, int[] starts)
     {
-        const int Longest = 128 * 1024; // names lie no further than this
+        const int Longest = 2 * 65535 + 200; // no name that would be read ends further than this
         var names = new string[starts.Length];
         var known = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < names.Length; i++)
@@ -396,12 +397,25 @@ public sealed class Font
                 var record = data[(starts[i] + 12 + 16 * k)..];
                 if (!record.StartsWith("name"u8)) continue;
                 var (start, length) = (U32(record, 8), U32(record, 12));
-                if (start < data.Length && Math.Min(Longest, Math.Min(length, data.Length - start)) is var there) name = ReadName(new(data.Slice((int)start, (int)there).ToArray(), 0, (int)there)) ?? name;
+                if (start < data.Length && Math.Min(Longest, Math.Min(length, data.Length - start)) is var there) name = Read(data.Slice((int)start, (int)there)) ?? name;
                 break;
             }
-            names[i] = known.Add(name) ? name : $"{name}#{i + 1}";
+            names[i] = known.Add(name) ? name : $"{name}#{i + 1}"; // this sign is in none of them
         }
         return names;
+
+        // One damaged table does not keep the others from being found.
+        static string? Read(ReadOnlySpan<byte> table)
+        {
+            try
+            {
+                return ReadName(new(table.ToArray(), 0, table.Length));
+            }
+            catch (DamagedFontException)
+            {
+                return null;
+            }
+        }
     }
 
     private static ushort U16(ReadOnlySpan<byte> data, int at) => BinaryPrimitives.ReadUInt16BigEndian(data[at..]);

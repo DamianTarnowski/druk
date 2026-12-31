@@ -316,7 +316,7 @@ internal sealed class ColumnBox : Box
             if (box.Split(room - y, force && i == 0) is { } cut)
             {
                 // What follows may want more lines with it than would be left on the next page.
-                if (Wanted(i + 1) is > 0 and var lines && cut.Rest.Lines(lines) < lines) return (box.SplitEnd(lines) is { } less && less.First.Height <= cut.First.Height ? At(i, less) : EndBefore(i)) ?? At(i, cut);
+                if (Wanted(i + 1) is > 0 and var lines && cut.Rest.Lines(lines) < lines) return (box.SplitEnd(lines) is { } less && less.First.Height <= cut.First.Height ? At(i, less) : EndBefore(i)) ?? (force ? At(i, cut) : null);
                 return At(i, cut);
             }
             if (EndBefore(i) is { } before) return before;
@@ -557,10 +557,10 @@ internal sealed class FrameBox : Box
     {
         if (Roomy && !force) return null; // a page of its own is better than two halves with little in them
         var inside = room - Top;
-        if (_inside.Least > inside) return Halves(_inside.Split(inside, force), Roomy ? room : 0);
+        if (_inside.Least > inside) return Halves(_inside.Split(inside, force), Roomy ? room : 0, room);
         if (Roomy) return new(Part(Shorter(inside), room, _openTop, true), Part(new SpaceBox(0), _minimum - room, true, _openBottom));
         // Only the padding at the bottom does not fit.
-        return Halves(_inside.SplitEnd()) ?? (force ? Halves(_inside.Split(_inside.Least - 0.01, true)) : null);
+        return Halves(_inside.SplitEnd()) ?? (force ? Halves(_inside.Split(_inside.Least - 0.01, true), 0, room) : null);
     }
 
     protected override Cut? DivideEnd(int lines) => Roomy ? null : Halves(_inside.SplitEnd(lines));
@@ -570,9 +570,11 @@ internal sealed class FrameBox : Box
     public override double? Baseline => Top + _inside.Baseline;
 
     /// <summary>Two frames for two parts of the content. What the first lacks of the height that was asked for goes to the second.</summary>
-    private Cut? Halves(Cut? cut, double height = 0)
+    private Cut? Halves(Cut? cut, double height = 0, double room = 0)
     {
         if (cut is not { } parts) return null;
+        // Columns can hold all of it after all when they may end where they should not. Then there is nothing for a second frame.
+        if (parts.Rest.Idle && Part(parts.First, _minimum, _openTop, _openBottom) is var whole && whole.Height <= room) return new(whole, new SpaceBox(0));
         var first = Part(parts.First, height, _openTop, true);
         return new(first, Part(parts.Rest, _minimum - first.Height, true, _openBottom));
     }

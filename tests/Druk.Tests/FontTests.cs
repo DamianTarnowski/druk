@@ -117,6 +117,16 @@ public class FontTests
         Assert.Equal("LiberationSans", Font.Load(Collected(files[0])).Name);
         Assert.Equal(["LiberationSans", "LiberationSans#2"], Font.NamesIn(Collected(files[0], files[0])));
         Assert.Equal("LiberationSans", Font.Load(Collected(files[0], files[0]), "LiberationSans#2").Name);
+        // A damaged table of names does not hide the other fonts.
+        var damaged = Collected(files);
+        var second = BinaryPrimitives.ReadInt32BigEndian(damaged.AsSpan(16));
+        for (var i = second + 12; ; i += 16)
+        {
+            if (!damaged.AsSpan(i).StartsWith("name"u8)) continue;
+            BinaryPrimitives.WriteInt32BigEndian(damaged.AsSpan(i + 12), 10);
+            break;
+        }
+        Assert.Equal(["LiberationSans", "Font", "LiberationMono-Italic"], Font.NamesIn(damaged));
         Assert.Empty(Font.NamesIn("nothing like a font"u8));
         Assert.Empty(Font.NamesIn([]));
     }

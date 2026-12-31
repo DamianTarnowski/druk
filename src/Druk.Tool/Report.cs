@@ -222,8 +222,9 @@ internal sealed class Report
     /// <summary>A typeface from a file with several fonts, such as <c>Helvetica.ttc</c>, or <c>Helvetica.ttc#Helvetica-Light</c> to begin with that one.</summary>
     private FontFamily? Collected(string file)
     {
-        var mark = file.LastIndexOf('#');
-        var (place, wanted) = mark > 4 && file[(mark - 4)..mark].ToLowerInvariant() is ".ttc" or ".otc" ? (file[..mark], file[(mark + 1)..]) : (file, null);
+        // The name may have the same sign in it, where two fonts of the file are called the same.
+        var mark = Math.Max(file.LastIndexOf(".ttc#", StringComparison.OrdinalIgnoreCase), file.LastIndexOf(".otc#", StringComparison.OrdinalIgnoreCase)) + 4;
+        var (place, wanted) = mark > 4 ? (file[..mark], file[(mark + 1)..]) : (file, null);
         if (!place.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase) && !place.EndsWith(".otc", StringComparison.OrdinalIgnoreCase)) return null;
         var bytes = _files.Read(place, out var problem) ?? throw new WrongException(problem);
         var names = Druk.Font.NamesIn(bytes);

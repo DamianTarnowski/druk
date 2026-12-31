@@ -164,6 +164,8 @@ public class NumberTests
         });
         var text = document.Read().Text(1);
         Assert.Equal([20, 13, 20, 13, 20, 8.45], text.Select(piece => piece.Size));
+        // The smallest text there can be does not get smaller.
+        Assert.Equal([0.6, 0.5], Document(new Paragraph("m", new Text("2", TextStyle.Superscript)) { Style = new() { Size = 0.6 } }).Read().Text(1).Select(piece => piece.Size));
         var line = text[0].Top;
         Assert.Equal([0, -7, 0, 3, 0, -11.55], text.Select(piece => Math.Round(piece.Top - line, 2)));
         var runs = Part(DocxTests.Word(document), "document").Descendants(W + "r").Select(run => run.Element(W + "rPr")?.Element(W + "position")).ToArray();
