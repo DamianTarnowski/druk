@@ -20,7 +20,7 @@ For tables:
 
 For text:
 
-- Fonts with PostScript outlines (`.otf`), those for Chinese, Japanese and Korean included, and variable fonts (`Font.At`). Variable ones with PostScript outlines (`CFF2`) are refused.
+- Fonts with PostScript outlines (`.otf`), those for Chinese, Japanese and Korean included, and variable fonts (`Font.At`). Variable ones with PostScript outlines (`CFF2`) are refused. `Font.Load(file, name)` takes one font of a collection (`.ttc`), and `Font.NamesIn` says which there are.
 - Emoji in colours, from fonts with the tables `COLR` and `CPAL`.
 - `TextStyle.Features`: ligatures, small capitals, old-style figures and figures of one width. `TextStyle.Superscript` and `Subscript`.
 - `TextStyle.Hyphenation` divides long words at the ends of lines.

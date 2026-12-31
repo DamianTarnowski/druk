@@ -24,7 +24,7 @@ public sealed class Font
     private readonly bool _longOffsets, _wideMap;
     private readonly int _metrics;
 
-    private Font(byte[] data) : this(Directory(data), null, null, null) { }
+    private Font(ReadOnlySpan<byte> data, string? name) : this(Directory(data, name), null, null, null) { }
 
     /// <param name="tables">Its tables.</param>
     /// <param name="at">Which of the fonts of a variable font it is; null for an ordinary font and for a variable one as it was drawn.</param>
@@ -73,7 +73,7 @@ public sealed class Font
             IsFixedPitch = post.U32(12) != 0;
             if (post.S16(10) > 0) (UnderlinePosition, UnderlineThickness) = (post.S16(8), post.S16(10));
         }
-        Name = name ?? ReadName() ?? "Font";
+        Name = name ?? ReadName(_tables.GetValueOrDefault("name")) ?? "Font";
         (_cmap, _wideMap) = ReadMap();
         _kerning = new(_tables.GetValueOrDefault("GPOS"), _tables.GetValueOrDefault("kern"), at);
         if (_tables.TryGetValue("fvar", out var fvar)) Axes = Array.AsReadOnly(Variation.Axes(fvar, Called));
@@ -265,20 +265,59 @@ public sealed class Font
     internal double ItalicAngle { get; }
     internal (int Left, int Bottom, int Right, int Top) Box { get; }
 
-    /// <summary>Reads a font: TrueType (.ttf) or OpenType with PostScript outlines (.otf). Variable fonts of the second kind and collections (.ttc) are refused.</summary>
-    /// <exception cref="InvalidDataException">The file is damaged, of another kind, or does not allow embedding.</exception>
+    /// <summary>
+    /// Reads a font: TrueType (.ttf) or OpenType with PostScript outlines (.otf). Variable fonts of the second kind are refused. From a collection of several
+    /// (.ttc) one is chosen by its name.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The file is damaged, of another kind, holds several fonts, or does not allow embedding.</exception>
     public static Font Load(ReadOnlySpan<byte> data) => TryLoad(data, out var font, out var problem) ? font : throw new InvalidDataException(problem);
 
     /// <summary>Reads a font (.ttf, .otf) that may be anything, for example one uploaded by a user.</summary>
     /// <param name="data">The file.</param>
     /// <param name="font">The font, if it can be used.</param>
     /// <param name="problem">What is wrong with it, if it cannot.</param>
-    public static bool TryLoad(ReadOnlySpan<byte> data, [NotNullWhen(true)] out Font? font, [NotNullWhen(false)] out string? problem)
+    public static bool TryLoad(ReadOnlySpan<byte> data, [NotNullWhen(true)] out Font? font, [NotNullWhen(false)] out string? problem) => TryRead(data, null, out font, out problem);
+
+    /// <summary>Reads one font of a collection (.ttc, .otc), such as <c>Font.Load(file, "Helvetica-Bold")</c>.</summary>
+    /// <param name="data">The file.</param>
+    /// <param name="name">Which one: a name that <see cref="NamesIn"/> gives.</param>
+    /// <exception cref="InvalidDataException">There is no such font in the file, or it cannot be used.</exception>
+    public static Font Load(ReadOnlySpan<byte> data, string name) => TryLoad(data, name, out var font, out var problem) ? font : throw new InvalidDataException(problem);
+
+    /// <summary>Reads one font of a collection (.ttc, .otc) that may be anything, for example one uploaded by a user.</summary>
+    /// <param name="data">The file.</param>
+    /// <param name="name">Which one: a name that <see cref="NamesIn"/> gives.</param>
+    /// <param name="font">The font, if it can be used.</param>
+    /// <param name="problem">What is wrong with it, if it cannot.</param>
+    public static bool TryLoad(ReadOnlySpan<byte> data, string name, [NotNullWhen(true)] out Font? font, [NotNullWhen(false)] out string? problem)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return TryRead(data, name, out font, out problem);
+    }
+
+    /// <summary>
+    /// The PostScript names of the fonts in a file: of all of them in a collection (.ttc, .otc), of the only one in another file. Where two have the same name, the
+    /// later ones have a number behind it. Empty when the file is no font. The fonts themselves are not checked.
+    /// </summary>
+    /// <param name="data">The file.</param>
+    public static IReadOnlyList<string> NamesIn(ReadOnlySpan<byte> data)
+    {
+        try
+        {
+            return Array.AsReadOnly(Names(data, Starts(data)));
+        }
+        catch (DamagedFontException)
+        {
+            return [];
+        }
+    }
+
+    private static bool TryRead(ReadOnlySpan<byte> data, string? name, [NotNullWhen(true)] out Font? font, [NotNullWhen(false)] out string? problem)
     {
         try
         {
             if (data.Length > MostBytes) throw new DamagedFontException("The font is over 64 MB.");
-            (font, problem) = (new Font(data.ToArray()), null);
+            (font, problem) = (new Font(data, name), null);
             return true;
         }
         catch (DamagedFontException damage)
@@ -319,25 +358,98 @@ public sealed class Font
     private FontTable Table(string tag) =>
         _tables.TryGetValue(tag, out var table) && table.Exists ? table : throw new DamagedFontException($"The font has no '{tag.TrimEnd()}' table.");
 
-    private static Dictionary<string, FontTable> Directory(byte[] data)
+    private const uint Collection = 0x74746366;
+
+    /// <summary>Where the fonts of a file begin.</summary>
+    private static int[] Starts(ReadOnlySpan<byte> data)
     {
-        var file = new FontTable(data, 0, data.Length);
+        const int Most = 256;
         if (data.Length < 12) throw new DamagedFontException("Not a font file.");
-        _ = file.U32(0) switch
+        if (U32(data, 0) != Collection) return Checked(data, 0) ? [0] : [];
+        var count = U32(data, 8);
+        if (count == 0 || count > Most || data.Length < 12 + 4 * count) throw new DamagedFontException(count > Most ? $"The file has more than {Most} fonts in it." : "The collection of fonts is cut short.");
+        var starts = new int[count];
+        for (var i = 0; i < starts.Length; i++) starts[i] = U32(data, 12 + 4 * i) is var start && start <= data.Length - 12 ? (int)start : throw new DamagedFontException("The collection of fonts is cut short.");
+        return starts;
+    }
+
+    /// <summary>Refuses what is no font or a kind that cannot be used.</summary>
+    private static bool Checked(ReadOnlySpan<byte> data, int start) =>
+        U32(data, start) switch
         {
             0x00010000 or 0x74727565 or 0x4F54544F => true,
-            0x74746366 => throw new DamagedFontException("Font collections (.ttc) are not supported, only single fonts (.ttf, .otf)."),
             0x774F4646 or 0x774F4632 => throw new DamagedFontException("Web fonts (.woff, .woff2) are not supported, only the files they are made from (.ttf, .otf)."),
             _ => throw new DamagedFontException("Not a TrueType or OpenType font."),
         };
-        var tables = new Dictionary<string, FontTable>(StringComparer.Ordinal);
-        for (var i = 0; i < file.U16(4); i++)
+
+    /// <summary>What they are called. Every name is there once.</summary>
+    private static string[] Names(ReadOnlySpan<byte> data, int[] starts)
+    {
+        const int Longest = 128 * 1024; // names lie no further than this
+        var names = new string[starts.Length];
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < names.Length; i++)
         {
-            var record = 12 + 16 * i;
-            var tag = Encoding.ASCII.GetString(file.Slice(record, 4));
-            var (start, length) = (file.Size(record + 8), file.Size(record + 12));
-            if (start > data.Length - length) throw new DamagedFontException("The font file is cut short.");
-            tables.TryAdd(tag, new(data, start, length));
+            var name = "Font";
+            for (int k = 0, tables = U16(data, starts[i] + 4); k < tables && starts[i] + 28 + 16 * k <= data.Length; k++)
+            {
+                var record = data[(starts[i] + 12 + 16 * k)..];
+                if (!record.StartsWith("name"u8)) continue;
+                var (start, length) = (U32(record, 8), U32(record, 12));
+                if (start < data.Length && Math.Min(Longest, Math.Min(length, data.Length - start)) is var there) name = ReadName(new(data.Slice((int)start, (int)there).ToArray(), 0, (int)there)) ?? name;
+                break;
+            }
+            names[i] = known.Add(name) ? name : $"{name}#{i + 1}";
+        }
+        return names;
+    }
+
+    private static ushort U16(ReadOnlySpan<byte> data, int at) => BinaryPrimitives.ReadUInt16BigEndian(data[at..]);
+
+    private static uint U32(ReadOnlySpan<byte> data, int at) => BinaryPrimitives.ReadUInt32BigEndian(data[at..]);
+
+    /// <param name="data">The file.</param>
+    /// <param name="name">Which font of it; null when there should be only one.</param>
+    private static Dictionary<string, FontTable> Directory(ReadOnlySpan<byte> data, string? name)
+    {
+        var starts = Starts(data);
+        var start = starts[0];
+        if (name is not null || starts.Length > 1)
+        {
+            var names = Names(data, starts);
+            if (name is null || Array.IndexOf(names, name) < 0)
+                throw new DamagedFontException($"{(name is null ? $"There are {names.Length} fonts in the file. Choose one of them by its name" : $"There is no font '{(name.Length > 80 ? name[..80] + "…" : name)}' in the file. There is")}: {string.Join(", ", names.Take(12))}{(names.Length > 12 ? $" and {names.Length - 12} more" : "")}.");
+            start = starts[Array.IndexOf(names, name)];
+        }
+        Checked(data, start);
+        var places = new Dictionary<string, (int Start, int Length)>(StringComparer.Ordinal);
+        var directory = data[(start + 4)..];
+        var count = U16(directory, 0);
+        if (directory.Length < 8 + 16 * count) throw new DamagedFontException("The font file is cut short.");
+        long all = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var record = directory.Slice(8 + 16 * i, 16);
+            var (from, length) = (U32(record, 8), U32(record, 12));
+            if (from > data.Length || length > data.Length - from) throw new DamagedFontException("The font file is cut short.");
+            if (places.TryAdd(Encoding.ASCII.GetString(record[..4]), ((int)from, (int)length))) all += length;
+        }
+        var tables = new Dictionary<string, FontTable>(StringComparer.Ordinal);
+        if (U32(data, 0) != Collection)
+        {
+            var file = data.ToArray();
+            foreach (var (tag, (from, length)) in places) tables.Add(tag, new(file, from, length));
+            return tables;
+        }
+        // Of a collection only what this font needs is kept.
+        if (all > data.Length) throw new DamagedFontException("The tables of the font lie on one another.");
+        var kept = new byte[all];
+        var end = 0;
+        foreach (var (tag, (from, length)) in places)
+        {
+            data.Slice(from, length).CopyTo(kept.AsSpan(end));
+            tables.Add(tag, new(kept, end, length));
+            end += length;
         }
         return tables;
     }
@@ -375,11 +487,13 @@ public sealed class Font
     /// <summary>Ten numbers that say what kind of letters these are, by which another program can choose similar ones. Empty when the font does not say.</summary>
     internal ReadOnlySpan<byte> Panose => _tables.TryGetValue("OS/2", out var os2) && os2.Length >= 78 ? os2.Slice(32, 10) : default;
 
-    private string? ReadName()
+    /// <summary>The PostScript name in the table <c>name</c>.</summary>
+    private static string? ReadName(FontTable names)
     {
-        if (!_tables.TryGetValue("name", out var names) || names.Length < 6) return null;
+        const int Most = 4096;
+        if (names.Length < 6) return null;
         var strings = names.From(names.U16(4));
-        for (var i = 0; i < names.U16(2); i++)
+        for (var i = 0; i < Math.Min((int)names.U16(2), Most); i++)
         {
             var record = 6 + 12 * i;
             if (names.U16(record + 6) != 6 || names.U16(record + 8) > 200) continue;

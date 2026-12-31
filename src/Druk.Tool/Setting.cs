@@ -18,7 +18,7 @@ internal sealed record Setting(string Name, string About)
         new("language", "Language of the text, such as en or pl-PL. Long words are divided and read aloud by its rules. Left out, it is en."),
         new("page", "Size of the paper. Left out, it is a4.") { Choices = ["a4", "a5", "letter"] },
         new("landscape", "Turns the paper on its side.") { IsFlag = true },
-        new("font", "Typeface: sans, serif, mono, or a .ttf or .otf file whose bold and italic are beside it under names like Name-Regular, Name-Bold, Name-Italic and Name-BoldItalic. Left out, it is sans."),
+        new("font", "Typeface: sans, serif, mono, or a .ttf or .otf file whose bold and italic are beside it under names like Name-Regular, Name-Bold, Name-Italic and Name-BoldItalic, or a .ttc file, which has them all (Name.ttc#Name-Light begins with another of them). Left out, it is sans."),
         new("fallback", "A .ttf or .otf file for characters that the typeface does not have."),
         new("size", "Size of the text in points, from 6 to 20. Left out, it is 10.5."),
         new("accent", "Colour of headings and links, such as #1B5FAA."),

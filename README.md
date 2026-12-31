@@ -105,7 +105,7 @@ new PageBreak(new() { Numbers = NumberStyle.LowerRoman, FirstNumber = 1, Footer 
 new Paragraph(new InlineDrawing(tick with { Height = 9 }, 1), " The brakes work", new Footnote("Tested on 4 May 2026.")),
 ```
 
-It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Font collections (`.ttc`) and variable fonts with PostScript outlines do not work.
+It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Variable fonts with PostScript outlines do not work.
 
 ## A document that can be tested
 
@@ -123,7 +123,7 @@ Assert.Equal(expected, Convert.ToHexString(SHA256.HashData(done.Bytes)));    // 
 
 Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 7 ms. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
 
-Fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids putting a part of them into a document. A variable one gives all its weights: `font.At(("wght", 650))`.
+Fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids putting a part of them into a document; from a collection (`.ttc`), `Font.Load(file, "Helvetica-Bold")` takes one. A variable one gives all its weights: `font.At(("wght", 650))`.
 
 ## Status
 

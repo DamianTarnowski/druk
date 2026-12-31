@@ -219,8 +219,31 @@ internal sealed class Report
         return null;
     }
 
+    /// <summary>A typeface from a file with several fonts, such as <c>Helvetica.ttc</c>, or <c>Helvetica.ttc#Helvetica-Light</c> to begin with that one.</summary>
+    private FontFamily? Collected(string file)
+    {
+        var mark = file.LastIndexOf('#');
+        var (place, wanted) = mark > 4 && file[(mark - 4)..mark].ToLowerInvariant() is ".ttc" or ".otc" ? (file[..mark], file[(mark + 1)..]) : (file, null);
+        if (!place.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase) && !place.EndsWith(".otc", StringComparison.OrdinalIgnoreCase)) return null;
+        var bytes = _files.Read(place, out var problem) ?? throw new WrongException(problem);
+        var names = Druk.Font.NamesIn(bytes);
+        var fonts = new Dictionary<string, Font>();
+        var regular = wanted is null ? names.Select(One).FirstOrDefault(font => font is { IsBold: false, IsItalic: false }) ?? names.Select(One).FirstOrDefault(font => font is not null) : One(wanted);
+        if (regular is null) throw new WrongException($"The font '{file}' cannot be used: {problem ?? "there is none in the file."}");
+        var kin = names.Where(name => Before(name) == Before(regular.Name)).ToList();
+        var (bold, italic, both) = (Kind(true, false), Kind(false, true), Kind(true, true));
+        return Complete(file, regular, bold, italic, both);
+
+        Font? One(string name) => fonts.TryGetValue(name, out var known) ? known : Druk.Font.TryLoad(bytes, name, out var font, out problem) ? fonts[name] = font : null;
+
+        Font? Kind(bool heavy, bool slanted) => kin.Select(One).FirstOrDefault(font => font is not null && font.IsBold == heavy && font.IsItalic == slanted);
+
+        static string Before(string name) => name.Split('-', '#')[0];
+    }
+
     private FontFamily Family(string file)
     {
+        if (Collected(file) is { } several) return several;
         var regular = Font(file);
         var varies = regular.Axes.Any(axis => axis.Tag == "wght");
         Font? Beside(string kind)
@@ -242,9 +265,7 @@ internal sealed class Report
             (regular, bold, italic, both) = (Weight(regular, 400), Weight(regular, 700), slanted is null ? null : Weight(slanted, 400), slanted is null ? null : Weight(slanted, 700));
         }
         else (bold, italic, both) = (Beside("Bold"), Beside("Italic"), Beside("BoldItalic"));
-        var missing = new[] { (bold, "bold"), (italic, "italic"), (both, "bold italic") }.Where(one => one.Item1 is null).Select(one => one.Item2).ToList();
-        if (missing.Count > 0) _losses.Add($"Beside the font '{file}' there is no {string.Join(" and no ", missing)} one, so such text looks like the rest.");
-        return new(regular) { Bold = bold ?? regular, Italic = italic ?? regular, BoldItalic = both ?? bold ?? italic ?? regular };
+        return Complete(file, regular, bold, italic, both);
 
         Font Weight(Font font, double weight)
         {
@@ -258,6 +279,13 @@ internal sealed class Report
                 throw new WrongException($"The font '{file}' cannot be used: {damage.Message}");
             }
         }
+    }
+
+    private FontFamily Complete(string file, Font regular, Font? bold, Font? italic, Font? both)
+    {
+        var missing = new[] { (bold, "bold"), (italic, "italic"), (both, "bold italic") }.Where(one => one.Item1 is null).Select(one => one.Item2).ToList();
+        if (missing.Count > 0) _losses.Add($"Beside the font '{file}' there is no {string.Join(" and no ", missing)} one, so such text looks like the rest.");
+        return new(regular) { Bold = bold ?? regular, Italic = italic ?? regular, BoldItalic = both ?? bold ?? italic ?? regular };
     }
 
     private Font Font(string file)

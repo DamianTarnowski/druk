@@ -122,6 +122,7 @@ public sealed class ToolTests : IDisposable
     [InlineData("a.pdf", "accent", "red", "#1B5FAA")]
     [InlineData("a.pdf", "page", "b4", "There is no paper")]
     [InlineData("a.pdf", "font", "none.ttf", "There is no file")]
+    [InlineData("a.pdf", "font", "none.ttc#Name", "There is no file")]
     [InlineData("a.pdf", "fallback", "text.md", "cannot be used")]
     [InlineData("a.pdf", "letterhead", "text.md", "cannot be opened")]
     [InlineData("a.docx", "letterhead", "text.md", "Only PDF")]
@@ -147,6 +148,17 @@ public sealed class ToolTests : IDisposable
         Assert.True(outcome.Done, outcome.Text);
         Assert.Contains("there is no italic and no bold italic one", outcome.Text);
         Assert.Equal(2, Printed("a.pdf").Text(1).Where(piece => piece.Text is "a" or "b" or "c").Select(piece => piece.Font).Distinct().Count());
+
+        // The same from one file with several fonts, among them one of another family.
+        File.WriteAllBytes(Path.Combine(_folder, "All.ttc"), FontTests.Collected(Fonts("LiberationSans-Bold"), Fonts("LiberationMono-Bold"), Fonts("LiberationMono-Italic"), Fonts("LiberationMono-Regular")));
+        outcome = Report.Make(Confined, Confined, "a **b** *c*", "b.pdf", Said(("font", "All.ttc")), false);
+        Assert.True(outcome.Done, outcome.Text);
+        Assert.Contains("no bold italic one", outcome.Text);
+        Assert.DoesNotContain("no italic", outcome.Text);
+        Assert.Equal(["LiberationMono", "LiberationMono-Bold", "LiberationMono-Italic"], Printed("b.pdf").Text(1).Where(piece => piece.Text.Trim() is "a" or "b" or "c").Select(piece => piece.Font[(piece.Font.IndexOf('+') + 1)..]).Order(StringComparer.Ordinal));
+        Assert.True(Report.Make(Confined, Confined, "a", "c.pdf", Said(("font", "All.ttc#LiberationSans-Bold")), false).Done);
+        outcome = Report.Make(Confined, Confined, "a", "d.pdf", Said(("font", "All.ttc#Arial")), false);
+        Assert.Contains("There is no font 'Arial' in the file. There is: LiberationSans-Bold, LiberationMono-Bold", outcome.Text);
 
         static byte[] Fonts(string name)
         {

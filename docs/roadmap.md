@@ -26,7 +26,7 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 2. A look at the files of `Druk.Docx` in Word itself. So far LibreOffice and Microsoft's validator have seen them.
 3. Scripts that run from right to left and those whose letters join. Until then such text is refused.
 4. Data for long-term validation in signatures (B-LT), and a try with a qualified certificate.
-5. `.ttc` files, SVG with text, formulas with macros and numbers at the margin.
+5. SVG with text, formulas with macros and numbers at the margin.
 
 ## Who checks the files
 
@@ -42,6 +42,7 @@ What the judges say about one part or another, with its weak sides:
 
 - **Fonts with PostScript outlines.** The size of every letter in 40 fonts is within 2% of the em of what PDFium draws, which is up to 1.5% off itself. 105 letters of Source Sans 3 take 4.5 KB in a file as `.otf` and 5.7 KB as `.ttf`. Shared pieces of outlines are written out where they are used: packed, that is 11 to 21% smaller than keeping them (7 fonts). Hints are left out.
 - **Variable fonts.** The instancer of fontTools makes the same outlines and widths, 14 fonts at 56 places and almost 100,000 glyphs, but for one point that is one unit apart. HarfBuzz gives the same kerning in 12 of them at 48 places.
+- **Collections.** All 529 fonts that Druk takes from 125 files of macOS (`.ttc`) give the same files as when fontTools had cut them out first.
 - **Features.** HarfBuzz agrees on 54,182 ligatures, figures and small capitals and on all pairs with kerning in 25 fonts.
 - **Emoji.** 5,244 sequences of Unicode with Noto and 5,121 with Twemoji are one glyph for HarfBuzz, look the same for Skia (0.07% of the picture is off in the median, and under 1% in 99 of 100) and read back the same in PDFium. Of Google's font for testing `COLR`, all 61 glyphs that Druk draws agree; the other 138 are refused with a reason. The first emoji of a program costs 14 ms to load the font, every different one some 0.25 ms and 4 KB in the file.
 - **SVG.** resvg, PDFium and Poppler drew 802 files, 19 of them passed over with a reason: PDFium or Poppler agrees with resvg closely, the other within 0.5% of the picture. A logo on 200 pages adds 14 KB and about 0.35 ms.
