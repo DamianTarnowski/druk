@@ -552,8 +552,20 @@ internal sealed partial class Flow
             else if (numbered > 0) _notes.Add(DocxChangeKind.RunningTitle, "The title of a section stands without its number, because some headings of its level have none, and Word would say 0 for those.");
         }
         _pieces.Add(new(text, style, target) { Field = $"STYLEREF {level}{last}" });
-        if (level > 1 || shared.Document.Body.FirstOrDefault(block => block is not null) is not Heading { Level: 1, Bookmark: true })
+        if (level > 1 || !BeginsWithTitles())
             _notes.Add(DocxChangeKind.RunningTitle, "Where the title of a section is asked for, Word goes on with the last one even after a more important heading, and before the first one it shows that. In the PDF nothing stands there.");
+    }
+
+    /// <summary>Whether every document in this one begins with the title of a section, so that none shows that of the one before.</summary>
+    private bool BeginsWithTitles()
+    {
+        var starts = true;
+        foreach (var block in shared.Document.Body)
+        {
+            if (starts && block is not (null or Heading { Level: 1, Bookmark: true })) return false;
+            if (block is not null) starts = block is PageBreak { StartsAnew: true };
+        }
+        return !starts;
     }
 
     /// <summary>Writes a note into the file that Word has for them.</summary>

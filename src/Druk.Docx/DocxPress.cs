@@ -18,6 +18,7 @@ internal sealed class DocxPress
     private readonly Allowance _allowance;
     private readonly List<Part> _parts = [];
     private readonly Dictionary<(Block? Block, bool Footer, double Width, double Gap, Watermark? Watermark, (Block, double, double)? Under), string> _edges = [];
+    private readonly HashSet<(Block, double, double)> _under = new(Same.Blocks); // what has been looked at that lies under pages
     private readonly List<Step> _path = []; // where in the document the work is
     private bool _headers, _footers; // whether some section so far has them
     private readonly bool _tracks;
@@ -39,7 +40,7 @@ internal sealed class DocxPress
             Language = string.IsNullOrEmpty(document.Language) ? null : Words.Language(document.Language),
             Footnotes = null!, // it needs the rest
             Comments = null!,
-            Lists = document.Body.Any(block => HasContents(block, 0, effort)) || Setups(document).Any(setup => new[] { setup.Header, setup.FirstHeader, setup.EvenHeader, setup.Footer, setup.FirstFooter, setup.EvenFooter }.Any(block => HasContents(block, 0, effort))),
+            Lists = document.Body.Any(block => HasContents(block, 0, effort)) || Setups(document).SelectMany(setup => new[] { setup.Header, setup.FirstHeader, setup.EvenHeader, setup.Footer, setup.FirstFooter, setup.EvenFooter }).Distinct(ReferenceEqualityComparer.Instance).Any(block => HasContents((Block?)block, 0, effort)),
         };
         _even = Setups(document).Any(setup => (setup.EvenHeader ?? setup.EvenFooter) is not null);
         _mirrored = Setups(document).Any(setup => setup.Mirrored);
@@ -142,13 +143,18 @@ internal sealed class DocxPress
         main.Start("body");
         var body = new Flow(_shared, main, footer: null);
         var sections = Sections();
+        var waits = false; // whether the notes of a document in this one have still to be counted from 1
         _shared.Parts = sections.Count(section => section.Anew);
         _shared.Divided = _shared.Parts > 1 && sections.Sum(section => Runs(section.From, section.To).Count) > _shared.Parts;
         for (var i = 0; i < sections.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
             var (from, to, setup, _, side, anew) = sections[i];
-            if (anew) _shared.Footnotes.Restart();
+            if (anew)
+            {
+                _shared.Footnotes.Restart();
+                waits = i > 0;
+            }
             var (width, height) = Paper(setup);
             var references = Edges(main, sections, i, width);
             var runs = Runs(from, to);
@@ -157,7 +163,10 @@ internal sealed class DocxPress
                 var (start, end, columns) = runs[j];
                 var room = columns is null ? width : ColumnWidth(columns, start, width);
                 _shared.NoteWidth = room;
-                void Settings() => WriteSection(main, setup, side, j == 0 ? references : [], j == 0 && anew && HasFirst(setup), j > 0, columns, room, j == 0 && i > 0 && anew);
+                // Word counts anew in one section and goes on in the next, so it is said to all of them up to the first one with a note.
+                var restarts = waits;
+                if (waits && Enumerable.Range(start, end - start).Any(at => HasNote(_document.Body[at], 0))) waits = false;
+                void Settings() => WriteSection(main, setup, side, j == 0 ? references : [], j == 0 && anew && HasFirst(setup), j > 0, columns, room, restarts);
                 var final = i + 1 == sections.Count && j + 1 == runs.Count;
                 // The room between what stands in columns and the rest belongs to the rest, so that all columns start and end at one height.
                 var before = j > 0 && columns is null ? _document.Gap + Room(_document.Body[start - 1]).After + Room(First(start, end)).Before : 0;
@@ -228,6 +237,21 @@ internal sealed class DocxPress
         return runs;
     }
 
+    private bool HasNote(Block? block, int depth)
+    {
+        if (block is null || depth > Builder.Deepest) return false;
+        _shared.Effort.Add(1);
+        return block switch
+        {
+            Paragraph paragraph => Has(paragraph.Content, 0),
+            Heading heading => Has(heading.Content, 0),
+            FirstThatFits choice => choice.Variants.Any(one => HasNote(one, depth + 1)),
+            _ => Chapters.Inside(block).Any(one => HasNote(one, depth + 1)),
+        };
+
+        static bool Has(IReadOnlyList<Inline> content, int depth) => content.Any(one => one is Footnote || one is Link link && depth < Shaper.Deepest && Has(link.Content, depth + 1));
+    }
+
     private (double Before, double After) Room(Block? block) => block is null ? default : _shared.Room(block);
 
     private Block? First(int from, int to)
@@ -250,6 +274,16 @@ internal sealed class DocxPress
 
     /// <summary>Whether the first page of the document has a header or a footer of its own.</summary>
     private static bool HasFirst(PageSetup setup) => (setup.FirstHeader ?? setup.FirstFooter ?? setup.FirstBackground) is not null;
+
+    /// <summary>The very same block on paper of the same size.</summary>
+    private sealed class Same : IEqualityComparer<(Block, double, double)>
+    {
+        public static readonly Same Blocks = new();
+
+        public bool Equals((Block, double, double) one, (Block, double, double) other) => ReferenceEquals(one.Item1, other.Item1) && one.Item2 == other.Item2 && one.Item3 == other.Item3;
+
+        public int GetHashCode((Block, double, double) one) => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(one.Item1), one.Item2, one.Item3);
+    }
 
     /// <summary>The room for text on this paper.</summary>
     private static (double Width, double Height) Paper(PageSetup setup)
@@ -278,7 +312,7 @@ internal sealed class DocxPress
         }
         foreach (var (block, name) in new[] { (setup.Background, nameof(PageSetup.Background)), (anew ? setup.FirstBackground : null, nameof(PageSetup.FirstBackground)) })
         {
-            if (block is null or Column { Blocks.Count: 0 }) continue;
+            if (block is null or Column { Blocks.Count: 0 } || !_under.Add((block, setup.Width, setup.Height))) continue;
             _path.Add(new($"{where}.{name}"));
             var around = new Builder.Around(_around.Style, Align.Left);
             _shared.Shaper.Page = new("88", 88, new string[2 * OnPage.Levels]);
@@ -292,10 +326,12 @@ internal sealed class DocxPress
         _footers |= (setup.EvenFooter ?? (first ? setup.FirstFooter : null)) is not null;
         Edge(false, "default", setup.Header, nameof(PageSetup.Header));
         if (_even) Edge(false, "even", setup.EvenHeader ?? setup.Header, setup.EvenHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.EvenHeader));
-        if (first) Edge(false, "first", setup.FirstHeader ?? setup.Header, setup.FirstHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.FirstHeader));
+        // The first page may have an even number, and then it has what such pages have, unless it has something of its own.
+        var isEven = first && (setup.FirstNumber ?? 1) % 2 == 0;
+        if (first) Edge(false, "first", setup.FirstHeader ?? (isEven ? setup.EvenHeader : null) ?? setup.Header, setup.FirstHeader is not null ? nameof(PageSetup.FirstHeader) : isEven && setup.EvenHeader is not null ? nameof(PageSetup.EvenHeader) : nameof(PageSetup.Header));
         Edge(true, "default", setup.Footer, nameof(PageSetup.Footer));
         if (_even) Edge(true, "even", setup.EvenFooter ?? setup.Footer, setup.EvenFooter is null ? nameof(PageSetup.Footer) : nameof(PageSetup.EvenFooter));
-        if (first) Edge(true, "first", setup.FirstFooter ?? setup.Footer, setup.FirstFooter is null ? nameof(PageSetup.Footer) : nameof(PageSetup.FirstFooter));
+        if (first) Edge(true, "first", setup.FirstFooter ?? (isEven ? setup.EvenFooter : null) ?? setup.Footer, setup.FirstFooter is not null ? nameof(PageSetup.FirstFooter) : isEven && setup.EvenFooter is not null ? nameof(PageSetup.EvenFooter) : nameof(PageSetup.Footer));
         return found;
 
         void Edge(bool footer, string kind, Block? block, string name)

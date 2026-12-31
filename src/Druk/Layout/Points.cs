@@ -123,16 +123,36 @@ internal sealed partial class Chapters
 
     private void Seek()
     {
+        Find(); // or it is refused once more
         if (_sought) return;
         _sought = true;
-        Find();
+        try
+        {
+            SeekAll();
+        }
+        catch (RefusedException refused)
+        {
+            _refused = refused;
+            throw;
+        }
+    }
+
+    private void SeekAll()
+    {
         foreach (var block in document.Body) Seek(block, 0, document.Style?.Change, null, true);
         // What stands in a header is under no heading, and says all of it.
         (_section, _sectionBefore) = (null, null);
-        var seen = new HashSet<Block>(ReferenceEqualityComparer.Instance);
+        var seen = new Dictionary<Block, int>(ReferenceEqualityComparer.Instance); // with how many lists there are in it, because Word may need them anew for every kind of page
         foreach (var setup in document.Body.OfType<PageBreak>().Select(turn => turn.Page).Prepend(document.Page).OfType<PageSetup>())
             foreach (var edge in new[] { setup.Header, setup.FirstHeader, setup.EvenHeader, setup.Footer, setup.FirstFooter, setup.EvenFooter })
-                if (edge is not null && seen.Add(edge)) Seek(edge, 0, null, null, false);
+                if (edge is null) continue;
+                else if (seen.TryGetValue(edge, out var lists)) _lists += lists;
+                else
+                {
+                    var before = _lists;
+                    Seek(edge, 0, null, null, false);
+                    seen[edge] = _lists - before;
+                }
     }
 
     /// <summary>The section that a text or a point stands in.</summary>
@@ -166,7 +186,7 @@ internal sealed partial class Chapters
                 }
                 Seek(heading.Content, 0, point ?? Section(its));
                 break;
-            case PageBreak { StartsAnew: true }:
+            case PageBreak { StartsAnew: true } when counts:
                 (_section, _sectionBefore) = (null, null);
                 break;
             case FirstThatFits choice:

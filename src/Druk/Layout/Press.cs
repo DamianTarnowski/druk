@@ -295,8 +295,8 @@ internal sealed class Press
         _builder.Parent = null; // headers and footers are not read
         _builder.Headings = -1;
         // How high a header is may depend on the number of all the pages, which depends on how high it is. So they are counted until the answer stays the
-        // same. Room once given to a header is not taken back, or two answers could take turns for ever. It is given to a page of one section: another section
-        // that reaches that page in the next round has headers of its own.
+        // same. Room once given to a header is not taken back, or two answers could take turns for ever. It is given to a page of one section, counted
+        // from where that begins: when there are more pages before it in the next round, it has the same headers as in this one.
         var room = new Dictionary<(int Page, int Section), (double Above, double Below)>();
         var counts = new int[sections[^1].Part + 1];
         Array.Fill(counts, 1);
@@ -399,9 +399,10 @@ internal sealed class Press
             if (side is not null && pages.Count > 0 && pages[^1] is var last && last.Number % 2 != 0 == (side == PageSide.Right))
             {
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
-                pages.Add(new(last.Setup, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom) { Part = part == last.Part ? part : -1 }); // nothing is on it
+                pages.Add(new(last.Setup.Watermark is null ? last.Setup : last.Setup with { Watermark = null }, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom) { Part = part == last.Part ? part : -1 }); // nothing is on it
             }
             NoteBox[]? over = null; // what is left of the notes of the page before
+            var begun = pages.Count;
             var number = from ?? (pages.Count == 0 ? 1 : pages[^1].Number + 1);
             for (Box? rest = body; rest is not null || over is not null;)
             {
@@ -425,8 +426,8 @@ internal sealed class Press
                         : number % 2 == 0 && setup.EvenFooter is not null ? Edge(setup.EvenFooter, nameof(PageSetup.EvenFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
                     var under = first && setup.FirstBackground is not null ? Under(setup.FirstBackground, nameof(PageSetup.FirstBackground)) : Under(setup.Background, nameof(PageSetup.Background));
                     var (above, below) = (Room(header), Room(footer));
-                    var given = taken.GetValueOrDefault((pages.Count, section));
-                    taken[(pages.Count, section)] = (above, below) = (Math.Max(above, given.Above), Math.Max(below, given.Below));
+                    var given = taken.GetValueOrDefault((pages.Count - begun, section));
+                    taken[(pages.Count - begun, section)] = (above, below) = (Math.Max(above, given.Above), Math.Max(below, given.Below));
                     var room = setup.Height - setup.Margins.Down - above - below;
                     if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
                     var (now, left, notes, more) = Take(rest, room, over, setup.Width - setup.Margins.Across);

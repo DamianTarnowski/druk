@@ -120,6 +120,50 @@ public class SeriesTests
     }
 
     [Fact]
+    public void A_letter_does_not_feel_how_long_the_one_before_it_is()
+    {
+        // The number of pages takes one line more with every digit, so there are more pages before the second letter in every round.
+        var first = Paper with { Width = 60, FirstHeader = null, Header = new Paragraph([.. Enumerable.Repeat<Inline>(new PageCount(), 9)]), Footer = null };
+        var second = Paper with { FirstHeader = "low", Header = "high\nhigh\nhigh\nhigh", Footer = new Paragraph(new PageNumber(), "/", new PageCount()) };
+        Block[] letter = [.. Enumerable.Range(0, 40).Select(i => (Block)$"line {i}")];
+        var alone = Pages(Document(letter) with { Page = second });
+        for (var lines = 60; lines < 200; lines += 7)
+        {
+            var together = Pages(Document([.. Enumerable.Range(0, lines).Select(i => (Block)"a"), .. Anew(letter, new(second))]) with { Page = first });
+            Assert.Equal(alone, together.TakeLast(alone.Count));
+        }
+    }
+
+    [Fact]
+    public void An_empty_page_between_two_letters_is_empty()
+    {
+        var stamped = Paper with { Watermark = new("SECRET"), Footer = null, Header = null, FirstHeader = null };
+        var file = Document(["a", .. Anew(["b"], new(Paper) { Side = PageSide.Right })]) with { Page = stamped };
+        Assert.Equal([2, 0], Pages(file).Take(2).Select(page => page.Count));
+    }
+
+    [Fact]
+    public void Word_hears_what_it_cannot_do_and_what_it_must()
+    {
+        XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        // The first section of the second letter has no note, so the next one still has to begin with 1.
+        var noted = new Paragraph("x", new Footnote("N."));
+        var done = DocxTests.Word(Document([noted, .. Anew(["none", new MultiColumn(2, noted, "b"), noted])]) with { Page = Paper });
+        Assert.Equal([null, "eachSect", "eachSect", null], DocxTests.Part(done, "word/document.xml").Descendants(W + "sectPr").Select(one => (string?)one.Element(W + "footnotePr")?.Element(W + "numRestart")?.Attribute(W + "val")));
+        // A letter without a title would show the one of the letter before.
+        Block[] titled = [new Heading(1, "T"), "a"];
+        Assert.DoesNotContain(DocxTests.Word(Document([.. titled, .. Anew(titled)]) with { Page = Paper }).Changes, change => change.Kind == DocxChangeKind.RunningTitle);
+        Assert.Contains(DocxTests.Word(Document([.. titled, .. Anew(["b"])]) with { Page = Paper }).Changes, change => change.Kind == DocxChangeKind.RunningTitle);
+        // A first page with an even number.
+        var even = Paper with { FirstNumber = 2, FirstHeader = null, Header = "odd", EvenHeader = "even", FirstFooter = "first" };
+        done = DocxTests.Word(Document("a") with { Page = even });
+        var id = DocxTests.Part(done, "word/document.xml").Descendants(W + "headerReference").Single(one => (string?)one.Attribute(W + "type") == "first").Attributes().Single(one => one.Name.LocalName == "id").Value;
+        var target = DocxTests.Part(done, "word/_rels/document.xml.rels").Elements().Single(one => (string?)one.Attribute("Id") == id).Attribute("Target")!.Value;
+        Assert.Equal("even", DocxTests.Part(done, "word/" + target).Value);
+        Assert.StartsWith("even", Ends(Document("a") with { Page = even })[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Three_hundred_letters_share_their_fonts()
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
