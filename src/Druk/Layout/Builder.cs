@@ -763,14 +763,20 @@ internal sealed class ListItemBox : Box
 {
     private readonly Box? _marker;
     private readonly Box _content;
-    private readonly double _indent;
+    private readonly double _indent, _lower;
 
     public ListItemBox(Box? marker, Box content, double indent)
     {
         (_marker, _content, _indent) = (marker, content, indent);
-        Height = Math.Max(marker?.Height ?? 0, content.Height);
+        _lower = Math.Max(0, content.Baseline - marker?.Baseline ?? 0); // it stands on the first line of the item, however high that is
+        Height = Math.Max(Marked, content.Height);
         (Before, After, KeepWithNext) = (content.Before, content.After, content.KeepWithNext);
     }
+
+    /// <summary>The height that the mark needs.</summary>
+    private double Marked => _marker is null ? 0 : _lower + _marker.Height;
+
+    public override double? Baseline => _content.Baseline;
 
     public override void Visit(Action<Box> see)
     {
@@ -780,19 +786,19 @@ internal sealed class ListItemBox : Box
 
     public override void Draw(Painter painter, double x, double y)
     {
-        if (_marker is not null) painter.Place(_marker, x, y);
+        if (_marker is not null) painter.Place(_marker, x, y + _lower);
         painter.Place(_content, x + _indent, y);
     }
 
     public override bool Nothing => Id is null && _marker is null && _content.Nothing;
 
-    protected override double LeastHeight() => Math.Max(_marker?.Height ?? 0, _content.Least);
+    protected override double LeastHeight() => Math.Max(Marked, _content.Least);
 
     protected override Box Shortened(double height) => new ListItemBox(_marker, _content.Shorten(height), _indent) { Shift = Shift };
 
     protected override Cut? Divide(double room, bool force)
     {
-        if (_marker is null || _marker.Height <= room) return Halves(_content.Split(room, force));
+        if (Marked <= room) return Halves(_content.Split(room, force));
         if (!force) return null;
         var (markAbove, markBelow) = RowBox.Halves(_marker, room);
         var (above, below) = RowBox.Halves(_content, room);

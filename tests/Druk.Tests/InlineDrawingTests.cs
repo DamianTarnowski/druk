@@ -64,6 +64,26 @@ public partial class InlineDrawingTests
     }
 
     [Fact]
+    public void It_grows_with_the_text_it_was_made_for()
+    {
+        var file = Document(new Paragraph("ab", new InlineDrawing(Dot, 2) { TextSize = 5 }) { Style = new() { Size = 20 } }, new Paragraph("cd", new InlineDrawing(Dot, 2) { TextSize = 10 })).Read();
+        var (large, small) = (Places(file)[0], Places(file)[1]);
+        Assert.Equal((4, 1), (large.Scale, small.Scale));
+        Assert.Equal(file.Text(1).Single(piece => piece.Text == "ab").Top + 8 - 40, large.Y, 0.02);
+        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph(new InlineDrawing(Dot) { TextSize = 0 })).Refuse());
+        Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new InlineDrawing(Dot) { TextSize = 0.5 }) { Style = new() { Size = 500 } }).Refuse());
+    }
+
+    [Fact]
+    public void The_mark_of_an_item_stands_on_its_first_line()
+    {
+        var file = Document(new List(new Paragraph("ab", new InlineDrawing(Dot with { Height = 40 })), new Frame(new Column(new Paragraph("cd") { Style = new() { Size = 20 } }, "ef")) { Padding = 7 }) { Marker = i => $"{i}." }).Read();
+        var text = file.Text(1);
+        Assert.Equal(text.Single(piece => piece.Text == "ab").Top, text.Single(piece => piece.Text == "1.").Top, 0.02);
+        Assert.Equal(text.Single(piece => piece.Text == "cd").Top, text.Single(piece => piece.Text == "2.").Top, 0.02);
+    }
+
+    [Fact]
     public void It_goes_to_the_next_line_like_a_word()
     {
         // 200 points wide: nine dots and their spaces fit, and what touches a dot goes with it.

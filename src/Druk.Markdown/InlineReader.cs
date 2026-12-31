@@ -1,10 +1,11 @@
 using System.Buffers;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Druk.Marked;
 
 /// <summary>Finds emphasis, links and code in the text of a paragraph. Every part of the text is read a fixed number of times, whatever it says.</summary>
-internal sealed class InlineReader
+internal sealed partial class InlineReader
 {
     private static readonly SearchValues<char> Special = SearchValues.Create("\n\\`*_[]!<&"), SpecialExtended = SearchValues.Create("\n\\`*_[]!<&~hw"), SpecialFormulas = SearchValues.Create("\n\\`*_[]!<&~hw$");
 
@@ -149,9 +150,15 @@ internal sealed class InlineReader
             end = skip < 0 ? _text.Length : _text[end + skip] == '$' ? end + skip : end + skip + 2;
         }
         if (end >= _text.Length || char.IsWhiteSpace(_text[end - 1]) || end + 1 < _text.Length && char.IsLetterOrDigit(_text[end + 1])) return Say("$", at + 1);
-        Put(new(Mark.Formula, _text[(at + 1)..end], "$"));
+        var said = _text[(at + 1)..end];
+        if (!said.Contains('\\') && Words().IsMatch(said)) return Say("$", at + 1); // for $5 or perhaps 6$
+        Put(new(Mark.Formula, said, "$"));
         return end + 1;
     }
+
+    /// <summary>Two words one after another. In a formula they stand in <c>\text</c>.</summary>
+    [GeneratedRegex(@"\p{L}{2,}\s+\p{L}{3,}")]
+    private static partial Regex Words();
 
     /// <summary>Puts the formula there that stands between two marks of two characters each, unless there is nothing in it.</summary>
     private bool Formula(int at, int end, int next = 0)

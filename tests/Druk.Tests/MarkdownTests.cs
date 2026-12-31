@@ -74,6 +74,7 @@ public class MarkdownTests
     [Theory]
     [InlineData("Let $x^2$ be, and $a_1*b*c_2$.", "Let <x^2> be, and <a_1*b*c_2>.")]
     [InlineData("It costs $5 and $10, or US$5 to US$7, $ 5 $ or $5-$10.", "It costs $5 and $10, or US$5 to US$7, $ 5 $ or $5-$10.")]
+    [InlineData("For $5 you get less than for 10$, and $n \\text{ for all of them}$ or $m n$.", "For $5 you get less than for 10$, and <n \\text{ for all of them}> or <m n>.")]
     [InlineData(@"\$5 and \$6, $\$5$, `$x$`, $`a$b`$", @"$5 and $6, <\$5>, $x$, <a$b>")]
     [InlineData(@"Let \(x\) be \(y", "Let <x> be (y")]
     [InlineData(@"See \[1\] and [$x$](https://example.com) **$y$**", "See [1] and (<x>) <y>")]

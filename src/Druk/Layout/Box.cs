@@ -70,6 +70,9 @@ internal abstract class Box
     /// <param name="lines">How many lines there have to be in it at least.</param>
     public Cut? SplitEnd(int lines = 1) => Solid ? null : Finish(DivideEnd(lines));
 
+    /// <summary>How far from the top the letters of its first line stand, when it begins with a line of text.</summary>
+    public virtual double? Baseline => null;
+
     /// <summary>How many lines of text, rows of a table or pictures there are one under another, counted no further than this.</summary>
     public virtual int Lines(int most) => 0;
 
@@ -145,6 +148,8 @@ internal sealed class TextBox : Box
 
     public override int Lines(int most) => Math.Min(most, _end - _start);
 
+    public override double? Baseline => _start < _end ? _lines[_start].Above : null;
+
     /// <summary>Finds the notes whose numbers stand in it.</summary>
     public void FindNotes(List<int> found, HashSet<int> known)
     {
@@ -186,6 +191,8 @@ internal sealed class ColumnBox : Box
     }
 
     public override bool Nothing => Id is null && Printing == 0;
+
+    public override double? Baseline => _parts.Count > 0 ? _parts[0].Baseline : null;
 
     /// <summary>Whether the last box wants to stay with whatever comes after this column.</summary>
     public bool EndKeeps => Printing is > 0 and var count && _parts[count - 1].KeepWithNext;
@@ -559,6 +566,8 @@ internal sealed class FrameBox : Box
     protected override Cut? DivideEnd(int lines) => Roomy ? null : Halves(_inside.SplitEnd(lines));
 
     public override int Lines(int most) => _inside.Lines(most);
+
+    public override double? Baseline => Top + _inside.Baseline;
 
     /// <summary>Two frames for two parts of the content. What the first lacks of the height that was asked for goes to the second.</summary>
     private Cut? Halves(Cut? cut, double height = 0)

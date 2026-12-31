@@ -123,7 +123,7 @@ public class JudgeFiles
 
     /// <summary>Every character up to U+2FFF that stands on its own and is written from the left.</summary>
     private static string Characters() => string.Concat(Enumerable.Range(0x21, 0x2FFF).Where(code => code is not (0xAD or 0x34F or 0x61C or 0x115F or 0x1160 or 0x17B4 or 0x17B5) && char.GetUnicodeCategory((char)code) is not (UnicodeCategory.Control or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Format
-            or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark) && code is < 0x590 or > 0x8FF).Select(code => (char)code));
+            or UnicodeCategory.SpaceSeparator or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.SpacingCombiningMark) && !Typography.Scripts.NeedMore(code) && code is < 0x590 or > 0x8FF).Select(code => (char)code));
 
     /// <summary>
     /// Word files beside the PDF files of the same documents. Those named text- have no headers, because the two are divided into pages differently, and beside

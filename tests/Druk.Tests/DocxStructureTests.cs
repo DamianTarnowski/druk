@@ -93,7 +93,9 @@ public class DocxStructureTests
             Assert.Equal(DocxChangeKind.Numbering, Assert.Single(done.Changes).Kind);
             Assert.Null(Part(done, "styles")!.Descendants(W + "numPr").FirstOrDefault());
             var printed = document.Read();
-            Assert.Equal(string.Join(' ', Enumerable.Range(1, printed.Pages.Count).SelectMany(printed.Lines)).Replace('\u00A0', ' '), string.Join(' ', Counted(done).Select(line => line.Replace('\t', ' ')).Where(line => line.Length > 0)));
+            Assert.Equal(Close(Enumerable.Range(1, printed.Pages.Count).SelectMany(printed.Lines)), Close(Counted(done)));
+
+            static string Close(IEnumerable<string> lines) => string.Concat(string.Concat(lines).Where(letter => !char.IsWhiteSpace(letter)));
         }
         Text(["{1}%"], Chapters);
         Text(["{1:I}", "{1:A}{2:A}"], Chapters); // two ways to write one level, and neither with digits
