@@ -11,7 +11,7 @@ internal abstract class Shade
 }
 
 /// <summary>The colours of a gradient.</summary>
-/// <param name="colours">The colours from its start to its end, at even distances.</param>
+/// <param name="colours">The colours from its start to its end, at even distances, and then the one before its start.</param>
 /// <param name="paint">The gradient.</param>
 /// <param name="here">From its places to pixels.</param>
 /// <param name="opacity">How much of it is seen, up to 255.</param>
@@ -21,17 +21,18 @@ internal sealed class GradientShade(uint[] colours, Paint paint, Transform here,
 
     private readonly Transform _back = (paint is Paint.Linear line ? line.Transform : ((Paint.Radial)paint).Transform).Then(here).Back();
 
-    /// <summary>The colours of a gradient from its start to its end.</summary>
+    /// <summary>The colours of a gradient from its start to its end, and the one before that, which is another when several stand at the start.</summary>
     /// <param name="paint">The gradient.</param>
     /// <param name="seenThrough">Whether its colours have an opacity of their own. In a drawing that is said beside the gradient.</param>
     public static uint[] Colours(Paint paint, bool seenThrough)
     {
         var stops = paint is Paint.Linear line ? line.Stops : ((Paint.Radial)paint).Stops;
-        var colours = new uint[Count];
-        for (int i = 0, next = 0; i < Count; i++)
+        var colours = new uint[Count + 1];
+        for (int i = 0, next = 0; i <= Count; i++)
         {
             var at = i / (Count - 1.0);
-            while (next < stops.Count && stops[next].Offset <= at) next++;
+            if (i == Count) next = 0;
+            else while (next < stops.Count && stops[next].Offset <= at) next++;
             Colour before = stops[Math.Max(0, next - 1)].Colour, after = stops[Math.Min(next, stops.Count - 1)].Colour;
             var share = next == 0 || next == stops.Count ? 0 : (at - stops[next - 1].Offset) / (stops[next].Offset - stops[next - 1].Offset);
             var opacity = seenThrough ? Between(before.Opacity * 255, after.Opacity * 255) : 255;
@@ -72,6 +73,6 @@ internal sealed class GradientShade(uint[] colours, Paint paint, Transform here,
         }
         if (opacity < 255) foreach (ref var pixel in to) pixel = Ink.Times(pixel, opacity);
 
-        uint At(double at) => colours[at >= 1 ? Count - 1 : at > 0 ? (int)(at * (Count - 1) + 0.5) : 0];
+        uint At(double at) => colours[at >= 1 ? Count - 1 : at >= 0 ? (int)(at * (Count - 1) + 0.5) : Count];
     }
 }

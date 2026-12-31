@@ -138,7 +138,7 @@ internal sealed class JpegRows : PictureRows
         35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
     ];
 
-    private const long MostWhole = 40_000_000; // pixels of a progressive picture whose numbers are all kept
+    private const long MostWhole = 25_000_000; // pixels of a progressive picture whose numbers are all kept; of a larger one only the first of each block
 
     private readonly Effort _effort;
     private readonly ushort[][] _quantisers = new ushort[4][];
@@ -244,7 +244,8 @@ internal sealed class JpegRows : PictureRows
     private void ReadFrame(ReadOnlySpan<byte> body, ref int side)
     {
         (_fullHeight, _fullWidth) = (BinaryPrimitives.ReadUInt16BigEndian(body[1..]), BinaryPrimitives.ReadUInt16BigEndian(body[3..]));
-        if (_progressive && (long)_fullWidth * _fullHeight > MostWhole) side = 1;
+        var isLarge = _progressive && (long)_fullWidth * _fullHeight > MostWhole;
+        if (isLarge) side = 1;
         var parts = new Part[body[5]];
         for (var i = 0; i < parts.Length; i++)
         {
@@ -258,10 +259,9 @@ internal sealed class JpegRows : PictureRows
             (part.OwnWide, part.OwnHigh) = (Own(_fullWidth, part.Across, _most), Own(_fullHeight, part.Down, _mostDown));
             // Colours mostly have half the samples. When the picture becomes smaller, theirs need not, and then they fit without being stretched.
             part.Side = side;
-            while (part.Side < 8 && part.Side * part.Across * 2 <= side * _most && part.Side * part.Down * 2 <= side * _mostDown) part.Side *= 2;
+            while (!isLarge && part.Side < 8 && part.Side * part.Across * 2 <= side * _most && part.Side * part.Down * 2 <= side * _mostDown) part.Side *= 2;
             var blocks = (long)part.BlocksWide * part.BlocksHigh;
-            _effort.Add((int)Math.Min(int.MaxValue, 1 + blocks * part.Side * part.Side / 64));
-            if (blocks * 64 > Array.MaxLength) return;
+            _effort.Add((int)(1 + blocks * part.Side * part.Side / 64));
             part.Samples = new byte[blocks * part.Side * part.Side];
             part.Samples.AsSpan().Fill(128);
             if (_progressive) part.Coefficients = new short[side == 1 && part.Side == 1 ? blocks : blocks * 64];

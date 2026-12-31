@@ -1,3 +1,4 @@
+using System.Buffers;
 using Druk.Images;
 using Druk.Pdf;
 
@@ -15,9 +16,16 @@ internal static class PngWriter
     /// <param name="pixels">Colours as bright as they are, whatever their opacity.</param>
     public static byte[] Write(int width, int height, ReadOnlySpan<uint> pixels)
     {
-        var numbers = new byte[width * height];
-        Span<uint> colours = stackalloc uint[MostColours];
-        return Number(pixels, numbers, colours) is >= 0 and var count ? OfFew(width, height, numbers, colours[..count]) : OfMany(width, height, pixels);
+        var numbers = ArrayPool<byte>.Shared.Rent(width * height);
+        try
+        {
+            Span<uint> colours = stackalloc uint[MostColours];
+            return Number(pixels, numbers, colours) is >= 0 and var count ? OfFew(width, height, numbers, colours[..count]) : OfMany(width, height, pixels);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(numbers);
+        }
     }
 
     /// <summary>Gives every colour a number in the order in which they come. Says how many there are, or less than zero when there are too many.</summary>

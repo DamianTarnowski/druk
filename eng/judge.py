@@ -588,7 +588,8 @@ def nearly(drawn, wanted, reach=2, less=2):
             lightest, darkest = lightest.filter(ImageFilter.MaxFilter(3)), darkest.filter(ImageFilter.MinFilter(3))
         beyond = ImageChops.lighter(ImageChops.subtract(one, lightest), ImageChops.subtract(darkest, one))
         off = ImageChops.lighter(off, beyond) if off else beyond
-    off = np.asarray(off).max(-1)
+    off = np.asarray(off)
+    off = off if off.ndim == 2 else off.max(-1)
     return (off > 80).mean(), off.max()
 
 
@@ -844,7 +845,8 @@ def painted(file):
         if one.name.startswith("picture-"):
             part, most = difference(np.asarray(drawn).astype(float), np.asarray(wanted).astype(float))
         else:
-            part, most = nearly(drawn, wanted, 1)
+            # Drawings are about colours. Those of other pages are compared on the small picture, and here only how dark they are, which takes a third of the time.
+            part, most = nearly(drawn, wanted, 1) if one.name.startswith("drawing-") else nearly(drawn.convert("L"), wanted.convert("L"), 1)
             # Letters stand on whole rows of pixels in ours, so a row of dots may lie half a pixel off. One letter less is a much larger difference in a much smaller place.
             part = part if part > 0.0003 or most > 135 else 0
         worst = max(worst, (part, most, one.name))

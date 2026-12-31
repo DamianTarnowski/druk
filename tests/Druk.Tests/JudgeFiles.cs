@@ -636,7 +636,8 @@ public class JudgeFiles
             File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), document.Print().Bytes);
             var paper = document.Page ?? new();
             // A picture is compared pixel by pixel, because every program enlarges it in its own way.
-            var zoom = name.StartsWith("picture-", StringComparison.Ordinal) ? 1 : Math.Max(4, Math.Min(8, 400 / Math.Max(paper.Width, paper.Height)));
+            var size = Math.Max(paper.Width, paper.Height);
+            var zoom = name.StartsWith("picture-", StringComparison.Ordinal) ? 1 : name.StartsWith("drawing-", StringComparison.Ordinal) ? Math.Clamp(1000 / size, 1, 8) : Math.Max(4, Math.Min(8, 400 / size));
             foreach (var page in Drawn(document, new() { Pages = pages, Dpi = 72 * zoom })) File.WriteAllBytes(Path.Combine(folder, $"{name}.{page.Number}.png"), page.Png);
             if (!name.StartsWith("picture-", StringComparison.Ordinal)) File.WriteAllBytes(Path.Combine(folder, name + ".small.png"), Drawn(document, new() { Pages = ..1, Width = 1000 })[0].Png);
         });

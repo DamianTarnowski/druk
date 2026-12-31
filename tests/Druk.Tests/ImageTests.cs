@@ -132,6 +132,16 @@ public class ImageTests
     }
 
     [Fact]
+    public void Gradients_have_their_first_colour_before_they_start()
+    {
+        var paint = new Paint.Linear(10, 0, 30, 0, new Paint.Stop(0, Colour.Black), new Paint.Stop(0, new(255, 0, 0)), new Paint.Stop(1, Colour.White));
+        var page = Plain(Sheet(40, 10, new Drawing(40, 10, new Shape.Rectangle(0, 0, 40, 10) { Fill = paint })));
+        Assert.Equal((0, 0, 0, 255), At(page, 5, 5));
+        Assert.True(At(page, 10, 5) is (255, < 10, < 10, 255), At(page, 10, 5).ToString());
+        Assert.Equal((255, 255, 255, 255), At(page, 35, 5));
+    }
+
+    [Fact]
     public void Pictures_of_every_kind_keep_their_pixels()
     {
         foreach (var (kind, depth, interlaced) in PngMaker.Kinds())
@@ -252,6 +262,21 @@ public class ImageTests
             var result = Document(block).ToImages(new() { Width = 2000 });
             Assert.True(result is ImageResult.Rejected { Reason: PdfRejection.TooMuchWork or PdfRejection.TooLarge }, result.ToString());
         }
+        // A photo that says it is as large as Druk takes any, in a file of a few hundred bytes.
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var name in new[] { "plain.jpg", "progressive.jpg", "grey.jpg" })
+        {
+            var file = PictureTests.File(name).ToArray();
+            for (var at = 2; ; at += 2 + (file[at + 2] << 8 | file[at + 3]))
+                if (file[at + 1] is 0xC0 or 0xC1 or 0xC2)
+                {
+                    (file[at + 5], file[at + 6], file[at + 7], file[at + 8]) = (0x27, 0, 0x27, 0); // 9984 by 9984
+                    break;
+                }
+            _ = Document(new Image(Picture.Load(file)) { Width = 200 }).ToImages(new() { Width = 200 });
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(allocated < 200_000_000, $"{allocated:N0} bytes");
         Assert.True(watch.Elapsed < Patience(60), $"took {watch.Elapsed}");
     }
 

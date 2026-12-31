@@ -1,3 +1,4 @@
+using System.Buffers;
 using Druk.Layout;
 using Druk.Typography;
 
@@ -113,8 +114,16 @@ internal sealed class ImagePress
         var effort = new Effort((int)Math.Min(int.MaxValue, 2000 + all / 1000), ct);
         var press = new ImagePress(drawn, options, effort);
         var made = new PageImage[sizes.Length];
-        uint[] kept = [];
-        for (var i = 0; i < made.Length; i++) made[i] = press.Paint(from + i, sizes[i].Width, sizes[i].Height, effort, ref kept);
+        if (made.Length == 0) return made;
+        var space = ArrayPool<uint>.Shared.Rent(sizes.Max(size => size.Width * size.Height));
+        try
+        {
+            for (var i = 0; i < made.Length; i++) made[i] = press.Paint(from + i, sizes[i].Width, sizes[i].Height, effort, space);
+        }
+        finally
+        {
+            ArrayPool<uint>.Shared.Return(space);
+        }
         return made;
     }
 
@@ -127,16 +136,16 @@ internal sealed class ImagePress
         static int Whole(double size) => (int)Math.Clamp(Math.Floor(size + 0.5), 1, 1_000_000);
     }
 
-    private PageImage Paint(int page, int width, int height, Effort effort, ref uint[] pixels)
+    private PageImage Paint(int page, int width, int height, Effort effort, uint[] space)
     {
-        if (pixels.Length != width * height) pixels = new uint[width * height];
+        var pixels = space.AsSpan(0, width * height);
         var paper = _options.Paper is { } colour ? Ink.Of(colour, Ink.Opacity(colour.Opacity)) : 0;
-        pixels.AsSpan().Fill(paper);
+        pixels.Fill(paper);
         var (sheet, setup) = (_drawn.Sheets[page], _drawn.Sheets[page].Setup);
         double across = width / setup.Width, down = height / setup.Height;
         try
         {
-            new PagePainter(this, effort, Math.Max(64_000_000, 4L * width * height)).Paint(sheet.Operations, new(new(0, 0, width, height), pixels), new(across, 0, 0, -down, 0, down * Rounding(setup.Height)));
+            new PagePainter(this, effort, Math.Max(64_000_000, 4L * width * height)).Paint(sheet.Operations, new(new(0, 0, width, height), space), new(across, 0, 0, -down, 0, down * Rounding(setup.Height)));
         }
         catch (RefusedException refusal) when (refusal.Reason == PdfRejection.TooMuchWork)
         {
