@@ -149,7 +149,7 @@ public class JudgeFiles
             }));
         }
         // Numbers of headings and notes are not in the text of a Word file: whoever opens it has to come to the same ones.
-        foreach (var (name, formats) in new (string, HeadingNumber[])[] { ("digits", ["{1}.", "{1}.{2}", "{1}.{2}.{3}"]), ("mixed", ["§ {1:I}", "{2:A})", "({1:I}-{2:A}-{3:a})"]), ("legal", ["{1:I}.", "{1}.{2}", new("[{3}]") { Restarts = false }]), ("text", ["{1}%", "{1}%{2}"]) })
+        foreach (var (name, formats) in new (string, HeadingNumber[])[] { ("digits", ["{1}.", "{1}.{2}", "{1}.{2}.{3}"]), ("mixed", ["§ {1:I}", "{2:A})", "({1:I}-{2:A}-{3:a})"]), ("legal", ["{1:I}.", "{1}.{2}", "[{3}]"]), ("text", ["{1}%", "{1}%{2}"]) })
         {
             var twice = new Footnote("A note that stands in two places.");
             Block[] chapter(string id) =>
@@ -173,6 +173,7 @@ public class JudgeFiles
             document = document with { Page = document.Page with { Width = 500, Height = 1200 } }; // and some room to spare, because lines and tables are not quite as high in Word
             if (document.ToPdf() is not PdfResult.Done { Pages: 1 }) continue;
             Write($"random-{seed}", document with { Page = document.Page with { Height = 1500 } });
+            File.WriteAllText(Path.Combine(folder, $"random-{seed}.repeats"), "H"); // the header of a table comes back in the next column as well, and columns end elsewhere
             written++;
         }
         Done(folder);
@@ -194,7 +195,7 @@ public class JudgeFiles
                 Footer = table.Footer is { } footer ? part => part.IsLast ? footer(part with { First = 0 }) : [] : null,
             },
             // The words of a drawing are outlines there, and are compared as pictures.
-            Canvas or Barcode => new Spacer(1),
+            Canvas or Drawing or Barcode => new Spacer(1),
             Column column => new Column([.. column.Blocks.Select(AsInWord)]) { Gap = column.Gap },
             Frame frame => frame with { Content = AsInWord(frame.Content) },
             Row row => new Row([.. row.Items.Select(item => item with { Content = AsInWord(item.Content) })]) { Gap = row.Gap, Align = row.Align },

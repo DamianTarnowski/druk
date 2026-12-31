@@ -154,4 +154,12 @@ public class DocxDrawingTests
     {
         protected internal override Drawing Draw(CanvasSpace space) => Make(space);
     }
+
+    [Fact]
+    public void A_barcode_with_no_room_is_made_to_fit_and_that_is_told()
+    {
+        var done = DocxTests.Word(Document(new Table(60) { Rows = [new(new Barcode("5901234123457", BarcodeKind.Ean13))] }));
+        Assert.Equal((DocxChangeKind.Width, "Body[0].Rows[0].Cells[0]"), Assert.Single(done.Changes) is var change ? (change.Kind, change.Where) : default);
+        Assert.Empty(DocxTests.Word(Document(new Barcode("5901234123457", BarcodeKind.Ean13))).Changes);
+    }
 }

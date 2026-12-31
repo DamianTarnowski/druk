@@ -142,11 +142,12 @@ internal sealed partial class Flow
     {
         // Where there is no room for it a PDF is refused. Here it is made to fit, as columns of tables are, because whoever edits the file can mend it.
         var box = _builder.MakeBarcode(code, Lengths.Most, place.Around);
-        if (box.Width > place.Width + 0.01) _notes.Add(DocxChangeKind.Width, "A barcode is narrower than it was to be, because there is no room for it. Try whether it can be read.");
+        var tight = box.Width > place.Width + 0.01;
+        if (tight) _notes.Add(DocxChangeKind.Width, "A barcode is narrower than it was to be, because there is no room for it. Try whether it can be read.");
         look.Align = code.Align ?? place.Around.Align;
         var key = (code.Text, code.Kind, code.ModuleWidth, code.Height, code.QuietZone, code.Colour, code.Background, Shown: code.ShowText ? (code.Style, place.Around.Style) : default);
         var file = shared.File(key, box.Width, box.Height, tracer => tracer.Trace(box));
-        Figure(place, look, file.Name + ".png", box.Width, box.Height, code.Description ?? code.Text, 1, file.Name + ".svg", told: true);
+        Figure(place, look, file.Name + ".png", box.Width, box.Height, code.Description ?? code.Text, 1, file.Name + ".svg", told: tight);
     }
 
     /// <summary>A paragraph with nothing but a picture.</summary>
