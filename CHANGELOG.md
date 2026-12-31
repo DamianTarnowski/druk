@@ -29,7 +29,7 @@ For text:
 
 For pictures:
 
-- `Drawing`: shapes, gradients, clips, opacity and words as a block. Used many times, it is in the file once. `InlineDrawing` puts one into a line of text, such as an icon.
+- `Drawing`: shapes, gradients, clips, opacity and words as a block. Used many times, it is in the file once. `InlineDrawing` puts one into a line of text, such as an icon, and with `TextSize` it grows with the text.
 - `Drawing.LoadSvg` and `TryLoadSvg` read the drawing part of SVG. What they do not know is refused by name or listed.
 - `Barcode`: Code 128 in its shortest form, GS1-128, EAN-13 and EAN-8.
 - `Canvas`: blocks that draw themselves once they know their room.
@@ -46,7 +46,8 @@ For the file:
 New packages:
 
 - `Druk.Charts`: bars, lines, shares of a whole and small lines in tables, drawn as shapes.
-- `Druk.Markdown`: CommonMark with the tables, notes and lists of things to do of GitHub as blocks of a document. What could not be printed as written is told in sentences.
+- `Druk.Math`: formulas written as in LaTeX, set by the rules that a font for formulas has in its table `MATH`, as drawings whose letters are text. What it does not know is refused by name and place.
+- `Druk.Markdown`: CommonMark with the tables, notes and lists of things to do of GitHub as blocks of a document, and formulas between dollars with `Druk.Math`. What could not be printed as written is told in sentences.
 - `Druk.Docx`: `document.ToDocx()` writes the same document as a Word file to go on editing, with styles, numbering, notes, tables, sections and fields of Word, and tells what Word will show otherwise.
 - `Druk.Signing`: PAdES signatures (B-B, and B-T with your time stamp function), with a certificate or a key kept elsewhere, several signatures in one file, certification, and files with a password.
 - `Druk.Pages`: joins, splits, reorders and turns pages of existing PDF files, puts stamps and page numbers on them, prints on a letterhead. Opens damaged and encrypted files.

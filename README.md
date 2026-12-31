@@ -63,12 +63,13 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 |---|---|
 | `Druk` | everything above, with nothing underneath |
 | [`Druk.Charts`](https://www.nuget.org/packages/Druk.Charts) | bars, lines, shares of a whole and small lines in tables, drawn as shapes |
+| [`Druk.Math`](https://www.nuget.org/packages/Druk.Math) | formulas written as in LaTeX, in a line of text or on their own |
 | [`Druk.Markdown`](https://www.nuget.org/packages/Druk.Markdown) | Markdown, such as the answer of a language model, as blocks of a document |
 | [`Druk.Docx`](https://www.nuget.org/packages/Druk.Docx) | the same document as a Word file to go on editing: styles, numbering, notes, tables, headers and footers of Word |
 | [`Druk.Signing`](https://www.nuget.org/packages/Druk.Signing) | electronic signatures, PAdES B-B and B-T. PDF/A and PDF/UA stay valid |
 | [`Druk.Pages`](https://www.nuget.org/packages/Druk.Pages) | whole pages of PDF files that already exist: joining, splitting, stamps, letterheads |
 | [`Druk.Preview`](https://www.nuget.org/packages/Druk.Preview) | pages as SVG for browsers and thumbnails, and a live preview while you write a template |
-| [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF and Word files from Markdown, and an MCP server that does it for language models |
+| [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF and Word files from Markdown with charts and formulas, and an MCP server that does it for language models |
 | `Druk.Fonts.Liberation`, `Druk.Fonts.Emoji`, `Druk.Hyphenation` | fonts as wide as Arial, Times New Roman and Courier New; emoji; where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian |
 
 All of them are plain C# and depend on nothing but `Druk`. The libraries work with trimming and NativeAOT.

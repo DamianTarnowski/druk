@@ -21,6 +21,9 @@
     <Compile Include="../Druk.Bench/MigraFiles.cs" Condition="'$(Library)' == 'MigraDoc'" />
     <PackageReference Include="QuestPDF" Condition="'$(Library)' == 'QuestPDF'" />
     <PackageReference Include="PDFsharp-MigraDoc" Condition="'$(Library)' == 'MigraDoc'" />
-    <ProjectReference Include="../../samples/Druk.Samples/Druk.Samples.csproj" />
+    <!-- Not the project of the samples: it uses every package, and what they need would count as Druk's. -->
+    <Compile Include="../../samples/Druk.Samples/Invoice.cs;../../samples/Druk.Samples/Report.cs" />
+    <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
+    <ProjectReference Include="../../src/Druk.Docx/Druk.Docx.csproj" />
   </ItemGroup>
 </Project>
