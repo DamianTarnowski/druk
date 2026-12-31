@@ -80,6 +80,7 @@ sealed class Druk.Cell
   Align? Align { get; init; }
   Block? Content { get; init; }
   Colour? Background { get; init; }
+  Sides? Padding { get; init; }
   TextStyle? Style { get; init; }
   VerticalAlign Vertical { get; init; }
   int Columns { get; init; }
@@ -647,6 +648,7 @@ sealed class Druk.TableRow
   Colour? Background { get; init; }
   IReadOnlyList<Cell> Cells { get; }
   Line? LineAbove { get; init; }
+  Sides? Padding { get; init; }
   TextStyle? Style { get; init; }
   bool KeepWithNext { get; init; }
   bool KeepWithPrevious { get; init; }

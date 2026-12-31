@@ -114,9 +114,18 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     private IReadOnlyList<TableRow> FooterRows(TablePart part)
     {
         var rows = table.Footer!(part) ?? [];
-        foreach (var row in rows) Check((row ?? throw Wrong("The footer of a table has a row that is null.")).LineAbove?.Width ?? 0, "The thickness of a line");
+        foreach (var row in rows) CheckLook(row ?? throw Wrong("The footer of a table has a row that is null."));
         return rows;
     }
+
+    private static void CheckLook(TableRow row)
+    {
+        Check(row.LineAbove?.Width ?? 0, "The thickness of a line");
+        if (row.Padding is { } padding) Builder.CheckSides(padding, "The padding of a row");
+    }
+
+    /// <summary>The room around what is in a cell: its own, that of its row or that of the table.</summary>
+    public Sides Padding(TableRow row, Cell cell) => cell.Padding ?? row.Padding ?? table.Padding;
 
     public Need Measure()
     {
@@ -130,7 +139,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         if (table.Columns.Contains(null!)) throw Wrong("A table has a column that is null.");
         Builder.CheckSides(table.Padding, "The padding of a table");
         foreach (var line in new[] { table.RowLine, table.ColumnLine, table.Outline, table.HeaderLine, table.FooterLine, table.TopLine, table.BottomLine }) Check(line?.Width ?? 0, "The thickness of a line");
-        foreach (var row in table.Header.Concat(table.Rows)) Check((row ?? throw Wrong("A table has a row that is null.")).LineAbove?.Width ?? 0, "The thickness of a line");
+        foreach (var row in table.Header.Concat(table.Rows)) CheckLook(row ?? throw Wrong("A table has a row that is null."));
     }
 
     private static RefusedException Wrong(string message) => new(PdfRejection.WrongTable, message);
@@ -149,6 +158,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             {
                 var cell = rows[row].Cells[index] ?? Empty;
                 builder.Effort.Add(Effort.Cell);
+                if (cell.Padding is { } padding) Builder.CheckSides(padding, "The padding of a cell");
                 while (column < columns && taken[column] > 0) column++;
                 if (cell.Columns < 1 || cell.Rows < 1) throw Wrong($"In {name} {row + 1} a cell takes {cell.Columns} columns and {cell.Rows} rows.");
                 if (cell.Rows > rows.Count - row) throw Wrong($"In {name} {row + 1} a cell reaches below the last row.");
@@ -227,7 +237,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
     {
         LineUp(body);
         var found = new Need[table.Columns.Count];
-        Array.Fill(found, new(0, table.Padding.Across, table.Padding.Across));
+        var seen = new bool[found.Length];
         var wide = new List<(Place Place, Need Need)>();
         var parts = new List<(Zone Zone, IReadOnlyList<TableRow> Rows, List<Place>[] Places, Builder.Around Look)> { (Zone.Header, table.Header, header, around.With(table.HeaderStyle)), (Zone.Body, table.Rows, body, around) };
         foreach (var (rows, places) in FooterSamples()) parts.Add((Zone.Footer, rows, places, around.With(table.FooterStyle)));
@@ -243,11 +253,13 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                     Leave();
                     if (zone == Zone.Body && _lacks?.GetValueOrDefault((row, place.Column)) is > 0 and var lack) need += lack;
                     else if (zone == Zone.Footer && _lacks is not null && Behind(place, CellLook(look, zone, rows[row], place), known) is { } own) need += Math.Max(0, _behind[place.Column] - own);
-                    need = place.Cell.Content is null ? new(0, table.Padding.Across, table.Padding.Across) : need + table.Padding.Across;
+                    var padding = Padding(rows[row], place.Cell).Across;
+                    need = place.Cell.Content is null ? new(0, padding, padding) : need + padding;
                     if (place.Cell.Columns > 1) wide.Add((place, need));
-                    else found[place.Column] = found[place.Column].Or(need);
+                    else (found[place.Column], seen[place.Column]) = (found[place.Column].Or(need), true);
                 }
         }
+        for (var i = 0; i < found.Length; i++) if (!seen[i]) found[i] = new(0, table.Padding.Across, table.Padding.Across);
         // A cell over several columns widens them only by what they lack together. Columns of fixed width are what they are.
         foreach (var (place, need) in wide)
         {
@@ -339,7 +351,8 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                 foreach (var place in places[row])
                 {
                     var (column, cell, index) = place;
-                    var room = edges[column + cell.Columns] - edges[column] - table.Padding.Across;
+                    var padding = Padding(rows[row], cell);
+                    var room = edges[column + cell.Columns] - edges[column] - padding.Across;
                     Box? content = null;
                     if (line is not null)
                     {
@@ -359,12 +372,12 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
                         content = builder.Build(block, room, look);
                         Leave();
                     }
-                    cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical));
+                    cells.Add(new(row - start, column, cell.Rows, cell.Columns, content, cell.Background, cell.Vertical, padding));
                 }
             }
             var level = zone == Zone.Body ? rows[start].GroupLevel : 0;
             var keep = end < rows.Count && (rows[end - 1].KeepWithNext || rows[end].KeepWithPrevious || level > 0);
-            groups.Add(new(RowGroup.TopsFor(cells, end - start, table.Padding), [.. cells], looks, keep) { Begin = start, End = end, Level = level });
+            groups.Add(new(RowGroup.TopsFor(cells, end - start), [.. cells], looks, keep) { Begin = start, End = end, Level = level });
         }
         builder.Parent = part;
         return groups;

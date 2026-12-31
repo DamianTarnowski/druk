@@ -116,6 +116,11 @@ public sealed record TableRow
     /// <summary>The look of text in the row.</summary>
     public TextStyle? Style { get; init; }
 
+    /// <summary>Room between the edges of the cells and what is in them, if not as in the table.</summary>
+    public Sides? Padding { get => (Sides?)_padding; init => _padding = value; }
+
+    private readonly object? _padding; // few have one, and a reference is a fifth of its size
+
     /// <summary>A line above the row, as over a total.</summary>
     public Line? LineAbove { get; init; }
 
@@ -150,6 +155,11 @@ public sealed record Cell(Block? Content)
 
     /// <summary>The colour behind the cell.</summary>
     public Colour? Background { get; init; }
+
+    /// <summary>Room between the edges of the cell and what is in it, if not as in the row. 0 for a picture that fills the cell.</summary>
+    public Sides? Padding { get => (Sides?)_padding; init => _padding = value; }
+
+    private readonly object? _padding; // few have one, and a reference is a fifth of its size
 
     /// <summary>The look of text in the cell.</summary>
     public TextStyle? Style { get; init; }

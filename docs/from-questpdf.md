@@ -47,7 +47,7 @@ switch (document.ToPdf())
 | `Column`, `Spacing` | `Column`, `Gap`; the body itself is one |
 | `Row`, `RelativeItem(2)`, `ConstantItem(80)`, `AutoItem()` | `Row`, `new RowItem(block, Width.Share(2))`, `80`, `Width.Auto`, also with bounds: `Width.Auto.AtMost(200)` |
 | `Background`, `Border` of an item of a `Row`, as high as the row | a `Frame` in a `Row` with `Align = VerticalAlign.Stretch`. Without it each frame ends where its text does |
-| `Padding`, `Background`, `Border`, `CornerRadius` | `Frame` around a block. A table has its own `Padding` and lines |
+| `Padding`, `Background`, `Border`, `CornerRadius` | `Frame` around a block. A table has its own `Padding` and lines, and rows and cells may have another |
 | `AlignRight()`, `AlignCenter()`, `Justify()` | `Align = Align.Right`, `Align.Centre`, `Align.Justify` |
 | `Text(text => { text.Span("…").Bold(); })` | `new Paragraph("…", new Text("…", TextStyle.Strong))` |
 | [`DefaultTextStyle`](https://www.questpdf.com/api-reference/default-text-style.html), `TextStyle` | `Style` of the document, a column, a frame, a table, a row, a cell or a paragraph |

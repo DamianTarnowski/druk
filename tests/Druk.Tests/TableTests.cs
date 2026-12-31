@@ -31,6 +31,33 @@ public class TableTests
     }
 
     [Fact]
+    public void Rows_and_cells_may_have_their_own_padding()
+    {
+        var table = new Table(Width.Auto, Width.Share())
+        {
+            Padding = None,
+            Header = [new("H", "I") { Padding = new(10, 20) }],
+            Rows = [new("aa", new Cell("b") { Padding = new Sides(7, 5, 0, 0) }), new("c", new Cell("d") { Padding = 0 }) { Padding = 30 }, new("e", "f")],
+        };
+        var file = (Document(table) with { Page = Small(30), Gap = 0 }).Read();
+        var places = file.Text(1).ToDictionary(piece => piece.Text);
+        Assert.Equal([20, 10, 40, 10], new[] { "H", "aa", "c", "e" }.Select(text => Math.Round(places[text].X, 1))); // the page has margins of 10
+        var second = Math.Round(places["f"].X, 1); // the first column is as wide as c with 30 on both sides
+        Assert.InRange(second, 75, 80);
+        Assert.Equal([second + 10, second + 7, second, second], new[] { "I", "b", "d", "f" }.Select(text => Math.Round(places[text].X, 1)));
+        // The header takes 40 and its line, the first row the 5 above b, the next one 60.
+        Assert.Equal([20, 40 + LineHeight, 45 + LineHeight, 75 + 2 * LineHeight, 45 + 2 * LineHeight, 105 + 3 * LineHeight], new[] { "H", "aa", "b", "c", "d", "e" }.Select(text => places[text].Top - places["H"].Top + 20), (a, b) => Math.Abs(a - b) < 0.02);
+        Assert.Equal("Body[0]", Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Rows = [new("a") { Padding = -1 }] }).ToPdf()).Where);
+        Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Rows = [new(new Cell("a") { Padding = double.NaN })] }).ToPdf());
+        Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Footer = _ => [new("a") { Padding = -1 }] }).ToPdf());
+        Assert.Equal(PdfRejection.TooLarge, Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Rows = [new(new Cell("a") { Padding = 50 })] }).ToPdf()).Reason);
+    }
+
+    [Fact]
+    public void A_cell_with_padding_of_its_own_is_divided_like_any_other() => Assert.Equal(["b a1 a2", "a3 a4", "a5"], Pages(3,
+        new Table(100, 100) { Padding = None, Rows = [new(new Cell(Lines("a", 5)) { Padding = new Sides(0, LineHeight / 2) }, "b")] }));
+
+    [Fact]
     public void Rows_tied_by_a_cell_stay_together() => Assert.Equal(["a1b1 a2b2", "Xb3 b4 b5"], Pages(4,
         new Table(100, 100) { Padding = None, Rows = [new("a1", "b1"), new("a2", "b2"), new(new Cell("X") { Rows = 3 }, "b3"), new("b4"), new("b5")] }));
 

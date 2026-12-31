@@ -64,7 +64,7 @@ internal sealed partial class Flow
         var side = Border.Of(line, _notes);
         var grid = OpenTable(place.Left, [own], new(side, Border.Of(bar, _notes), side, side, null), null, null, padding);
         OpenRow(header: false, place.Together, frame.MinHeight - padding.Down - right); // Word adds the room at the edges and the line
-        OpenCell(grid[0], 1, null, null, fill, 0, VerticalAlign.Top);
+        OpenCell(grid[0], 1, null, null, fill, padding, padding, VerticalAlign.Top);
         _path.Add(new(nameof(Druk.Frame.Content)));
         next |= place.Together;
         Cell(frame.Content, place.Cell(own - left - right - padding.Across, next), next);

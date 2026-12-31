@@ -389,7 +389,11 @@ public class PageTests
                 6 when random.Next(2) == 0 => new Frame(Some(depth)) { Padding = random.Next(0, 9), Background = Colour.Grey(200) },
                 6 => new Frame(Some(depth)) { MinHeight = random.Next(0, 70) },
                 7 => new List(Some(depth), Some(depth)) { Indent = 15 },
-                _ => new Table(Width.Share(), Width.Share()) { Padding = random.Next(0, 5), Rows = [.. Enumerable.Range(0, random.Next(1, 4)).Select(_ => new TableRow(new Cell(Some(depth)), new Cell(Some(depth))))] },
+                _ => new Table(Width.Share(), Width.Share())
+                {
+                    Padding = random.Next(0, 5),
+                    Rows = [.. Enumerable.Range(0, random.Next(1, 4)).Select(_ => new TableRow(new Cell(Some(depth)) { Padding = random.Next(4) == 0 ? new Sides(random.Next(0, 9), random.Next(0, 30)) : null }, new Cell(Some(depth))) { Padding = random.Next(3) == 0 ? random.Next(0, 9) : null })],
+                },
             })) with { KeepWithNext = random.Next(5) == 0, KeepTogether = random.Next(5) == 0 };
 
             Column Some(int depth)

@@ -240,6 +240,19 @@ public class DocxTests
     }
 
     [Fact]
+    public void Padding_of_rows_and_cells_is_said_where_it_differs()
+    {
+        XNamespace w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        var table = new Table(100, 100) { Padding = 4, Header = [new("H", "I") { Padding = new(4, 8) }], Rows = [new("a", new Cell("b") { Padding = 0, Rows = 2 }), new("c")] };
+        var cells = Part(Word(Document(table)), "word/document.xml").Descendants(w + "tc").Select(cell => string.Join(' ', cell.Descendants(w + "tcMar").Elements().Select(side => $"{side.Name.LocalName}={side.Attribute(w + "w")!.Value}")));
+        // Word gives all cells of a row the largest room above and below, so they say the smallest there, and what is more stands in the cell.
+        const string Tall = "top=160 bottom=160", Low = "top=0 bottom=0", Nothing = "top=0 left=0 bottom=0 right=0", Side = "left=0 right=0";
+        Assert.Equal([Tall, Tall, Low, Nothing, "", Side], cells);
+        var spacing = Part(Word(Document(table)), "word/document.xml").Descendants(w + "tc").ElementAt(2).Descendants(w + "spacing").Single();
+        Assert.Equal(("80", "80"), (spacing.Attribute(w + "before")?.Value, spacing.Attribute(w + "after")?.Value));
+    }
+
+    [Fact]
     public void The_last_part_of_a_row_reaches_the_edge()
     {
         string?[] Sides(params RowItem[] items) => [.. Body(Word(Document(new Row(items)))).Descendants(W + "tc").Select(one => Value(one.Descendants(W + "jc").SingleOrDefault()))];

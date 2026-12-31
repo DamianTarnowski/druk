@@ -6,6 +6,7 @@ For rows, tables and text:
 
 - `Width.Auto.AtMost(200)`: as wide as the contents ask for, but no wider than that. It works with shares and together with `AtLeast`.
 - `VerticalAlign.Stretch`: frames side by side in a row, or in the cells of a table, become equally high, so that cards end on one line.
+- `TableRow.Padding` and `Cell.Padding`: other room than in the rest of the table, for a taller header, a total that breathes or a picture that fills its cell.
 - A paragraph with `MaxLines = 1` asks for no more room than its first word and the ellipsis need, so a long subject no longer pushes a short name beside it onto three lines. When the first word that does not fit is so long that half of the line would stay empty, such as an address, it is cut inside.
 - `Paragraph.StyleName` names the style of a paragraph for Word files.
 

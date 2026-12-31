@@ -105,6 +105,6 @@ A program compiled with NativeAOT that prints the invoice (`bench/Native`), Wind
 
 Where there is work left:
 
-- Druk allocates almost twice as much .NET memory as QuestPDF for a long report, and keeps the whole document in memory until it is written.
+- Druk allocates almost twice as much .NET memory as QuestPDF for a long report, and keeps the whole document in memory until it is written. Remembering 1024 short texts instead of 128 was tried: 5% less for the report, 3 to 5% more for an invoice and no change in time, so it stays as it is.
 - Without NativeAOT, most of the time of the first document is .NET compiling the library.
 - There was no quiet Linux or Windows machine for the comparison of speed, so it stands on one processor.

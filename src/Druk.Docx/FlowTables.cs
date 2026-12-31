@@ -12,7 +12,7 @@ internal sealed partial class Flow
     private int _tables; // how many tables it is in
 
     /// <summary>A cell that goes on in the rows below.</summary>
-    private readonly record struct Taken(Cell Cell, int Rows, int? Fill);
+    private readonly record struct Taken(Cell Cell, int Rows, int? Fill, Sides Padding);
 
     private void Table(Table table, Place place, double before, double after, bool next)
     {
@@ -79,13 +79,21 @@ internal sealed partial class Flow
             var top = Edge(rows[row].LineAbove ?? (row == 0 ? above : null));
             var bottom = Edge(end ? below : rows[row + 1].LineAbove);
             OpenRow(header, whole: true, 0);
+            // Word gives every cell of a row the largest room above and below that one of them asks for. So all say the smallest, and what is more stands inside.
+            double least = double.PositiveInfinity, lowest = double.PositiveInfinity;
+            foreach (var one in places[row])
+            {
+                var sides = builder.Padding(rows[row], one.Cell);
+                (least, lowest) = (Math.Min(least, sides.Top), Math.Min(lowest, sides.Bottom));
+            }
+            if (places[row].Count == 0) (least, lowest) = (table.Padding.Top, table.Padding.Bottom);
             var at = 0;
             for (var column = 0; column < grid.Length;)
             {
                 if (taken[column] is { Rows: > 0 } higher)
                 {
                     taken[column] = higher with { Rows = higher.Rows - 1 };
-                    Open(higher.Cell, "continue", new(null, null, higher.Rows == 1 ? bottom : null, null, null), higher.Fill);
+                    Open(higher.Cell, "continue", new(null, null, higher.Rows == 1 ? bottom : null, null, null), higher.Fill, higher.Padding with { Top = least, Bottom = lowest });
                     Cell(null, look.Cell(1, keep), keep);
                     part.End();
                     column += higher.Cell.Columns;
@@ -95,17 +103,18 @@ internal sealed partial class Flow
                 var (_, cell, index) = here;
                 _path.Add(new(name, row, nameof(TableRow.Cells), index));
                 var own = cell.Background is { } mine ? _notes.Solid(mine) : fill;
-                Open(cell, cell.Rows > 1 ? "restart" : null, new(top, null, cell.Rows == 1 ? bottom : null, null, null), own);
+                var padding = builder.Padding(rows[row], cell);
+                Open(cell, cell.Rows > 1 ? "restart" : null, new(top, null, cell.Rows == 1 ? bottom : null, null, null), own, padding with { Top = least, Bottom = lowest });
                 var around = header || table.Columns[column].Style is null ? look : columns[column].With(rows[row].Style);
-                var inside = around.With(cell.Style, cell.Align ?? table.Columns[column].Align).Cell(Sum(column, cell.Columns) / 20.0 - table.Padding.Across, keep);
+                var inside = around.With(cell.Style, cell.Align ?? table.Columns[column].Align).Cell(Sum(column, cell.Columns) / 20.0 - padding.Across, keep);
                 if (builder.Behind(zone, rows[row], row, here) is { } tail) inside = LineUp(inside, table.Columns[column].LineUpAt!.Value, tail);
-                Cell(cell.Content, inside with { Style = shared.Style(style, inside.Around.Style, 0) }, keep);
+                Cell(cell.Content, inside with { Style = shared.Style(style, inside.Around.Style, 0) }, keep, padding.Top - least, padding.Bottom - lowest);
                 part.End();
                 _path.RemoveAt(_path.Count - 1);
-                if (cell.Rows > 1) taken[column] = new(cell, cell.Rows - 1, own);
+                if (cell.Rows > 1) taken[column] = new(cell, cell.Rows - 1, own, padding);
                 column += cell.Columns;
 
-                void Open(Cell cell, string? merged, Box borders, int? fill) => OpenCell(Sum(column, cell.Columns), cell.Columns, merged, borders, fill, 0, cell.Vertical);
+                void Open(Cell cell, string? merged, Box borders, int? fill, Sides padding) => OpenCell(Sum(column, cell.Columns), cell.Columns, merged, borders, fill, table.Padding, padding, cell.Vertical);
             }
             part.End();
         }
@@ -153,7 +162,7 @@ internal sealed partial class Flow
         {
             _path.Add(new(nameof(Druk.Row.Items), i));
             var room = i < count - 1 ? gap : 0;
-            OpenCell(grid[i], 1, null, null, null, room, row.Align);
+            OpenCell(grid[i], 1, null, null, null, NoSides, NoSides with { Right = room }, row.Align);
             var (content, cell) = (row.Items[i]?.Content, place.Cell(widths[i] - room, next));
             if (content is Frame frame && frame.MinHeight < high) content = frame with { MinHeight = high };
             // A last part as wide as its text ends at the right edge. In Word the part is a little wider, or a number in it has fewer digits than there is room for.
@@ -310,7 +319,7 @@ internal sealed partial class Flow
         part.End();
     }
 
-    private void OpenCell(int width, int columns, string? merged, Box? borders, int? fill, double right, VerticalAlign align)
+    private void OpenCell(int width, int columns, string? merged, Box? borders, int? fill, Sides usual, Sides padding, VerticalAlign align)
     {
         part.Start("tc");
         part.Start("tcPr");
@@ -325,10 +334,13 @@ internal sealed partial class Flow
             part.End();
         }
         if (fill is { } colour) Shade(colour);
-        if (right > 0)
+        if (padding != usual)
         {
             part.Start("tcMar");
-            Twentieths("right", Lengths.Twips(right));
+            if (padding.Top != usual.Top) Twentieths("top", Lengths.Twips(padding.Top));
+            if (padding.Left != usual.Left) Twentieths("left", Lengths.Twips(padding.Left));
+            if (padding.Bottom != usual.Bottom) Twentieths("bottom", Lengths.Twips(padding.Bottom));
+            if (padding.Right != usual.Right) Twentieths("right", Lengths.Twips(padding.Right));
             part.End();
         }
         if (align is VerticalAlign.Middle or VerticalAlign.Bottom) part.Value("vAlign", align == VerticalAlign.Middle ? "center" : "bottom");
@@ -336,12 +348,12 @@ internal sealed partial class Flow
     }
 
     /// <summary>Writes what stands in a cell, which is a small body of its own.</summary>
-    private void Cell(Block? content, Place place, bool next)
+    private void Cell(Block? content, Place place, bool next, double above = 0, double below = 0)
     {
         var around = (_last, _room, _asked, _lastBox);
         (_last, _room, _asked, _lastBox) = (Written.Nothing, 0, false, null);
         _tables++;
-        if (content is not null) Block(content, place, 0, 0, next, false);
+        if (content is not null) Block(content, place, above, below, next, false);
         Finish(place, next);
         _tables--;
         (_last, _room, _asked, _lastBox) = around;

@@ -1,10 +1,10 @@
 namespace Druk.Layout;
 
 /// <summary>A cell whose place in the table is known.</summary>
-internal sealed record PlacedCell(int Row, int Column, int Rows, int Columns, Box? Content, Colour? Background, VerticalAlign Vertical)
+internal sealed record PlacedCell(int Row, int Column, int Rows, int Columns, Box? Content, Colour? Background, VerticalAlign Vertical, Sides Padding)
 {
     /// <summary>The height it needs.</summary>
-    public double Needs(Sides padding) => (Content?.Height ?? 0) + padding.Down;
+    public double Needs => (Content?.Height ?? 0) + Padding.Down;
 }
 
 /// <summary>What a whole row brings besides its cells.</summary>
@@ -32,12 +32,12 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
     private readonly RowLook[] _looks = looks;
 
     /// <summary>Rows as high as their cells need. What a cell over several rows lacks goes to the last of them.</summary>
-    public static double[] TopsFor(List<PlacedCell> cells, int rows, Sides padding)
+    public static double[] TopsFor(List<PlacedCell> cells, int rows)
     {
         var tops = new double[rows + 1];
         var wide = false;
         foreach (var cell in cells)
-            if (cell.Rows == 1) tops[cell.Row + 1] = Math.Max(tops[cell.Row + 1], cell.Needs(padding));
+            if (cell.Rows == 1) tops[cell.Row + 1] = Math.Max(tops[cell.Row + 1], cell.Needs);
             else wide = true;
         if (!wide)
         {
@@ -48,7 +48,7 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
         for (var row = 0; row < rows; row++)
         {
             tops[row + 1] += tops[row];
-            foreach (var cell in ending[row + 1]) tops[row + 1] = Math.Max(tops[row + 1], tops[cell.Row] + cell.Needs(padding));
+            foreach (var cell in ending[row + 1]) tops[row + 1] = Math.Max(tops[row + 1], tops[cell.Row] + cell.Needs);
         }
         return tops;
     }
@@ -66,19 +66,19 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
     public ReadOnlySpan<RowLook> Looks => _looks;
 
     /// <summary>The height they need when the empty room at the end of the last row is left out.</summary>
-    public double Least(Sides padding)
+    public double Least()
     {
         var least = tops[^2];
-        foreach (var cell in _cells) if (cell.Row + cell.Rows == Rows) least = Math.Max(least, tops[cell.Row] + (cell.Content?.Least ?? 0) + padding.Down);
+        foreach (var cell in _cells) if (cell.Row + cell.Rows == Rows) least = Math.Max(least, tops[cell.Row] + (cell.Content?.Least ?? 0) + cell.Padding.Down);
         return least;
     }
 
     /// <summary>The same with less empty room at the end.</summary>
-    public RowGroup Shorten(double height, Sides padding)
+    public RowGroup Shorten(double height)
     {
         var cells = Array.ConvertAll(_cells, cell =>
         {
-            var room = height - tops[cell.Row] - padding.Down;
+            var room = height - tops[cell.Row] - cell.Padding.Down;
             return cell.Row + cell.Rows == Rows && cell.Content is { } content && content.Height > room ? cell with { Content = content.Shorten(room) } : cell;
         });
         return new([.. tops.AsSpan(0, Rows), height], cells, _looks, KeepWithNext) { Begin = Begin, End = End, Level = Level, Parted = Parted };
@@ -88,7 +88,7 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
     /// Divides rows too high for a page, through the cells that reach over several. A row in which the page ends goes to the next one whole, unless it is too
     /// high for that as well. Null when not even a line fits.
     /// </summary>
-    public (RowGroup First, RowGroup After)? Split(double room, Sides padding)
+    public (RowGroup First, RowGroup After)? Split(double room)
     {
         var row = 0;
         while (row < Rows - 1 && tops[row + 1] <= room) row++;
@@ -122,18 +122,19 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
         if (within) looks[0] = looks[0] with { LineAbove = null };
         var middle = Math.Max(Begin, End - Rows + row + (within ? 1 : 0));
         return (new(within ? [.. tops.AsSpan(0, row + 1), room] : tops[..(row + 1)], [.. first], _looks[..(within ? row + 1 : row)], false) { Begin = Begin, End = middle, Level = Level, Parted = true },
-            new(TopsFor(rest, looks.Length, padding), [.. rest], looks, KeepWithNext) { Begin = middle, End = End, Level = Level, Parted = true });
+            new(TopsFor(rest, looks.Length), [.. rest], looks, KeepWithNext) { Begin = middle, End = End, Level = Level, Parted = true });
 
         // Whether the page may end inside the row, although it could end above it: when nothing that starts in the row suffers.
         bool Fits()
         {
-            var space = room - top - padding.Down;
-            if (space < 0) return false;
             for (var i = 0; i < _cells.Length; i++)
             {
-                if (_cells[i].Row != row || _cells[i].Content is not { } content) continue;
+                if (_cells[i].Row != row) continue;
+                var space = room - top - _cells[i].Padding.Down;
+                if (space < 0) return false;
+                if (_cells[i].Content is not { } content) continue;
                 if (content.Least <= space) halves[i] = RowBox.Halves(content, space);
-                else if (_cells[i].Needs(padding) > room && content.Split(space, false) is { } cut) halves[i] = (cut.First, cut.Rest);
+                else if (_cells[i].Needs > room && content.Split(space, false) is { } cut) halves[i] = (cut.First, cut.Rest);
                 else return false;
             }
             return true;
@@ -145,7 +146,7 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
             for (var i = 0; i < _cells.Length; i++)
             {
                 if (!which(_cells[i])) continue;
-                halves[i] = RowBox.Halves(_cells[i].Content, bottom - tops[_cells[i].Row] - padding.Down);
+                halves[i] = RowBox.Halves(_cells[i].Content, bottom - tops[_cells[i].Row] - _cells[i].Padding.Down);
                 any |= halves[i].Above is not null;
             }
             return any;
@@ -245,7 +246,6 @@ internal sealed class TableBox : Box
     /// <param name="force">Whether a row may be divided.</param>
     private Cut? DivideRows(double room, bool force)
     {
-        var padding = _look.Table.Padding;
         var y = HeaderHeight;
         var fits = 0;
         while (fits < _groups.Count && y + _groups[fits].Height <= room) y += _groups[fits++].Height;
@@ -253,17 +253,17 @@ internal sealed class TableBox : Box
         {
             // All rows fit, but not with the footer that ends the table.
             if (_look.Footer is null || fits == 0) return null;
-            if (fits == 1) return force && _groups[0].Split(_groups[0].Least(padding) - 0.01, padding) is { } two ? Halves(_groups.Before(0, two.First), _groups.After(1, two.After)) : null;
+            if (fits == 1) return force && _groups[0].Split(_groups[0].Least() - 0.01) is { } two ? Halves(_groups.Before(0, two.First), _groups.After(1, two.After)) : null;
             y -= _groups[--fits].Height;
         }
-        var shorter = fits + 1 < _groups.Count && y + _groups[fits].Least(padding) <= room ? _groups[fits].Shorten(room - y, padding) : null; // the page ends in the empty room at the end of it
+        var shorter = fits + 1 < _groups.Count && y + _groups[fits].Least() <= room ? _groups[fits].Shorten(room - y) : null; // the page ends in the empty room at the end of it
         var end = shorter is null ? fits : fits + 1;
         var at = end;
         while (at > 0 && _groups[at - 1].KeepWithNext) at--;
         if (at == 0 && force) at = end;
         if (at > fits) return Halves(_groups.Before(fits, shorter), _groups.After(at));
         if (at > 0) return Halves(_groups.Before(at), _groups.After(at));
-        return force && _groups[0].Split(room - HeaderHeight, padding) is { } cut ? Halves(_groups.Before(0, cut.First), _groups.After(1, cut.After)) : null;
+        return force && _groups[0].Split(room - HeaderHeight) is { } cut ? Halves(_groups.Before(0, cut.First), _groups.After(1, cut.After)) : null;
     }
 
     public override int Lines(int most)
@@ -288,12 +288,12 @@ internal sealed class TableBox : Box
         return null;
     }
 
-    protected override double LeastHeight() => _groups.Count == 0 || _footer is not null ? Height : Height - _groups[_groups.Count - 1].Height + _groups[_groups.Count - 1].Least(_look.Table.Padding);
+    protected override double LeastHeight() => _groups.Count == 0 || _footer is not null ? Height : Height - _groups[_groups.Count - 1].Height + _groups[_groups.Count - 1].Least();
 
     protected override Box Shortened(double height)
     {
         var last = _groups[_groups.Count - 1];
-        return Part(_groups.Before(_groups.Count - 1, last.Shorten(height - Height + last.Height, _look.Table.Padding)), _ends);
+        return Part(_groups.Before(_groups.Count - 1, last.Shorten(height - Height + last.Height)), _ends);
     }
 
     public override void Visit(Action<Box> see)
@@ -391,7 +391,6 @@ internal sealed class TableBox : Box
 
     private void DrawContents(Painter painter, double x, double y)
     {
-        var padding = _look.Table.Padding;
         if (_look.Header is { } header)
         {
             if (_look.Shown) painter.Aside(Painter.Repeated, () => DrawContents(header));
@@ -414,7 +413,7 @@ internal sealed class TableBox : Box
                 if (cell.Content is not { } content) continue;
                 var top = group.Tops[cell.Row];
                 var height = group.Tops[cell.Row + cell.Rows] - top;
-                painter.Place(cell.Vertical == VerticalAlign.Stretch ? content.Stretch(height - padding.Down) : content, x + _look.Edges[cell.Column] + padding.Left, y + top + padding.Top + RowBox.Lower(cell.Vertical, height - cell.Needs(padding)));
+                painter.Place(cell.Vertical == VerticalAlign.Stretch ? content.Stretch(height - cell.Padding.Down) : content, x + _look.Edges[cell.Column] + cell.Padding.Left, y + top + cell.Padding.Top + RowBox.Lower(cell.Vertical, height - cell.Needs));
             }
             y += group.Height;
         }
