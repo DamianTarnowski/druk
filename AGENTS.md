@@ -15,7 +15,7 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 
 `dotnet run --project tests/Druk.Tests -c Release -f net11.0`, and the same with `net10.0`.
 
-After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of golden.txt>` writes the new sums.
+After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of golden.txt>` writes the new sums. After one that is meant to alter what others can use: `DRUK_API=<full path of api.txt>` writes the new list. A line that is gone from it breaks somebody's program, so it goes into the changelog.
 
 The judges need Linux with qpdf, veraPDF, Poppler, Mustang and LibreOffice, some Python packages and a folder of fonts, both `.ttf` and `.otf`; the list is at the top of `eng/judge.py`:
 

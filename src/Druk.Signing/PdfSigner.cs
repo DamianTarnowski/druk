@@ -28,9 +28,9 @@ public static class PdfSigner
     /// <param name="pdf">The file, as <see cref="PdfResult.Done.Bytes"/> or an earlier <see cref="SigningResult.Done.Bytes"/> has it. It is not changed.</param>
     /// <param name="signer">Who signs.</param>
     /// <param name="options">What the signature says and where it stands.</param>
-    /// <param name="cancellationToken">Handed on to the functions of the signer and of the time stamp.</param>
+    /// <param name="ct">Handed on to the functions of the signer and of the time stamp.</param>
     /// <returns><see cref="SigningResult.Done"/> with the signed file or <see cref="SigningResult.Rejected"/> with the reason. An exception comes only from those functions, or when the work is called off.</returns>
-    public static async ValueTask<SigningResult> SignAsync(byte[] pdf, Signer signer, SignatureOptions? options = null, CancellationToken cancellationToken = default)
+    public static async ValueTask<SigningResult> SignAsync(byte[] pdf, Signer signer, SignatureOptions? options = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(pdf);
         ArgumentNullException.ThrowIfNull(signer);
@@ -44,14 +44,14 @@ public static class PdfSigner
             // The file has to be finished before it is signed, so a signature of the same length is made first, to know how much room it takes.
             var size = Cms.Write(signer, Cms.Attributes(new byte[HashLength(hash)], signer.Certificate), new byte[longest], null).Length;
             var draft = Draft.Make(pdf, options, size + (options.TimeStamp is null ? 0 : options.TimeStampRoom));
-            cancellationToken.ThrowIfCancellationRequested();
+            ct.ThrowIfCancellationRequested();
             var attributes = Cms.Attributes(draft.Hash(hash), signer.Certificate);
-            var signature = await signer.SignAsync(CryptographicOperations.HashData(hash, attributes), cancellationToken).ConfigureAwait(false);
+            var signature = await signer.SignAsync(CryptographicOperations.HashData(hash, attributes), ct).ConfigureAwait(false);
             ReadOnlyMemory<byte>? stamp = null;
             if (options.TimeStamp is { } ask)
             {
                 var digest = CryptographicOperations.HashData(hash, signature);
-                stamp = Cms.TimeStamp(await ask(Cms.TimeStampRequest(digest, hash), cancellationToken).ConfigureAwait(false), digest, hash);
+                stamp = Cms.TimeStamp(await ask(Cms.TimeStampRequest(digest, hash), ct).ConfigureAwait(false), digest, hash);
             }
             var cms = Cms.Write(signer, attributes, signature, stamp);
             var room = draft.Room;

@@ -1,0 +1,1452 @@
+# Druk
+
+enum Druk.Align
+  Left = 0
+  Centre = 1
+  Right = 2
+  Justify = 3
+
+struct Druk.Area
+  double Height { get; init; }
+  double Left { get; init; }
+  double Top { get; init; }
+  double Width { get; init; }
+  int Page { get; init; }
+  new(int Page, double Left, double Top, double Width, double Height)
+
+sealed class Druk.Attachment
+  AttachmentRole Role { get; init; }
+  DateTimeOffset? Modified { get; init; }
+  ReadOnlySpan<byte> Content { get; }
+  new(string fileName, string mediaType, ReadOnlySpan<byte> content)
+  static Attachment FacturX(ReadOnlySpan<byte> xml, FacturXProfile profile)
+  string FileName { get; }
+  string MediaType { get; }
+  string? Description { get; init; }
+
+enum Druk.AttachmentRole
+  Unspecified = 0
+  Source = 1
+  Data = 2
+  Alternative = 3
+  Supplement = 4
+
+sealed class Druk.Barcode : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  BarcodeKind Kind { get; init; }
+  Colour Colour { get; init; }
+  Colour? Background { get; init; }
+  TextStyle? Style { get; init; }
+  bool ShowText { get; init; }
+  double Height { get; init; }
+  double ModuleWidth { get; init; }
+  int? QuietZone { get; init; }
+  new(string Text, BarcodeKind Kind = Code128)
+  string Text { get; init; }
+  string? Description { get; init; }
+
+enum Druk.BarcodeKind
+  Code128 = 0
+  Gs1128 = 1
+  Ean13 = 2
+  Ean8 = 3
+
+abstract class Druk.Block
+  bool KeepTogether { get; init; }
+  bool KeepWithNext { get; init; }
+  double SpaceAfter { get; init; }
+  double SpaceBefore { get; init; }
+  int LinesBefore { get; init; }
+  static Block op_Implicit(string text)
+  string? Id { get; init; }
+
+abstract class Druk.Canvas : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  double? Width { get; init; }
+  protected abstract Drawing Draw(CanvasSpace space)
+  protected new()
+  string? Description { get; init; }
+
+sealed class Druk.CanvasSpace
+  Exception Refuse(string message)
+  TextStyle Style { get; }
+  double CapHeight(TextStyle? style = default)
+  double Depth(TextStyle? style = default)
+  double Measure(string text, TextStyle? style = default)
+  double Width { get; }
+  string? Language { get; }
+
+sealed class Druk.Cell
+  Align? Align { get; init; }
+  Block? Content { get; init; }
+  Colour? Background { get; init; }
+  TextStyle? Style { get; init; }
+  VerticalAlign Vertical { get; init; }
+  int Columns { get; init; }
+  int Rows { get; init; }
+  new(Block? Content)
+  static Cell op_Implicit(Block content)
+  static Cell op_Implicit(string? text)
+
+struct Druk.Colour
+  byte Blue { get; init; }
+  byte Green { get; init; }
+  byte Red { get; init; }
+  double Opacity { get; init; }
+  new(byte Red, byte Green, byte Blue, double Opacity = 1)
+  static Colour Black { get; }
+  static Colour Grey(byte shade)
+  static Colour Hex(string text)
+  static Colour White { get; }
+
+sealed class Druk.Column : Block, IEquatable<Block>
+  IReadOnlyList<Block> Blocks { get; }
+  TextStyle? Style { get; init; }
+  double Gap { get; init; }
+  new(params IReadOnlyList<Block> blocks)
+
+sealed class Druk.Contents : Block, IEquatable<Block>
+  IReadOnlyList<TextStyle> Styles { get; init; }
+  IReadOnlyList<double> LevelGaps { get; init; }
+  char Leader { get; init; }
+  double Gap { get; init; }
+  double Indent { get; init; }
+  int Levels { get; init; }
+  new()
+
+sealed class Druk.Document
+  DateTimeOffset? Created { get; init; }
+  IReadOnlyList<Attachment> Attachments { get; init; }
+  IReadOnlyList<FontFamily> Fallback { get; init; }
+  IReadOnlyList<HeadingNumber> HeadingNumbers { get; init; }
+  IReadOnlyList<HeadingSpace> HeadingSpaces { get; init; }
+  IReadOnlyList<TextStyle> Headings { get; init; }
+  PageSetup Page { get; init; }
+  PdfResult ToPdf(PdfOptions? options = default, CancellationToken ct = default)
+  TextStyle NoteStyle { get; init; }
+  TextStyle Style { get; init; }
+  double Gap { get; init; }
+  new()
+  required FontFamily Font { get; init; }
+  required IReadOnlyList<Block> Body { get; init; }
+  string? Author { get; init; }
+  string? Creator { get; init; }
+  string? Keywords { get; init; }
+  string? Language { get; init; }
+  string? Subject { get; init; }
+  string? Title { get; init; }
+
+sealed class Druk.Drawing : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  IReadOnlyList<Shape> Shapes { get; }
+  double CanvasHeight { get; }
+  double CanvasWidth { get; }
+  double? Height { get; init; }
+  double? Width { get; init; }
+  new(double canvasWidth, double canvasHeight, params IReadOnlyList<Shape> shapes)
+  static Drawing LoadSvg(ReadOnlySpan<byte> file)
+  static bool TryLoadSvg(ReadOnlySpan<byte> file, out Drawing? drawing, out string? problem, ICollection<string>? leftOut = default)
+  string? Description { get; init; }
+
+enum Druk.FacturXProfile
+  Minimum = 0
+  BasicWithoutLines = 1
+  Basic = 2
+  EN16931 = 3
+  Extended = 4
+  XRechnung = 5
+
+sealed class Druk.FirstThatFits : Block, IEquatable<Block>
+  IReadOnlyList<Block> Variants { get; }
+  double? MaxHeight { get; init; }
+  new(params IReadOnlyList<Block> variants)
+
+sealed class Druk.Font
+  Font At(params IReadOnlyList<(string, double)> places)
+  IReadOnlyList<FontAxis> Axes { get; }
+  bool Has(Rune character)
+  bool IsBold { get; }
+  bool IsItalic { get; }
+  static Font Load(ReadOnlySpan<byte> data)
+  static Font Load(ReadOnlySpan<byte> data, string name)
+  static IReadOnlyList<string> NamesIn(ReadOnlySpan<byte> data)
+  static bool TryLoad(ReadOnlySpan<byte> data, out Font? font, out string? problem)
+  static bool TryLoad(ReadOnlySpan<byte> data, string name, out Font? font, out string? problem)
+  string Name { get; }
+
+sealed class Druk.FontAxis
+  double Least { get; init; }
+  double Most { get; init; }
+  double Usual { get; init; }
+  new(string Tag, string Name, double Least, double Usual, double Most)
+  string Name { get; init; }
+  string Tag { get; init; }
+
+sealed class Druk.FontFamily
+  Font Regular { get; init; }
+  Font? Bold { get; init; }
+  Font? BoldItalic { get; init; }
+  Font? Italic { get; init; }
+  new(Font Regular)
+  static FontFamily Of(Font upright, Font? italic = default)
+
+enum Druk.FontFeatures
+  None = 0
+  Ligatures = 1
+  TabularFigures = 2
+  LiningFigures = 4
+  OldStyleFigures = 8
+  SmallCapitals = 16
+  SlashedZero = 32
+
+sealed class Druk.Footnote : Inline, IEquatable<Inline>
+  IReadOnlyList<Inline> Content { get; }
+  new(params IReadOnlyList<Inline> content)
+  string? Mark { get; init; }
+
+sealed class Druk.Frame : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  Block Content { get; init; }
+  Colour? Background { get; init; }
+  Line? Border { get; init; }
+  Line? LeftBar { get; init; }
+  Sides Padding { get; init; }
+  TextStyle? Style { get; init; }
+  double CornerRadius { get; init; }
+  double MinHeight { get; init; }
+  double? Width { get; init; }
+  new(Block Content)
+
+sealed class Druk.Heading : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  IReadOnlyList<Inline> Content { get; }
+  TextStyle? Style { get; init; }
+  bool Bookmark { get; init; }
+  bool Numbered { get; init; }
+  int Level { get; }
+  new(int level, params IReadOnlyList<Inline> content)
+
+sealed class Druk.HeadingNumber
+  bool Restarts { get; init; }
+  new(string Format)
+  static HeadingNumber op_Implicit(string format)
+  string Format { get; init; }
+
+sealed class Druk.HeadingSpace
+  double After { get; init; }
+  double Before { get; init; }
+  new(double Before, double After = 0)
+
+sealed class Druk.Hyphenation
+  static Hyphenation Load(string patterns, string exceptions = "", int left = 2, int right = 2)
+  string Divide(string word)
+
+sealed class Druk.Image : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  Picture Picture { get; init; }
+  double? Height { get; init; }
+  double? Width { get; init; }
+  new(Picture Picture)
+  string? Description { get; init; }
+
+abstract class Druk.Inline
+  static Inline op_Implicit(string text)
+
+sealed class Druk.InlineDrawing : Inline, IEquatable<Inline>
+  Drawing Drawing { get; init; }
+  double Depth { get; init; }
+  double? TextSize { get; init; }
+  new(Drawing Drawing, double Depth = 0)
+
+sealed class Druk.Leader : Inline, IEquatable<Inline>
+  TextStyle? Style { get; init; }
+  char Mark { get; init; }
+  new(char Mark = ., TextStyle? Style = default)
+
+struct Druk.Line
+  Colour Colour { get; init; }
+  double Width { get; init; }
+  new(double Width, Colour Colour)
+
+enum Druk.LineCap
+  Flat = 0
+  Round = 1
+  Square = 2
+
+enum Druk.LineJoin
+  Miter = 0
+  Round = 1
+  Bevel = 2
+
+sealed class Druk.Link : Inline, IEquatable<Inline>
+  IReadOnlyList<Inline> Content { get; }
+  TextStyle? Style { get; init; }
+  new(string target, params IReadOnlyList<Inline> content)
+  static bool IsAddress(string? text)
+  string Target { get; }
+
+sealed class Druk.List : Block, IEquatable<Block>
+  Func<int, string>? Marker { get; init; }
+  IReadOnlyList<Block> Items { get; }
+  TextStyle? Style { get; init; }
+  double Gap { get; init; }
+  double Indent { get; init; }
+  int Start { get; init; }
+  new(params IReadOnlyList<Block> items)
+  static string Letters(int number)
+  static string Numbers(int number)
+
+sealed class Druk.MultiColumn : Block, IEquatable<Block>
+  IReadOnlyList<Block> Blocks { get; }
+  Line? Line { get; init; }
+  TextStyle? Style { get; init; }
+  double ColumnGap { get; init; }
+  double Gap { get; init; }
+  int Count { get; init; }
+  new(int count, params IReadOnlyList<Block> blocks)
+
+sealed class Druk.NumberOf : Inline, IEquatable<Inline>
+  TextStyle? Style { get; init; }
+  new(string Id, TextStyle? Style = default)
+  string Id { get; init; }
+
+enum Druk.NumberStyle
+  Arabic = 0
+  LowerRoman = 1
+  UpperRoman = 2
+  LowerLetter = 3
+  UpperLetter = 4
+
+sealed class Druk.PageBreak : Block, IEquatable<Block>
+  PageSetup? Page { get; init; }
+  PageSide? Side { get; init; }
+  new(PageSetup? Page = default)
+
+sealed class Druk.PageCount : Inline, IEquatable<Inline>
+  TextStyle? Style { get; init; }
+  new(TextStyle? Style = default)
+
+sealed class Druk.PageNumber : Inline, IEquatable<Inline>
+  TextStyle? Style { get; init; }
+  new(TextStyle? Style = default)
+
+sealed class Druk.PageOf : Inline, IEquatable<Inline>
+  TextStyle? Style { get; init; }
+  new(string Id, TextStyle? Style = default)
+  string Id { get; init; }
+
+sealed class Druk.PageSetup
+  Block? Background { get; init; }
+  Block? EvenFooter { get; init; }
+  Block? EvenHeader { get; init; }
+  Block? FirstBackground { get; init; }
+  Block? FirstFooter { get; init; }
+  Block? FirstHeader { get; init; }
+  Block? Footer { get; init; }
+  Block? Header { get; init; }
+  NumberStyle Numbers { get; init; }
+  PageSetup Turned()
+  Sides Margins { get; init; }
+  Watermark? Watermark { get; init; }
+  bool Mirrored { get; init; }
+  double Gap { get; init; }
+  double Height { get; init; }
+  double Width { get; init; }
+  int? FirstNumber { get; init; }
+  new()
+  static PageSetup A4 { get; }
+  static PageSetup A5 { get; }
+  static PageSetup Letter { get; }
+
+enum Druk.PageSide
+  Right = 0
+  Left = 1
+
+abstract class Druk.Paint
+  static Paint op_Implicit(Colour colour)
+
+sealed class Druk.Paint.Linear : Paint, IEquatable<Paint>
+  IReadOnlyList<Paint.Stop> Stops { get; }
+  Transform Transform { get; init; }
+  double X1 { get; }
+  double X2 { get; }
+  double Y1 { get; }
+  double Y2 { get; }
+  new(double x1, double y1, double x2, double y2, params IReadOnlyList<Paint.Stop> stops)
+
+sealed class Druk.Paint.Radial : Paint, IEquatable<Paint>
+  IReadOnlyList<Paint.Stop> Stops { get; }
+  Shape.Point? Focus { get; init; }
+  Transform Transform { get; init; }
+  double Radius { get; }
+  double X { get; }
+  double Y { get; }
+  new(double x, double y, double radius, params IReadOnlyList<Paint.Stop> stops)
+
+sealed class Druk.Paint.Solid : Paint, IEquatable<Paint>
+  Colour Colour { get; init; }
+  new(Colour Colour)
+
+struct Druk.Paint.Stop
+  Colour Colour { get; init; }
+  double Offset { get; init; }
+  new(double Offset, Colour Colour)
+
+sealed class Druk.Paragraph : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  IReadOnlyList<Inline> Content { get; }
+  TextStyle? Style { get; init; }
+  double FirstLineIndent { get; init; }
+  int LinesTogether { get; init; }
+  int? MaxLines { get; init; }
+  new(params IReadOnlyList<Inline> content)
+  string? StyleName { get; init; }
+
+sealed class Druk.PdfOptions
+  PdfStandard Standard { get; init; }
+  Rune? Replacement { get; init; }
+  bool Accessible { get; init; }
+  bool ShowBlocks { get; init; }
+  bool ShowBookmarks { get; init; }
+  int MaxPages { get; init; }
+  new()
+  string? Password { get; init; }
+  virtual string ToString()
+
+enum Druk.PdfRejection
+  MissingCharacter = 0
+  MissingFont = 1
+  DamagedFont = 2
+  TooLarge = 3
+  WrongTable = 4
+  WrongLink = 5
+  Misplaced = 6
+  WrongNumber = 7
+  TooMuchForQrCode = 8
+  TooManyPages = 9
+  TooMuchWork = 10
+  WrongAttachment = 11
+  WrongBarcode = 12
+  CannotDraw = 13
+  WrongPassword = 14
+  UnknownScript = 15
+  NotAccessible = 16
+
+abstract class Druk.PdfResult
+
+sealed class Druk.PdfResult.Done : PdfResult, IEquatable<PdfResult>
+  IReadOnlyDictionary<string, IReadOnlyList<Area>> Areas { get; init; }
+  IReadOnlyDictionary<string, int> Places { get; init; }
+  IReadOnlyList<Rune> Replaced { get; init; }
+  IReadOnlyList<string> Shortened { get; init; }
+  byte[] Bytes { get; init; }
+  int Pages { get; init; }
+  new(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<Rune> Replaced)
+
+sealed class Druk.PdfResult.Rejected : PdfResult, IEquatable<PdfResult>
+  IReadOnlyList<PdfResult.Rejected> Others { get; init; }
+  PdfRejection Reason { get; init; }
+  new(PdfRejection Reason, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+enum Druk.PdfStandard
+  Pdf17 = 0
+  PdfA2b = 1
+  PdfA2u = 2
+  PdfA3b = 3
+  PdfA3u = 4
+  PdfA2a = 5
+  PdfA3a = 6
+
+sealed class Druk.Pen
+  IReadOnlyList<double> Dashes { get; init; }
+  LineCap Cap { get; init; }
+  LineJoin Join { get; init; }
+  Paint Paint { get; init; }
+  double DashStart { get; init; }
+  double MiterLimit { get; init; }
+  double Width { get; init; }
+  new(double Width, Paint Paint)
+  static Pen op_Implicit(Line line)
+
+sealed class Druk.Picture
+  const int MaxPixels = 100000000
+  int Height { get; }
+  int Width { get; }
+  static Picture FromPixels(int width, int height, ReadOnlySpan<byte> rgba)
+  static Picture Load(ReadOnlySpan<byte> file)
+  static bool TryLoad(ReadOnlySpan<byte> file, out Picture? picture, out string? problem)
+
+sealed class Druk.QrCode : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  Colour Colour { get; init; }
+  Colour? Background { get; init; }
+  QrCorrection Correction { get; init; }
+  double Size { get; init; }
+  int QuietZone { get; init; }
+  new(string Text)
+  string Text { get; init; }
+  string? Description { get; init; }
+
+enum Druk.QrCorrection
+  Low = 0
+  Medium = 1
+  Quartile = 2
+  High = 3
+
+sealed class Druk.Row : Block, IEquatable<Block>
+  IReadOnlyList<RowItem> Items { get; }
+  VerticalAlign Align { get; init; }
+  double Gap { get; init; }
+  new(params IReadOnlyList<RowItem> items)
+
+sealed class Druk.RowItem
+  Block Content { get; init; }
+  Width Width { get; init; }
+  new(Block Content, Width Width)
+  static RowItem op_Implicit(Block content)
+  static RowItem op_Implicit(string text)
+
+sealed class Druk.Rule : Block, IEquatable<Block>
+  Align? Align { get; init; }
+  Line Line { get; init; }
+  double? Width { get; init; }
+  new(Line Line)
+
+sealed class Druk.RunningTitle : Inline, IEquatable<Inline>
+  TextStyle? Style { get; init; }
+  bool Last { get; init; }
+  int Level { get; init; }
+  new(int Level = 1, TextStyle? Style = default)
+
+abstract class Druk.Shape
+
+sealed class Druk.Shape.Ellipse : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+  double RadiusX { get; init; }
+  double RadiusY { get; init; }
+  double X { get; init; }
+  double Y { get; init; }
+  new(double X, double Y, double RadiusX, double RadiusY)
+  new(double x, double y, double radius)
+
+abstract class Druk.Shape.Figure : Shape, IEquatable<Shape>
+  Paint? Fill { get; init; }
+  Pen? Stroke { get; init; }
+  bool EvenOdd { get; init; }
+
+sealed class Druk.Shape.Group : Shape, IEquatable<Shape>
+  IReadOnlyList<Shape> Shapes { get; }
+  Shape.Figure? Clip { get; init; }
+  Transform Transform { get; init; }
+  double Opacity { get; init; }
+  new(params IReadOnlyList<Shape> shapes)
+
+sealed class Druk.Shape.Label : Shape, IEquatable<Shape>
+  Align Anchor { get; init; }
+  TextStyle? Style { get; init; }
+  VerticalAlign Vertical { get; init; }
+  double X { get; init; }
+  double Y { get; init; }
+  double? MaxWidth { get; init; }
+  new(string Text, double X, double Y)
+  string Text { get; init; }
+
+sealed class Druk.Shape.Line : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+  double X1 { get; init; }
+  double X2 { get; init; }
+  double Y1 { get; init; }
+  double Y2 { get; init; }
+  new(double X1, double Y1, double X2, double Y2)
+
+sealed class Druk.Shape.Path : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+  IReadOnlyList<Shape.Step> Steps { get; }
+  new(params IReadOnlyList<Shape.Step> steps)
+  static Shape.Path Parse(string text)
+
+struct Druk.Shape.Point
+  double X { get; init; }
+  double Y { get; init; }
+  new(double X, double Y)
+  static Shape.Point op_Implicit((double, double) place)
+
+sealed class Druk.Shape.Polyline : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+  IReadOnlyList<Shape.Point> Points { get; }
+  bool Closed { get; init; }
+  new(params IReadOnlyList<Shape.Point> points)
+
+sealed class Druk.Shape.Rectangle : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+  double CornerRadius { get; init; }
+  double Height { get; init; }
+  double Width { get; init; }
+  double X { get; init; }
+  double Y { get; init; }
+  new(double X, double Y, double Width, double Height)
+
+struct Druk.Shape.Step
+  static Shape.Step Close { get; }
+  static Shape.Step Curve(double x1, double y1, double x2, double y2, double x, double y)
+  static Shape.Step Line(double x, double y)
+  static Shape.Step Move(double x, double y)
+
+struct Druk.Sides
+  double Bottom { get; init; }
+  double Left { get; init; }
+  double Right { get; init; }
+  double Top { get; init; }
+  new(double Left, double Top, double Right, double Bottom)
+  new(double all)
+  new(double horizontal, double vertical)
+  static Sides op_Implicit(double all)
+
+sealed class Druk.Spacer : Block, IEquatable<Block>
+  double Height { get; init; }
+  new(double Height)
+
+sealed class Druk.Table : Block, IEquatable<Block>
+  Colour? FooterBackground { get; init; }
+  Colour? HeaderBackground { get; init; }
+  Colour? Stripe { get; init; }
+  Func<TablePart, IReadOnlyList<TableRow>>? Footer { get; init; }
+  IReadOnlyList<TableColumn> Columns { get; }
+  IReadOnlyList<TableRow> Header { get; init; }
+  IReadOnlyList<TableRow> Rows { get; init; }
+  Line? BottomLine { get; init; }
+  Line? ColumnLine { get; init; }
+  Line? FooterLine { get; init; }
+  Line? HeaderLine { get; init; }
+  Line? Outline { get; init; }
+  Line? RowLine { get; init; }
+  Line? TopLine { get; init; }
+  Sides Padding { get; init; }
+  TextStyle FooterStyle { get; init; }
+  TextStyle HeaderStyle { get; init; }
+  TextStyle? Style { get; init; }
+  new(params IReadOnlyList<TableColumn> columns)
+
+sealed class Druk.TableColumn
+  Align Align { get; init; }
+  TextStyle? Style { get; init; }
+  Width Width { get; init; }
+  bool NamesRows { get; init; }
+  char? LineUpAt { get; init; }
+  new(Width Width, Align Align = Left)
+  static TableColumn op_Implicit(Width width)
+  static TableColumn op_Implicit(double points)
+
+struct Druk.TablePart
+  Range Before { get; }
+  Range Rows { get; }
+  Range SoFar { get; }
+  bool IsLast { get; init; }
+  int End { get; init; }
+  int First { get; init; }
+  new(int First, int End, bool IsLast)
+
+sealed class Druk.TableRow
+  Colour? Background { get; init; }
+  IReadOnlyList<Cell> Cells { get; }
+  Line? LineAbove { get; init; }
+  TextStyle? Style { get; init; }
+  bool KeepWithNext { get; init; }
+  bool KeepWithPrevious { get; init; }
+  int GroupLevel { get; init; }
+  new(params IReadOnlyList<Cell> cells)
+
+sealed class Druk.Text : Inline, IEquatable<Inline>
+  TextStyle? Style { get; init; }
+  new(string Value, TextStyle? Style = default)
+  string Value { get; init; }
+
+enum Druk.TextScript
+  Normal = 0
+  Superscript = 1
+  Subscript = 2
+
+sealed class Druk.TextStyle
+  Colour? Colour { get; init; }
+  FontFamily? Font { get; init; }
+  FontFeatures? Features { get; init; }
+  Hyphenation? Hyphenation { get; init; }
+  TextScript? Script { get; init; }
+  TextStyle Over(TextStyle under)
+  bool? Bold { get; init; }
+  bool? Italic { get; init; }
+  bool? Strike { get; init; }
+  bool? Unbroken { get; init; }
+  bool? Underline { get; init; }
+  double? LetterSpacing { get; init; }
+  double? LineHeight { get; init; }
+  double? Rise { get; init; }
+  double? Size { get; init; }
+  new()
+  static TextStyle Emphasis { get; }
+  static TextStyle Strong { get; }
+  static TextStyle Subscript { get; }
+  static TextStyle Superscript { get; }
+  string? Language { get; init; }
+
+struct Druk.Transform
+  Transform Then(Transform next)
+  double A { get; init; }
+  double B { get; init; }
+  double C { get; init; }
+  double D { get; init; }
+  double E { get; init; }
+  double F { get; init; }
+  new(double A, double B, double C, double D, double E, double F)
+  static Transform Move(double x, double y)
+  static Transform None { get; }
+  static Transform Scale(double size)
+  static Transform Scale(double x, double y)
+  static Transform Turn(double degrees, double x = 0, double y = 0)
+
+static class Druk.Units
+  static double Cm(double centimetres)
+  static double Inches(double inches)
+  static double Mm(double millimetres)
+
+enum Druk.VerticalAlign
+  Top = 0
+  Middle = 1
+  Bottom = 2
+  Stretch = 3
+
+sealed class Druk.Watermark
+  TextStyle Style { get; init; }
+  bool Over { get; init; }
+  double Angle { get; init; }
+  new(string Text)
+  string Text { get; init; }
+
+struct Druk.Width
+  Width AtLeast(double points)
+  Width AtMost(double points)
+  static Width Auto { get; }
+  static Width Points(double points)
+  static Width Share(double parts = 1)
+  static Width op_Implicit(double points)
+
+# Druk.Charts
+
+sealed class Druk.Charts.Axis
+  Func<double, string>? Format { get; init; }
+  bool Hidden { get; init; }
+  double? From { get; init; }
+  double? Step { get; init; }
+  double? To { get; init; }
+  new()
+
+sealed class Druk.Charts.Bars : Series, IEquatable<Series>
+  Colour? BelowZero { get; init; }
+  int? Highlight { get; init; }
+  new(string name, IReadOnlyList<double> values)
+
+sealed class Druk.Charts.Chart : Canvas, IEquatable<Block>, IEquatable<Canvas>
+  Axis Axis { get; init; }
+  Func<double, string>? Format { get; init; }
+  IReadOnlyList<Limit> Limits { get; init; }
+  IReadOnlyList<Series> Series { get; }
+  IReadOnlyList<string> Names { get; }
+  Labels Labels { get; init; }
+  Look Look { get; init; }
+  bool Sideways { get; init; }
+  bool Stacked { get; init; }
+  double? Height { get; init; }
+  new(IReadOnlyList<string> names, params IReadOnlyList<Series> series)
+  protected virtual Drawing Draw(CanvasSpace space)
+
+enum Druk.Charts.Labels
+  Key = 0
+  None = 1
+  All = 2
+
+sealed class Druk.Charts.Limit
+  Colour? Colour { get; init; }
+  double Value { get; init; }
+  new(string Name, double Value)
+  string Name { get; init; }
+
+sealed class Druk.Charts.Look
+  Colour Base { get; init; }
+  Colour Grid { get; init; }
+  Colour Paper { get; init; }
+  IReadOnlyList<Colour> Colours { get; init; }
+  TextStyle Small { get; init; }
+  TextStyle Value { get; init; }
+  double BarWidth { get; init; }
+  double LineWidth { get; init; }
+  new()
+
+sealed class Druk.Charts.Part
+  Colour? Colour { get; init; }
+  double Value { get; init; }
+  new(string Name, double Value)
+  string Name { get; init; }
+
+abstract class Druk.Charts.Series
+  Colour? Colour { get; init; }
+  IReadOnlyList<double> Values { get; }
+  string Name { get; }
+
+sealed class Druk.Charts.Shares : Canvas, IEquatable<Block>, IEquatable<Canvas>
+  Func<double, string>? Format { get; init; }
+  IReadOnlyList<Part> Parts { get; }
+  Look Look { get; init; }
+  bool OnlyPercent { get; init; }
+  double Size { get; init; }
+  new(params IReadOnlyList<Part> parts)
+  protected virtual Drawing Draw(CanvasSpace space)
+  string? Middle { get; init; }
+
+sealed class Druk.Charts.Sparkline : Canvas, IEquatable<Block>, IEquatable<Canvas>
+  Colour Colour { get; init; }
+  IReadOnlyList<double> Values { get; }
+  double Height { get; init; }
+  double LineWidth { get; init; }
+  new(IReadOnlyList<double> values)
+  protected virtual Drawing Draw(CanvasSpace space)
+
+sealed class Druk.Charts.Trend : Series, IEquatable<Series>
+  bool Dashed { get; init; }
+  bool Filled { get; init; }
+  new(string name, IReadOnlyList<double> values)
+
+# Druk.Docx
+
+sealed class Druk.DocxChange
+  DocxChangeKind Kind { get; init; }
+  int Count { get; init; }
+  new(DocxChangeKind Kind, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+enum Druk.DocxChangeKind
+  Character = 0
+  Font = 1
+  Opacity = 2
+  Size = 3
+  LineHeight = 4
+  LinesTogether = 5
+  Indent = 6
+  RoundedCorners = 7
+  Width = 8
+  Numbering = 9
+  Watermark = 10
+  Background = 11
+  Language = 12
+  Attachment = 13
+  Leader = 14
+  MaxLines = 15
+  LineUp = 16
+  Hyphenation = 17
+  TableFooter = 18
+  GroupHeading = 19
+  RunningTitle = 20
+  Columns = 21
+  Margins = 22
+
+static class Druk.DocxExport
+  static DocxResult ToDocx(this Document document, DocxOptions? options = default, CancellationToken ct = default)
+
+sealed class Druk.DocxOptions
+  IReadOnlyDictionary<string, string> FontNames { get; init; }
+  IReadOnlyDictionary<string, string> Substitutes { get; init; }
+  int MaxPages { get; init; }
+  new()
+
+enum Druk.DocxRejection
+  MissingFont = 0
+  DamagedFont = 1
+  TooLarge = 2
+  WrongTable = 3
+  WrongLink = 4
+  Misplaced = 5
+  WrongNumber = 6
+  TooMuchForQrCode = 7
+  TooMuchWork = 8
+  WrongBarcode = 9
+  CannotDraw = 10
+
+abstract class Druk.DocxResult
+
+sealed class Druk.DocxResult.Done : DocxResult, IEquatable<DocxResult>
+  IReadOnlyList<DocxChange> Changes { get; init; }
+  byte[] Bytes { get; init; }
+  new(byte[] Bytes, IReadOnlyList<DocxChange> Changes)
+
+sealed class Druk.DocxResult.Rejected : DocxResult, IEquatable<DocxResult>
+  DocxRejection Reason { get; init; }
+  new(DocxRejection Reason, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+# Druk.Fonts.Emoji
+
+static class Druk.Fonts.Noto
+  static FontFamily Emoji { get; }
+
+# Druk.Fonts.Liberation
+
+static class Druk.Fonts.Liberation
+  static FontFamily Mono { get; }
+  static FontFamily Sans { get; }
+  static FontFamily Serif { get; }
+
+# Druk.Hyphenation
+
+static class Druk.Hyphenations
+  static Hyphenation Dutch { get; }
+  static Hyphenation EnglishAmerican { get; }
+  static Hyphenation EnglishBritish { get; }
+  static Hyphenation French { get; }
+  static Hyphenation German { get; }
+  static Hyphenation Italian { get; }
+  static Hyphenation Lithuanian { get; }
+  static Hyphenation Polish { get; }
+  static Hyphenation Portuguese { get; }
+  static Hyphenation Slovak { get; }
+  static Hyphenation Spanish { get; }
+  static Hyphenation Ukrainian { get; }
+  static Hyphenation? For(string? language)
+
+# Druk.Invoices
+
+sealed class Druk.EarlierInvoice
+  DateOnly? Issued { get; init; }
+  new(string Number, DateOnly? Issued = default)
+  string Number { get; init; }
+
+sealed class Druk.EarlyPayment
+  decimal Percent { get; init; }
+  int Days { get; init; }
+  new(int Days, decimal Percent)
+
+sealed class Druk.ElectronicAddress
+  new(string Value, string Scheme = "EM")
+  string Scheme { get; init; }
+  string Value { get; init; }
+
+sealed class Druk.Invoice
+  DateOnly? Delivered { get; init; }
+  DateOnly? Due { get; init; }
+  IReadOnlyList<EarlierInvoice> Earlier { get; init; }
+  IReadOnlyList<EarlyPayment> EarlyPayments { get; init; }
+  IReadOnlyList<InvoiceAdjustment> Discounts { get; init; }
+  IReadOnlyList<InvoiceAdjustment> Surcharges { get; init; }
+  IReadOnlyList<string> Notes { get; init; }
+  InvoiceKind Kind { get; init; }
+  InvoicePayment? Payment { get; init; }
+  InvoicePeriod? Period { get; init; }
+  InvoicePlace? DeliveredTo { get; init; }
+  InvoiceResult Check(FacturXProfile profile = EN16931)
+  decimal Paid { get; init; }
+  new()
+  required DateOnly Issued { get; init; }
+  required IReadOnlyList<InvoiceLine> Lines { get; init; }
+  required InvoiceParty Buyer { get; init; }
+  required InvoiceParty Seller { get; init; }
+  required string Number { get; init; }
+  string Currency { get; init; }
+  string? BuyerReference { get; init; }
+  string? ContractNumber { get; init; }
+  string? OrderNumber { get; init; }
+  string? Terms { get; init; }
+
+sealed class Druk.InvoiceAddress
+  new(string Street, string PostCode, string City, string Country)
+  string City { get; init; }
+  string Country { get; init; }
+  string PostCode { get; init; }
+  string Street { get; init; }
+  string? Region { get; init; }
+  string? SecondLine { get; init; }
+
+sealed class Druk.InvoiceAdjustment
+  Vat? Vat { get; init; }
+  decimal Amount { get; }
+  decimal? Base { get; }
+  decimal? Percent { get; }
+  new(string reason, decimal amount)
+  static InvoiceAdjustment OfPercent(string reason, decimal percent, decimal of)
+  string Reason { get; }
+
+sealed class Druk.InvoiceContact
+  new(string? Name, string? Phone, string? Email)
+  string? Email { get; init; }
+  string? Name { get; init; }
+  string? Phone { get; init; }
+
+enum Druk.InvoiceKind
+  Invoice = 0
+  Correction = 1
+  CreditNote = 2
+
+sealed class Druk.InvoiceLabels
+  Func<DateOnly, string> Date { get; init; }
+  IReadOnlyDictionary<string, string> Units { get; init; }
+  bool CurrencyFirst { get; init; }
+  char DecimalMark { get; init; }
+  new()
+  static InvoiceLabels English { get; }
+  static InvoiceLabels French { get; }
+  static InvoiceLabels German { get; }
+  static InvoiceLabels Polish { get; }
+  string Buyer { get; init; }
+  string BuyerItemNumber { get; init; }
+  string BuyerReference { get; init; }
+  string Card { get; init; }
+  string CarriedForward { get; init; }
+  string Cash { get; init; }
+  string Contract { get; init; }
+  string Correction { get; init; }
+  string CreditNote { get; init; }
+  string CustomerNumber { get; init; }
+  string Data { get; init; }
+  string Delivered { get; init; }
+  string DeliveredTo { get; init; }
+  string DirectDebit { get; init; }
+  string Due { get; init; }
+  string Earlier { get; init; }
+  string EarlyPayment { get; init; }
+  string Exempt { get; init; }
+  string ExportNote { get; init; }
+  string Gross { get; init; }
+  string GroupMark { get; init; }
+  string Holder { get; init; }
+  string Invoice { get; init; }
+  string Issued { get; init; }
+  string Item { get; init; }
+  string ItemNumber { get; init; }
+  string Language { get; init; }
+  string Net { get; init; }
+  string Order { get; init; }
+  string OutOfScopeNote { get; init; }
+  string Page { get; init; }
+  string Paid { get; init; }
+  string Payment { get; init; }
+  string PaymentCode { get; init; }
+  string PercentSign { get; init; }
+  string Period { get; init; }
+  string Price { get; init; }
+  string Quantity { get; init; }
+  string Rate { get; init; }
+  string Reference { get; init; }
+  string RegistrationNumber { get; init; }
+  string ReverseCharge { get; init; }
+  string ReverseChargeNote { get; init; }
+  string Seller { get; init; }
+  string Sum { get; init; }
+  string SupplierNumber { get; init; }
+  string TaxNumber { get; init; }
+  string ToPay { get; init; }
+  string ToRefund { get; init; }
+  string Vat { get; init; }
+  string VatNumber { get; init; }
+  string WithinEUNote { get; init; }
+
+sealed class Druk.InvoiceLine
+  IReadOnlyList<InvoiceAdjustment> Discounts { get; init; }
+  IReadOnlyList<InvoiceAdjustment> Surcharges { get; init; }
+  InvoicePeriod? Period { get; init; }
+  Vat Vat { get; init; }
+  decimal Price { get; init; }
+  decimal PriceFor { get; init; }
+  decimal Quantity { get; init; }
+  new(string Name, decimal Quantity, decimal Price, Vat Vat)
+  string Name { get; init; }
+  string Unit { get; init; }
+  string? BuyerItemNumber { get; init; }
+  string? Description { get; init; }
+  string? Gtin { get; init; }
+  string? ItemNumber { get; init; }
+  string? Note { get; init; }
+
+sealed class Druk.InvoiceLook
+  Block? Logo { get; init; }
+  Colour Accent { get; init; }
+  InvoiceLabels Labels { get; init; }
+  bool ShowPaymentCode { get; init; }
+  double LogoWidth { get; init; }
+  new()
+
+sealed class Druk.InvoiceParty
+  ElectronicAddress? ElectronicAddress { get; init; }
+  InvoiceAddress Address { get; init; }
+  InvoiceContact? Contact { get; init; }
+  new(string Name, InvoiceAddress Address)
+  string Name { get; init; }
+  string? LegalNotice { get; init; }
+  string? Number { get; init; }
+  string? RegistrationNumber { get; init; }
+  string? TaxNumber { get; init; }
+  string? VatNumber { get; init; }
+
+abstract class Druk.InvoicePayment
+
+sealed class Druk.InvoicePayment.Card : InvoicePayment, IEquatable<InvoicePayment>
+  new(string LastDigits)
+  string LastDigits { get; init; }
+
+sealed class Druk.InvoicePayment.Cash : InvoicePayment, IEquatable<InvoicePayment>
+  new()
+
+sealed class Druk.InvoicePayment.DirectDebit : InvoicePayment, IEquatable<InvoicePayment>
+  new(string Mandate, string CreditorId, string Iban)
+  string CreditorId { get; init; }
+  string Iban { get; init; }
+  string Mandate { get; init; }
+
+sealed class Druk.InvoicePayment.Transfer : InvoicePayment, IEquatable<InvoicePayment>
+  new(string Iban)
+  string Iban { get; init; }
+  string? Bic { get; init; }
+  string? Holder { get; init; }
+  string? Reference { get; init; }
+
+struct Druk.InvoicePeriod
+  DateOnly From { get; init; }
+  DateOnly To { get; init; }
+  new(DateOnly From, DateOnly To)
+
+sealed class Druk.InvoicePlace
+  InvoiceAddress Address { get; init; }
+  new(InvoiceAddress Address, string? Name = default)
+  string? Name { get; init; }
+
+sealed class Druk.InvoiceProblem
+  new(string Where, string Message, string? Rule = default)
+  string Message { get; init; }
+  string Where { get; init; }
+  string? Rule { get; init; }
+  virtual string ToString()
+
+abstract class Druk.InvoiceResult
+
+sealed class Druk.InvoiceResult.Done : InvoiceResult, IEquatable<InvoiceResult>
+  Attachment Attachment { get; }
+  Document ToDocument(FontFamily font, InvoiceLook? look = default)
+  FacturXProfile Profile { get; }
+  IReadOnlyList<Block> ToBlocks(InvoiceLook? look = default)
+  Invoice Invoice { get; }
+  InvoiceTotals Totals { get; }
+  byte[] Xml { get; }
+  string? PaymentCode { get; }
+
+sealed class Druk.InvoiceResult.Rejected : InvoiceResult, IEquatable<InvoiceResult>
+  IReadOnlyList<InvoiceProblem> Problems { get; }
+
+sealed class Druk.InvoiceTotals
+  IReadOnlyList<VatTotal> Vat { get; }
+  IReadOnlyList<decimal> LineNets { get; }
+  decimal Discounts { get; }
+  decimal Gross { get; }
+  decimal Lines { get; }
+  decimal Net { get; }
+  decimal Paid { get; }
+  decimal Surcharges { get; }
+  decimal Tax { get; }
+  decimal ToPay { get; }
+
+static class Druk.InvoiceUnit
+  const string CubicMetre = "MTQ"
+  const string Day = "DAY"
+  const string Gram = "GRM"
+  const string Hour = "HUR"
+  const string Kilogram = "KGM"
+  const string Kilometre = "KMT"
+  const string KilowattHour = "KWH"
+  const string Litre = "LTR"
+  const string LumpSum = "LS"
+  const string Metre = "MTR"
+  const string Minute = "MIN"
+  const string Month = "MON"
+  const string One = "C62"
+  const string Piece = "H87"
+  const string Set = "SET"
+  const string SquareMetre = "MTK"
+  const string Tonne = "TNE"
+  const string Week = "WEE"
+  const string Year = "ANN"
+
+static class Druk.TransferCode
+  static string? InEuros(string name, string iban, decimal amount, string reference, string? bic = default)
+  static string? InZlotys(string name, string iban, decimal amount, string title, string? taxNumber = default)
+
+abstract class Druk.Vat
+  decimal Rate { get; }
+
+sealed class Druk.Vat.Exempt : Vat, IEquatable<Vat>
+  new(string Reason, string? Code = default)
+  string Reason { get; init; }
+  string? Code { get; init; }
+
+sealed class Druk.Vat.Export : Vat, IEquatable<Vat>
+  new()
+
+sealed class Druk.Vat.OutOfScope : Vat, IEquatable<Vat>
+  new(string? Reason = default)
+  string? Reason { get; init; }
+
+sealed class Druk.Vat.ReverseCharge : Vat, IEquatable<Vat>
+  new()
+
+sealed class Druk.Vat.Standard : Vat, IEquatable<Vat>
+  decimal Percent { get; init; }
+  new(decimal Percent)
+
+sealed class Druk.Vat.WithinEU : Vat, IEquatable<Vat>
+  new()
+
+sealed class Druk.Vat.Zero : Vat, IEquatable<Vat>
+  new()
+
+sealed class Druk.VatTotal
+  Vat Vat { get; init; }
+  decimal Net { get; init; }
+  decimal Tax { get; init; }
+  new(Vat Vat, decimal Net, decimal Tax)
+
+# Druk.Markdown
+
+delegate Druk.FormulaReader
+  virtual InlineDrawing? Invoke(string source, bool alone, out string? problem)
+
+static class Druk.Markdown
+  static IReadOnlyList<Block> Read(string text, MarkdownLook? look = default)
+  static IReadOnlyList<Block> Read(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
+
+sealed class Druk.MarkdownLook
+  (string, string) Tasks { get; init; }
+  Colour? CodeBackground { get; init; }
+  FormulaReader? Formulas { get; init; }
+  Func<Table, Table>? Table { get; init; }
+  Func<string, string, Block?>? Fenced { get; init; }
+  Func<string, string, Block?>? Picture { get; init; }
+  Line Rule { get; init; }
+  Line? QuoteBar { get; init; }
+  TextStyle Code { get; init; }
+  TextStyle Link { get; init; }
+  TextStyle Quote { get; init; }
+  double Gap { get; init; }
+  int FirstLevel { get; init; }
+  new()
+  string Bullet { get; init; }
+  string IdPrefix { get; init; }
+
+# Druk.Math
+
+sealed class Druk.Formula
+  Drawing Drawing { get; }
+  double Depth { get; }
+  double Height { get; }
+  double Width { get; }
+  static Font DefaultFont { get; }
+  static Formula Read(string source, FormulaOptions? options = default)
+  static bool TryRead(string source, FormulaOptions? options, out Formula? formula, out string? problem)
+  string Source { get; }
+
+sealed class Druk.FormulaOptions
+  Colour Colour { get; init; }
+  Font? Font { get; init; }
+  FontFamily? Words { get; init; }
+  InlineDrawing? Read(string source, bool alone, out string? problem)
+  bool InText { get; init; }
+  double Size { get; init; }
+  new()
+
+# Druk.Pages
+
+sealed class Druk.Pages.OpenOptions
+  new()
+  string? Password { get; init; }
+
+abstract class Druk.Pages.OpenResult
+
+sealed class Druk.Pages.OpenResult.Opened : OpenResult, IEquatable<OpenResult>
+  PdfPages Pages { get; init; }
+  bool Encrypted { get; init; }
+  bool Repaired { get; init; }
+  bool Restricted { get; init; }
+  new(PdfPages Pages)
+
+sealed class Druk.Pages.OpenResult.Rejected : OpenResult, IEquatable<OpenResult>
+  PagesRejection Reason { get; init; }
+  new(PagesRejection Reason, string Message)
+  string Message { get; init; }
+
+struct Druk.Pages.PageSize
+  double Height { get; init; }
+  double Width { get; init; }
+  new(double Width, double Height)
+
+enum Druk.Pages.PagesLoss
+  Signatures = 0
+  Fields = 1
+  UnseenFields = 2
+  UnseenNotes = 3
+  Attachments = 4
+  Structure = 5
+  Standard = 6
+  Actions = 7
+  Links = 8
+  Bookmarks = 9
+
+sealed class Druk.Pages.PagesOptions
+  new()
+  string? Title { get; init; }
+
+enum Druk.Pages.PagesRejection
+  NotPdf = 0
+  Damaged = 1
+  NeedsPassword = 2
+  UnknownEncryption = 3
+  TooMuchWork = 4
+  TooLarge = 5
+  NoPages = 6
+
+abstract class Druk.Pages.PagesResult
+
+sealed class Druk.Pages.PagesResult.Done : PagesResult, IEquatable<PagesResult>
+  IReadOnlyList<PagesLoss> Lost { get; init; }
+  byte[] Bytes { get; init; }
+  int Pages { get; init; }
+  new(byte[] Bytes, int Pages, IReadOnlyList<PagesLoss> Lost)
+
+sealed class Druk.Pages.PagesResult.Rejected : PagesResult, IEquatable<PagesResult>
+  PagesRejection Reason { get; init; }
+  new(PagesRejection Reason, string Message)
+  string Message { get; init; }
+
+sealed class Druk.Pages.PdfPage
+  PageSize Size { get; }
+  PdfPage Turned(int degrees)
+  PdfPage With(PdfPage? over = default, PdfPage? under = default)
+
+sealed class Druk.Pages.PdfPages : IEnumerable, IEnumerable<PdfPage>, IReadOnlyCollection<PdfPage>, IReadOnlyList<PdfPage>
+  IEnumerator<PdfPage> GetEnumerator()
+  PagesResult ToPdf(PagesOptions? options = default, CancellationToken ct = default)
+  PdfPage this[int index] { get; }
+  PdfPages Turned(int degrees)
+  PdfPages With(PdfPages? over = default, PdfPages? under = default)
+  PdfPages this[Range range] { get; }
+  int Count { get; }
+  static OpenResult Open(ReadOnlyMemory<byte> file, OpenOptions? options = default, CancellationToken ct = default)
+  static PdfPages Join(params IEnumerable<PdfPages> files)
+  static PdfPages Of(params ReadOnlySpan<PdfPage> pages)
+  static PdfPages op_Implicit(PdfPage page)
+
+# Druk.Preview
+
+static class Druk.Preview
+  static Task Show(Func<Document> make, PreviewOptions? options = default, CancellationToken ct = default)
+
+sealed class Druk.PreviewOptions
+  Action<Uri>? Started { get; init; }
+  PdfOptions Pdf { get; init; }
+  bool OpenBrowser { get; init; }
+  int? Port { get; init; }
+  new()
+
+static class Druk.SvgExport
+  static SvgResult ToSvg(this Document document, SvgOptions? options = default, CancellationToken ct = default)
+
+sealed class Druk.SvgOptions
+  Colour? Paper { get; init; }
+  Range Pages { get; init; }
+  Rune? Replacement { get; init; }
+  bool ShowBlocks { get; init; }
+  bool Text { get; init; }
+  int MaxPages { get; init; }
+  long MaxBytes { get; init; }
+  new()
+  string Prefix { get; init; }
+
+sealed class Druk.SvgPage
+  byte[] Bytes { get; }
+  double Height { get; }
+  double Width { get; }
+  int Number { get; }
+  virtual string ToString()
+
+abstract class Druk.SvgResult
+
+sealed class Druk.SvgResult.Done : SvgResult, IEquatable<SvgResult>
+  IReadOnlyList<Rune> Replaced { get; init; }
+  IReadOnlyList<SvgPage> Pages { get; init; }
+  int Count { get; init; }
+  new(IReadOnlyList<SvgPage> Pages, int Count, IReadOnlyList<Rune> Replaced)
+
+sealed class Druk.SvgResult.Rejected : SvgResult, IEquatable<SvgResult>
+  IReadOnlyList<SvgResult.Rejected> Others { get; init; }
+  PdfRejection Reason { get; init; }
+  new(PdfRejection Reason, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+# Druk.Signing
+
+enum Druk.Certification
+  NoChanges = 1
+  Signatures = 2
+  SignaturesAndNotes = 3
+
+static class Druk.PdfSigner
+  static SigningResult Sign(byte[] pdf, Signer signer, SignatureOptions? options = default)
+  static ValueTask<SigningResult> SignAsync(byte[] pdf, Signer signer, SignatureOptions? options = default, CancellationToken ct = default)
+
+enum Druk.SignatureAlgorithm
+  RsaSha256 = 0
+  RsaSha384 = 1
+  RsaSha512 = 2
+  RsaPssSha256 = 3
+  RsaPssSha384 = 4
+  RsaPssSha512 = 5
+  EcdsaSha256 = 6
+  EcdsaSha384 = 7
+  EcdsaSha512 = 8
+
+sealed class Druk.SignatureOptions
+  Area? Area { get; init; }
+  Certification? Certify { get; init; }
+  DateTimeOffset? Time { get; init; }
+  Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>>? TimeStamp { get; init; }
+  IReadOnlyList<Area> PlacesForOthers { get; init; }
+  int TimeStampRoom { get; init; }
+  new()
+  string? Contact { get; init; }
+  string? Description { get; init; }
+  string? Location { get; init; }
+  string? Name { get; init; }
+  string? Password { get; init; }
+  string? Reason { get; init; }
+  virtual string ToString()
+
+sealed class Druk.Signer
+  IReadOnlyList<X509Certificate2> Chain { get; init; }
+  SignatureAlgorithm Algorithm { get; init; }
+  X509Certificate2 Certificate { get; }
+  new(X509Certificate2 certificate)
+  new(X509Certificate2 certificate, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>> sign)
+
+enum Druk.SigningRejection
+  UnknownFile = 0
+  DamagedFile = 1
+  WrongPassword = 2
+  NotAllowed = 3
+  WrongPlace = 4
+  WrongKey = 5
+  WrongSignature = 6
+  WrongTimeStamp = 7
+  TooLarge = 8
+
+abstract class Druk.SigningResult
+
+sealed class Druk.SigningResult.Done : SigningResult, IEquatable<SigningResult>
+  byte[] Bytes { get; init; }
+  new(byte[] Bytes)
+
+sealed class Druk.SigningResult.Rejected : SigningResult, IEquatable<SigningResult>
+  SigningRejection Reason { get; init; }
+  new(SigningRejection Reason, string Message)
+  string Message { get; init; }
