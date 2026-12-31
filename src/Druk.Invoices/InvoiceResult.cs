@@ -32,7 +32,7 @@ public abstract record InvoiceResult
         /// Polish account the code of the Polish Bank Association. <see cref="InvoiceLook.ShowPaymentCode"/> prints it; with this one you can put it elsewhere:
         /// <c>new QrCode(done.PaymentCode)</c>.
         /// </summary>
-        public string? PaymentCode => Druk.PaymentCode.Of(Invoice, Totals.ToPay);
+        public string? PaymentCode => TransferCode.Of(Invoice, Totals.ToPay);
 
         /// <summary>
         /// The invoice for people, with the XML inside. Write it as PDF/A-3: <c>done.ToDocument(Liberation.Sans).ToPdf(new() { Standard = PdfStandard.PdfA3b })</c>.

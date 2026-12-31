@@ -313,6 +313,35 @@ public class InvoiceTests
         Assert.Null(Code(Polish with { Seller = Polish.Seller with { Name = "東京" } }));
     }
 
+    /// <summary>For invoices and letters that somebody else sets.</summary>
+    [Fact]
+    public void Codes_for_transfers_without_an_invoice()
+    {
+        Assert.Equal("1234567890|PL|61109010140000071219812874|001200|Odbiorca 1|FV 1234/34/2012|||", TransferCode.InZlotys("Odbiorca 1", "61 1090 1014 0000 0712 1981 2874", 12, "FV 1234/34/2012", "PL 123-456-78-90"));
+        Assert.Equal("BCD\n002\n1\nSCT\nBICXDEFF\nWikimedia\nDE89370400440532013000\nEUR0.01\n\n\nGift", TransferCode.InEuros(" Wikimedia ", "DE89 3704 0044 0532 0130 00", 0.01m, "Gift", "BICX DE FF"));
+        foreach (var amount in new[] { 0, -1, 0.001m, 1.234m, 1_000_000_000m, decimal.MaxValue, decimal.MinValue })
+        {
+            Assert.Null(TransferCode.InZlotys("Jan", "PL61109010140000071219812874", amount, "x"));
+            Assert.Null(TransferCode.InEuros("Jan", "PL61109010140000071219812874", amount, "x"));
+        }
+        Assert.Null(TransferCode.InZlotys("Jan", "PL62109010140000071219812874", 1, "x")); // wrong check digits
+        Assert.Null(TransferCode.InZlotys("Jan", "PL61109010140000071219812874", 1, "x", "123"));
+        Assert.Null(TransferCode.InZlotys("Jan", "PL61109010140000071219812874", 1, "a|b"));
+        Assert.Null(TransferCode.InZlotys("Jan", "PL61109010140000071219812874", 1, " "));
+        Assert.Null(TransferCode.InEuros("Jan", "DE89370400440532013000", 1, "x", "nonsense"));
+        Assert.Null(TransferCode.InEuros("Jan\u0001", "DE89370400440532013000", 1, "x"));
+        Assert.Throws<ArgumentNullException>(() => TransferCode.InEuros(null!, "DE89370400440532013000", 1, "x"));
+
+        var random = new Random(20);
+        string Odd() => string.Concat(Enumerable.Range(0, random.Next(60)).Select(_ => random.Next(8) switch { 0 => "\uD83D", 1 => "𝄞", 2 => "|", 3 => "\n", 4 => "Ż", 5 => " ", 6 => ((char)random.Next(0x3000)).ToString(), _ => "a" }));
+        for (var i = 0; i < 20_000; i++)
+        {
+            var (polish, euros) = (TransferCode.InZlotys(Odd(), i % 3 == 0 ? Odd() : "PL61109010140000071219812874", 1, i % 2 == 0 ? "x" : Odd(), i % 5 == 0 ? Odd() : null), TransferCode.InEuros(Odd(), i % 3 == 0 ? Odd() : "DE89370400440532013000", 1, Odd()));
+            if (polish is not null) Assert.True(polish.Count(ch => ch == '|') == 8 && polish.Length <= 160, polish);
+            if (euros is not null) Assert.True(euros.Count(ch => ch == '\n') == 10 && Encoding.UTF8.GetByteCount(euros) <= 331, euros);
+        }
+    }
+
     [Fact]
     public void A_code_for_the_transfer_never_loses_what_the_bank_or_the_seller_needs()
     {

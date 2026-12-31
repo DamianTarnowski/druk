@@ -240,7 +240,7 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
         var text = new Column([Label(_labels.Payment), .. said]) { Gap = 2 };
         // The paper around the code is its quiet zone: it stands at the margin, and there is more room beside, above and below it than four of its modules.
         return look.ShowPaymentCode && done.PaymentCode is { } code
-            ? new Row(new RowItem(new QrCode(code) { Size = 85, QuietZone = 0, Correction = Druk.PaymentCode.Correction(code), Description = _labels.PaymentCode }, 85), text) { Id = "invoice-payment", Gap = 16, KeepTogether = true, Align = VerticalAlign.Middle }
+            ? new Row(new RowItem(new QrCode(code) { Size = 85, QuietZone = 0, Correction = TransferCode.Correction(code), Description = _labels.PaymentCode }, 85), text) { Id = "invoice-payment", Gap = 16, KeepTogether = true, Align = VerticalAlign.Middle }
             : text with { Id = "invoice-payment", KeepTogether = true };
     }
 
