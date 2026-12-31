@@ -897,8 +897,9 @@ def locked(file):
             problems.append(f"password: {file.name}: is not what the open one is")
         if ours.check_pdf_syntax():
             problems.append(f"password: {file.name}: {ours.check_pdf_syntax()[:3]}")
-    texts = [subprocess.run(["pdftotext", "-upw", password, str(one), "-"], capture_output=True) for one in (file, file.with_suffix(".open"))]
-    if texts[0].returncode or texts[0].stderr or texts[0].stdout != texts[1].stdout:
+    # pdftotext takes no more than 32 bytes of a password, whoever locked the file.
+    texts = [subprocess.run(["pdftotext", "-upw", password, str(one), "-"], capture_output=True) for one in (file, file.with_suffix(".open")) if len(password.encode()) <= 32]
+    if texts and (texts[0].returncode or texts[0].stderr or texts[0].stdout != texts[1].stdout):
         problems.append(f"password: {file.name}: Poppler: {texts[0].stderr[:200]}")
     drawn = [pypdfium2.PdfDocument(str(one), password=key)[0].render(scale=0.5).to_numpy().tobytes() for one, key in ((file, password), (file.with_suffix(".open"), None))]
     if drawn[0] != drawn[1]:

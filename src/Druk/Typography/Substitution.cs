@@ -97,22 +97,36 @@ internal sealed class Substitution
     }
 
     /// <summary>
-    /// The ligature that begins the glyphs, and how many of them it takes. What one lookup joins, a later one may join with more: some fonts make ffi of ff and i.
+    /// The ligature that begins the glyphs, and how many of them it takes. Every lookup goes over all of them before the next one does. So what one joins, a later one may
+    /// join with more, as in fonts that make ffi of ff and i, and what one has taken is gone for the next: the f of tfi, when fi comes before tf.
     /// </summary>
-    public (ushort Glyph, int Count)? Ligature(ReadOnlySpan<ushort> glyphs)
+    /// <param name="glyphs">The glyphs, which it uses up.</param>
+    public (ushort Glyph, int Count)? Ligature(Span<ushort> glyphs)
     {
-        var (glyph, count) = (glyphs[0], 1);
+        Span<int> counts = stackalloc int[Math.Min(glyphs.Length, Longest)];
+        glyphs = glyphs[..counts.Length];
+        counts.Fill(1);
         foreach (var lookup in _ligatures)
         {
-            if (!lookup.TryGetValue(glyph, out var known)) continue;
-            foreach (var (after, joined) in known)
+            var end = 0;
+            for (var i = 0; i < glyphs.Length; end++)
             {
-                if (!glyphs[count..].StartsWith(after)) continue;
-                (glyph, count) = (joined, count + after.Length);
-                break;
+                var (glyph, count, next) = (glyphs[i], counts[i], i + 1);
+                if (lookup.TryGetValue(glyph, out var known))
+                {
+                    foreach (var (after, joined) in known)
+                    {
+                        if (!glyphs[next..].StartsWith(after)) continue;
+                        glyph = joined;
+                        for (var left = after.Length; left > 0; left--) count += counts[next++];
+                        break;
+                    }
+                }
+                (glyphs[end], counts[end], i) = (glyph, count, next);
             }
+            glyphs = glyphs[..end];
         }
-        return count > 1 ? (glyph, count) : null;
+        return counts[0] > 1 ? (glyphs[0], counts[0]) : null;
     }
 
     /// <summary>Whether some ligature begins with this glyph.</summary>

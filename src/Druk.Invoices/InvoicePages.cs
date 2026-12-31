@@ -170,8 +170,8 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
         Say(_labels.Gross, _totals.Gross, true);
         if (_totals.Paid != 0) Say(_labels.Paid, -_totals.Paid);
 
-        var refund = _invoice.Kind == InvoiceKind.CreditNote || _totals.ToPay < 0;
-        var amount = refund && _totals.ToPay < 0 ? -_totals.ToPay : _totals.ToPay;
+        var refund = _invoice.Kind == InvoiceKind.CreditNote ? _totals.ToPay >= 0 : _totals.ToPay < 0; // a credit note below zero is for the buyer to pay
+        var amount = Math.Abs(_totals.ToPay);
         var words = new Column(new Paragraph(refund ? _labels.ToRefund : _labels.ToPay) { Style = TextStyle.Strong });
         if (!refund && _invoice.Due is { } due) words = new(words, new Paragraph($"{_labels.Due} {_labels.Date(due)}") { Style = Quiet });
         var sums = new Column(

@@ -307,7 +307,7 @@ public abstract record InvoicePayment
 {
     private InvoicePayment() { }
 
-    /// <summary>A transfer to an account of the seller (BG-17): 58, a SEPA transfer, in euros, and 30 in other currencies.</summary>
+    /// <summary>A transfer to an account of the seller (BG-17): 58, a SEPA transfer, in euros to a country that has it, and otherwise 30.</summary>
     /// <param name="Iban">The number of the account (BT-84). Spaces in it do not matter, and its check digits have to be right.</param>
     public sealed record Transfer(string Iban) : InvoicePayment
     {

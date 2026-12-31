@@ -145,7 +145,7 @@ internal sealed class InvoiceCheck(Invoice invoice, FacturXProfile profile)
         if (party.ElectronicAddress is { } electronic)
         {
             if (electronic.Scheme is null || !InvoiceCodes.Addresses.Contains(electronic.Scheme)) Wrong($"{address}.{nameof(electronic.Scheme)}", $"'{electronic.Scheme}' is not a kind of electronic address. Write EM for e-mail, or another code of the list EAS.", sells ? "BR-62" : "BR-63");
-            else if (Text($"{address}.{nameof(electronic.Value)}", electronic.Value, "An electronic address is empty.") && electronic.Scheme == "EM" && !electronic.Value.Contains('@'))
+            else if (Text($"{address}.{nameof(electronic.Value)}", electronic.Value, "An electronic address is empty.") && electronic.Scheme == "EM" && !InvoiceCodes.IsEmail(electronic.Value.Trim()))
                 Wrong($"{address}.{nameof(electronic.Value)}", $"'{electronic.Value}' is not an e-mail address.");
         }
         else if (IsGerman) Wrong(address, sells ? "XRechnung needs the electronic address of the seller, such as an e-mail address." : "XRechnung needs the electronic address of the buyer, such as an e-mail address or the Leitweg-ID.", sells ? "PEPPOL-EN16931-R020" : "PEPPOL-EN16931-R010");
@@ -227,8 +227,8 @@ internal sealed class InvoiceCheck(Invoice invoice, FacturXProfile profile)
                 Wrong($"{where}.{nameof(line.PriceFor)}", "A price is for a quantity above zero.", "PEPPOL-EN16931-R121");
                 _countable = false;
             }
-            if (line.Unit is null || line.Unit.Length is < 1 or > 3 || !line.Unit.All(ch => char.IsAsciiDigit(ch) || char.IsAsciiLetterUpper(ch)))
-                Wrong($"{where}.{nameof(line.Unit)}", $"'{line.Unit}' is not a code of a unit. Take one from {nameof(InvoiceUnit)}, such as {nameof(InvoiceUnit)}.{nameof(InvoiceUnit.Hour)}, or from UN/ECE Recommendation 20.", "BR-23");
+            if (line.Unit is null || !LongCodes.Units.Contains(line.Unit))
+                Wrong($"{where}.{nameof(line.Unit)}", $"'{line.Unit}' is not a code of a unit. Take one from {nameof(InvoiceUnit)}, such as {nameof(InvoiceUnit)}.{nameof(InvoiceUnit.Hour)}, or from UN/ECE Recommendation 20.", line.Unit is null ? "BR-23" : "BR-CL-23");
             Text($"{where}.{nameof(line.Description)}", line.Description);
             Text($"{where}.{nameof(line.ItemNumber)}", line.ItemNumber);
             Text($"{where}.{nameof(line.BuyerItemNumber)}", line.BuyerItemNumber);
@@ -287,7 +287,7 @@ internal sealed class InvoiceCheck(Invoice invoice, FacturXProfile profile)
                 break;
             case Vat.Exempt exempt:
                 Text($"{where}.{nameof(exempt.Reason)}", exempt.Reason, "An exemption needs its reason, usually the article of the law.", "BR-E-10");
-                if (Text($"{where}.{nameof(exempt.Code)}", exempt.Code) && !exempt.Code!.StartsWith("VATEX-", StringComparison.Ordinal)) Wrong($"{where}.{nameof(exempt.Code)}", $"'{exempt.Code}' is not a code of the list VATEX, such as VATEX-EU-132-1I.");
+                if (Text($"{where}.{nameof(exempt.Code)}", exempt.Code) && !ExemptionCodes.All.Contains(Words.Clean(exempt.Code)!)) Wrong($"{where}.{nameof(exempt.Code)}", $"'{exempt.Code}' is not a code of the list VATEX, such as VATEX-EU-132-1I.", "BR-CL-22");
                 break;
             case Vat.OutOfScope outside:
                 Text($"{where}.{nameof(outside.Reason)}", outside.Reason);

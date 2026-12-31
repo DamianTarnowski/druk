@@ -49,15 +49,18 @@ internal static class InvoiceCodes
         return sum % 10 == 0;
     }
 
-    /// <summary>The addresses that XRechnung takes: plain letters, a dot never at an edge, and a domain with at least one dot.</summary>
-    public static bool IsEmail(string text)
-    {
-        var at = text.IndexOf('@');
-        if (at <= 0 || text.Length > 254) return false;
-        var (local, domain) = (text[..at], text[(at + 1)..]);
-        return local.Split('.').All(part => part.Length > 0 && part.All(ch => char.IsAsciiLetterOrDigit(ch) || "!#$%&\"*+/=?^_`{|}~-".Contains(ch)))
-            && domain.Contains('.') && domain.Split('.').All(part => part.Length > 0 && part[0] != '-' && part[^1] != '-' && part.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-'));
-    }
+    /// <summary>An address as XRechnung takes it: something, one @, and names with dots between them, no room anywhere.</summary>
+    public static bool IsEmail(string text) =>
+        text.IndexOf('@') is > 0 and var at && text.Length <= 254 && !text.Any(char.IsWhiteSpace) && text[(at + 1)..] is var domain && !domain.Contains('@') && domain.Contains('.') && domain.Split('.').All(part => part.Length > 0);
+
+    private static readonly FrozenSet<string> Economic = Of("AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK");
+    private static readonly FrozenSet<string> Beyond = Of("AD AL CH GB MC MD ME MK RS SM VA");
+
+    /// <summary>Whether SEPA transfers go to an account, by its country.</summary>
+    public static bool IsSepa(string iban) => IsEconomic(iban) || Beyond.Contains(iban[..2]);
+
+    /// <summary>Whether the account is in the European Economic Area, where a transfer needs no code of the bank.</summary>
+    public static bool IsEconomic(string iban) => Economic.Contains(iban[..2]);
 }
 
 /// <summary>Text as it goes into both the XML and the pages.</summary>

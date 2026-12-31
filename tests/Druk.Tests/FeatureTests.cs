@@ -63,15 +63,23 @@ public class FeatureTests
         var small = Single("abfi", "ABFI", 2);
         var digits = Single("012", "\uE000\uE001\uE002"[..3], 1);
         var zero = Table(table => table.U16(1).U16(14).U16(1).U16(8).U16(2).U16(Place('\uE003')).U16(Place('0')).Bytes(Coverage("0"))); // the first of two
-        byte[] Ligature(string letters, char glyph) => Table(table =>
+        var joined = Joined(("ffi", '\uE004'), ("fi", '\uE005'));
+        return Shapes([Lookup(1, small), Lookup(1, digits), Lookup(3, zero), far ? Lookup(7, [0, 1, 0, 4, 0, 0, 0, 8, .. joined]) : Lookup(4, joined)], ("liga", 3), ("smcp", 0), ("tnum", 1), ("zero", 2));
+    }
+
+    /// <summary>Ligatures that begin with the same letter.</summary>
+    private static byte[] Joined(params (string Letters, char Glyph)[] ligatures)
+    {
+        var set = Parts([], [.. ligatures.Select(one => Table(table =>
         {
-            table.U16(Place(glyph)).U16(letters.Length);
-            foreach (var letter in letters[1..]) table.U16(Place(letter));
-        });
-        var set = Parts([], Ligature("ffi", '\uE004'), Ligature("fi", '\uE005'));
-        var joined = Table(table => table.U16(1).U16(8 + set.Length).U16(1).U16(8).Bytes(set).Bytes(Coverage("f")));
-        byte[][] lookups = [Lookup(1, small), Lookup(1, digits), Lookup(3, zero), far ? Lookup(7, [0, 1, 0, 4, 0, 0, 0, 8, .. joined]) : Lookup(4, joined)];
-        var features = new[] { ("liga", 3), ("smcp", 0), ("tnum", 1), ("zero", 2) };
+            table.U16(Place(one.Glyph)).U16(one.Letters.Length);
+            foreach (var letter in one.Letters[1..]) table.U16(Place(letter));
+        }))]);
+        return Table(table => table.U16(1).U16(8 + set.Length).U16(1).U16(8).Bytes(set).Bytes(Coverage(ligatures[0].Letters[..1])));
+    }
+
+    private static byte[] Shapes(byte[][] lookups, params (string, int)[] features)
+    {
         var list = Table(table =>
         {
             table.U16(features.Length);
@@ -112,6 +120,17 @@ public class FeatureTests
             Assert.Equal(text, piece.Text); // copied, it is what was written
             Assert.Equal(Wide(glyphs), piece.Width, 0.01);
         }
+    }
+
+    /// <summary>As in Lato, where fi comes before tf: every lookup goes over all the letters before the next one does, so tfi is t and fi.</summary>
+    [Theory]
+    [InlineData("afi af", "a\uE005 \uE004")]
+    [InlineData("affi", "\uE004\uE005")]
+    [InlineData("fiaf", "\uE005\uE004")]
+    public void The_lookup_that_comes_first_takes_its_letters_first(string text, string glyphs)
+    {
+        var font = Font.Load(Make(Shapes([Lookup(4, Joined(("fi", '\uE005'))), Lookup(4, Joined(("af", '\uE004')))], ("liga", 0), ("liga", 1))));
+        Assert.Equal(Wide(glyphs), Assert.Single(Text(font, text, FontFeatures.Ligatures).Read().Text(1)).Width, 0.01);
     }
 
     [Fact]

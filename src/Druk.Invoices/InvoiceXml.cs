@@ -158,7 +158,7 @@ internal sealed class InvoiceXml(Invoice invoice, FacturXProfile profile, Invoic
         if (invoice.Payment is { } payment)
         {
             Open("ram:SpecifiedTradeSettlementPaymentMeans");
-            Value("ram:TypeCode", payment switch { InvoicePayment.Transfer => invoice.Currency == "EUR" ? "58" : "30", InvoicePayment.DirectDebit => "59", InvoicePayment.Card => "48", _ => "10" }); // BT-81
+            Value("ram:TypeCode", payment switch { InvoicePayment.Transfer to => invoice.Currency == "EUR" && InvoiceCodes.IsSepa(InvoiceCodes.Tight(to.Iban)) ? "58" : "30", InvoicePayment.DirectDebit => "59", InvoicePayment.Card => "48", _ => "10" }); // BT-81
             switch (payment)
             {
                 case InvoicePayment.Transfer transfer:

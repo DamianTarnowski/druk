@@ -269,8 +269,67 @@ public class InvoiceTests
         Assert.Null(Fine(Plain with { Currency = "PLN" }).PaymentCode);
         Assert.Null(Fine(Plain with { Paid = 23.8m }).PaymentCode);
         Assert.Null(Fine(Plain with { Kind = InvoiceKind.CreditNote }).PaymentCode);
-        var wide = Fine(Plain with { Seller = Plain.Seller with { Name = string.Concat(Enumerable.Repeat("𝄞", 80)) }, Payment = new InvoicePayment.Transfer("DE89370400440532013000") { Reference = new string('ż', 140) } }).PaymentCode!;
-        Assert.True(Encoding.UTF8.GetByteCount(wide) is > 320 and <= 331 && wide.EndsWith(new string('ż', 124), StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(wide) <= 331, wide);
+        var wide = Fine(Plain with { Seller = Plain.Seller with { Name = string.Concat(Enumerable.Repeat("𝄞", 80)) }, Payment = new InvoicePayment.Transfer("DE89370400440532013000") { Reference = new string('ż', 130) } }).PaymentCode!;
+        Assert.True(Encoding.UTF8.GetByteCount(wide) is > 327 and <= 331 && wide.EndsWith("\n" + new string('ż', 130), StringComparison.Ordinal), wide);
+    }
+
+    [Theory]
+    [InlineData("CH93 0076 2011 6238 5295 7", null, "58", false)] // in SEPA, but outside the European Economic Area it takes the code of the bank
+    [InlineData("CH93 0076 2011 6238 5295 7", "UBSWCHZH80A", "58", true)]
+    [InlineData("GB29 NWBK 6016 1331 9268 19", "NWBKGB2L", "58", true)]
+    [InlineData("TR33 0006 1005 1978 6457 8413 26", "TGBATRIS", "30", false)]
+    public void Accounts_outside_the_union_and_outside_sepa(string iban, string? bic, string kind, bool code)
+    {
+        var done = Fine(Plain with { Payment = new InvoicePayment.Transfer(iban) { Bic = bic } });
+        Assert.Equal(kind, Tree(done).Descendants(Ram + "SpecifiedTradeSettlementPaymentMeans").Single().Element(Ram + "TypeCode")!.Value);
+        Assert.Equal(code, done.PaymentCode is not null);
+    }
+
+    [Fact]
+    public void A_code_for_the_transfer_never_loses_what_the_bank_or_the_seller_needs()
+    {
+        // 140 characters of three bytes would leave a name no room, and one of four bytes needs more than is left.
+        for (var length = 120; length <= 140; length++)
+            for (var more = 0; more < 3; more++)
+            {
+                var code = Fine(Plain with { Seller = Plain.Seller with { Name = "𝄞 Notes" }, Payment = new InvoicePayment.Transfer("DE89370400440532013000") { Reference = new string('ż', length - more) + new string('a', more) } }).PaymentCode;
+                Assert.True(code is null || code.Split('\n')[5].Length > 0, code);
+            }
+        Assert.Null(Fine(Plain with { Number = new string('7', 141) }).PaymentCode);
+        Assert.NotNull(Fine(Plain with { Number = new string('7', 140) }).PaymentCode);
+    }
+
+    /// <summary>What the buyer gets back is a refund on a credit note, and what they still owe on one is not.</summary>
+    [Theory]
+    [InlineData(InvoiceKind.CreditNote, 0, "To be refunded", "€23.80")]
+    [InlineData(InvoiceKind.CreditNote, 30, "To pay", "€6.20")]
+    [InlineData(InvoiceKind.Invoice, 0, "To pay", "€23.80")]
+    [InlineData(InvoiceKind.Invoice, 30, "To be refunded", "€6.20")]
+    public void Which_way_the_money_goes(InvoiceKind kind, int paid, string label, string amount)
+    {
+        var labels = InvoiceLabels.English with { ToRefund = "To be refunded", ToPay = "To pay" };
+        var said = Said(Fine(Plain with { Kind = kind, Paid = paid }).ToBlocks(new() { Labels = labels })).ToArray();
+        Assert.Contains(label, said);
+        Assert.DoesNotContain(label == "To pay" ? "To be refunded" : "To pay", said);
+        Assert.Contains(amount, said);
+    }
+
+    [Fact]
+    public void Codes_are_those_of_the_lists()
+    {
+        foreach (var unit in typeof(InvoiceUnit).GetFields().Select(field => (string)field.GetRawConstantValue()!).Append("XBX")) Fine(Plain with { Lines = [new("Sign", 1, 1, new Vat.Standard(19)) { Unit = unit }] });
+        foreach (var unit in (string[])["PCS", "KG", "HR", "h87", "", " H87"]) Assert.Equal(["Lines[0].Unit"], Refused(Plain with { Lines = [new("Sign", 1, 1, new Vat.Standard(19)) { Unit = unit }] }));
+        Fine(Plain with { Lines = [new("Course", 1, 1, new Vat.Exempt("§ 4 Nr. 21 UStG", " VATEX-EU-132-1I"))] });
+        Assert.Equal(["Lines[0].Vat.Code"], Refused(Plain with { Lines = [new("Course", 1, 1, new Vat.Exempt("§ 4 Nr. 21 UStG", "VATEX-NONSENSE"))] }));
+        InvoiceResult With(string address) => (German with { Seller = German.Seller with { Contact = new("Rosa Klein", "+49 30 5550147", address), ElectronicAddress = new(address) } }).Check(FacturXProfile.XRechnung);
+        foreach (var address in (string[])["o'connor@signpost.example", "a+b@c.d.example", "käthe@müller.example"]) Assert.IsType<InvoiceResult.Done>(With(address));
+        foreach (var address in (string[])["@", "a b@c.example", "a@", "a@b", "a@@b.example", "a@b..example", "a@.example"]) Assert.Equal(2, Assert.IsType<InvoiceResult.Rejected>(With(address)).Problems.Count);
+    }
+
+    [Fact]
+    public void A_price_for_a_million_leaves_room_for_a_great_many()
+    {
+        Assert.Equal(2_000_000_000m, Fine(Plain with { Lines = [new("Screws", 1_000_000_000_000m, 2_000, new Vat.Zero()) { PriceFor = 1_000_000 }] }).Totals.Net);
     }
 
     [Fact]

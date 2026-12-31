@@ -15,9 +15,10 @@ in src/Druk/UNICODE-LICENSE.txt and in the package as UNICODE-LICENSE.txt.
 
 Codes in electronic invoices
 ----------------------------
-The lists of currencies, countries and kinds of electronic addresses in
-src/Druk.Invoices/InvoiceCodes.cs hold the codes of ISO 4217, ISO 3166-1 and the list
-EAS of the European Commission, as the published validation rules of EN 16931 name them
+The lists in src/Druk.Invoices/InvoiceCodes.cs and LongCodes.cs hold the codes of
+ISO 4217 (currencies), ISO 3166-1 (countries), UN/ECE Recommendations 20 and 21 (units and
+packages) and of the lists EAS (electronic addresses) and VATEX (reasons for no VAT) of the
+European Commission, as the published validation rules of EN 16931 name them
 (https://github.com/ConnectingEurope/eInvoicing-EN16931). Only the codes were taken, nothing
 of the rules themselves.
 

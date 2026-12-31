@@ -14,11 +14,16 @@ internal static class PaymentCode
     public static string? Of(Invoice invoice, decimal toPay)
     {
         if (invoice.Kind == InvoiceKind.CreditNote || invoice.Currency != "EUR" || invoice.Payment is not InvoicePayment.Transfer transfer || toPay is < 0.01m or > 999_999_999.99m) return null;
+        // Outside the European Economic Area a transfer needs the code of the bank, and outside SEPA there is none of this kind.
+        var iban = InvoiceCodes.Tight(transfer.Iban);
+        if (!InvoiceCodes.IsEconomic(iban) && (!InvoiceCodes.IsSepa(iban) || Words.Clean(transfer.Bic) is null)) return null;
+        if (Words.Clean(transfer.Reference) is null && Words.Clean(invoice.Number)!.Length > 140) return null; // half a number finds nothing
         var reference = OnOneLine(Words.Clean(transfer.Reference) ?? invoice.Number, 140, MostBytes);
-        string Made(string name) => string.Join('\n', "BCD", "002", "1", "SCT", Words.Clean(transfer.Bic) is { } bic ? InvoiceCodes.Tight(bic) : "", name, InvoiceCodes.Tight(transfer.Iban), "EUR" + toPay.ToString("0.00", CultureInfo.InvariantCulture), "", "", reference);
+        string Made(string name) => string.Join('\n', "BCD", "002", "1", "SCT", Words.Clean(transfer.Bic) is { } bic ? InvoiceCodes.Tight(bic) : "", name, iban, "EUR" + toPay.ToString("0.00", CultureInfo.InvariantCulture), "", "", reference);
         // The bank goes by the number of the account, so a very long name may lose its end, but what the seller finds the money by may not.
         var room = MostBytes - Encoding.UTF8.GetByteCount(Made(""));
-        return room < 1 ? null : Made(OnOneLine(Words.Clean(transfer.Holder) ?? invoice.Seller.Name, 70, room));
+        var holder = OnOneLine(Words.Clean(transfer.Holder) ?? invoice.Seller.Name, 70, room);
+        return holder.Length == 0 ? null : Made(holder);
     }
 
     private static string OnOneLine(string text, int most, int bytes)

@@ -17,7 +17,7 @@ internal static class Sums
     public static decimal? Net(InvoiceLine line)
     {
         var worth = line.Quantity * line.Price; // at most 10^24, which a decimal holds
-        if (Math.Abs(worth) > Most * 1_000) return null;
+        if (Math.Abs(worth) > Most * 1_000 * Math.Max(1, line.PriceFor)) return null;
         var net = Round(worth / line.PriceFor + line.Surcharges.Sum(one => one.Amount) - line.Discounts.Sum(one => one.Amount));
         return Math.Abs(net) > Most ? null : net;
     }
@@ -25,11 +25,11 @@ internal static class Sums
     public static InvoiceTotals Of(Invoice invoice, decimal[] nets, Vat? common)
     {
         var groups = new List<(Vat Vat, decimal Net)>();
+        var places = new Dictionary<(string, decimal), int>();
         void Add(Vat vat, decimal net)
         {
-            var at = groups.FindIndex(one => one.Vat.Category == vat.Category && one.Vat.Rate == vat.Rate);
-            if (at < 0) groups.Add((vat, net));
-            else groups[at] = (groups[at].Vat, groups[at].Net + net);
+            if (places.TryAdd((vat.Category, vat.Rate), groups.Count)) groups.Add((vat, net));
+            else if (places[(vat.Category, vat.Rate)] is var at) groups[at] = (groups[at].Vat, groups[at].Net + net);
         }
         for (var i = 0; i < nets.Length; i++) Add(invoice.Lines[i].Vat, nets[i]);
         foreach (var one in invoice.Discounts) Add((one.Vat ?? common)!, -one.Amount);
