@@ -66,6 +66,7 @@ switch (document.ToPdf())
 | [Dynamic components](https://www.questpdf.com/concepts/code-patterns/dynamic-components.html), as for sums of each page | `Table.Footer`; `RunningTitle` for the title of the section in a header; there is nothing for the general case |
 | [`FontManager`](https://www.questpdf.com/api-reference/text/font-management.html), fonts by name | `new FontFamily(Font.Load(bytes)) { Bold = … }`, or `Liberation.Sans` |
 | [`DocumentSettings`](https://www.questpdf.com/concepts/document-settings.html), `PDFA_Conformance` | `PdfOptions`, `Standard = PdfStandard.PdfA2b` |
+| [`GenerateImages`](https://www.questpdf.com/concepts/generating-output.html) | `document.ToImages()` and `document.ToThumbnail()` from the package `Druk.Images` |
 | [Companion](https://www.questpdf.com/companion/usage.html) | `Preview.Show` from the package `Druk.Preview` in any browser; `PdfOptions.ShowBlocks` |
 | [`DocumentOperation`](https://www.questpdf.com/concepts/document-operations.html) | `PdfPages` from the package `Druk.Pages`; `Document.Attachments`; `PdfOptions.Password` |
 
@@ -370,7 +371,7 @@ var paragraph = new Paragraph("The first cut is never deeper than half a millime
 ## What you have there and not here
 
 - **Arabic, Hebrew and other scripts from right to left**, and those whose letters join or change places, such as Devanagari. Such text is refused (`UnknownScript`) rather than printed wrong.
-- **Pages as PNG or JPEG.** `ToSvg` of the package `Druk.Preview` draws them as SVG.
+- **Pages as JPEG or WebP.** `ToImages` of the package `Druk.Images` makes PNG files, or gives the pixels for another library to pack.
 - **Layers, and turning, scaling, flipping or shifting any content.** Shapes and single lines can be turned in a `Drawing`. Other blocks cannot, and nothing lies on anything else but on the `Background` of the page.
 - **Gradients and shadows behind blocks.** A `Frame` has one colour. In a `Drawing` there are gradients.
 - **Anything that follows from the room left on the page**, as a dynamic component can do. `FirstThatFits` chooses among variants, and `Canvas` is told its width.

@@ -83,9 +83,9 @@ namespace Druk.Tool
         private static string Help()
         {
             var text = new StringBuilder($"""
-                druk {Version}: makes PDF and Word files from Markdown and works on the pages of PDF files
+                druk {Version}: makes PDF, Word and PNG files from Markdown and works on the pages of PDF files
 
-                druk make report.md [report.pdf or report.docx] [settings]
+                druk make report.md [report.pdf, .docx or .png] [settings]
                 druk join new.pdf one.pdf two.pdf:2-5,8 [settings]      whole files, or pages after a colon
                 druk info file.pdf [--password text]
                 druk mcp [folder]                                       serves language models; they see nothing but the folder

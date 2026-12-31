@@ -1,7 +1,13 @@
 namespace Druk.Tool;
 
 /// <summary>What came of a command: whether it was done, and what to say about it.</summary>
-internal readonly record struct Outcome(bool Done, string Text);
+/// <param name="Done">Whether it was.</param>
+/// <param name="Text">What to say.</param>
+internal readonly record struct Outcome(bool Done, string Text)
+{
+    /// <summary>PNG files to look at, if any were asked for.</summary>
+    public IReadOnlyList<byte[]> Pictures { get => field ?? []; init; }
+}
 
 /// <summary>The only way to the disk. For a language model everything outside one folder is as if it were not there.</summary>
 /// <param name="folder">Where names without a folder belong.</param>
