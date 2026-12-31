@@ -57,7 +57,7 @@ Has your program a class called `Invoice` as well? Say which one you mean: `usin
 
 ## What it does not do
 
-It does not read invoices, write UBL or send anything. It knows no tax representatives, no payee other than the seller (as in factoring), no VAT in a second currency, no attachments inside the XML and no prices before a discount. Codes of units and of reasons for exemption are looked at only for their shape. An electronic address is where a program sends the invoice, so it is in the XML and not on the page. Whether an invoice is right in the eyes of a tax office, a program cannot promise.
+It does not read invoices, write UBL or send anything. It knows no tax representatives, no payee other than the seller (as in factoring), no VAT in a second currency, no accounts without an IBAN, no attachments inside the XML and no prices before a discount. An electronic address is where a program sends the invoice, so it is in the XML and not on the page. Whether an invoice is right in the eyes of a tax office, a program cannot promise.
 
 One validator, Mustang, may remark on an empty element `ApplicableHeaderTradeDelivery` when an invoice says neither when nor where it was delivered. Older versions of the schema demand it, so it stays; give `Delivered`, and it is gone.
 

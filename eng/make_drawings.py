@@ -18,7 +18,7 @@ KNOWN = {
     147: "resvg does not join the last dash of a closed line to the first",
 }
 # Firefox and Druk take the tight box that the specification asks for, to 0.03% of the picture. Chrome and resvg are up to 8% off.
-KNOWN |= dict.fromkeys((6, 24, 52, 62, 80, 129, 131, 171, 172, 210, 230, 242, 275, 286, 293), "resvg takes the box around the box of what is turned in a group, Firefox does not")
+KNOWN |= dict.fromkeys((1, 6, 7, 24, 52, 62, 80, 129, 131, 171, 172, 210, 230, 242, 254, 275, 286, 293), "resvg takes the box around the box of what is turned in a group, Firefox does not")
 
 
 class Maker:
