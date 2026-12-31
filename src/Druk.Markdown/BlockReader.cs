@@ -27,7 +27,10 @@ internal sealed class BlockReader
     /// <summary>What the names of links stand for.</summary>
     public Dictionary<string, (string Target, string? Title)> Links { get; } = new(StringComparer.Ordinal);
 
-    public static (Node Root, Dictionary<string, (string Target, string? Title)> Links) Read(string text, bool extended)
+    /// <summary>The notes by their names.</summary>
+    public Dictionary<string, Node> Notes { get; } = new(StringComparer.Ordinal);
+
+    public static (Node Root, Dictionary<string, (string Target, string? Title)> Links, Dictionary<string, Node> Notes) Read(string text, bool extended)
     {
         var reader = new BlockReader(extended);
         for (var start = 0; start < text.Length;)
@@ -39,7 +42,7 @@ internal sealed class BlockReader
         }
         while (reader._tip != reader._root) reader.Close(reader._tip);
         reader.Close(reader._root);
-        return (reader._root, reader.Links);
+        return (reader._root, reader.Links, reader.Notes);
     }
 
     private void Look()
@@ -109,7 +112,7 @@ internal sealed class BlockReader
             if (goes is null) return; // the line was the end of code
             if (goes == false) break;
             container = last;
-            if (container.Kind is Kind.Quote or Kind.Item) _depth++;
+            if (container.Kind is Kind.Quote or Kind.Item or Kind.Note) _depth++;
         }
         var matched = container;
         // Then, which blocks begin in it.
@@ -173,6 +176,11 @@ internal sealed class BlockReader
                 if (_indent < node.Indent) return false;
                 Skip(node.Indent, columns: true);
                 return true;
+            case Kind.Note:
+                if (_indent >= 4) Skip(4, columns: true);
+                else if (_blank) SkipSpaces();
+                else return false;
+                return true;
             case Kind.Code when node.Fence is { } fence:
                 if (_indent <= 3 && !_blank && _line[_next] == fence.Mark && Run(_next) is var length && length >= fence.Length && IsEmpty(_next + length))
                 {
@@ -223,6 +231,19 @@ internal sealed class BlockReader
             if (SpaceAt(_at)) Skip(1, columns: true);
             CloseBelow(matched);
             container = Add(Kind.Quote, container);
+            _depth++;
+            return new(true, false, false);
+        }
+        if (_extended && first == '[' && _depth < Deepest && NoteName() is { } name)
+        {
+            SkipSpaces();
+            Skip(name.Length + 4); // [^name]:
+            Look();
+            SkipSpaces();
+            CloseBelow(matched);
+            container = Add(Kind.Note, container);
+            container.Info = name;
+            Notes.TryAdd(LinkRules.Folded(name), container);
             _depth++;
             return new(true, false, false);
         }
@@ -314,6 +335,15 @@ internal sealed class BlockReader
         return null;
     }
 
+    /// <summary>The name of the note that begins here: <c>[^name]: text</c>.</summary>
+    private string? NoteName()
+    {
+        if (!_line.AsSpan(_next).StartsWith("[^")) return null;
+        var from = _next + 2;
+        var length = _line.AsSpan(from).IndexOfAny("] \t");
+        return length > 0 && from + length + 1 < _line.Length && _line[from + length] == ']' && _line[from + length + 1] == ':' ? _line.Substring(from, length) : null;
+    }
+
     private bool IsBreak()
     {
         var mark = _line[_next];
@@ -363,7 +393,7 @@ internal sealed class BlockReader
 
     private static bool CanHold(Kind parent, Kind kid) => parent switch
     {
-        Kind.Document or Kind.Quote or Kind.Item => kid != Kind.Item,
+        Kind.Document or Kind.Quote or Kind.Item or Kind.Note => kid != Kind.Item,
         Kind.List => kid == Kind.Item,
         _ => false,
     };

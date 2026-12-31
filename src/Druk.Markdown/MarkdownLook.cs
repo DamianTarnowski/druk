@@ -46,6 +46,12 @@ public sealed record MarkdownLook
     public Func<Table, Table>? Table { get; init; }
 
     /// <summary>
+    /// Makes something else of a block of code between fences: a chart, a code to scan. Asked with what stands after the opening fence, such as <c>csharp</c>, and with
+    /// the code. When the answer is null, or without a function, the code is printed.
+    /// </summary>
+    public Func<string, string, Block?>? Fenced { get; init; }
+
+    /// <summary>
     /// Finds the picture for an address and a description. Nothing is ever read from a disk or a network without it: a picture that is not found, or that stands in
     /// the middle of a line, is only its description.
     /// </summary>

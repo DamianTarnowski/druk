@@ -1,7 +1,7 @@
 namespace Druk.Marked;
 
 /// <summary>What a block of Markdown is.</summary>
-internal enum Kind { Document, Quote, List, Item, Paragraph, Heading, Code, Html, Break, Table }
+internal enum Kind { Document, Quote, List, Item, Paragraph, Heading, Code, Html, Break, Table, Note }
 
 /// <summary>A block of Markdown: a container with others in it, or a leaf with text.</summary>
 internal sealed class Node(Kind kind, Node? parent)
@@ -37,7 +37,7 @@ internal sealed class Node(Kind kind, Node? parent)
     /// <summary>Whether code stands between fences, with how many characters of which kind and how far in they are.</summary>
     public (char Mark, int Length, int Indent)? Fence { get; set; }
 
-    /// <summary>The language of code.</summary>
+    /// <summary>The language of code, or the name of a note.</summary>
     public string Info { get; set; } = "";
 
     /// <summary>Which of the seven ways to begin HTML it was.</summary>
@@ -67,10 +67,10 @@ internal sealed class Node(Kind kind, Node? parent)
 }
 
 /// <summary>What a piece of a line is. Those that open something have one that closes it, and pairs never cross.</summary>
-internal enum Mark { Text, Code, Html, SoftBreak, HardBreak, OpenEmphasis, CloseEmphasis, OpenStrong, CloseStrong, OpenStrike, CloseStrike, OpenLink, CloseLink, OpenImage, CloseImage }
+internal enum Mark { Text, Code, Html, SoftBreak, HardBreak, OpenEmphasis, CloseEmphasis, OpenStrong, CloseStrong, OpenStrike, CloseStrike, OpenLink, CloseLink, OpenImage, CloseImage, Note }
 
 /// <summary>A piece of a line, in a flat list: text can ask for any depth, and a list needs no recursion.</summary>
 /// <param name="Mark">What it is.</param>
-/// <param name="Value">Its text, or where a link leads.</param>
+/// <param name="Value">Its text, or where a link leads, or the name of a note.</param>
 /// <param name="Title">The title of a link.</param>
 internal readonly record struct Piece(Mark Mark, string Value = "", string? Title = null);

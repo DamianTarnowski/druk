@@ -12,7 +12,7 @@ public static class Markdown
     /// <summary>
     /// The blocks that a text in Markdown stands for: headings, paragraphs, lists, quotes, code, tables and links as CommonMark and GitHub understand them. Every text is
     /// Markdown, so this never fails. HTML is not understood: its tags are printed as they stand, but for <c>&lt;br&gt;</c>, which ends a line, and comments, which are
-    /// left out.
+    /// left out. The comment <c>&lt;!-- pagebreak --&gt;</c> between other blocks begins a new page. Notes, <c>[^name]</c>, stand at the foot of the page.
     /// </summary>
     /// <param name="text">The text.</param>
     /// <param name="look">How the blocks look.</param>
@@ -21,19 +21,19 @@ public static class Markdown
     /// <summary>Reads Markdown like <see cref="Read(string, MarkdownLook?)"/>, and tells what of it is not in the blocks.</summary>
     /// <param name="text">The text.</param>
     /// <param name="look">How the blocks look.</param>
-    /// <param name="losses">One sentence for every link that is only text, every picture of which there is only its description, and every row of a table with cells that
-    /// were left out, with the number of the line. Whoever or whatever wrote the text can mend it.</param>
+    /// <param name="losses">One sentence for every link that is only text, every picture of which there is only its description, every row of a table with cells that were
+    /// left out and every note that nothing refers to, with the number of the line. Whoever or whatever wrote the text can mend it.</param>
     public static IReadOnlyList<Block> Read(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var (root, links) = BlockReader.Read(text, extended: true);
-        var writer = new Writer(look ?? new(), links);
+        var (root, links, notes) = BlockReader.Read(text, extended: true);
+        var writer = new Writer(look ?? new(), links, notes);
         writer.Prepare(root);
         losses = writer.Losses;
-        return writer.Blocks(root);
+        return writer.All(root);
     }
 
-    private sealed class Writer(MarkdownLook look, Dictionary<string, (string Target, string? Title)> links)
+    private sealed class Writer(MarkdownLook look, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node> notes)
     {
         private readonly Dictionary<string, Node> _headings = new(StringComparer.Ordinal); // by the names that links use
         private readonly Dictionary<string, int> _times = new(StringComparer.Ordinal); // how often each of them came
@@ -41,7 +41,9 @@ public static class Markdown
         private readonly Dictionary<string, List<Piece>> _cells = new(StringComparer.Ordinal);
         private readonly Dictionary<Node, string> _names = [];
         private readonly TextStyle?[] _styles = new TextStyle?[8];
+        private readonly Dictionary<Node, Footnote> _notes = [];
         private int _line; // that is being written
+        private bool _inNote;
         private readonly Func<int, string> _bullet = _ => look.Bullet;
 
         public List<string> Losses { get; } = [];
@@ -66,7 +68,7 @@ public static class Markdown
 
         private List<Piece> Pieces(string text)
         {
-            var pieces = InlineReader.Read(text, links, extended: true);
+            var pieces = InlineReader.Read(text, links, notes, extended: true);
             foreach (var piece in pieces) if (piece.Mark == Mark.OpenLink && piece.Value.StartsWith('#')) _wanted.Add(Uri.UnescapeDataString(piece.Value[1..]).ToLowerInvariant());
             return pieces;
         }
@@ -84,7 +86,19 @@ public static class Markdown
             return name.ToString();
         }
 
-        public List<Block> Blocks(Node node)
+        public List<Block> All(Node root)
+        {
+            var blocks = Blocks(root);
+            foreach (var note in notes.Values)
+            {
+                if (_notes.ContainsKey(note)) continue;
+                _line = note.Start;
+                Lose($"Nothing refers to the note '{note.Info}', so it is left out.");
+            }
+            return blocks;
+        }
+
+        private List<Block> Blocks(Node node)
         {
             var blocks = new List<Block>(node.Kids.Count);
             foreach (var kid in node.Kids) if (Make(kid) is { } block) blocks.Add(block);
@@ -103,9 +117,12 @@ public static class Markdown
                     var level = Math.Clamp(look.FirstLevel, 1, 6) + node.Number - 1;
                     var words = Inlines(node.Pieces);
                     return words.Count == 0 ? null : new Heading(Math.Min(6, level), words) { Id = _names.GetValueOrDefault(node) };
+                case Kind.Code when node.Fence is not null && look.Fenced?.Invoke(node.Info, node.Text.ToString()) is { } other:
+                    return other;
                 case Kind.Code:
                     return new Frame(new Paragraph(Kept(node.Text.ToString().TrimEnd('\n'))) { Style = Letters(look.Code, false, false, false) }) { Background = look.CodeBackground, Padding = look.CodeBackground is null ? new Sides() : new Sides(8, 6) };
                 case Kind.Html:
+                    if (node.Parent!.Kind == Kind.Document && IsPageBreak(node.Text.ToString())) return new PageBreak();
                     var html = Uncommented(node.Text.ToString()).Trim();
                     return html.Length == 0 ? null : new Paragraph(html);
                 case Kind.Break:
@@ -204,6 +221,11 @@ public static class Markdown
                     case Mark.CloseEmphasis: Say(); italic--; break;
                     case Mark.OpenStrike: Say(); struck++; break;
                     case Mark.CloseStrike: Say(); struck--; break;
+                    case Mark.Note when pictures == 0:
+                        Say();
+                        if (_inNote) text.Append($"[^{piece.Value}]"); // a note cannot stand in another
+                        else into.Add(Note(notes[LinkRules.Folded(piece.Value)]));
+                        break;
                     case Mark.OpenImage:
                         if (pictures++ == 0) Lose($"Of the picture '{piece.Value}' there is only its description.");
                         break;
@@ -232,6 +254,37 @@ public static class Markdown
                 var which = (bold > 0 ? 1 : 0) + (italic > 0 ? 2 : 0) + (struck > 0 ? 4 : 0);
                 into.Add(new Text(text.ToString(), which == 0 ? null : _styles[which] ??= new() { Bold = bold > 0 ? true : null, Italic = italic > 0 ? true : null, Strike = struck > 0 ? true : null }));
                 text.Clear();
+            }
+        }
+
+        /// <summary>The note at the foot of the page, one however many places refer to it. Only text can stand there.</summary>
+        private Footnote Note(Node node)
+        {
+            if (_notes.TryGetValue(node, out var note)) return note;
+            var line = _line;
+            _inNote = true;
+            var content = new List<Inline>();
+            Add(node);
+            (_inNote, _line) = (false, line);
+            return _notes[node] = new(content);
+
+            void Add(Node part)
+            {
+                _line = part.Start;
+                var text = part.Kind switch
+                {
+                    Kind.Paragraph or Kind.Heading => Inlines(part.Pieces),
+                    Kind.Code => [new Text(Kept(part.Text.ToString().TrimEnd('\n')), Letters(look.Code, false, false, false))],
+                    _ => null,
+                };
+                if (part.Kind is Kind.Table or Kind.Html or Kind.Break) Lose("Only text can stand in a note, so this is left out of it.");
+                if (text is { Count: > 0 })
+                {
+                    if (content.Count > 0) content.Add("\n");
+                    if (part.Parent is { Kind: Kind.Item } item && item.Kids[0] == part) content.Add(new Text((item.Parent!.Ordered ? "" : look.Bullet) + "\u00A0"));
+                    content.AddRange(text);
+                }
+                foreach (var kid in part.Kids) Add(kid);
             }
         }
 
@@ -264,6 +317,8 @@ public static class Markdown
                 }
             return kept.ToString();
         }
+
+        private static bool IsPageBreak(string html) => html.AsSpan().Trim() is var text && text.StartsWith("<!--") && text.EndsWith("-->") && text.Length > 6 && text[4..^3].Trim().Equals("pagebreak", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsLineBreak(string tag) => tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase) && tag.AsSpan(3).Trim(" \t\n/>").Length == 0;
 

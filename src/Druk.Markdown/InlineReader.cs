@@ -11,6 +11,7 @@ internal sealed class InlineReader
     private readonly string _text;
     private readonly bool _extended;
     private readonly Dictionary<string, (string Target, string? Title)> _links;
+    private readonly Dictionary<string, Node>? _notes;
     private readonly List<Slot> _slots = [];
     private readonly StringBuilder _plain = new();
     private readonly List<Bracket> _brackets = [];
@@ -20,11 +21,11 @@ internal sealed class InlineReader
     private Run? _last; // of the runs of asterisks and the like that may still pair
     private Dictionary<int, Queue<int>>? _ticks;
 
-    private InlineReader(string text, Dictionary<string, (string Target, string? Title)> links, bool extended) => (_text, _links, _extended) = (text, links, extended);
+    private InlineReader(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended) => (_text, _links, _notes, _extended) = (text, links, notes, extended);
 
-    public static List<Piece> Read(string text, Dictionary<string, (string Target, string? Title)> links, bool extended)
+    public static List<Piece> Read(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended)
     {
-        var reader = new InlineReader(text, links, extended);
+        var reader = new InlineReader(text, links, notes, extended);
         reader.ReadAll();
         reader.Pair(null);
         return reader.Flat();
@@ -191,7 +192,7 @@ internal sealed class InlineReader
         _brackets.RemoveAt(_brackets.Count - 1);
         var alive = bracket.IsImage || _brackets.Count >= _dead;
         _dead = Math.Min(_dead, _brackets.Count);
-        if (!alive || Leads(bracket, at) is not var (target, title, end)) return Say("]", at + 1);
+        if (!alive || Leads(bracket, at) is not var (target, title, end)) return Note(bracket, at) ? at + 1 : Say("]", at + 1);
         Flush();
         Pair(bracket.Last);
         if (!bracket.IsImage)
@@ -202,6 +203,18 @@ internal sealed class InlineReader
         _slots[bracket.Slot].Piece = new(bracket.IsImage ? Mark.OpenImage : Mark.OpenLink, target, title);
         Put(new(bracket.IsImage ? Mark.CloseImage : Mark.CloseLink));
         return end;
+    }
+
+    /// <summary>Puts the number of a note in the place of the brackets that end here, when there is one of that name.</summary>
+    private bool Note(Bracket bracket, int at)
+    {
+        if (_notes is null || bracket.IsImage || at - bracket.At > 200 || !_text.AsSpan(bracket.At + 1, at - bracket.At - 1).StartsWith("^") || _text[(bracket.At + 2)..at] is var name && !_notes.ContainsKey(LinkRules.Folded(name))) return false;
+        _plain.Clear();
+        _slots.RemoveRange(bracket.Slot + 1, _slots.Count - bracket.Slot - 1);
+        _slots[bracket.Slot].Piece = new(Mark.Note, name);
+        _last = bracket.Last;
+        if (_last is not null) _last.After = null;
+        return true;
     }
 
     /// <summary>Where the link whose text ends here leads: in parentheses after it, or by a name.</summary>
