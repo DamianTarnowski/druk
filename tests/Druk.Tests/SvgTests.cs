@@ -181,6 +181,10 @@ public class SvgTests
     [InlineData("<text x='1' y='50' textLength='98'>Spread</text>", "Spread", 0.5)]
     [InlineData("<text x='2' y='50'>Far too long for this one</text>", "Far too long for this one", 0.5)] // set smaller
     [InlineData("<text x='.2' y='.5' transform='scale(100)' font-size='.1'>Small</text>", "Small", 0.4)]
+    [InlineData("<text x='50' y='50' text-anchor='middle' textLength='80'>AB</text>", "AB", 0.5)] // the room after the last letter does not count
+    [InlineData("<text x='1' y='50'><tspan textLength='40'>AB</tspan><tspan font-weight='bold'>CD</tspan></text>", "ABCD", 0.32)]
+    [InlineData("<text x='30' y='50' font-size='0'>.<tspan font-size='16'>After it</tspan></text>", "After it", 0.6)]
+    [InlineData("<text x='20' y='50' font-size='1000'><tspan font-size='.9'>.</tspan><tspan font-size='16'>Sizes</tspan></text>", ".Sizes", 0.4)]
     public void Words_stand_where_they_should(string inside, string said, double middle)
     {
         var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
@@ -209,6 +213,27 @@ public class SvgTests
         var refused = Assert.IsType<PdfResult.Rejected>(Document(One("<text x='-20' y='50'>Half of it</text>")).ToPdf());
         Assert.Equal(PdfRejection.TooLarge, refused.Reason);
         Assert.Contains("'Half of it'", refused.Message, StringComparison.Ordinal);
+        Assert.IsType<PdfResult.Rejected>(Document(One("<text x='10' y='-10' font-size='30' dominant-baseline='text-before-edge'>From above</text>")).ToPdf());
+        Assert.Contains("2000 times", Problem("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><text font-size='3000'>a<tspan font-size='1'>b</tspan></text></svg>"u8.ToArray()), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(40_000, "<tspan>a</tspan>")] // joined into one, over and over
+    [InlineData(20_000, "<a><tspan/></a><!-- -->a")]
+    public void Many_words_take_no_time(int times, string one)
+    {
+        var inside = new string('m', 800_000) + string.Concat(Enumerable.Repeat(one, times));
+        var watch = Stopwatch.StartNew();
+        Assert.Single(Words($"<text>{inside}</text>"));
+        Assert.True(watch.Elapsed < Patience(4), $"{watch.Elapsed}");
+    }
+
+    [Fact]
+    public void Spaces_are_counted_as_well()
+    {
+        var spaces = new string(' ', 600_000);
+        foreach (var text in (string[])[$"<text id='t' x='{spaces}'>a</text>", $"<text id='t'>{spaces}</text>"])
+            Assert.Contains("million", Problem(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'>{text}<use href='#t'/><use href='#t'/></svg>")), StringComparison.Ordinal);
     }
 
     [Fact]

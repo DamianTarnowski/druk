@@ -37,7 +37,7 @@ internal static class WordPlaces
             var share = 1.0;
             var (place, over) = (toCanvas.Of(origin), 0.0);
             foreach (var (past, room) in (ReadOnlySpan<(double, double)>)[(canvas.Left - seen.Left, place.X - canvas.Left), (seen.Right - canvas.Right, canvas.Right - place.X), (canvas.Top - seen.Top, place.Y - canvas.Top), (seen.Bottom - canvas.Bottom, canvas.Bottom - place.Y)])
-                if (past > spare) (share, over) = (Math.Min(share, room / (room + past)), Math.Max(over, past));
+                if (past > spare) (share, over) = (room > 0 ? Math.Min(share, room / (room + past)) : 0, Math.Max(over, past)); // from a place outside nothing is drawn in
             if (share < Least)
             {
                 var text = string.Concat(Enumerable.Range(from, to - from).Select(i => parts[i].Text));
@@ -93,7 +93,10 @@ internal static class WordPlaces
         if (part.Length is not { } length) return All(style);
         // Letters that are moved apart are not joined, so they are measured with some room after each of them. What stands after the last one does not count.
         double one = All(style with { LetterSpacing = 1 }).Line.Width, letters = All(style with { LetterSpacing = 2 }).Line.Width - one;
-        return letters < 1.5 ? All(style) : All(style with { LetterSpacing = Math.Clamp((length * share - one + letters) / (letters - 1), -100, 1000) });
+        if (letters < 1.5) return All(style);
+        var apart = Math.Clamp((length * share - one + letters) / (letters - 1), -100, 1000);
+        var (set, line) = All(style with { LetterSpacing = apart });
+        return (set, line with { Width = line.Width - apart });
 
         (TextShape Shape, TextShape.Line Line) All(TextStyle look)
         {

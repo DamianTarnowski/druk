@@ -166,17 +166,19 @@ internal sealed partial class SvgStyles
         // All in one, as in "italic bold 12px/30px Georgia, serif". What comes after the size is the name of the font.
         void Font(string value, bool important)
         {
-            var (weight, style) = ("normal", "normal");
+            var (weight, style, variant) = ("normal", "normal", "normal");
             foreach (var one in value.Split((char[])[' ', '\t', '\n', '\r'], 8, StringSplitOptions.RemoveEmptyEntries))
             {
                 var word = one.ToLowerInvariant();
                 if (word is "italic" or "oblique") style = word;
+                else if (word is "small-caps") variant = word;
                 else if (word is "bold" or "bolder" or "lighter" || word.Length is 3 or 4 && word.All(char.IsAsciiDigit)) weight = word;
                 else if (char.IsAsciiDigit(word[0]) || word[0] == '.' || word is "medium" or "small" or "large" or "smaller" or "larger" or "x-small" or "x-large" or "xx-small" or "xx-large")
                 {
                     says.Add(("font-size", word.Split('/')[0], important));
                     says.Add(("font-weight", weight, important));
                     says.Add(("font-style", style, important));
+                    says.Add(("font-variant", variant, important));
                     return;
                 }
             }

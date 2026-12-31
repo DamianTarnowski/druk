@@ -16,6 +16,9 @@ internal sealed class SvgReader
     private readonly HashSet<SvgNode> _open = []; // what a use is being drawn of right now
     private int _shapes, _steps;
 
+    /// <summary>How large the letters of the whole file are.</summary>
+    private double _rem = 16;
+
     /// <summary>What percentages are counted from.</summary>
     private readonly record struct Port(double Width, double Height)
     {
@@ -284,7 +287,9 @@ internal sealed class SvgReader
         var parts = new List<WordPart>();
         var levels = new List<Level>();
         var text = new StringBuilder();
-        var (count, ended, largest) = (0, true, 0.0); // whether a space would be the second one in a row, or the first in the text
+        var (count, ended) = (0, true); // whether a space would be the second one in a row, or the first in the text
+        var (smallest, largest) = (double.MaxValue, 0.0);
+        (double? X, double? Y, double Right, double Down) unseen = default; // where letters without any size stand, and so what comes after them
         Inside(node, Apply(around, node, port), 0, 0);
         Flush();
         if (ended && parts.Count > 0 && parts[^1] is { Text: [.. var start, ' '] } last)
@@ -296,6 +301,8 @@ internal sealed class SvgReader
         if (Clips(node, port, Size, 0) is not { } clips) return;
         // Very small and very large letters are set at a usual size and then made to fit.
         var scale = largest is >= 8 and <= 500 ? 1 : largest / 16;
+        if (smallest / scale < 1) scale = smallest;
+        if (largest / scale > 2000) throw new WrongSvgException("The SVG file has letters over 2000 times as large as others in the same text.");
         List<Shape> shapes = [new Words(Fixed<WordPart>.Of(scale == 1 ? parts : [.. parts.Select(part => part with
         {
             X = part.X / scale, Y = part.Y / scale, Right = part.Right / scale, Down = part.Down / scale, Rise = part.Rise / scale, Length = part.Length / scale,
@@ -311,6 +318,7 @@ internal sealed class SvgReader
             return default;
         }
 
+        // The letters read so far go into the last part.
         void Flush()
         {
             if (text.Length == 0) return;
@@ -327,7 +335,7 @@ internal sealed class SvgReader
             foreach (SvgWordGaps gap in (ReadOnlySpan<SvgWordGaps>)[SvgWordGaps.FontVariant, SvgWordGaps.WordSpacing, SvgWordGaps.TextTransform, SvgWordGaps.TextDecoration, SvgWordGaps.WritingMode, SvgWordGaps.Direction, SvgWordGaps.DominantBaseline])
                 if ((look.WordGaps & gap) != 0) _gaps.Add($"{node}: {string.Concat(gap.ToString().Select((ch, i) => char.IsAsciiLetterUpper(ch) ? (i > 0 ? "-" : "") + char.ToLowerInvariant(ch) : ch.ToString()))}");
             rise += Shift(node, look);
-            var line = Look(node, "alignment-baseline") is { } said1 && Lines(said1) is { } other ? other : look.Line;
+            var line = Look(node, "alignment-baseline") is { } said1 and not ("" or "auto" or "baseline") && Lines(said1) is { } other ? other : look.Line;
             var colour = Colour(node, look);
             var style = new TextStyle
             {
@@ -338,7 +346,6 @@ internal sealed class SvgReader
             var level = new Level(count, Places(node, "x", port, Way.X, look), Places(node, "y", port, Way.Y, look), Places(node, "dx", port, Way.X, look), Places(node, "dy", port, Way.Y, look));
             var places = level.X.Count + level.Y.Count + level.Right.Count + level.Down.Count > 0;
             if (places) levels.Add(level);
-            Flush();
             var (before, first) = (parts.Count, true);
             if (node["textLength"] is { Length: > 0 }) own = before;
             foreach (var child in node.Children)
@@ -360,19 +367,18 @@ internal sealed class SvgReader
                 }
             if (places) levels.RemoveAt(levels.Count - 1);
             if (node["textLength"] is not { Length: > 0 } wanted || Length(node, "textLength", wanted, port, Way.X, look.Size) is not { } length) return;
-            Flush();
             if (parts.Count != before + 1 || node["lengthAdjust"] is "spacingAndGlyphs") _gaps.Add($"{node}: textLength");
             else if (NotLess(node, "textLength", length)) parts[^1] = parts[^1] with { Length = length };
 
             void One(Rune rune)
             {
+                Count(1 + levels.Count);
                 if (rune.Value is ' ' or '\n' or '\r' or '\t')
                 {
                     if (ended && !look.Spaces) return;
                     rune = new(' ');
                 }
                 ended = rune.Value == ' ' && !look.Spaces;
-                Count(1 + levels.Count);
                 double? x = null, y = null;
                 double right = 0, down = 0;
                 foreach (var one in levels) // what is said further inside counts
@@ -384,18 +390,21 @@ internal sealed class SvgReader
                     if (at < one.Down.Count) down = one.Down[at];
                 }
                 count++;
-                if (look.Size <= 0) return;
+                if (x is not null || y is not null) unseen = default;
+                (x, y, right, down) = (x ?? unseen.X, y ?? unseen.Y, right + unseen.Right, down + unseen.Down);
+                unseen = look.Size < 1e-6 ? (x, y, right, down) : default;
+                if (look.Size < 1e-6) return;
                 if (first || x is not null || y is not null || right != 0 || down != 0)
                 {
                     first = false;
-                    Flush();
                     var part = new WordPart("", style) { X = x, Y = y, Right = right, Down = down, Rise = rise, Anchor = look.Anchor, Line = line, Hidden = hidden };
-                    if (parts.Count > own && x is null && y is null && right == 0 && down == 0 && part == parts[^1] with { Text = "", X = null, Y = null, Right = 0, Down = 0 }) text.Append(parts[^1].Text); // the look is the same again
-                    else
+                    // When the look is the same again, the letters go on in the same part.
+                    if (parts.Count <= own || x is not null || y is not null || right != 0 || down != 0 || part != parts[^1] with { Text = "", X = null, Y = null, Right = 0, Down = 0 })
                     {
                         if (++_shapes > MostShapes) throw new WrongSvgException("The SVG file draws over 200,000 things.");
+                        Flush();
                         parts.Add(part);
-                        largest = Math.Max(largest, look.Size);
+                        (smallest, largest) = (Math.Min(smallest, look.Size), Math.Max(largest, look.Size));
                     }
                 }
                 text.Append(rune.ToString());
@@ -432,8 +441,8 @@ internal sealed class SvgReader
         for (int from = 0, to; from < said.Length; from = to + 1)
         {
             to = said.AsSpan(from).IndexOfAny(" ,\t\n\r") is var found and >= 0 ? from + found : said.Length;
-            if (to == from) continue;
             Count(1);
+            if (to == from) continue;
             if (Length(node, name, said[from..to], port, way, look.Size) is not { } place) break;
             places.Add(place);
         }
@@ -442,7 +451,7 @@ internal sealed class SvgReader
 
     private static WordLine? Lines(string said) => said switch
     {
-        "auto" or "baseline" or "alphabetic" or "" or "use-script" or "no-change" or "reset-size" => WordLine.Foot,
+        "auto" or "alphabetic" or "" or "use-script" => WordLine.Foot,
         "middle" => WordLine.Middle,
         "central" => WordLine.Centre,
         "mathematical" => WordLine.Mathematical,
@@ -522,7 +531,9 @@ internal sealed class SvgReader
     /// <summary>What an element hands down, given what it got.</summary>
     private SvgLook Apply(SvgLook look, SvgNode node, Port port)
     {
+        if (node["xml:space"] is { } spaces) look = look with { Spaces = spaces == "preserve" };
         if (_styles.Of(node).GetValueOrDefault("font-size") is { } letters and not "inherit") Size("font-size", letters); // others are counted in it
+        if (node.Parent is null) _rem = look.Size;
         foreach (var (name, value) in _styles.Of(node))
         {
             if (value is "inherit") continue;
@@ -590,13 +601,16 @@ internal sealed class SvgReader
                     else Wrong(name, value);
                     break;
                 case "font-style":
-                    look = look with { Italic = value.StartsWith("italic", StringComparison.Ordinal) || value.StartsWith("oblique", StringComparison.Ordinal) };
+                    if (value.StartsWith("italic", StringComparison.Ordinal) || value.StartsWith("oblique", StringComparison.Ordinal)) look = look with { Italic = true };
+                    else if (value is "normal" or "") look = look with { Italic = false };
+                    else Wrong(name, value);
                     break;
                 case "letter-spacing":
                     look = look with { Spacing = value is "normal" or "" ? 0 : Length(node, name, value, port, Way.X, look.Size) ?? look.Spacing };
                     break;
                 case "text-anchor":
-                    look = look with { Anchor = value switch { "middle" => Align.Centre, "end" => Align.Right, _ => Align.Left } };
+                    if (value is "start" or "middle" or "end" or "") look = look with { Anchor = value switch { "middle" => Align.Centre, "end" => Align.Right, _ => Align.Left } };
+                    else Wrong(name, value);
                     break;
                 case "text-decoration" or "text-decoration-line":
                     look = look with { Underline = look.Underline || value.Contains("underline", StringComparison.Ordinal), Strike = look.Strike || value.Contains("line-through", StringComparison.Ordinal) };
@@ -604,7 +618,7 @@ internal sealed class SvgReader
                     break;
                 case "dominant-baseline":
                     look = look with { Line = Lines(value) ?? look.Line };
-                    Gap(SvgWordGaps.DominantBaseline, Lines(value) is null);
+                    Gap(SvgWordGaps.DominantBaseline, Lines(value) is null && value is not ("no-change" or "reset-size"));
                     break;
                 case "white-space":
                     look = look with { Spaces = value is "pre" or "pre-wrap" or "break-spaces" };
@@ -629,7 +643,6 @@ internal sealed class SvgReader
                     break;
             }
         }
-        if (node["xml:space"] is { } spaces) look = look with { Spaces = spaces == "preserve" };
         return look;
 
         void Size(string name, string value)
@@ -927,7 +940,7 @@ internal sealed class SvgReader
     /// <param name="port">What percentages are counted from.</param>
     /// <param name="way">Across or down.</param>
     /// <param name="size">How large the letters are, if a length may be counted in them.</param>
-    private double? Length(SvgNode node, string name, string said, Port port, Way way, double size = 0)
+    private double? Length(SvgNode node, string name, string said, Port port, Way way, double? size = null)
     {
         var scan = new Scanner(said);
         if (scan.Number(out var number))
@@ -942,9 +955,9 @@ internal sealed class SvgReader
                 "cm" => 960 / 25.4,
                 "in" => 96,
                 "q" => 96 / 101.6,
-                "em" when size > 0 => size,
-                "ex" when size > 0 => size / 2,
-                "rem" when size > 0 => 16,
+                "em" => size,
+                "ex" => size / 2,
+                "rem" when size is not null => node.Parent is null ? 16 : _rem,
                 _ => null,
             };
             if (unit is { } one) return number * one;
