@@ -10,6 +10,10 @@ For rows, tables and text:
 - A paragraph with `MaxLines = 1` asks for no more room than its first word and the ellipsis need, so a long subject no longer pushes a short name beside it onto three lines. When the first word that does not fit is so long that half of the line would stay empty, such as an address, it is cut inside.
 - `Paragraph.StyleName` names the style of a paragraph for Word files.
 
+Three new packages:
+
+- `Druk.Ksef` reads structured invoices of KSeF, the Polish national system, FA(3) and FA(2), and the official receipt (UPO), and sets everything in them as a document, with the QR codes that KSeF asks for, in Polish, English or both. What it cannot show is listed in `Unshown`.
+
 For language models that write C#:
 
 - `llms.txt`, in the repository and in the package: how to think of Druk, recipes that the tests compile and print, and all types in one line each.
