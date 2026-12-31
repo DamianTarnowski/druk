@@ -18,6 +18,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
     protected static readonly TextStyle Quiet = new() { Size = 8, Colour = Grey }, Fine = new() { Size = 7, Colour = Grey };
 
     private readonly bool[] _shown = new bool[done.Count];
+    private readonly bool[] _opened = new bool[done.Count]; // of those shown the ones whose own text nobody has looked at
 
     public static Sheet Of(KsefResult.Done done, KsefLook look) => done.Invoice is not null ? new InvoiceSheet(done, look) : new ReceiptSheet(done, look);
 
@@ -77,7 +78,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
 
         void Walk(Node node, string where)
         {
-            if (node.HasElements && !string.IsNullOrWhiteSpace(node.Text)) found.Add(new(where + "text()", Cut(node.Text)));
+            if ((node.HasElements || _opened[node.Number]) && !string.IsNullOrWhiteSpace(node.Text)) found.Add(new(where + "text()", Cut(node.Text)));
             Dictionary<string, int>? all = null, seen = null;
             var last = 0; // how many parts are counted in seen
             for (var i = 0; i < node.Parts.Count; i++)
@@ -126,9 +127,11 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
     }
 
     /// <summary>What an element says, for the page. One that has elements where only text belongs is left, and so listed as not shown.</summary>
-    protected string? Take(Node? at, string name)
+    protected string? Take(Node? at, string name) => Next(at, name) is { } found ? Take(found) : null;
+
+    protected string? Take(Node found)
     {
-        if (Next(at, name) is not { HasElements: false } found) return null;
+        if (found.HasElements) return null;
         _shown[found.Number] = true;
         return found.Said;
     }
@@ -142,12 +145,9 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
     }
 
     /// <summary>An element with others in it. Those have to be taken one by one. One that has text where they belong is left, and so listed as not shown.</summary>
-    protected Node? In(Node? at, string name)
-    {
-        if (Next(at, name) is not { IsOnlyText: false } found) return null;
-        _shown[found.Number] = true;
-        return found;
-    }
+    protected Node? In(Node? at, string name) => Next(at, name) is { } found && Open(found) ? found : null;
+
+    protected bool Open(Node found) => !found.IsOnlyText && (_shown[found.Number] = _opened[found.Number] = true);
 
     /// <summary>All elements of this name with others in them.</summary>
     protected List<Node> All(Node? at, string name)
@@ -155,11 +155,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         var all = new List<Node>();
         if (at is not null)
             foreach (var part in at.Parts)
-                if (part.Name == name && !_shown[part.Number] && !part.IsOnlyText)
-                {
-                    _shown[part.Number] = true;
-                    all.Add(part);
-                }
+                if (part.Name == name && !_shown[part.Number] && Open(part)) all.Add(part);
         return all;
     }
 
@@ -177,18 +173,18 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         return all;
     }
 
-    /// <summary>Whether a mark says yes, which is 1. With 2 it says no and is not printed. Anything else is left, and so listed as not shown.</summary>
+    /// <summary>Whether a mark says yes, which is 1. Some say no with 2, and that is not printed. Anything else is left, and so listed as not shown.</summary>
     protected bool Marked(Node? at, string name)
     {
-        if (Next(at, name) is not { HasElements: false } found || found.Said is not ("1" or "2")) return false;
+        if (Next(at, name) is not { HasElements: false } found || found.Said != "1" && !(found.Said == "2" && name is "P_16" or "P_17" or "P_18" or "P_18A" or "P_23" or "P_42_5" or "JST" or "GV")) return false;
         _shown[found.Number] = true;
         return found.Said == "1";
     }
 
-    /// <summary>A mark that something is not the case, or that what follows is there: it says nothing that is not seen anyway.</summary>
-    protected void Pass(Node? at, string name)
+    /// <summary>A mark that what it speaks of is not there, or that a text follows: it says nothing that is not seen anyway, as long as that is so.</summary>
+    protected void Pass(Node? at, string name, string? with = null, string? without = null)
     {
-        if (Next(at, name) is { HasElements: false, Said: "1" } found) _shown[found.Number] = true;
+        if (Next(at, name) is { HasElements: false, Said: "1" } found && (with is null || at!.Say(with) is not null) && (without is null || at!.Say(without) is null)) _shown[found.Number] = true;
     }
 
     /// <summary>A code in words, or as it is when it is not known.</summary>
@@ -264,9 +260,10 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
     /// <summary>A day and an hour, on the clock that the file was written by, which stands behind it.</summary>
     protected string Time(string text)
     {
-        if (text.Length < 19 || text[10] != 'T' || !Values.Try(text[..10], out var day, out _)) return text;
-        var end = 11;
-        while (end < text.Length && (char.IsAsciiDigit(text[end]) || text[end] is ':' or '.')) end++;
+        if (text.Length < 19 || text[10] != 'T' || !Values.Try(text[..10], out var day, out _) || !TimeOnly.TryParseExact(text.AsSpan(11, 8), "HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) return text;
+        var end = 19;
+        if (end + 1 < text.Length && text[end] == '.' && char.IsAsciiDigit(text[end + 1]))
+            for (end++; end < text.Length && char.IsAsciiDigit(text[end]);) end++;
         var offset = text[end..];
         return Values.IsOffset(offset) ? $"{Day(day)} {text[11..end]}{(offset.Length == 0 ? "" : $" {Zone(offset)}")}" : text;
     }

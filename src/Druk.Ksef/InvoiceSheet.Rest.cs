@@ -18,7 +18,7 @@ internal sealed partial class InvoiceSheet
         if (Marked(remarks, "P_23")) Tell(Say("Wewnątrzwspólnotowa transakcja trójstronna, procedura uproszczona (art. 135–138 ustawy)", "Intra-Community triangular transaction, simplified procedure"));
 
         var exempt = In(remarks, "Zwolnienie");
-        Pass(exempt, "P_19N");
+        Pass(exempt, "P_19N", without: "P_19");
         if (Marked(exempt, "P_19"))
         {
             var reasons = new[]
@@ -31,7 +31,7 @@ internal sealed partial class InvoiceSheet
         }
 
         var margin = In(remarks, "PMarzy");
-        Pass(margin, "P_PMarzyN");
+        Pass(margin, "P_PMarzyN", without: "P_PMarzy");
         var isMargin = Marked(margin, "P_PMarzy");
         var kinds = new[]
         {
@@ -48,7 +48,7 @@ internal sealed partial class InvoiceSheet
         if (Marked(fa, "ZwrotAkcyzy")) Tell(Say("Zwrot podatku akcyzowego dla rolników (olej napędowy)", "Refund of excise duty for farmers (diesel oil)"));
 
         var vehicles = In(remarks, "NoweSrodkiTransportu");
-        Pass(vehicles, "P_22N");
+        Pass(vehicles, "P_22N", without: "P_22");
         if (Marked(vehicles, "P_22")) Tell(Say("Wewnątrzwspólnotowa dostawa nowych środków transportu", "Intra-Community supply of new means of transport"));
         if (Marked(vehicles, "P_42_5")) Tell(Say("Występuje obowiązek, o którym mowa w art. 42 ust. 5 ustawy", "The duty of Art. 42(5) of the VAT Act applies"));
         foreach (var one in All(vehicles, "NowySrodekTransportu"))
@@ -98,10 +98,10 @@ internal sealed partial class InvoiceSheet
     private Part Transport(Node one)
     {
         var facts = new List<TableRow>();
-        Pass(one, "TransportInny");
+        Pass(one, "TransportInny", with: "OpisInnegoTransportu");
         Fact(facts, Say("Rodzaj", "Kind"), Joined(Coded(one, "RodzajTransportu", KsefCodes.Transport), Take(one, "OpisInnegoTransportu")));
         Fact(facts, Say("Nr zlecenia", "Order no."), Take(one, "NrZleceniaTransportu"));
-        Pass(one, "LadunekInny");
+        Pass(one, "LadunekInny", with: "OpisInnegoLadunku");
         Fact(facts, Say("Ładunek", "Load"), Joined(Coded(one, "OpisLadunku", KsefCodes.Cargo), Take(one, "OpisInnegoLadunku")));
         Fact(facts, Say("Jednostka opakowania", "Unit of packaging"), Take(one, "JednostkaOpakowania"));
         Fact(facts, Say("Rozpoczęcie", "Start"), Take(one, "DataGodzRozpTransportu") is { } start ? Time(start) : null);
@@ -195,10 +195,10 @@ internal sealed partial class InvoiceSheet
     {
         var head = In(Root, "Naglowek");
         var said = new List<string>();
-        if (head?["KodFormularza"] is { Said: "FA" } && In(head, "KodFormularza") is { } form)
+        if (head?["KodFormularza"] is { Said: "FA" } form && Take(form) is not null)
             said.Add($"{Say("Faktura ustrukturyzowana", "Structured invoice")} {Take(form, "@kodSystemowy") ?? Done.Schema}{(Take(form, "@wersjaSchemy") is { } version ? $", {Say("wersja", "version")} {version}" : "")}");
         else said.Add($"{Say("Faktura ustrukturyzowana", "Structured invoice")} {Done.Schema}");
-        if (head?.Say("WariantFormularza") is { } variant && Done.Schema.Contains(variant)) Take(head, "WariantFormularza");
+        if (head?.Say("WariantFormularza") is { } variant && Done.Schema == $"FA ({variant})") Take(head, "WariantFormularza");
         if (Take(head, "DataWytworzeniaFa") is { } made) said.Add($"{Say("wytworzona", "made on")} {Time(made)}");
         if (Take(head, "SystemInfo") is { } program) said.Add($"{Say("program", "program")}: {program}");
         return new(string.Join(" · ", said)) { Style = Fine };
@@ -248,10 +248,11 @@ internal sealed partial class InvoiceSheet
         var head = In(table, "TNaglowek");
         var kinds = new List<string>();
         var titles = new List<Cell>();
-        while (titles.Count < Most && In(head, "Kol") is { } column)
+        foreach (var column in head?.All("Kol").Take(Most) ?? [])
         {
-            kinds.Add(Take(column, "@Typ") ?? "txt");
-            titles.Add(Take(column, "NKom"));
+            var there = Open(column);
+            kinds.Add((there ? Take(column, "@Typ") : null) ?? "txt");
+            titles.Add(there ? Take(column, "NKom") : null);
         }
         var lines = All(table, "Wiersz").Select(line => Cells(line, "WKom")).ToList();
         var sums = In(table, "Suma") is { } sum ? Cells(sum, "SKom") : null;
@@ -261,8 +262,9 @@ internal sealed partial class InvoiceSheet
 
         TableRow Set(List<string> cells, TextStyle? style, bool last)
         {
-            // One cell in a table of many columns is a heading for the rows below it.
-            if (cells.Count == 1 && count > 1) return new(new Cell(cells[0]) { Columns = count }) { Style = TextStyle.Strong, KeepWithNext = !last };
+            // One cell in a table of many columns is a heading for the rows below it, unless it is a number or a day in a column of those.
+            var belongs = kinds[0] is "dec" or "int" && Values.Try(cells.Count > 0 ? cells[0] : "") is not null || kinds[0] is "date" or "datetime" && cells.Count > 0 && cells[0].Length >= 10 && Values.Try(cells[0][..10], out _, out _);
+            if (cells.Count == 1 && count > 1 && !belongs) return new(new Cell(cells[0]) { Columns = count }) { Style = TextStyle.Strong, KeepWithNext = !last };
             return new([.. Enumerable.Range(0, count).Select(i => (Cell)(i < cells.Count ? Shaped(cells[i], kinds[i]) : ""))]) { Style = style };
         }
         var rows = lines.Select((line, i) => Set(line, null, i == lines.Count - 1)).ToList();
@@ -280,7 +282,7 @@ internal sealed partial class InvoiceSheet
             foreach (var part in line.Parts)
             {
                 if (cells.Count == Most) break;
-                if (part.Name == name) cells.Add(Take(line, name) ?? "");
+                if (part.Name == name) cells.Add(Take(part) ?? "");
             }
             return cells;
         }

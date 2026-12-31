@@ -146,7 +146,7 @@ internal sealed partial class InvoiceSheet(KsefResult.Done done, KsefLook look) 
         foreach (var party in All(Root, "Podmiot3"))
         {
             var role = Coded(party, "Rola", KsefCodes.Role);
-            Pass(party, "RolaInna");
+            Pass(party, "RolaInna", with: "OpisRoli");
             all.Add(new Column(Party(role ?? Take(party, "OpisRoli") ?? Say("Inny podmiot", "Another party"), party)) { Gap = 1.5 });
         }
         if (In(Root, "PodmiotUpowazniony") is { } entitled) all.Add(new Column(Party(Coded(entitled, "RolaPU", KsefCodes.EntitledRole) ?? Say("Podmiot upoważniony", "Authorised party"), entitled)) { Gap = 1.5 });
@@ -174,7 +174,7 @@ internal sealed partial class InvoiceSheet(KsefResult.Done done, KsefLook look) 
         Fact(facts, Say("Okres korekty", "Period corrected"), Take(fa, "OkresFaKorygowanej"));
         var corrected = All(fa, "DaneFaKorygowanej").Select(one =>
         {
-            Pass(one, "NrKSeF");
+            Pass(one, "NrKSeF", with: "NrKSeFFaKorygowanej");
             var ksef = Take(one, "NrKSeFFaKorygowanej");
             return (Number: Take(one, "NrFaKorygowanej") ?? "", Day: Take(one, "DataWystFaKorygowanej") is { } day ? Day(day) : "", Ksef: ksef ?? (Marked(one, "NrKSeFN") ? Say("wystawiona poza KSeF", "issued outside KSeF") : ""));
         }).ToArray();
@@ -221,7 +221,7 @@ internal sealed partial class InvoiceSheet(KsefResult.Done done, KsefLook look) 
         var facts = new List<TableRow>();
         foreach (var one in All(fa, "FakturaZaliczkowa"))
         {
-            var outside = Marked(one, "NrKSeFZN");
+            var outside = one.Say("NrFaZaliczkowej") is not null && Marked(one, "NrKSeFZN");
             Fact(facts, Say("Faktura zaliczkowa", "Advance payment invoice"), Take(one, "NrKSeFFaZaliczkowej"));
             Fact(facts, Say("Faktura zaliczkowa", "Advance payment invoice"), Take(one, "NrFaZaliczkowej") is { } number ? number + (outside ? $" ({Say("wystawiona poza KSeF", "issued outside KSeF")})" : "") : null);
         }

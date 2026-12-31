@@ -135,6 +135,29 @@ public class KsefTests
         Assert.Contains("Podmiot2/DaneKontaktowe[2]: a@b.example", Fine(Change("vat", "</DaneKontaktowe>\n    <NrKlienta>", "</DaneKontaktowe><DaneKontaktowe>a@b.example</DaneKontaktowe>\n    <NrKlienta>")).Unshown.Select(one => one.ToString()));
     }
 
+    [Theory]
+    [InlineData("vat", "<WarunkiTransakcji>", "<WarunkiTransakcji x=\"1\">Uwaga", "Fa/WarunkiTransakcji/text(): Uwaga", "Fa/WarunkiTransakcji/@x: 1")]
+    [InlineData("vat", "<StopkaFaktury>", "<StopkaFaktury x=\"1\">", "Stopka/Informacje/StopkaFaktury/@x: 1")]
+    [InlineData("vat", "<Platnosc>", "<Platnosc><Skonto x=\"1\">od razu</Skonto>", "Fa/Platnosc/Skonto[1]/text(): od razu", "Fa/Platnosc/Skonto[1]/@x: 1", "Fa/Platnosc/Skonto[2]: zapłata w ciągu 7 dni 2%")]
+    [InlineData("vat", "<Platnosc>", "<TP>2</TP><Platnosc>", "Fa/TP: 2")] // this one has no 2, unlike P_16
+    [InlineData("vat", "<WarunkiTransakcji>", "<WarunkiTransakcji><Transport><TransportInny>1</TransportInny></Transport>", "Fa/WarunkiTransakcji/Transport/TransportInny: 1")]
+    [InlineData("vat", "<P_19N>1</P_19N>", "<P_19N>1</P_19N><P_19>1</P_19>", "Fa/Adnotacje/Zwolnienie/P_19N: 1")]
+    [InlineData("vat", "<WariantFormularza>3<", "<WariantFormularza>FA<", "Naglowek/WariantFormularza: FA")]
+    [InlineData("annex", "<WKom>2026-02-03</WKom>", "<WKom><x/></WKom>", "Zalacznik/BlokDanych[2]/Tabela/Wiersz[1]/WKom[1]: ")]
+    [InlineData("annex", "<Kol Typ=\"txt\">\n            <NKom>Strefa</NKom>\n          </Kol>", "<Kol>Strefa</Kol>", "Zalacznik/BlokDanych[1]/Tabela/TNaglowek/Kol[1]: Strefa")]
+    public void Nothing_that_stands_at_an_odd_place_is_lost(string name, string from, string to, params string[] unshown) => Assert.Equal(unshown, Fine(Change(name, from, to)).Unshown.Select(one => one.ToString()));
+
+    [Fact]
+    public void A_table_of_the_annex_has_every_cell_in_its_place()
+    {
+        static string[] Rows(string from, string to) => Text(Fine(Change("annex", from, to)).ToDocument(Liberation.Sans)).Split('\n');
+        // What comes after a cell that cannot be shown stays where it is.
+        Assert.Contains(Rows("<WKom>2026-02-03</WKom>", "<WKom><x/></WKom>"), row => row.StartsWith("18:00:0022:00:00H. Brzozowska", StringComparison.Ordinal));
+        // One day alone stands in its column as a day, and one word across the table.
+        Assert.Contains("05.02.2026", Rows("<Wiersz>\n          <WKom>2026-02-03</WKom>", "<Wiersz><WKom>2026-02-05</WKom></Wiersz><Wiersz>\n          <WKom>2026-02-03</WKom>"));
+        Assert.Contains("Pierwszy tydzień", Rows("<Wiersz>\n          <WKom>2026-02-03</WKom>", "<Wiersz><WKom>Pierwszy tydzień</WKom></Wiersz><Wiersz>\n          <WKom>2026-02-03</WKom>"));
+    }
+
     [Fact]
     public void Odd_ways_to_write_XML_are_read()
     {

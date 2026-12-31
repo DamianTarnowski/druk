@@ -207,7 +207,7 @@ internal sealed partial class InvoiceSheet
     private string? Means(Node? at)
     {
         var known = Coded(at, "FormaPlatnosci", KsefCodes.Payment);
-        Pass(at, "PlatnoscInna");
+        Pass(at, "PlatnoscInna", with: "OpisPlatnosci");
         var other = Take(at, "OpisPlatnosci");
         return known is null ? other : other is null ? known : $"{known}, {other}";
     }
