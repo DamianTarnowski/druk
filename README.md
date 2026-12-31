@@ -122,6 +122,13 @@ foreach (var change in compared.Changes) Console.WriteLine($"{change.Section}: {
 
 Documents are data, so nothing has to be guessed from pages: tables are compared row by row, numbers and dates stay whole, and headings, points and totals keep the numbers of the version they belong to.
 
+The enclosures to a letter as one file, with a list of contents, "Enclosure 2, page 3 of 7" on every page and a bookmark for each (`Druk.Pages`):
+
+```csharp
+var bundle = new Bundle { Font = Liberation.Sans, Title = "Enclosures", Enclosures = [new("Contract", contract), new("Photographs", scan)], MaxBytes = 10_000_000 };
+if (bundle.ToPdf() is BundleResult.Done done) foreach (var part in done.Parts) Send(part.Bytes); // several files when one would be too large
+```
+
 It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Variable fonts with PostScript outlines do not work.
 
 ## With language models

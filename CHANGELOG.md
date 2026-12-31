@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-preview.4 (2026-12-31)
 
 For contracts, letters and everything that goes back and forth:
 
