@@ -34,6 +34,7 @@ using static Druk.Units; // Mm, Cm, Inches
 | a line | `new Rule(new Line(0.5, colour))` |
 | empty room | `SpaceBefore`, `SpaceAfter` or `new Spacer(20)` |
 | a table | `new Table(columns)` with `Header`, `Rows` and `Footer`. Columns are widths or `new TableColumn(width, align)`. Each row has to fill all columns: use `new Cell("…") { Columns = 2 }` to join and `""` for an empty cell |
+| a total under a table | the last of its `Rows`, with `Style = TextStyle.Strong, KeepWithPrevious = true`. `Footer` stands below every part of a table that goes over several pages, so it is for sums carried forward: `part.IsLast` says that no more follows |
 | lines of a table | `RowLine`, `ColumnLine`, `Outline`, `HeaderLine`, `TopLine`, `BottomLine`, `TableRow.LineAbove`. None unless set |
 | other header on the first page | `PageSetup.FirstHeader`, `FirstFooter`; `new Column()` for nothing |
 | page numbers | `new PageNumber()` and `new PageCount()` in a paragraph of a header or a footer |
@@ -45,11 +46,12 @@ using static Druk.Units; // Mm, Cm, Inches
 | vector graphics | `new Drawing(canvasWidth, canvasHeight, shapes)`, scaled to its `Width` or `Height`; y grows downwards. `Drawing.LoadSvg(bytes)` for files. In a line of text: `InlineDrawing` |
 | a picture | `new Image(Picture.Load(bytes)) { Width = 200, Description = "…" }` |
 | codes | `new QrCode("…") { Size = 90 }`, `new Barcode("…", BarcodeKind.Ean13)` |
+| a fixed number of labels or cards on a sheet | rows of frames with `MinHeight`, which is the height of the page without its margins and gaps, divided by the rows. What needs more becomes higher, so see whether `Done.Pages` is what you want |
 | in the middle of a height | `new Row(new RowItem(new Spacer(300), Width.Points(1)), block) { Align = VerticalAlign.Middle }` |
 
 Not there: HTML, forms, text from right to left, absolute places in the flow of the text (only `Background` and `Drawing` have them), and measuring text beforehand; ask the result instead (`Done.Pages`, `Done.Places`, `Done.Areas`, `Done.Shortened`).
 
-Mistakes that are often made: `PdfResult.Refused` (it is `Rejected`), `Code128` as a type (it is a `Barcode`), `Align` where a `VerticalAlign` is wanted (`Row.Align`, `Cell.Vertical`), `PageSetup.Size` or `Margin` (`Width`, `Height`, `Margins`), `PdfStandard.PdfUa1` (`PdfOptions.Accessible`), `Document.Watermark` (it belongs to the page), a number typed into a heading that `HeadingNumbers` counts as well, `Fill` or `Stroke` given to a `Drawing` instead of its shapes. In C#, `..` spreads a list only between `[` and `]`, not in `new TableRow[] { … }`.
+Mistakes that are often made: an array of strings where blocks are wanted (`new List([.. lines.Select(line => (Block)line)])`), types declared above the statements of a program, `PdfResult.Refused` (it is `Rejected`), `Code128` as a type (it is a `Barcode`), `Align` where a `VerticalAlign` is wanted (`Row.Align`, `Cell.Vertical`), `PageSetup.Size` or `Margin` (`Width`, `Height`, `Margins`), `PdfStandard.PdfUa1` (`PdfOptions.Accessible`), `Document.Watermark` (it belongs to the page), a number typed into a heading that `HeadingNumbers` counts as well, `Fill` or `Stroke` given to a `Drawing` instead of its shapes. In C#, `..` spreads a list only between `[` and `]`, not in `new TableRow[] { … }`.
 
 ## Recipes
 
