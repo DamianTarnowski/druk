@@ -31,6 +31,7 @@ public class FileTests
             (Block)new Paragraph("LOT VIA AVIÓN, NOVI LATINO") { Style = new() { Size = size, Font = new(OutlineTests.Capitals(numbered)) } }))]) with { Fallback = [Fonts.Liberation.Sans], Title = "Outlines", Language = "pl" });
         yield return ("graphics", Graphics.Make());
         yield return ("charts", Druk.Samples.Charts.Make());
+        yield return ("formulas", Druk.Samples.Formulas.Make());
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>

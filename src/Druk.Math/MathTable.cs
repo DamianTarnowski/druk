@@ -53,7 +53,7 @@ internal sealed class MathTable
         if (_table.U16(0) != 1) throw new DamagedFontException("The font has a table MATH of an unknown version.");
         var constants = _table.From(_table.U16(4));
         (ScriptScale, SmallestScale) = (Share(constants.S16(0)), Share(constants.S16(2)));
-        (LeastDelimiter, LeastOperator) = (constants.U16(4), constants.U16(6));
+        LeastOperator = constants.U16(6);
         for (var i = 0; i < _constants.Length; i++) _constants[i] = constants.S16(8 + 4 * i);
         DegreeRise = Math.Clamp((int)constants.S16(8 + 4 * _constants.Length), 0, 100) / 100.0;
         if (_table.U16(6) is > 0 and var about)
@@ -77,9 +77,6 @@ internal sealed class MathTable
 
     /// <inheritdoc cref="ScriptScale"/>
     public double SmallestScale { get; }
-
-    /// <summary>How high at least a bracket is that grows with what it holds.</summary>
-    public int LeastDelimiter { get; }
 
     /// <summary>How high at least a sum or an integral is in a formula on a line of its own.</summary>
     public int LeastOperator { get; }

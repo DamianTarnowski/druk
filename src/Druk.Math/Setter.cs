@@ -114,11 +114,13 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
     private static Kind[] Kinds(List<Node> nodes, bool afterNothing)
     {
         var kinds = new Kind[nodes.Count];
-        int last = -1;
+        int last = -1, lines = nodes.Count(IsLine);
+        var isOpen = false;
         for (var i = 0; i < nodes.Count; i++)
         {
             if (nodes[i] is Space or Resize) continue;
             kinds[i] = nodes[i].Kind;
+            if (lines % 2 == 0 && IsLine(nodes[i])) kinds[i] = (isOpen = !isOpen) ? Kind.Opening : Kind.Closing; // so that the minus in |-x| belongs to the x
             var before = last >= 0 ? kinds[last] : (Kind?)null;
             if (kinds[i] == Kind.Binary && (before is null && !afterNothing || before is Kind.Binary or Kind.Operator or Kind.Relation or Kind.Opening or Kind.Punctuation)) kinds[i] = Kind.Ordinary;
             else if (kinds[i] is Kind.Relation or Kind.Closing or Kind.Punctuation && before == Kind.Binary) kinds[last] = Kind.Ordinary;
@@ -126,6 +128,8 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         }
         if (last >= 0 && kinds[last] == Kind.Binary) kinds[last] = Kind.Ordinary;
         return kinds;
+
+        static bool IsLine(Node node) => (node is Scripted { Body: var body } ? body is Row row ? Reader.Alone(row) : body : node) is Letter { Character: '|' or 0x2016, Kind: Kind.Ordinary };
     }
 
     private Box Set(Node node, Look look) => node switch
@@ -374,7 +378,7 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         {
             var degree = Set(wanted, new Look(Size.Smallest, look.Cramped));
             var before = Of(RadicalKernBeforeDegree, look);
-            whole.Put(degree, before, top - sign.Total + table.DegreeRise * sign.Total + degree.Depth);
+            whole.Put(degree, before, top - sign.Total + table.DegreeRise * sign.Total + 0.06 * Em(look) + degree.Depth); // a little higher than the font says, or it touches the tick of a small root
             whole.Width = Math.Max(before, before + degree.Width + Math.Max(Of(RadicalKernAfterDegree, look), -degree.Width - before));
         }
         whole.Put(sign, whole.Width, top - sign.Height);

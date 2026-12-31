@@ -187,9 +187,10 @@ internal sealed class Reader
 
     private int InAlphabet(int character, int at)
     {
-        var isLetter = character is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z';
         if (Symbols.In(_alphabet, character) is var found and not 0) return found;
-        if (!isLetter || _alphabet is Alphabet.Script or Alphabet.Fraktur) return Symbols.In(_alphabet == Alphabet.BoldItalic ? Alphabet.BoldItalic : Alphabet.Usual, character) is var usual and not 0 ? usual : character; // signs have only one look
+        // LaTeX leaves Greek as it is, and script and black letter have no digits.
+        var hasOne = character is >= '0' and <= '9' ? _alphabet is not (Alphabet.Script or Alphabet.Fraktur) : character is < 0x370 or > 0x3FF and < 0x2000 && char.IsLetter((char)character);
+        if (!hasOne || _alphabet == Alphabet.Usual) return Symbols.In(_alphabet == Alphabet.BoldItalic ? Alphabet.BoldItalic : Alphabet.Usual, character) is var usual and not 0 ? usual : character; // signs have only one look
         throw Wrong($"There is no '{(char)character}' in that alphabet", at);
     }
 

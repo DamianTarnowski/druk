@@ -13,7 +13,7 @@ else
 
 ## What can be written
 
-- Letters and digits, `^`, `_` and `'`, Greek letters, and the alphabets `\mathrm \mathbf \mathit \mathsf \mathtt \mathbb \mathcal \mathfrak \boldsymbol`. A comma between two digits belongs to the number: `3,14`, `1,000`.
+- Letters and digits, `^`, `_` and `'`, Greek letters (others, such as `ó`, stand upright; put words in `\text`), and the alphabets `\mathrm \mathbf \mathit \mathsf \mathtt \mathbb \mathcal \mathfrak \boldsymbol`. A comma between two digits belongs to the number: `3,14`, `1,000`.
 - `\frac \dfrac \tfrac \cfrac \binom \sqrt[n]{}`.
 - Sums, products and integrals with limits, `\limits`, `\nolimits`, `\lim`, `\max` and other names, `\operatorname`, `\substack`.
 - `\left \middle \right` and `\big` to `\Bigg`.
