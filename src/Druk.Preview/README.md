@@ -35,7 +35,7 @@ await Preview.Show(() => Invoice.Make(LoadOrder()));
 Start the program with `dotnet watch` and it opens a page in the browser. Change the template, save, and the pages follow, in the same place and at the same size. When a change needs the program to start anew, the page waits for it.
 
 - **Blocks** draws a line around every block. Point at one to see where in the document it is, `Body[3].Rows[2].Cells[0] #total`, and click to copy that.
-- When the document is refused, the page lists every mistake with its place. When the template throws an exception, it shows that.
+- When the document is refused, the page lists every mistake with its place over the pages from before. When the template throws an exception, it shows that.
 - Light and dark, page numbers, zoom, and the PDF itself one click away.
 
 **It is a tool for the desk, not for a server.** It answers only this computer (`127.0.0.1`), turns away requests under any other name, and shows the text of exceptions to whoever sits at it. Keep it in a small program of its own or behind a switch such as `--preview`.

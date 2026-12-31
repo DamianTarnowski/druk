@@ -39,8 +39,8 @@ internal sealed class SvgSheet(SvgPress press, Sheet sheet, int number, long mos
             _body.Text("/>\n");
         }
         Run(sheet.Operations, null, Fresh with { Outer = new(1, 0, 0, -1, 0, Math.Round(setup.Height, 2)) }, 0);
-        if (press.Options.ShowBlocks) Blocks();
         Links();
+        if (press.Options.ShowBlocks) Blocks();
 
         var head = new ByteWriter(512).Text("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" id=\"").Text(press.Prefix).Text("page-").Int(number)
             .Text("\" width=\"").Number(setup.Width).Text("pt\" height=\"").Number(setup.Height).Text("pt\" viewBox=\"0 0 ").Number(setup.Width).Byte((byte)' ').Number(setup.Height).Text("\"");

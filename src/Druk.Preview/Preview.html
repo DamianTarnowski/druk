@@ -21,11 +21,11 @@ button[aria-pressed=true] { background: var(--mark); color: light-dark(#fff, #10
 #size { min-width: 58px; }
 #page { width: 46px; height: 28px; border: 1px solid var(--edge); border-radius: 6px; background: none; color: var(--ink); font: inherit; text-align: right; padding: 0 6px; }
 #count { margin-left: 5px; }
-#away { display: none; padding: 7px 16px; background: light-dark(#fff4d6, #3a3117); border-bottom: 1px solid var(--edge); }
+#away { display: none; flex: 1 0 100%; margin: 0 -16px -7px; padding: 7px 16px; background: light-dark(#fff4d6, #3a3117); border-bottom: 1px solid var(--edge); }
 .away #away { display: block; }
 #problems:empty { display: none; }
-#problems { max-width: 860px; margin: 24px auto 0; padding: 0 16px; }
-.problem { margin-bottom: 10px; padding: 12px 16px; background: var(--wrong-back); border: 1px solid var(--edge); border-radius: 8px; }
+#problems { position: sticky; top: 58px; z-index: 1; max-width: 860px; max-height: 70vh; margin: 24px auto 0; padding: 0 16px; overflow: auto; }
+.problem { margin-bottom: 10px; padding: 12px 16px; background: var(--wrong-back); border: 1px solid var(--edge); border-radius: 8px; box-shadow: 0 2px 10px #0000001f; }
 .problem b { color: var(--wrong); }
 .problem code { display: inline-block; margin-top: 6px; padding: 1px 6px; border-radius: 4px; background: light-dark(#0000000d, #ffffff14); font: 13px ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .problem p { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -48,8 +48,8 @@ main.old { opacity: .45; }
   <div class="group"><input id="page" inputmode="numeric" value="1" aria-label="Page"><span id="count"></span></div>
   <div class="group"><button id="less" title="Smaller (-)" aria-label="Smaller">−</button><button id="size" title="Actual size (0)">100%</button><button id="more" title="Larger (+)" aria-label="Larger">+</button><button id="fit" title="As wide as the window (w)">Fit</button></div>
   <div class="group"><button id="blocks" aria-pressed="false" title="Lines around every block; point at one to see where in the document it is (b)">Blocks</button><button id="theme" title="Light or dark">Theme</button><a class="link" href="document.pdf" target="_blank" title="The file itself">PDF</a></div>
+  <div id="away" role="status">The program is not running. The page comes back by itself when it does.</div>
 </header>
-<div id="away" role="status">The program is not running. The page comes back by itself when it does.</div>
 <div id="problems" role="alert"></div>
 <main id="pages"></main>
 <div id="way"></div>
@@ -195,7 +195,8 @@ main.addEventListener("click", event => {
   event.preventDefault();
   const to = link.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
   if (to.startsWith("#page-")) go(Number(to.slice(6)));
-  else open(to, "_blank", "noopener");
+  else if (/^https?:/i.test(to)) open(to, "_blank", "noopener");
+  else location.href = to; // a letter or a call
 });
 
 // The program
