@@ -424,7 +424,14 @@ def office(files):
 
 
 def versions(folder):
-    """Word files with two versions in one: LibreOffice accepts or rejects everything, and then they say what the new or the old one says, numbers of lists included."""
+    """
+    Word files with two versions in one: LibreOffice accepts or rejects everything, and then they say what the new or the old one says, numbers of lists included.
+    Where the last paragraph before a table or before the end goes, LibreOffice leaves an empty one, whichever way the file says it. Word does not. So those are passed over.
+    """
+    def said_in(file):
+        lines = (line.strip() for line in file.read_text("utf-8-sig").replace("\u00a0", " ").replace("\u200d", "").splitlines())
+        return " ".join(" ".join(line for line in lines if not re.fullmatch(r"(\d+\.|\w\)|[•–-])?", line)).split())
+
     files = sorted(folder.glob("*.both.docx"))
     problems = []
     with tempfile.TemporaryDirectory() as out:
@@ -438,7 +445,7 @@ def versions(folder):
                 if not made.exists() or not wanted.exists():
                     problems.append(f"changes: {name}: {kind}: not written")
                     continue
-                a, b = (" ".join(one.read_text("utf-8-sig").replace("\u00a0", " ").split()) for one in (wanted, made))
+                a, b = said_in(wanted), said_in(made)
                 if a != b:
                     at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
                     problems.append(f"changes: {name}: {kind}: from character {at} of {len(a)}: {a[max(0, at - 30):at + 30]!r} became {b[max(0, at - 30):at + 30]!r}")

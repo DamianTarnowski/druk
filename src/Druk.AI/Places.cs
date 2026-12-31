@@ -32,7 +32,12 @@ internal sealed partial class Places
     [GeneratedRegex(@"([A-Za-z]+)(?:\[([0-9]+|\*|\?)\])?")]
     private static partial Regex Parts();
 
-    public string Find(string? where)
+    /// <summary>Another name for a path, when the model has not written the JSON itself but changes to it.</summary>
+    public Func<string, string>? Named { get; set; }
+
+    public string Find(string? where) => Named is null ? Path(where) : Named(Path(where));
+
+    private string Path(string? where)
     {
         if (where is null) return "$";
         var asked = Steps(where);
@@ -60,14 +65,14 @@ internal sealed partial class Places
         var problems = new List<DocumentProblem>();
         foreach (var one in refused.Others.Prepend(refused))
         {
-            var path = Find(one.Where);
+            var path = Path(one.Where);
             if (one.Reason is PdfRejection.MissingCharacter or PdfRejection.UnknownScript && _notes.TryGetValue(path, out var notes) && Code().Match(one.Message) is { Success: true } code
                 && int.Parse(code.ValueSpan[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture) is var value && Rune.IsValid(value) && notes.Find(note => note.Text.Contains(new Rune(value).ToString(), StringComparison.Ordinal)) is { Path: { } other })
                 path = other;
-            var problem = new DocumentProblem(path, Say(one));
+            var problem = new DocumentProblem(Named is null ? path : Named(path), Say(one));
             if (!problems.Contains(problem)) problems.Add(problem);
         }
-        return new(problems);
+        return new(problems) { Edits = Named is not null };
     }
 
     [GeneratedRegex(@"U\+[0-9A-F]{4,6}")]

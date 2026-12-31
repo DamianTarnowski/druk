@@ -49,6 +49,43 @@ Headings, paragraphs with simple Markdown, lists, tables with columns of text, n
 
 A schema cannot tell whether what the model wrote is true. Check numbers that matter against your own data. A model does not know what day it is either, so tell it when the date matters.
 
+## Changing what is there
+
+A model that writes the whole contract anew to change one date takes long, costs more and may lose a clause on the way. So let it say only what changes. `DocumentJson.Numbered` gives it the document with a number for every block and row, `DocumentJson.EditSchema` is what it answers by, and the rest stays as it is, letter by letter:
+
+```csharp
+string answer = await Ask($"Change this document as asked, and answer with the changes only: {request}\n\n{DocumentJson.Numbered(json)}"); // strict, by DocumentJson.EditSchema
+
+if (DocumentJson.Read(json, look) is DocumentJsonResult.Done before && DocumentJson.Edit(json, answer, look) is DocumentJsonResult.Done after)
+{
+    var compared = after.Document.ChangesSince(before.Document, author: "AI"); // made by Druk from the two documents, not told by the model
+    byte[] pdf = ((PdfResult.Done)compared.Document.ToPdf()).Bytes;             // what is new and what is gone, for somebody to agree to
+    json = after.Json;                                                          // for the next change
+}
+```
+
+Words in one place, rows of a table, whole blocks, the title or a note can be changed. Words that stand in the block twice, rows that are not there or two changes of one thing are problems, as everywhere else: then none of the changes is made, and `Message` tells the model why.
+
+## Only the sources you gave
+
+Set `DocumentLook.Sources`, and the model can refer to those and to no others. The list in the document has your titles and addresses, not what the model remembers of them:
+
+```csharp
+var look = new DocumentLook
+{
+    Font = Liberation.Sans,
+    Sources = [new("s1", "Contract of 3 March 2026"), new("s2", "Statement of account") { Details = "page 14", Address = "https://example.com/files/14" }],
+    Blanks = ["name of the buyer", "date of signing"],
+};
+string task = "Write the claim.\n" + DocumentJson.Instructions(look) + files; // names the sources and the blanks; what the sources say is for you to give
+```
+
+`Done.Citations` says which text refers to which source, to be shown side by side, and `Done.Uncited` lists the paragraphs that refer to none. Whether a source says what the text says, only somebody who reads both can tell.
+
+## What the model need not know
+
+A model writes `{{date of signing}}` where something is missing, and it becomes a `Blank` of Druk. So names, numbers of identity cards and addresses need never leave your program: `done.Document.Fill(values)` puts them in afterwards. With `Blanks` set, only those names are allowed; without it the model names what it misses, and `Document.Blanks()` tells you. `PdfOptions.Final` refuses to print as long as one is empty.
+
 ## A document as text
 
 `document.ToMarkdown()` writes any document of Druk as Markdown: for a model that has to read it, for a search to index, or to compare what was printed with what was asked for. Headings keep their numbers, tables stay tables, charts become tables of their numbers, and pictures are their descriptions. Headers, footers and the numbers of pages are left out.

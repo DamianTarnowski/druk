@@ -368,6 +368,26 @@ for (var turn = 0; turn < 3; turn++)
 return null;
 ```
 
+<!-- a document of a language model, changed by one -->
+```csharp
+var look = new DocumentLook
+{
+    Font = Liberation.Sans,
+    Sources = [new("s1", "Contract of 3 March 2026"), new("s2", "Statement of account") { Details = "page 14" }], // the only ones that the model may refer to, as [^s1]
+    Blanks = ["name of the buyer", "date of signing"], // written as {{date of signing}}, so that nothing private has to go to a model
+};
+string answer = await Ask("Change this document as asked, and answer with the changes only, by this schema:\n" + DocumentJson.EditSchema + "\n\n" + request + "\n\n" + DocumentJson.Numbered(json) + DocumentJson.Instructions(look));
+switch (DocumentJson.Edit(json, answer, look)) // json is done.Json of the document as it is
+{
+    case DocumentJsonResult.Rejected wrong: return await Mended(wrong.Message); // none of the changes was made; ask again as before
+    case DocumentJsonResult.Done after when DocumentJson.Read(json, look) is DocumentJsonResult.Done before:
+        json = after.Json; // for the next change
+        foreach (var citation in after.Citations) Console.WriteLine($"{citation.Path}: {citation.Source.Title}"); // to be checked by somebody
+        return after.Document.ChangesSince(before.Document, author: "AI").Document.ToDocx(new() { TrackChanges = true }); // or ToPdf(); Fill(values) puts the private things in
+    default: return null;
+}
+```
+
 <!-- pages as PNG pictures -->
 ```csharp
 if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Done drawn) return; // refused for the same reasons as by ToPdf

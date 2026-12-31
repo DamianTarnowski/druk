@@ -27,16 +27,19 @@ public class AnswerTests
 
     private static string Text(string json) => string.Join('\n', new PrintedFile(Read(json).Document.Print().Bytes).Lines(1));
 
-    [Fact]
-    public void The_schema_keeps_to_what_every_strict_mode_takes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_schema_keeps_to_what_every_strict_mode_takes(bool edits)
     {
         string[] known = ["type", "description", "properties", "items", "required", "additionalProperties", "enum", "anyOf"];
         var (properties, unions, deepest) = (0, 0, 0);
-        Walk(Schema, 1);
+        var schema = edits ? JsonNode.Parse(DocumentJson.EditSchema)! : Schema;
+        Walk(schema, 1);
         Assert.InRange(properties, 40, 5000);
         Assert.InRange(unions, 1, 16); // the most that some take
         Assert.InRange(deepest, 1, 10);
-        Assert.Equal("object", (string?)Schema["type"]);
+        Assert.Equal("object", (string?)schema["type"]);
 
         void Walk(JsonNode node, int depth)
         {

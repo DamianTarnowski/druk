@@ -136,7 +136,11 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         }
         Stack(body, nameof(Document.Body), from, to, place, before, after, gap, next: false, last: true);
         if (settings is null) Finish(place, false);
-        else if (_section is not null) Fill(_asked ? _room : 0, last: true); // nobody has taken it
+        else
+        {
+            if (_section is not null) Fill(_asked ? _room : 0, last: true); // nobody has taken it
+            Settle(end: true);
+        }
     }
 
     /// <summary>Writes a header or a footer, with the room between it and the text.</summary>
@@ -164,16 +168,17 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         else if (_asked || _newPage || _names.Count > 0 || _last == Written.Table) Fill(_room);
         else if (_last == Written.Nothing) Paragraph(place, new() { Next = next }, [], place.Around.Style);
         (_room, _asked) = (0, false);
+        Settle(end: _tables == 0);
     }
 
     /// <summary>An empty paragraph of this height and no more, for places where Word needs one and the document has none.</summary>
-    private void Fill(double height, bool last = false, bool next = false)
+    private void Fill(double height, bool last = false, bool next = false, TextChange? change = null)
     {
         height = Math.Max(Hair, height);
         if (height >= _room) (_room, _asked) = (0, false); // it is the room itself
         var (room, asked, mark) = (_room, _asked, _mark);
         (_room, _mark) = (0, null);
-        Open(shared.Styles.Normal, new() { Exact = height, Last = last, Next = next }, default);
+        Open(shared.Styles.Normal, new() { Exact = height, Last = last, Next = next, Change = change }, default);
         Close();
         (_room, _asked, _mark) = (room, asked, mark);
     }

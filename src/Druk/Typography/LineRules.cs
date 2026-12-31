@@ -21,6 +21,25 @@ internal static class LineRules
     /// <summary>All that a word may end at: spaces of every kind and ends of lines.</summary>
     private static readonly SearchValues<char> Ends = SearchValues.Create(" \t\n\r\u00A0\u2007\u200B\u2028\u2029\u202F");
 
+    /// <summary>The same for a text in pieces, of which some went and others came in their place. An old amount and the new one right behind it are two words, although nothing is between them.</summary>
+    public static void Hold(ReadOnlySpan<char> text, string? language, Span<bool> held, IEnumerable<(int Length, ChangeKind? Kind)> pieces)
+    {
+        var (from, at) = (0, 0);
+        ChangeKind? before = null;
+        foreach (var (length, kind) in pieces)
+        {
+            if (kind is not null && before is not null && kind != before)
+            {
+                Hold(text[from..at], language, held[from..at]);
+                from = at;
+            }
+            if (length == 0) continue;
+            at += length;
+            before = kind;
+        }
+        Hold(text[from..], language, held[from..]);
+    }
+
     /// <summary>Marks the spaces that hold the words around them together.</summary>
     public static void Hold(ReadOnlySpan<char> text, string? language, Span<bool> held)
     {

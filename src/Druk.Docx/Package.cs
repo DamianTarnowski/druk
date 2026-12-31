@@ -38,6 +38,7 @@ internal sealed class Allowance(long bytes)
 internal sealed class Part
 {
     private readonly ByteWriter _bytes = new(4096);
+    private readonly Allowance _allowance;
     private readonly List<(string Kind, string Target, bool Outside)> _relations = [];
     private readonly Dictionary<(string Kind, string Target), string> _known = [];
 
@@ -46,7 +47,7 @@ internal sealed class Part
     /// <param name="allowance">What it is taken from.</param>
     public Part(string path, string type, Allowance allowance)
     {
-        (Path, Type) = (path, type);
+        (Path, Type, _allowance) = (path, type, allowance);
         // Nothing here may follow the system it runs on, least of all the ends of lines.
         Xml = XmlWriter.Create(new Sink(_bytes, allowance), new() { Encoding = new UTF8Encoding(false), NewLineChars = "\n", NewLineHandling = NewLineHandling.None, CloseOutput = false });
         Xml.WriteStartDocument(true);
@@ -72,7 +73,34 @@ internal sealed class Part
     {
         Xml.WriteEndDocument();
         Xml.Flush();
-        return _bytes.Written;
+        if (_others.Count == 0) return _bytes.Written;
+        var made = new ByteWriter(_bytes.Length);
+        var at = 0;
+        foreach (var (from, to, other) in _others.OrderBy(one => one.From))
+        {
+            made.Bytes(_bytes.Written[at..from]).Bytes(other);
+            at = to;
+        }
+        return made.Bytes(_bytes.Written[at..]).Written;
+    }
+
+    private readonly List<(int From, int To, byte[] Text)> _others = [];
+
+    /// <summary>What has been written, up to the last <see cref="Here"/>.</summary>
+    public ReadOnlySpan<byte> Written => _bytes.Written;
+
+    /// <summary>How many bytes stand before what is written next, when that is an element.</summary>
+    public int Here()
+    {
+        Xml.Flush();
+        return _bytes.Written is [.., (byte)'>'] ? _bytes.Length : _bytes.Length + 1; // the start of an element is closed only when something comes into it
+    }
+
+    /// <summary>Writes something else where these bytes are. No byte may be changed twice.</summary>
+    public void Put(int from, int to, byte[] text)
+    {
+        _allowance.Take(text.Length);
+        _others.Add((from, to, text));
     }
 
     // Short ways to write the vocabulary of Word, in which nearly everything is an element with one attribute.

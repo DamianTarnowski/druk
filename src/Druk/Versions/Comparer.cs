@@ -588,6 +588,7 @@ internal sealed class Comparer
         NumberOf number => prints.Number(number.Id) ?? "",
         PageOf => "…",
         InlineDrawing drawing => drawing.Drawing?.Description ?? "",
+        Footnote note => $"[{string.Concat(prints.Atoms(note.Content).Select(one => one.Source is Footnote ? "" : Words(prints, one)))}]",
         Leader => " ",
         _ => "",
     };

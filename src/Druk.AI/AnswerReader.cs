@@ -9,7 +9,9 @@ using Druk.Typography;
 namespace Druk.AI;
 
 /// <summary>Makes a document of the answer of a model. One is used for one answer.</summary>
-internal sealed partial class AnswerReader(DocumentLook look)
+/// <param name="look">How the document looks, and what the model may refer to.</param>
+/// <param name="named">Another name for a path in the JSON, when the model has not written it itself.</param>
+internal sealed partial class AnswerReader(DocumentLook look, Func<string, string>? named = null)
 {
     private const int MostText = 20_000_000, MostBlocks = 10_000, MostCells = 500_000, MostColumns = 50, MostTogether = 16;
 
@@ -22,6 +24,13 @@ internal sealed partial class AnswerReader(DocumentLook look)
     private readonly Dictionary<string, Footnote?> _made = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _sources = new(StringComparer.OrdinalIgnoreCase); // their numbers
     private readonly HashSet<string> _used = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DocumentSource> _given = look.Sources.ToDictionary(source => source.Id, StringComparer.OrdinalIgnoreCase);
+    private readonly List<DocumentSource> _cited = []; // those of them that a text refers to, in the order of their numbers
+    private readonly List<DocumentCitation> _citations = [];
+    private readonly HashSet<(string Path, string Id)> _told = [];
+    private readonly HashSet<string> _covered = []; // texts with a reference of any kind
+    private readonly List<string> _telling = []; // the paths of texts that ought to have a source
+    private (int At, Fields Fields)? _listed; // where the list of given sources goes, which is written when all of them are known
     private readonly double _size = look.Size is >= 5 and <= 40 ? look.Size : 10.5;
     private string _language = "en";
     private string _text = ""; // the path of the text that is being read
@@ -38,9 +47,21 @@ internal sealed partial class AnswerReader(DocumentLook look)
 
     public DocumentJsonResult Read(string answer)
     {
-        if (answer.Length > MostText) return Refused("$", $"The answer is longer than {MostText} characters. Write a shorter document.");
+        using var json = Open(answer, "blocks", _findings, out var refused);
+        return json is null ? refused! : Make(json.RootElement);
+    }
+
+    /// <summary>The object in an answer.</summary>
+    /// <param name="answer">The answer, maybe with words or a fence around the object.</param>
+    /// <param name="main">The property that tells such an object from another one.</param>
+    /// <param name="findings">What is worth to be said about it.</param>
+    /// <param name="refused">Why there is none.</param>
+    public static JsonDocument? Open(string answer, string main, Findings findings, out DocumentJsonResult.Rejected? refused)
+    {
+        refused = null;
+        if (answer.Length > MostText) return No($"The answer is longer than {MostText} characters. Write a shorter document.", out refused);
         var start = Start(answer);
-        if (start < 0) return Refused("$", "There is no JSON object in the answer. Answer with one object as the schema describes it, and nothing else.");
+        if (start < 0) return No("There is no JSON object in the answer. Answer with one object as the schema describes it, and nothing else.", out refused);
         var bytes = Encoding.UTF8.GetBytes(answer[start..]);
         JsonDocument json;
         try
@@ -48,17 +69,23 @@ internal sealed partial class AnswerReader(DocumentLook look)
             var reader = new Utf8JsonReader(bytes, new JsonReaderOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, AllowMultipleValues = true });
             json = JsonDocument.ParseValue(ref reader);
             var rest = Encoding.UTF8.GetString(bytes.AsSpan((int)reader.BytesConsumed)).Trim(" \t\r\n`".ToCharArray());
-            if (rest.Contains('{') && rest.Contains("\"blocks\"", StringComparison.Ordinal)) _findings.Wrong("$", "There are several JSON objects in the answer, and only one can be printed. Put everything into one.");
-            else if (rest.Length > 0 || answer.AsSpan(0, start).ContainsAnyExcept(" \t\r\n\uFEFF`jsonJSON")) _findings.Notice("$", "The words around the JSON are left out.");
+            if (rest.Contains('{') && rest.Contains($"\"{main}\"", StringComparison.Ordinal)) findings.Wrong("$", "There are several JSON objects in the answer, and only one can be printed. Put everything into one.");
+            else if (rest.Length > 0 || answer.AsSpan(0, start).ContainsAnyExcept(" \t\r\n\uFEFF`jsonJSON")) findings.Notice("$", "The words around the JSON are left out.");
         }
         catch (JsonException wrong)
         {
             // It tells the line and the byte in it, counted from 0.
             var ended = wrong.BytePositionInLine is { } at && wrong.LineNumber is { } line && Encoding.UTF8.GetString(bytes) is var whole && whole.AsSpan().Count('\n') <= line && at >= Encoding.UTF8.GetByteCount(whole.AsSpan(whole.LastIndexOf('\n') + 1).TrimEnd("` \r\n")) - 1;
-            return Refused("$", ended ? "The JSON stops in the middle, most likely because the answer got too long. Write the whole object again, shorter if need be."
-                : string.Create(CultureInfo.InvariantCulture, $"This is not valid JSON: {Reason(wrong)} It goes wrong in line {(wrong.LineNumber ?? 0) + 1} of the object, near byte {(wrong.BytePositionInLine ?? 0) + 1}."));
+            return No(ended ? "The JSON stops in the middle, most likely because the answer got too long. Write the whole object again, shorter if need be."
+                : string.Create(CultureInfo.InvariantCulture, $"This is not valid JSON: {Reason(wrong)} It goes wrong in line {(wrong.LineNumber ?? 0) + 1} of the object, near byte {(wrong.BytePositionInLine ?? 0) + 1}."), out refused);
         }
-        using (json) return Make(json.RootElement);
+        return json;
+
+        static JsonDocument? No(string message, out DocumentJsonResult.Rejected? refused)
+        {
+            refused = new([new("$", message)]);
+            return null;
+        }
     }
 
     private static string Reason(JsonException wrong)
@@ -66,8 +93,6 @@ internal sealed partial class AnswerReader(DocumentLook look)
         var end = wrong.Message.IndexOf(" LineNumber", StringComparison.Ordinal);
         return end < 0 ? wrong.Message : wrong.Message[..end];
     }
-
-    private static DocumentJsonResult.Rejected Refused(string path, string message) => new([new(path, message)]);
 
     /// <summary>Where the object begins: at the first brace, but behind a fence when there is one, because words before it may have braces too.</summary>
     private static int Start(string answer)
@@ -83,7 +108,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
 
     private DocumentJsonResult Make(JsonElement root)
     {
-        if (Fields.Of(root, "$", _findings, ["title", "subtitle", "language", "author", "date", "blocks", "notes"]) is not { } fields) return new DocumentJsonResult.Rejected(_findings.Problems);
+        if (Fields.Of(root, "$", _findings, ["title", "subtitle", "language", "author", "date", "blocks", "notes"]) is not { } fields) return new DocumentJsonResult.Rejected(Named(_findings.Problems));
         var title = fields.Line("title");
         if (title.Length == 0) _findings.Wrong("$.title", "The document needs a title.");
         _language = fields.Line("language").Replace('_', '-');
@@ -105,6 +130,11 @@ internal sealed partial class AnswerReader(DocumentLook look)
                     if (Property(item, "id") is not { } said) continue; // told when the block is made
                     var place = string.Create(CultureInfo.InvariantCulture, $"{path}.items[{at}].id");
                     if (Bare(Fields.Said(said, place, new())) is not { Length: > 0 } id) continue;
+                    if (_given.Count > 0)
+                    {
+                        if (!_given.ContainsKey(id)) _findings.Wrong(place, $"There is no source '{Fields.Cut(id)}'. {Sources()}");
+                        continue;
+                    }
                     if (_notes.TryGetValue(id, out var note)) _findings.Wrong(place, Twice(id, note.Path[..^5]));
                     else if (!_sources.TryAdd(id, _sources.Count + 1)) _findings.Wrong(place, Twice(id, places[id]));
                     else places[id] = place[..^3];
@@ -117,11 +147,21 @@ internal sealed partial class AnswerReader(DocumentLook look)
             Add(block, path);
         }
         if (_body[^1] is PageBreak) _body.RemoveAt(_body.Count - 1);
+        if (_given.Count > 0) List();
         foreach (var (id, (path, _)) in _notes)
             if (!_used.Contains(id)) _findings.Wrong(path[..^5], $"No text refers to this note, so nobody would see it. Write [^{Fields.Cut(id)}] in the text it belongs to, or leave it out.");
-        if (_findings.Problems.Count > 0) return new DocumentJsonResult.Rejected([.. _findings.Problems.Select((problem, at) => (problem, at)).OrderBy(one => one.at).Select(one => one.problem)]);
-        return new DocumentJsonResult.Done(Whole(title, fields), _findings.Notices) { Places = _places };
+        if (_findings.Problems.Count > 0) return new DocumentJsonResult.Rejected(Named(_findings.Problems));
+        _places.Named = named;
+        return new DocumentJsonResult.Done(Whole(title, fields), Named(_findings.Notices))
+        {
+            Json = root.GetRawText(),
+            Places = _places,
+            Citations = _citations,
+            Uncited = _given.Count == 0 ? [] : [.. _telling.Distinct().Where(path => !_covered.Contains(path))],
+        };
     }
+
+    private IReadOnlyList<DocumentProblem> Named(List<DocumentProblem> found) => named is null ? found : [.. found.Select(problem => problem with { Path = named(problem.Path) })];
 
     private static string Twice(string id, string other) => $"The id '{Fields.Cut(id)}' stands in {other} as well. If both say the same, leave one of the two out. Otherwise give this one another id.";
 
@@ -168,10 +208,17 @@ internal sealed partial class AnswerReader(DocumentLook look)
     private Inline? Refer(string name)
     {
         var id = Bare(name);
+        if (_given.TryGetValue(id, out var given))
+        {
+            if (_sources.TryAdd(id, _sources.Count + 1)) _cited.Add(given);
+            if (_told.Add((_text, given.Id))) _citations.Add(new(_text, given));
+        }
+        _covered.Add(_text);
         if (_sources.TryGetValue(id, out var number)) return new Link(Name(number), string.Create(CultureInfo.InvariantCulture, $"[{number}]")) { Style = new() { Colour = look.Accent } };
         if (!_notes.TryGetValue(id, out var note))
         {
-            _findings.Wrong(_text, $"The text refers to [^{Fields.Cut(name)}], and there is no source and no note with this id. Add one, or take the reference out.");
+            _findings.Wrong(_text, _given.Count > 0 ? $"The text refers to [^{Fields.Cut(name)}], and there is no source and no note with this id. {Sources()} When none of them says it, do not say it either."
+                : $"The text refers to [^{Fields.Cut(name)}], and there is no source and no note with this id. Add one, or take the reference out.");
             return null;
         }
         if (_note is not null)
@@ -189,6 +236,9 @@ internal sealed partial class AnswerReader(DocumentLook look)
         return _made[id] = made;
     }
 
+    /// <summary>The sources there are, for a model that has named another one.</summary>
+    private string Sources() => $"There are only these: {string.Join(", ", _given.Values.Take(60).Select(source => source.Id))}{(_given.Count > 60 ? " and others that you were given" : "")}.";
+
     private static string Name(int source) => string.Create(CultureInfo.InvariantCulture, $"#source-{source}");
 
     /// <summary>A text with its Markdown. The ends of its lines stay where they are.</summary>
@@ -200,8 +250,64 @@ internal sealed partial class AnswerReader(DocumentLook look)
             _findings.Wrong(path, wrong.Groups[1].Success ? "There is a heading in the text. Make it a block of the type heading." : wrong.Groups[2].Success ? ListInside : wrong.Groups[3].Success ? "There is a table in the text. Make it a block of the type table." : "There are lines of code in the text. Make them a block of the type code, without the fences.");
         var said = Markdown.ReadInline(text.Replace("\\\n", "\n", StringComparison.Ordinal).Replace("\n", "  \n", StringComparison.Ordinal), _words, out var losses);
         foreach (var loss in losses) _findings.Wrong(path, loss.Replace(", and to headings of the same text", "", StringComparison.Ordinal));
-        return Referred(Boxed(said));
+        return Referred(Boxed(Blanked(said, path)));
     }
+
+    /// <summary>Words in one line without Markdown, but with what is still missing.</summary>
+    private IReadOnlyList<Inline> Line(string text, string path) => Blanked([new Text(text)], path);
+
+    /// <summary>Puts blanks where the model has written what is missing, as in <c>{{date of signing}}</c>. In code braces are braces.</summary>
+    private IReadOnlyList<Inline> Blanked(IReadOnlyList<Inline> said, string path, int depth = 0)
+    {
+        if (depth > 8 || !said.Any(one => one is Text { Value: var value } && value.Contains("{{", StringComparison.Ordinal) || one is Link)) return said;
+        var words = new List<Inline>(said.Count);
+        foreach (var one in said)
+        {
+            if (one is Link link)
+            {
+                var inside = Blanked(link.Content, path, depth + 1);
+                words.Add(ReferenceEquals(inside, link.Content) ? link : new Link(link.Target, inside) { Style = link.Style });
+                continue;
+            }
+            if (one is not Text text || text.Style is { } style && (style.Font is not null || style.Colour == look.Code.Colour && look.Code.Colour is not null))
+            {
+                words.Add(one);
+                continue;
+            }
+            var from = 0;
+            foreach (var found in Missing().EnumerateMatches(text.Value))
+            {
+                if (found.Index > from) words.Add(text with { Value = text.Value[from..found.Index] });
+                if (Blank(text.Value.Substring(found.Index + 2, found.Length - 4), path) is { } name) words.Add(new Blank(name, text.Style));
+                from = found.Index + found.Length;
+            }
+            if (from < text.Value.Length) words.Add(from == 0 ? text : text with { Value = text.Value[from..] });
+        }
+        return words;
+    }
+
+    /// <summary>The name of a blank as the program knows it.</summary>
+    private string? Blank(string said, string path)
+    {
+        var name = string.Join(' ', said.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length is 0 or > 100) _findings.Wrong(path, "Between {{ and }} there have to be a few words that say what is missing, such as {{date of signing}}.");
+        else if (look.Blanks is null) return name;
+        else if (look.Blanks.FirstOrDefault(one => string.Equals(one, name, StringComparison.OrdinalIgnoreCase)) is { } known) return known;
+        else _findings.Wrong(path, $"Nobody can fill in {{{{{Fields.Cut(name)}}}}}. " + (look.Blanks.Count == 0 ? "Write the sentence without it." : $"There are only these: {string.Join(", ", look.Blanks.Take(60).Select(one => $"{{{{{one}}}}}"))}. Use one of them, or write the sentence without it."));
+        return null;
+    }
+
+    [GeneratedRegex(@"\{\{[^{}]*\}\}")]
+    private static partial Regex Missing();
+
+    /// <summary>Tells that something cannot wait to be filled in.</summary>
+    private void Now(string text, string path)
+    {
+        if (Missing().IsMatch(text)) _findings.Wrong(path, "This cannot be filled in later. Write it now, or leave the whole block out.");
+    }
+
+    /// <summary>For the metadata, which nobody fills in.</summary>
+    private static string Bare(string text, string instead) => Missing().Replace(text, instead).Trim();
 
     /// <summary>Boxes to tick, which models put into contracts and forms. Few typefaces have them, so they are drawn when this one has not.</summary>
     private IReadOnlyList<Inline> Boxed(IReadOnlyList<Inline> said)
@@ -312,20 +418,20 @@ internal sealed partial class AnswerReader(DocumentLook look)
     private void Begin(string title, Fields fields)
     {
         var (subtitle, author, date) = (fields.Line("subtitle"), fields.Line("author"), fields.Line("date"));
-        var day = date.Length == 0 ? "" : Values.Date(date, _language);
+        var day = date.Length == 0 ? "" : Missing().IsMatch(date) ? date : Values.Date(date, _language);
         if (day is null) _findings.Wrong("$.date", $"'{Fields.Cut(date)}' is not a date. Write it as YYYY-MM-DD, or leave it empty.");
-        var blocks = new List<Block> { new Heading(1, title) };
+        var blocks = new List<Block> { new Heading(1, Line(title, "$.title")) };
         var before = look.Logo is null ? "Body[0]" : "Body[0].Items[0]";
         _places.Add(before, "$.title");
         if (subtitle.Length > 0)
         {
             _places.Add($"{before}.Blocks[{blocks.Count}]", "$.subtitle");
-            blocks.Add(new Paragraph(subtitle) { Style = new() { Size = _size * 1.25, Colour = Colour.Grey(80) } });
+            blocks.Add(new Paragraph(Line(subtitle, "$.subtitle")) { Style = new() { Size = _size * 1.25, Colour = Colour.Grey(80) } });
         }
         if (author.Length > 0 || day is { Length: > 0 })
         {
             _places.Add($"{before}.Blocks[{blocks.Count}]", author.Length > 0 ? "$.author" : "$.date");
-            blocks.Add(new Paragraph(string.Join("  ·  ", new[] { author, day }.Where(one => one is { Length: > 0 }))) { Style = Small });
+            blocks.Add(new Paragraph(Line(string.Join("  ·  ", new[] { author, day }.Where(one => one is { Length: > 0 })), author.Length > 0 ? "$.author" : "$.date")) { Style = Small });
         }
         if (look.ShowOrigin && look.Origin != DocumentOrigin.Unspecified) blocks.Add(AINotice.For(look.Origin, _language, look.AISystem) with { SpaceBefore = 4 });
         var all = new Column([.. blocks]) { Gap = _size * 0.35 };
@@ -358,7 +464,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
             "qr" => Qr(Own("content", "text"), where),
             "signatures" => Signatures(Own("people"), where),
             "page_break" => Own() is null ? null : new PageBreak(),
-            "sources" => Sources(Own("title", "items"), where),
+            "sources" => _given.Count > 0 ? Later(Own("title", "items"), path) : Sources(Own("title", "items"), where),
             _ => null,
         };
         if (block is PageBreak && (_body.Count == 1 || _body[^1] is PageBreak)) return; // the page would have only the title on it, or nothing
@@ -390,6 +496,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
     private Block Paragraphs(string text, string path)
     {
         text = text.ReplaceLineEndings("\n").Trim();
+        _telling.Add(path);
         if (Points().IsMatch(text))
         {
             _findings.Wrong(path, ListInside);
@@ -505,6 +612,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
                 if (at == 0) lastWords = text;
                 cells[at] = Cell(text, columns[at], place, out numbers[at]);
                 if (numbers[at] is { } number && columns[at].Sum) Sum(ref sums[at], number, place);
+                if (columns[at].Sum && Missing().IsMatch(text)) _findings.Wrong(place, "A number that is missing cannot be added up. Set sum to false for this column, or leave the cell empty.");
                 at++;
             }
             written.Add((cells, numbers));
@@ -709,7 +817,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         if (string.IsNullOrWhiteSpace(text)) return new((Block?)null);
         if (column.Kind == "text") return new(new Paragraph(Words(text, path)));
         // Words such as n/a or a dash say no number, and are printed as they are.
-        if (!text.AsSpan().ContainsAnyInRange('0', '9')) return new(new Paragraph(Words(text, path)));
+        if (!text.AsSpan().ContainsAnyInRange('0', '9') || Missing().Match(text) is { Success: true } blank && blank.Length == text.Trim().Length) return new(new Paragraph(Words(text, path)));
         if (column.Kind == "date")
         {
             if (Values.Date(text, _language) is { } day) return day;
@@ -784,6 +892,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         var kind = fields.Choice("kind", "bars", "bars", "stacked_bars", "horizontal_bars", "line", "area", "shares");
         var (title, unit, description) = (fields.Text("title"), fields.Line("unit"), fields.Line("description"));
         var names = fields.Some("names").Select(one => Fields.Said(one.Value, one.Path, _findings).Trim()).ToArray();
+        foreach (var name in names) Now(name, fields.Path + ".names");
         var series = new List<(string Name, double[] Values)>();
         foreach (var (one, path) in fields.Some("series"))
         {
@@ -883,6 +992,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
     {
         if (fields is null) return null;
         var (content, text) = (fields.Needed("content").Trim(), fields.Text("text"));
+        Now(content, fields.Path + ".content");
         _places.Add(where, fields.Path + ".content");
         var plain = Builder.Plain(Markdown.ReadInline(text));
         var code = new QrCode(content) { Description = plain.Length > 0 ? $"{plain}: {content}" : content, Size = 80 };
@@ -922,6 +1032,64 @@ internal sealed partial class AnswerReader(DocumentLook look)
         return new([.. people.Chunk(across).Select(some => (Block)new Row([.. some.Concat(Enumerable.Repeat<Block>(new Spacer(0), across - some.Length)).Select(one => new RowItem(one, Width.Share()))]) { Gap = 28 })]) { Gap = _size, KeepTogether = true, LinesBefore = _body.Count > 1 && _body[^1] is not PageBreak ? 2 : 0 };
     }
 
+    /// <summary>Keeps the place for the list of given sources until it is known which of them the texts refer to.</summary>
+    private Column? Later(Fields? fields, string path)
+    {
+        if (fields is null) return null;
+        if (_listed is not null)
+        {
+            _findings.Wrong(path, "There is a list of sources already. One is enough: the program puts every source into it that a text refers to.");
+            return null;
+        }
+        _listed = (_body.Count, fields);
+        return new Column();
+    }
+
+    /// <summary>Writes the list of the given sources that texts refer to: where the model wants it, or at the end.</summary>
+    private void List()
+    {
+        if (_listed is not var (at, fields))
+        {
+            if (_cited.Count == 0) return;
+            var name = _language.Split('-')[0].ToLowerInvariant() switch
+            {
+                "en" or "fr" => "Sources", "pl" => "Źródła", "de" => "Quellen", "es" => "Fuentes", "it" => "Fonti", "pt" => "Fontes", "nl" => "Bronnen", "cs" => "Zdroje", "sk" => "Zdroje", "uk" => "Джерела", "lt" => "Šaltiniai",
+                _ => null,
+            };
+            _body.Add(name is null ? All() : new Column(new Heading(2, name), All()) { Gap = _size * 0.5, SpaceBefore = _size });
+            return;
+        }
+        if (_cited.Count == 0)
+        {
+            _findings.Wrong(fields.Path, "The list would be empty, because no text refers to a source. Write [^id] behind what a source says, or leave this block out.");
+            return;
+        }
+        var title = fields.Text("title");
+        _places.Add(string.Create(CultureInfo.InvariantCulture, $"Body[{at}].Blocks[0]"), fields.Path + ".title");
+        _body[at] = title.Trim().Length == 0 ? All() : new Column(new Heading(2, Words(title, fields.Path + ".title")), All()) { Gap = _size * 0.5, SpaceBefore = _size };
+
+        List All() => Listed([.. _cited.Select((source, i) => Entry(i + 1, [new Text(source.Title)], source.Details is { Length: > 0 } details ? [new Text(details)] : [], source.Address ?? ""))], 1);
+    }
+
+    private Paragraph Entry(int number, IReadOnlyList<Inline> title, IReadOnlyList<Inline> details, string address)
+    {
+        var words = new List<Inline>(title);
+        if (details.Count > 0)
+        {
+            if (words.Count > 0) words.Add(". ");
+            words.AddRange(details);
+        }
+        if (address.Length > 0)
+        {
+            if (words.Count > 0) words.Add("\n");
+            words.Add(new Link(address) { Style = new() { Colour = look.Accent, Size = _size * 0.82 } });
+        }
+        return new Paragraph([.. words]) { Id = Name(number)[1..] };
+    }
+
+    private List Listed(Block[] items, int first) =>
+        new(items) { Marker = number => string.Create(CultureInfo.InvariantCulture, $"[{number}]"), Start = first, Indent = _size * 2, Gap = _size * 0.45, Style = new() { Size = _size * 0.92 } };
+
     private Block? Sources(Fields? fields, string where)
     {
         if (fields is null) return null;
@@ -938,23 +1106,12 @@ internal sealed partial class AnswerReader(DocumentLook look)
                 address = "";
             }
             if (name.Trim().Length == 0 && address.Length == 0) _findings.Wrong(path + ".title", "A source needs a title or an address.");
-            var words = new List<Inline>(Words(name, path + ".title"));
-            if (details.Trim().Length > 0)
-            {
-                if (words.Count > 0) words.Add(". ");
-                words.AddRange(Words(details, path + ".details"));
-            }
-            if (address.Length > 0)
-            {
-                if (words.Count > 0) words.Add("\n");
-                words.Add(new Link(address) { Style = new() { Colour = look.Accent, Size = _size * 0.82 } });
-            }
             _places.Add(string.Create(CultureInfo.InvariantCulture, $"{where}.Blocks[1].Items[{items.Count}]"), path);
             _places.Add(string.Create(CultureInfo.InvariantCulture, $"{where}.Items[{items.Count}]"), path);
-            items.Add(new Paragraph([.. words]) { Id = Name(number)[1..] });
+            items.Add(Entry(number, Words(name, path + ".title"), details.Trim().Length > 0 ? Words(details, path + ".details") : [], address));
         }
         if (items.Count == 0) return null;
-        var list = new List([.. items]) { Marker = number => string.Create(CultureInfo.InvariantCulture, $"[{number}]"), Start = first, Indent = _size * 2, Gap = _size * 0.45, Style = new() { Size = _size * 0.92 } };
+        var list = Listed([.. items], first);
         if (title.Trim().Length == 0) return list;
         _places.Add(where + ".Blocks[0]", fields.Path + ".title");
         return new Column(new Heading(2, Words(title, fields.Path + ".title")), list) { Gap = _size * 0.5, SpaceBefore = _size };
@@ -968,9 +1125,9 @@ internal sealed partial class AnswerReader(DocumentLook look)
         {
             Font = look.Font,
             Fallback = look.Fallback,
-            Title = title,
-            Subject = fields.Line("subtitle") is { Length: > 0 } subject ? subject : null,
-            Author = fields.Line("author") is { Length: > 0 } author ? author : null,
+            Title = Bare(title, "…"),
+            Subject = Bare(fields.Line("subtitle"), "…") is { Length: > 0 } subject ? subject : null,
+            Author = fields.Line("author") is { Length: > 0 } author && !Missing().IsMatch(author) ? author : null,
             Language = _language,
             Origin = look.Origin,
             AISystem = look.AISystem,
@@ -984,7 +1141,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
             Gap = _size * 0.75,
             Page = page.Footer is not null ? page : page with
             {
-                Footer = new Row(new RowItem(new Paragraph(title) { MaxLines = 1 }, Width.Share()), new RowItem(new Paragraph(new PageNumber(), " / ", new PageCount()) { Align = Align.Right }, Width.Points(70))) { Gap = 12 } is var row ? new Column(row) { Style = small } : null,
+                Footer = new Row(new RowItem(new Paragraph(Line(title, "$.title")) { MaxLines = 1 }, Width.Share()), new RowItem(new Paragraph(new PageNumber(), " / ", new PageCount()) { Align = Align.Right }, Width.Points(70))) { Gap = 12 } is var row ? new Column(row) { Style = small } : null,
             },
             Body = _body,
         };

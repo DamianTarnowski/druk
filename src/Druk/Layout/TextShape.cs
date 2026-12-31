@@ -635,7 +635,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         if (_held.Length < all.Length) _held = new bool[Math.Max(256, all.Length)];
         var held = _held.AsSpan(0, all.Length);
         held.Clear();
-        Typography.LineRules.Hold(all, document.Language, held);
+        if (!pieces.Exists(piece => piece.Style.Change is not null)) LineRules.Hold(all, document.Language, held);
+        else LineRules.Hold(all, document.Language, held, pieces.Select(piece => (piece.Text.Length, piece.Style.Change?.Kind)));
 
         var place = 0;
         var words = Divided(all, pieces); // empty when no word is divided by the rules
@@ -645,6 +646,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         FontUse? current = null;
         TextStyle? currentLook = null; // of the last thing printed: a piece in which nothing is has no say
         Lead? currentLead = null;
+        ChangeKind? last = null; // whether the piece before went or came
         ushort lastGlyph = 0;
         ulong taken = 0;
         Script? script = null;
@@ -665,6 +667,12 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             var unbroken = look.Unbroken == true;
             var features = Plainly ? FontFeatures.None : look.Features ?? FontFeatures.None;
             var ligatures = (features & FontFeatures.Ligatures) != 0 && look.LetterSpacing == 0 && !leads;
+            if (text.Length > 0)
+            {
+                // Between what went and what came in its place there is nothing, and yet they are two words.
+                if (look.Change is { } change && last is { } other && other != change.Kind && !unbroken && glyphs is [.., { Kind: GlyphKind.Visible }]) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.MayBreak, 0, 0));
+                last = look.Change?.Kind;
+            }
             var (offset, skip) = (place, 0); // of the piece in all the text; how many more characters are in the last ligature
             var pictures = Array.Exists(fonts, static use => use.Font.IsColoured);
             foreach (var rune in text.EnumerateRunes())

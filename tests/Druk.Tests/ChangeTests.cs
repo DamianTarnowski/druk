@@ -359,4 +359,68 @@ public class ChangeTests
             return Encoding.ASCII.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[0]), "Contents")));
         }
     }
+
+    /// <summary>An old amount and the new one have nothing between them, and neither of them is torn apart for that.</summary>
+    [Fact]
+    public void Amounts_stay_whole_beside_each_other()
+    {
+        for (var width = 60; width < 200; width += 5)
+        {
+            Document Said(string amount) => Document(new Paragraph($"Kaucja wynosi {amount} zł i jest płatna z góry.")) with { Language = "pl", Page = new() { Width = width + 40, Height = 300, Margins = 20 } };
+            var lines = Said("13 500,00").ChangesSince(Said("12 600,00")).Document.Read().Lines(1);
+            Assert.DoesNotContain(lines, line => line.EndsWith("12", StringComparison.Ordinal) || line.EndsWith("13", StringComparison.Ordinal) || line.StartsWith("500,00", StringComparison.Ordinal) || line.StartsWith("zł", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void A_note_that_came_is_told_with_its_words()
+    {
+        Document Said(params Inline[] content) => Document(new Paragraph(content));
+        var change = Assert.Single(Said("There is interest.", new Footnote("By the law in force.")).ChangesSince(Said("There is interest.")).Changes);
+        Assert.Equal(("", "[By the law in force.]"), (change.Before, change.After));
+    }
+
+    /// <summary>
+    /// The mark at the end of a paragraph cannot go where nothing follows that could join it, so the paragraph before gives its own, as Word does. Then a program that
+    /// accepts or rejects comes to one of the two versions and leaves nothing empty behind.
+    /// </summary>
+    [Theory]
+    [InlineData("a", "a b")]
+    [InlineData("a", "a b c")]
+    [InlineData("a b", "a")]
+    [InlineData("a b c", "a")]
+    [InlineData("a b", "a c")]
+    [InlineData("a b c", "a d e")]
+    [InlineData("a b c", "a d")]
+    [InlineData("b", "c d")]
+    [InlineData("a b x", "a c x")]
+    public void The_last_paragraph_leaves_its_mark_to_the_one_before(string before, string after)
+    {
+        Document Said(string words) => Document([.. words.Split(' ').Select(word => (Block)new Paragraph($"{word}{word}{word} {word}{word}"))]);
+        var both = Said(after).ChangesSince(Said(before)).Document;
+        var paragraphs = Paragraphs(DocxTests.Word(both).Bytes);
+        Assert.Null(paragraphs[^1].Mark);
+        foreach (var (kind, version) in new[] { ("del", after), ("ins", before) })
+        {
+            // Text and marks of this kind go; a paragraph without its mark joins the next.
+            var (made, open) = (new List<string>(), "");
+            foreach (var (text, mark) in paragraphs)
+            {
+                open += string.Concat(text.Where(run => run.Kind != kind).Select(run => run.Text));
+                if (mark == kind) continue;
+                made.Add(open);
+                open = "";
+            }
+            Assert.Equal(version.Split(' ').Select(word => $"{word}{word}{word} {word}{word}"), made);
+        }
+    }
+
+    private static List<(List<(string Text, string? Kind)> Text, string? Mark)> Paragraphs(byte[] docx)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(docx));
+        using var stream = zip.GetEntry("word/document.xml")!.Open();
+        return [.. XDocument.Load(stream).Descendants(W + "p").Select(p => (
+            p.Descendants().Where(one => one.Name == W + "t" || one.Name == W + "delText").Select(one => (one.Value, one.Ancestors().FirstOrDefault(up => up.Name == W + "ins" || up.Name == W + "del")?.Name.LocalName)).ToList(),
+            p.Element(W + "pPr")?.Element(W + "rPr")?.Elements().FirstOrDefault(one => one.Name == W + "ins" || one.Name == W + "del")?.Name.LocalName))];
+    }
 }

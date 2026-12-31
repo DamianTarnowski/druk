@@ -801,8 +801,17 @@ static class Druk.AINotice
   static Block For(Document document)
   static string Words(DocumentOrigin origin, string? language, string? system = default)
 
+sealed class Druk.DocumentCitation
+  DocumentSource Source { get; init; }
+  new(string Path, DocumentSource Source)
+  string Path { get; init; }
+
 static class Druk.DocumentJson
+  static DocumentJsonResult Edit(string json, string edits, DocumentLook look)
   static DocumentJsonResult Read(string json, DocumentLook look)
+  static string EditSchema { get; }
+  static string Instructions(DocumentLook look)
+  static string Numbered(string json)
   static string Schema { get; }
 
 abstract class Druk.DocumentJsonResult
@@ -810,8 +819,11 @@ abstract class Druk.DocumentJsonResult
 sealed class Druk.DocumentJsonResult.Done : DocumentJsonResult, IEquatable<DocumentJsonResult>
   Document Document { get; init; }
   DocumentJsonResult.Rejected Explain(PdfResult.Rejected refused)
+  IReadOnlyList<DocumentCitation> Citations { get; init; }
   IReadOnlyList<DocumentProblem> Notices { get; init; }
+  IReadOnlyList<string> Uncited { get; init; }
   new(Document Document, IReadOnlyList<DocumentProblem> Notices)
+  string Json { get; init; }
   string PathOf(string? where)
 
 sealed class Druk.DocumentJsonResult.Rejected : DocumentJsonResult, IEquatable<DocumentJsonResult>
@@ -823,7 +835,9 @@ sealed class Druk.DocumentLook
   Block? Logo { get; init; }
   Colour Accent { get; init; }
   DocumentOrigin Origin { get; init; }
+  IReadOnlyList<DocumentSource> Sources { get; init; }
   IReadOnlyList<FontFamily> Fallback { get; init; }
+  IReadOnlyList<string>? Blanks { get; init; }
   PageSetup Page { get; init; }
   TextStyle Code { get; init; }
   bool ShowOrigin { get; init; }
@@ -837,6 +851,13 @@ sealed class Druk.DocumentProblem
   string Message { get; init; }
   string Path { get; init; }
   virtual string ToString()
+
+sealed class Druk.DocumentSource
+  new(string Id, string Title)
+  string Id { get; init; }
+  string Title { get; init; }
+  string? Address { get; init; }
+  string? Details { get; init; }
 
 static class Druk.MarkdownExport
   static Document WithMarkdown(this Document document, string fileName = "document.md", MarkdownLook? look = default)

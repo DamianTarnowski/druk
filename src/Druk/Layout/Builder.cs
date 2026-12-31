@@ -303,7 +303,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
 
     /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
     public static string Plain(IReadOnlyList<Inline> content, int depth = 0) => depth > Shaper.Deepest ? "" :
-        string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), InlineDrawing shown => shown.Drawing?.Description, _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+        string.Concat(content.Select(inline => inline switch { Text { Style.Change.Kind: ChangeKind.Deleted } => "", Text text => text.Value, Blank blank => blank.Shown, Link link => Plain(link.Content, depth + 1), InlineDrawing shown => shown.Drawing?.Description, _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
 
     public static void CheckVariants(FirstThatFits choice)
     {

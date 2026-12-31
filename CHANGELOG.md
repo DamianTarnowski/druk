@@ -9,6 +9,13 @@ For contracts, letters and everything that goes back and forth:
 - `Blank` is a place that is still to be filled in. `Document.Blanks()` lists the ones that are left, `Document.Fill(…)` fills them in, and in a Word file they are fields to type into.
 - `PdfOptions.Final` refuses a document that still has changes, comments or blanks, and says where they are.
 
+With language models (`Druk.AI`):
+
+- `DocumentJson.EditSchema`, `Numbered` and `Edit`: a model says only what changes in a document, words, rows, blocks, the title or a note, and the rest stays letter by letter. With `ChangesSince` somebody sees the old and the new before agreeing.
+- `DocumentLook.Sources`: the model can refer to these and to no others, the list has your titles, `Done.Citations` says which text refers to what, and `Done.Uncited` which to nothing.
+- `{{date of signing}}` in an answer becomes a `Blank`, so what is private never has to go to a model. `DocumentLook.Blanks` says which names there are, and `DocumentJson.Instructions` tells the model about both.
+- `Done.Json` is the JSON that was read, without the words around it.
+
 Besides:
 
 - `SECURITY.md` says for every package what counts as a security bug, and what does not.

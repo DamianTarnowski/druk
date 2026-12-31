@@ -26,11 +26,112 @@ public static class DocumentJson
         ArgumentNullException.ThrowIfNull(look);
         return new AI.AnswerReader(look).Read(json);
     }
+
+    /// <summary>
+    /// The JSON schema of changes to a document that is there already. The model gets the document as <see cref="Numbered"/> writes it, says only what changes, and the
+    /// rest stays as it is, letter by letter. That takes less time and money than the whole document once more, and nothing is lost on the way.
+    /// </summary>
+    public static string EditSchema => AI.Schema.Edits;
+
+    /// <summary>The JSON of a document for a model that is to change it: every block has its number, as <c>block</c>, and every row of a table too, as <c>row</c>.</summary>
+    /// <param name="json">The document, as <see cref="DocumentJsonResult.Done.Json"/> has it.</param>
+    /// <exception cref="ArgumentException">There is no such document.</exception>
+    public static string Numbered(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        return AI.Editor.Numbered(json) ?? throw new ArgumentException("This is no JSON of a document.", nameof(json));
+    }
+
+    /// <summary>
+    /// Changes a document as the model says. To show what has changed, compare the two:
+    /// <code>
+    /// if (DocumentJson.Read(json, look) is DocumentJsonResult.Done before &amp;&amp; DocumentJson.Edit(json, answer, look) is DocumentJsonResult.Done after)
+    ///     return after.Document.ChangesSince(before.Document, author: "AI").Document.ToPdf(); // keep after.Json for the next time
+    /// </code>
+    /// </summary>
+    /// <param name="json">The document as it is, as <see cref="DocumentJsonResult.Done.Json"/> has it.</param>
+    /// <param name="edits">The answer of the model, by <see cref="EditSchema"/>.</param>
+    /// <param name="look">As for <see cref="Read"/>.</param>
+    /// <returns>The document with the changes, or what is wrong with them. Paths lead into the answer, or, for what the model has not touched, into the document.</returns>
+    public static DocumentJsonResult Edit(string json, string edits, DocumentLook look)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        ArgumentNullException.ThrowIfNull(edits);
+        ArgumentNullException.ThrowIfNull(look);
+        return new AI.Editor(look).Edit(json, edits);
+    }
+
+    /// <summary>
+    /// What a model has to know about <see cref="DocumentLook.Sources"/> and <see cref="DocumentLook.Blanks"/>, in English, to be put into the instructions: which ones there are
+    /// and how they are written. Empty when there are none of both. What the sources say is for you to give.
+    /// </summary>
+    /// <param name="look">The same as for <see cref="Read"/>.</param>
+    public static string Instructions(DocumentLook look)
+    {
+        ArgumentNullException.ThrowIfNull(look);
+        var text = new System.Text.StringBuilder();
+        if (look.Sources.Count > 0)
+        {
+            text.Append("Write [^id] right behind everything that you take from a source, with the id of that source. These are all the sources there are. What none of them says, do not claim. The program writes the list of those you refer to, so give a block of the type sources only to say where it stands, with an empty list of items.\n");
+            foreach (var source in look.Sources) text.Append("- [^").Append(source.Id).Append("] ").Append(source.Title).Append(source.Details is { Length: > 0 } details ? $" ({details})" : "").Append('\n');
+        }
+        if (look.Blanks is { Count: > 0 } blanks)
+            text.Append("Some things are filled in later by the program. Write their names in double braces where they belong, do not ask for them and never invent them. There are only these: ").AppendJoin(", ", blanks.Select(name => $"{{{{{name}}}}}")).Append(".\n");
+        return text.ToString();
+    }
 }
+
+/// <summary>Something that a document made by a model may refer to: a file of a case, a law, a page on the web.</summary>
+/// <param name="Id">A short name, such as <c>s1</c>, by which the model refers to it as <c>[^s1]</c>.</param>
+/// <param name="Title">What is printed in the list of sources.</param>
+public sealed record DocumentSource(string Id, string Title)
+{
+    /// <summary>What stands behind the title, such as the page or the date.</summary>
+    public string? Details { get; init; }
+
+    /// <summary>Where to find it, as an address that a link may have.</summary>
+    public string? Address { get; init; }
+}
+
+/// <summary>A text and one of the sources that it refers to.</summary>
+/// <param name="Path">Where the text stands in <see cref="DocumentJsonResult.Done.Json"/>, such as <c>$.blocks[3].text</c>.</param>
+/// <param name="Source">The source.</param>
+public sealed record DocumentCitation(string Path, DocumentSource Source);
 
 /// <summary>How a document made from the answer of a model looks. Only the typeface has to be given; whatever else you want to change, change in the <see cref="Document"/> with <c>with</c>.</summary>
 public sealed record DocumentLook
 {
+    /// <summary>
+    /// What the model may refer to. When there are some, there are no others: a reference to anything else is a problem that the model has to mend. The document lists the
+    /// ones that its texts refer to, with your titles and addresses and not with those the model remembers. Tell the model with <see cref="DocumentJson.Instructions"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">A source has no id, one that cannot stand in a text, or the same as another; or its address is none.</exception>
+    public IReadOnlyList<DocumentSource> Sources
+    {
+        get;
+        init
+        {
+            DocumentSource[] all = [.. value];
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var source in all)
+            {
+                ArgumentNullException.ThrowIfNull(source, nameof(value));
+                if (source.Id is not { Length: > 0 and <= 150 } id || id.Trim().Length != id.Length || id.Contains("  ", StringComparison.Ordinal) || id.AsSpan().IndexOfAny("[]\\`^\n\t") >= 0) throw new ArgumentException($"'{source.Id}' cannot be the id of a source.");
+                if (!ids.Add(id)) throw new ArgumentException($"There are two sources with the id '{id}'.");
+                if (string.IsNullOrWhiteSpace(source.Title)) throw new ArgumentException($"The source '{id}' has no title.");
+                if (source.Address is { Length: > 0 } address && !Link.IsAddress(address)) throw new ArgumentException($"'{address}' is not an address.");
+            }
+            field = all;
+        }
+    } = [];
+
+    /// <summary>
+    /// The names of the <see cref="Blank"/>s that the model may use. It writes <c>{{date of signing}}</c> where something is missing, and <see cref="Document.Fill(IReadOnlyDictionary{string, string})"/> puts
+    /// it there, so that names, numbers of identity cards and other private things never have to go to a model. Null, as it is unless set, lets the model name what it misses;
+    /// an empty list allows no blanks.
+    /// </summary>
+    public IReadOnlyList<string>? Blanks { get; init => field = value is null ? null : [.. value]; }
+
     /// <summary>The typeface. It needs a bold, an italic and a bold italic font, because a model may ask for them.</summary>
     public required FontFamily Font { get; init; }
 
@@ -84,6 +185,15 @@ public abstract record DocumentJsonResult
     /// <param name="Notices">What was read otherwise than it was written, such as words around the JSON that are left out. Nothing that has to be mended.</param>
     public sealed record Done(Document Document, IReadOnlyList<DocumentProblem> Notices) : DocumentJsonResult
     {
+        /// <summary>The JSON that was read, without the words around it, or with the changes in it. Keep it when the document is to be changed later: see <see cref="DocumentJson.Edit"/>.</summary>
+        public string Json { get; init; } = "";
+
+        /// <summary>Which text refers to which of <see cref="DocumentLook.Sources"/>, so that somebody can compare the two. Whether a source says what the text says, nobody has checked.</summary>
+        public IReadOnlyList<DocumentCitation> Citations { get; init; } = [];
+
+        /// <summary>Where in <see cref="Json"/> there are paragraphs, points of lists, facts and callouts that refer to no source and to no note. Empty when there are no <see cref="DocumentLook.Sources"/>.</summary>
+        public IReadOnlyList<string> Uncited { get; init; } = [];
+
         internal AI.Places Places { get; init; } = new();
 
         /// <summary>
@@ -106,7 +216,10 @@ public abstract record DocumentJsonResult
     /// <param name="Problems">What is wrong, in the order of the answer. At most fifty.</param>
     public sealed record Rejected(IReadOnlyList<DocumentProblem> Problems) : DocumentJsonResult
     {
+        internal bool Edits { get; init; }
+
         /// <summary>All of it as one message for the model, to be sent as the next turn of the conversation.</summary>
-        public string Message => "The document cannot be printed yet. Mend what is listed here, keep the rest as it is, and answer with the whole JSON again.\n" + string.Join('\n', Problems.Select(problem => "- " + problem));
+        public string Message => (Edits ? "None of the changes has been made yet. Mend what is listed here, keep the others as they are, and answer with the JSON of all changes again.\n"
+            : "The document cannot be printed yet. Mend what is listed here, keep the rest as it is, and answer with the whole JSON again.\n") + string.Join('\n', Problems.Select(problem => "- " + problem));
     }
 }

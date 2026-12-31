@@ -466,6 +466,41 @@ public partial class RecipeTests
     }
 
     [Fact]
+    public async Task Changes_of_a_language_model()
+    {
+        var json = """{ "title": "Claim", "subtitle": "", "language": "en-GB", "author": "", "date": "{{date of signing}}", "blocks": [{ "type": "paragraph", "text": "{{name of the buyer}} has not paid 40,000.[^s1]" }], "notes": [] }""";
+        var word = Assert.IsType<DocxResult.Done>(await Changed("They have paid 8,000 since."));
+        Assert.Contains("32,000", json, StringComparison.Ordinal);
+        Assert.NotEmpty(word.Bytes);
+
+        static Task<string> Ask(string prompt) => Task.FromResult(prompt.Contains("- [^s2]", StringComparison.Ordinal) ? """{ "edits": [{ "type": "words", "block": 0, "old": "40,000.[^s1]", "new": "32,000.[^s1][^s2]" }] }""" : "");
+
+        static Task<DocxResult?> Mended(string message) => throw new Xunit.Sdk.XunitException(message);
+
+        async Task<DocxResult?> Changed(string request)
+        {
+            // guide: a document of a language model, changed by one
+            var look = new DocumentLook
+            {
+                Font = Liberation.Sans,
+                Sources = [new("s1", "Contract of 3 March 2026"), new("s2", "Statement of account") { Details = "page 14" }], // the only ones that the model may refer to, as [^s1]
+                Blanks = ["name of the buyer", "date of signing"], // written as {{date of signing}}, so that nothing private has to go to a model
+            };
+            string answer = await Ask("Change this document as asked, and answer with the changes only, by this schema:\n" + DocumentJson.EditSchema + "\n\n" + request + "\n\n" + DocumentJson.Numbered(json) + DocumentJson.Instructions(look));
+            switch (DocumentJson.Edit(json, answer, look)) // json is done.Json of the document as it is
+            {
+                case DocumentJsonResult.Rejected wrong: return await Mended(wrong.Message); // none of the changes was made; ask again as before
+                case DocumentJsonResult.Done after when DocumentJson.Read(json, look) is DocumentJsonResult.Done before:
+                    json = after.Json; // for the next change
+                    foreach (var citation in after.Citations) Console.WriteLine($"{citation.Path}: {citation.Source.Title}"); // to be checked by somebody
+                    return after.Document.ChangesSince(before.Document, author: "AI").Document.ToDocx(new() { TrackChanges = true }); // or ToPdf(); Fill(values) puts the private things in
+                default: return null;
+            }
+            // end
+        }
+    }
+
+    [Fact]
     public void Pictures_of_pages()
     {
         var document = Printing.Document("a", new PageBreak(), "b");

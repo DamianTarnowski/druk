@@ -232,8 +232,10 @@ internal sealed partial class Flow
     {
         var before = Lengths.Twips(look.Before + _room);
         (_room, _asked) = (0, false);
+        var start = part.Here();
         part.Start("p");
         part.Start("pPr");
+        var (from, mark, rest) = (part.Here(), 0, 0);
         if (!ReferenceEquals(style, shared.Styles.Normal)) part.Value("pStyle", style.Id);
         if (look.Next && style.Level == 0) part.Empty("keepNext");
         else if (style.Level > 0 && place.InCell && !look.Next) part.Switch("keepNext", false);
@@ -280,14 +282,27 @@ internal sealed partial class Flow
         Indent();
         if (look.Align != style.Align) part.Value("jc", Styles.Side(look.Align));
         if (look.Level != style.Level) part.Value("outlineLvl", look.Level - 1);
-        if (look.Change is { } change) Styles.Write(part, end ?? style.Letters, style.Letters, first: () => Track(change, () => { }));
-        else if (end is { } letters) Styles.Write(part, letters, style.Letters);
-        if (look.Last && _section is { } section)
+        var (letter, change) = (part.Here(), look.Change);
+        if (change is not null)
+            Styles.Write(part, end ?? style.Letters, style.Letters, first: () =>
+            {
+                mark = part.Here();
+                Track(change, () => { });
+                rest = part.Here();
+            });
+        else if (end is { } letters)
         {
-            section();
+            Styles.Write(part, letters, style.Letters);
+            if (part.Here() > letter) mark = rest = letter + "<w:rPr>".Length;
+        }
+        var section = part.Here();
+        if (look.Last && _section is { } settings)
+        {
+            settings();
             _section = null;
         }
         part.End();
+        _written = new(change, start, from, letter, mark, rest, section, part.Here());
         (_last, _lastBox, _hollow) = (Written.Paragraph, place.Box, false);
         _open = 0;
         _opened = 0;
@@ -358,6 +373,7 @@ internal sealed partial class Flow
             part.With("id", _open + i);
             part.End();
         }
+        Ended();
         part.End();
     }
 
@@ -603,7 +619,8 @@ internal sealed partial class Flow
         if (_held.Length < all.Length) _held = new bool[Math.Max(256, all.Length)];
         var held = _held.AsSpan(0, all.Length);
         held.Clear();
-        LineRules.Hold(all, shared.Document.Language, held);
+        if (!pieces.Exists(piece => piece.Look.Change is not null)) LineRules.Hold(all, shared.Document.Language, held);
+        else LineRules.Hold(all, shared.Document.Language, held, pieces.Select(piece => (piece.Text.Length, piece.Look.Change?.Kind)));
 
         string? target = null;
         (Comment Comment, int? Id)? about = null;

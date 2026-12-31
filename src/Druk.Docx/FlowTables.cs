@@ -263,7 +263,12 @@ internal sealed partial class Flow
     private void BeforeTable(Place place, double before)
     {
         before = Drop(place, before);
-        if (_last == Written.Table || _room + before > 0) Fill(_room + before);
+        var change = place.Around.Style.Change;
+        // What only keeps two tables apart goes with the one that goes.
+        if (_last == Written.Table) Fill(_room + before, change: _table is { Kind: ChangeKind.Deleted } ? _table : change is { Kind: ChangeKind.Deleted } ? change : _table ?? change);
+        else if (_room + before > 0) Fill(_room + before);
+        Settle(end: false);
+        _table = change;
     }
 
     /// <summary>Starts a table and gives the widths of its columns in twentieths of a point.</summary>
@@ -378,14 +383,14 @@ internal sealed partial class Flow
     /// <summary>Writes what stands in a cell, which is a small body of its own.</summary>
     private void Cell(Block? content, Place place, bool next, double above = 0, double below = 0)
     {
-        var around = (_last, _room, _asked, _lastBox, _hollow);
+        var (around, table) = ((_last, _room, _asked, _lastBox, _hollow), _table);
         (_last, _room, _asked, _lastBox, _hollow) = (Written.Nothing, 0, false, null, false);
         _tables++;
         if (content is not null) Block(content, place, above, below, next, false);
         else if (above + below > 0) (_room, _asked) = (above + below, true);
         Finish(place, next);
         _tables--;
-        (_last, _room, _asked, _lastBox, _hollow) = around;
+        ((_last, _room, _asked, _lastBox, _hollow), _table) = (around, table);
     }
 
     private void Twentieths(string name, int value)
