@@ -82,18 +82,18 @@ public class JudgeFiles
         Done(folder);
     }
 
-    /// <summary>The schema for the answers of models, the answers of the samples and 1000 random ones, all of which print. Thirteen of the files are kept.</summary>
+    /// <summary>The schema for the answers of models, the answers of the samples and 1000 random ones, all of which print. Fourteen of the files are kept.</summary>
     [Fact]
     public void Answers()
     {
         var folder = In("answers");
         File.WriteAllText(Path.Combine(folder, "schema.json"), DocumentJson.Schema);
-        var given = new[] { ("report", Druk.Samples.Answers.Report), ("offer", Druk.Samples.Answers.Offer), ("note", Druk.Samples.Answers.Note) }.Concat(Enumerable.Range(0, 1000).Select(seed => ($"random-{seed:0000}", AnswerTests.Any(new(seed + 1000)).ToJsonString())));
+        var given = new[] { ("report", Druk.Samples.Answers.Report), ("offer", Druk.Samples.Answers.Offer), ("note", Druk.Samples.Answers.Note), ("comparison", Druk.Samples.Answers.Comparison) }.Concat(Enumerable.Range(0, 1000).Select(seed => ($"random-{seed:0000}", AnswerTests.Any(new(seed + 1000)).ToJsonString())));
         foreach (var (name, answer) in given)
         {
             File.WriteAllText(Path.Combine(folder, name + ".json"), answer);
             var document = Druk.Samples.Answers.Make(answer);
-            if (name.Length > 6 && !name.EndsWith("00", StringComparison.Ordinal)) document.Print(new() { Accessible = true });
+            if (name.StartsWith("random", StringComparison.Ordinal) && !name.EndsWith("00", StringComparison.Ordinal)) document.Print(new() { Accessible = true });
             else File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA2a.pdf"), document.Print(new() { Standard = PdfStandard.PdfA2a }).Bytes);
         }
         Done(folder);

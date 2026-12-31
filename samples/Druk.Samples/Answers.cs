@@ -94,8 +94,39 @@ public static class Answers
         }
         """;
 
+    /// <summary>A technical note: a comparison in words, code, shares in percent and a form to fill in.</summary>
+    public const string Comparison = """
+        {
+          "title": "Telling the browser that something has changed", "subtitle": "Two ways for the order screen", "language": "en-GB", "author": "", "date": "",
+          "blocks": [
+            { "type": "paragraph", "text": "The order screen has to show new orders within a few seconds. Both ways below do that. They differ in what they cost and in what can go wrong.\n[^p] [^c]" },
+            { "type": "table", "title": "The two ways compared",
+              "columns": [
+                { "header": "Consideration", "type": "text", "unit": "", "align": "auto", "sum": false },
+                { "header": "HTTP polling", "type": "text", "unit": "", "align": "auto", "sum": false },
+                { "header": "WebSockets", "type": "text", "unit": "", "align": "auto", "sum": false }
+              ],
+              "rows": [
+                ["Latency", "Half of the interval on average, and never less than one request.", "Milliseconds, because the server speaks as soon as something has happened."],
+                ["Server load", "Every client asks again and again, also when nothing is new.", "One open connection for each client, which takes memory but hardly any work while nothing is sent."],
+                ["Proxies", "Works everywhere.", "Some old ones close the connection, so the client has to open it again and ask what it missed."],
+                ["Code", "A timer and one request.", "Connecting, signs of life, connecting again, and the order of messages."]
+              ],
+              "total_label": "" },
+            { "type": "paragraph", "text": "Polling is enough to begin with:" },
+            { "type": "code", "text": "async Task Follow(CancellationToken ct)\n{\n    var seen = 0L;\n    while (!ct.IsCancellationRequested)\n    {\n        foreach (var order in await orders.After(seen, ct))\n        {\n            Show(order);\n            seen = order.Number;\n        }\n        await Task.Delay(TimeSpan.FromSeconds(5), ct);\n    }\n}" },
+            { "type": "chart", "kind": "shares", "title": "Requests that brought nothing new, by hour", "description": "Most requests without news come at night.", "unit": "%", "names": ["Night", "Morning", "Afternoon", "Evening"], "series": [{ "name": "Share", "values": [51.4, 9.3, 16.4, 22.9] }] },
+            { "type": "heading", "level": 1, "text": "To be filled in before we decide" },
+            { "type": "table", "title": "",
+              "columns": [{ "header": "What we need to know", "type": "text", "unit": "", "align": "auto", "sum": false }, { "header": "Answer", "type": "text", "unit": "", "align": "right", "sum": false }],
+              "rows": [["Screens open at the same time", ""], ["Longest delay that nobody minds", ""], ["Proxies between us and the shops", ""]], "total_label": "" }
+          ],
+          "notes": [{ "id": "p", "text": "Polling: the browser asks every few seconds." }, { "id": "c", "text": "The connection stays open all the time." }]
+        }
+        """;
+
     /// <summary>The document that an answer becomes when nothing but the typeface is chosen.</summary>
-    public static Document Make(string answer) => DocumentJson.Read(answer, new() { Font = Liberation.Sans }) switch
+    public static Document Make(string answer) => DocumentJson.Read(answer, new() { Font = Liberation.Sans, Code = new() { Font = Liberation.Mono } }) switch
     {
         DocumentJsonResult.Done done => done.Document,
         DocumentJsonResult.Rejected rejected => throw new InvalidDataException(rejected.Message),

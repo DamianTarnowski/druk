@@ -37,7 +37,10 @@ public sealed record DocumentLook
     /// <summary>Typefaces for characters the first one does not have. Models like emoji, so <c>[Noto.Emoji]</c> from Druk.Fonts.Emoji is a good one.</summary>
     public IReadOnlyList<FontFamily> Fallback { get; init => field = [.. value]; } = [];
 
-    /// <summary>The look of code in a line, such as <c>new() { Font = Liberation.Mono }</c>. A darker grey unless set.</summary>
+    /// <summary>
+    /// The look of code, in a line and in blocks. Give it a font with letters of one width, such as <c>new() { Font = Liberation.Mono }</c>: without one, code is set in the typeface of the
+    /// text, only a darker grey, and what stood one under the other in it does no longer.
+    /// </summary>
     public TextStyle Code { get; init; } = new() { Colour = Colour.Grey(70) };
 
     /// <summary>The colour of headings, links, lines and charts.</summary>

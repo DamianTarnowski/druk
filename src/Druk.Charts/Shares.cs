@@ -30,6 +30,9 @@ public sealed record Shares : Canvas
     /// <summary>Leaves the amounts out and the percentages in.</summary>
     public bool OnlyPercent { get; init; }
 
+    /// <summary>Leaves the percentages out, for amounts that are percentages themselves and would be there twice, once rounded.</summary>
+    public bool OnlyAmounts { get; init; }
+
     /// <summary>Writes the amounts. Unless set they look like the numbers of a <see cref="Chart"/>.</summary>
     public Func<double, string>? Format { get; init; }
 
@@ -56,6 +59,7 @@ public sealed record Shares : Canvas
         var places = Scale.Places(Parts.Select(part => part.Value));
         var largest = Parts.Max(part => part.Value);
         var amounts = Parts.Select(part => OnlyPercent ? "" : Format is { } format ? format(part.Value) ?? "" : Scale.Write(part.Value, places, space.Language, largest >= 10_000)).ToArray();
+        if (OnlyAmounts) (amounts, percents) = (Array.ConvertAll(amounts, _ => ""), amounts); // they stand where the percentages would
 
         TextStyle plain = Look.Value with { Bold = false }, small = Look.Small with { Size = Look.Value.Size };
         double names = Parts.Max(part => space.Measure(part.Name ?? "", plain)), most = amounts.Max(amount => space.Measure(amount, small)), percent = percents.Max(text => space.Measure(text, Look.Value));

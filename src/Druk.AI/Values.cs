@@ -71,9 +71,17 @@ internal static partial class Values
     }
 
     /// <summary>A number of a chart.</summary>
-    public static string Write(double value, string language) =>
+    public static string Write(double value, string language, int grouped = 5) =>
         // By way of the shortest text, because .NET 10 and 11 make different decimals of the same double.
-        Write(decimal.Parse(Druk.Pdf.Rounding.To(Math.Clamp(value, -1e20, 1e20), Math.Abs(value) < 10_000 ? 2 : 1).ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture), language);
+        Write(decimal.Parse(Druk.Pdf.Rounding.To(Math.Clamp(value, -1e20, 1e20), Math.Abs(value) < 10_000 ? 2 : 1).ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture), language, 0, grouped);
+
+    /// <summary>How many of a character stand one after another at the most.</summary>
+    public static int Longest(string text, char wanted)
+    {
+        var (longest, now) = (0, 0);
+        foreach (var c in text) longest = Math.Max(longest, now = c == wanted ? now + 1 : 0);
+        return longest;
+    }
 
     /// <summary>What stands before the decimal places.</summary>
     public static char Mark(string language) => Points.Contains(Short(language)) ? '.' : ',';

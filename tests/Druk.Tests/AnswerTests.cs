@@ -11,7 +11,7 @@ namespace Druk.Tests;
 /// <summary>Documents out of the answers of language models.</summary>
 public class AnswerTests
 {
-    private static readonly DocumentLook Look = new() { Font = Liberation.Sans, Code = new() { Font = Liberation.Mono, Size = 9 } };
+    private static readonly DocumentLook Look = new() { Font = Liberation.Sans, Code = new() { Font = Liberation.Mono } };
 
     private static readonly JsonNode Schema = JsonNode.Parse(DocumentJson.Schema)!;
 
@@ -69,7 +69,7 @@ public class AnswerTests
     [Fact]
     public void Answers_become_documents_for_everybody()
     {
-        foreach (var answer in new[] { Answers.Report, Answers.Offer, Answers.Note })
+        foreach (var answer in new[] { Answers.Report, Answers.Offer, Answers.Note, Answers.Comparison })
         {
             var done = Read(answer);
             Assert.Empty(done.Notices);
@@ -258,6 +258,146 @@ public class AnswerTests
         (done.Document with { Body = [AINotice.For(done.Document), .. done.Document.Body] }).Print(new() { Accessible = true });
     }
 
+    /// <summary>One right block of every type.</summary>
+    private static readonly string[] Right =
+    [
+        """{ "type": "heading", "level": 1, "text": "a" }""", """{ "type": "paragraph", "text": "a" }""", """{ "type": "list", "style": "bullets", "items": [{ "text": "a", "level": 1 }] }""",
+        """{ "type": "table", "title": "", "columns": [{ "header": "A", "type": "text", "unit": "", "align": "auto", "sum": false }], "rows": [["a"]], "total_label": "" }""",
+        """{ "type": "facts", "items": [{ "name": "a", "text": "b" }] }""", """{ "type": "callout", "tone": "note", "title": "", "text": "a" }""", """{ "type": "quote", "text": "a", "by": "" }""", """{ "type": "code", "text": "a" }""",
+        """{ "type": "chart", "kind": "bars", "title": "", "description": "", "unit": "", "names": ["a"], "series": [{ "name": "s", "values": [1] }] }""", """{ "type": "qr", "content": "a", "text": "" }""",
+        """{ "type": "signatures", "people": [{ "name": "a", "role": "" }] }""", """{ "type": "page_break" }""", """{ "type": "sources", "title": "", "items": [{ "id": "s1", "title": "a", "url": "", "details": "" }] }""",
+    ];
+
+    [Fact]
+    public void A_block_with_a_mistake_is_not_said_to_be_of_no_known_type()
+    {
+        Assert.Equal(Schema["properties"]!["blocks"]!["items"]!["anyOf"]!.AsArray().Select(way => (string)way!["properties"]!["type"]!["enum"]![0]!), Right.Select(block => (string)JsonNode.Parse(block)!["type"]!));
+        string[] others = ["null", "7", "\"\"", "\"x\"", "[]", "{}", "[null]", "[[]]", "[{}]", "true"];
+        foreach (var block in Right)
+        {
+            Read(Whole(block));
+            var fields = JsonNode.Parse(block)!.AsObject();
+            foreach (var name in fields.Select(field => field.Key).Where(name => name != "type").ToArray())
+                foreach (var other in others.Append("gone"))
+                {
+                    var changed = JsonNode.Parse(block)!.AsObject();
+                    changed.Remove(name);
+                    if (other != "gone") changed[name] = JsonNode.Parse(other);
+                    // Once before a note with the name of the source, because sources are looked through first.
+                    foreach (var notes in new[] { "[]", """[{ "id": "s1", "text": "a" }]""" })
+                        if (DocumentJson.Read(Whole(changed.ToJsonString(), notes), Look) is DocumentJsonResult.Rejected { Problems: var problems }) Assert.DoesNotContain(problems, problem => problem.Message.Contains("There is no block", StringComparison.Ordinal));
+                }
+        }
+        var twice = Problems(Whole("""{ "type": "paragraph", "text": "a[^s1]" },""" + Right[^1], """[{ "id": "s1", "text": "a" }]"""));
+        Assert.Equal("$.blocks[1].items[0].id", Assert.Single(twice).Path);
+    }
+
+    /// <summary>How many lines the highest cell of every column has, below a header with these names.</summary>
+    private static int[] Heights(string json, params string[] headers)
+    {
+        var pieces = new PrintedFile(Read(json).Document.Print().Bytes).Text(1);
+        var edges = headers.Select(header => pieces.First(piece => piece.Text == header).X).ToArray();
+        var from = pieces.First(piece => piece.Text == headers[0]).Top;
+        return [.. edges.Select(edge => pieces.Where(piece => Math.Abs(piece.X - edge) < 0.5 && piece.Top > from + 8 && piece.Size > 9).Select(piece => piece.Top).Distinct().Count())];
+    }
+
+    [Fact]
+    public void Columns_of_words_divide_the_width_by_what_they_say()
+    {
+        const string Rows = """
+            ["Latency", "Half of the interval on average, and never less than one request", "Milliseconds, because the server speaks as soon as something has happened"],
+            ["Server load", "Every client asks again and again, also when nothing is new", "One open connection for each client, which takes memory but hardly any work while nothing is sent"],
+            ["Proxies", "Works everywhere", "Some old ones close the connection, so the client has to know how to open it again and what it missed in between"]
+            """;
+        static string Columns(params string[] names) => string.Join(", ", names.Select(name => $$"""{ "header": "{{name}}", "type": "text", "unit": "", "align": "auto", "sum": false }"""));
+        var heights = Heights(Table(Columns("Consideration", "HTTP polling", "WebSockets"), Rows), "Consideration", "HTTP polling", "WebSockets");
+        Assert.Equal(3, heights[0]); // short words stay in one line
+        Assert.InRange(heights[2], heights[1] / 1.6, heights[1] * 1.6);
+        Assert.InRange(heights.Max(), 4, 9);
+        // The same with the long column in the middle, and with one that is far longer than the others.
+        var long_ = string.Join(", ", Enumerable.Range(0, 4).Select(i => $"[\"Row {i}\", \"{string.Join(' ', Enumerable.Repeat("a good many words", 12))}\", \"some words about it, not many\"]"));
+        heights = Heights(Table(Columns("One", "Two", "Three"), long_), "One", "Two", "Three");
+        Assert.InRange(heights[2], 4, 12);
+        Assert.InRange(heights[1], 8, 20);
+    }
+
+    [Fact]
+    public void Columns_to_be_filled_in_are_wide_enough_to_write_in()
+    {
+        var json = Table("""{ "header": "What", "type": "text", "unit": "", "align": "auto", "sum": false }, { "header": "Yours", "type": "text", "unit": "", "align": "right", "sum": false }""", """["Name", ""], ["Address", ""]""");
+        var pieces = new PrintedFile(Read(json).Document.Print().Bytes).Text(1);
+        var (what, yours) = (pieces.First(piece => piece.Text == "What"), pieces.First(piece => piece.Text == "Yours"));
+        Assert.InRange(yours.X - what.X, 40, 250); // to the left, and with the larger part of the page
+        var many = Table($$"""{{Column("text")}}, {{Column("text")}}, {{Column("text")}}""", $$"""["{{string.Join(' ', Enumerable.Repeat("words", 60))}}", "", ""]""");
+        var columns = ((Druk.Table)Read(many).Document.Body[^1]).Columns;
+        Assert.All(columns, column => Assert.Equal(WidthKind.Share, column.Width.Kind));
+        Assert.All(columns.Skip(1), column => Assert.True(column.Width.Floor >= 60));
+    }
+
+    [Fact]
+    public void Numbers_of_a_column_or_a_chart_are_all_written_alike()
+    {
+        var text = Text(Table(Column("number"), "[\"8900\"], [\"11200\"]"));
+        Assert.Contains("8,900", text.Split('\n'));
+        Assert.Contains("8900", Text(Table(Column("number"), "[\"8900\"], [\"1200\"]")).Split('\n'));
+        static Block Chart(string kind, string unit, string values)
+        {
+            var block = Read(Whole($$"""{ "type": "chart", "kind": "{{kind}}", "title": "", "description": "", "unit": "{{unit}}", "names": ["a", "b"], "series": [{ "name": "s", "values": [{{values}}] }] }""")).Document.Body[1];
+            return block is Column titled ? titled.Blocks[1] : block;
+        }
+        Assert.Equal("8,900\u00A0EUR", ((Charts.Chart)Chart("bars", "EUR", "8900, 11200")).Format!(8900));
+        Assert.Equal("8900\u00A0EUR", ((Charts.Chart)Chart("bars", "EUR", "8900, 1200")).Format!(8900));
+        Assert.True(((Charts.Shares)Chart("shares", "%", "22.9, 77.1")).OnlyAmounts); // they are percentages already
+        Assert.False(((Charts.Shares)Chart("shares", "t", "22.9, 77.1")).OnlyAmounts);
+        var drawn = ((Charts.Shares)Chart("shares", "%", "22.9, 77.1")) with { Description = null };
+        var spoken = new PrintedFile((Printing.Document(drawn) with { Title = "T", Language = "en" }).Print(new() { Accessible = true }).Bytes);
+        Assert.Contains(spoken.Structure().All, one => one.Kind == "Figure" && one.Dictionary.Contains("a 22.9%, b 77.1%", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("One. [^n]", "One.1")]
+    [InlineData("One.\\n[^n] [^m]", "One.1,\u202F2")]
+    [InlineData("One[^n][^m] two", "One1,\u202F2 two")]
+    [InlineData("**One** [^n], two", "One1, two")]
+    [InlineData("One.\\n[^s] [^s] two", "One.\u00A0[1]\u00A0[1] two")]
+    [InlineData("One.[^s][^n]", "One.[1]1")]
+    [InlineData("[^n] One `a ` [^n]", "1 One a 1")]
+    public void Marks_of_notes_stand_with_the_word_before_them(string said, string printed)
+    {
+        var used = "[^n][^m][^s]";
+        var json = Whole($$"""{ "type": "paragraph", "text": "{{said}}" }, { "type": "paragraph", "text": "{{used}}" }, { "type": "sources", "title": "", "items": [{ "id": "s", "title": "x", "url": "", "details": "" }] }""", """[{ "id": "n", "text": "a" }, { "id": "m", "text": "b" }]""");
+        var content = ((Paragraph)Read(json).Document.Body[1]).Content;
+        var marks = 0;
+        var notes = new Dictionary<Footnote, int>(ReferenceEqualityComparer.Instance);
+        Assert.Equal(printed, string.Concat(content.Select(one => one switch { Text text => text.Value, Footnote note => (notes.TryGetValue(note, out var known) ? known : notes[note] = ++marks).ToString(CultureInfo.InvariantCulture), _ => Layout.Builder.Plain([one]) })));
+    }
+
+    [Fact]
+    public void Code_is_printed_letter_by_letter()
+    {
+        const string Code = "if (a < b)\n{\n    Say(\"**no** [^x] ```\");\n\n\tEnd();\n}";
+        var done = Read(Whole(new JsonObject { ["type"] = "code", ["text"] = Code }.ToJsonString()));
+        var frame = Assert.IsType<Frame>(done.Document.Body[1]);
+        Assert.Equal(Code.Replace("\t", "    ", StringComparison.Ordinal), ((Text)Assert.IsType<Paragraph>(frame.Content).Content[0]).Value.Replace('\u00A0', ' '));
+        Assert.NotNull(frame.Background);
+        Assert.Contains("type code", Problems(Whole("""{ "type": "paragraph", "text": "So:\n```csharp\nvar a = 1;\n```" }"""))[0].Message);
+    }
+
+    [Fact]
+    public void A_table_that_fits_on_a_page_is_not_divided()
+    {
+        string Rows(int count) => string.Join(',', Enumerable.Range(1, count).Select(i => $"[\"row {i}\"]"));
+        foreach (var (before, rows) in from before in Enumerable.Range(20, 12) from rows in new[] { 5, 16, 30 } select (before, rows))
+        {
+            var filler = string.Concat(Enumerable.Repeat("""{ "type": "paragraph", "text": "a" },""", before));
+            var json = Whole(filler + $$"""{ "type": "table", "title": "The table", "columns": [{{Column("text")}}], "rows": [{{Rows(rows)}}], "total_label": "" }""");
+            var file = new PrintedFile(Read(json).Document.Print().Bytes);
+            var page = file.Lines(1).Contains("The table") ? 1 : 2;
+            var there = file.Lines(page).Count(line => line.StartsWith("row", StringComparison.Ordinal));
+            Assert.True(rows <= 16 ? there == rows : there >= 3, $"{before} {rows}: {there}");
+        }
+    }
+
     /// <summary>An answer made by the schema and nothing else, with a little sense where the schema has none: as many cells as columns, and references to what is there.</summary>
     internal static JsonNode Any(Random random)
     {
@@ -290,6 +430,7 @@ public class AnswerTests
                     foreach (var (field, about) in schema["properties"]!.AsObject()) made[field] = Make(about!, field);
                     if ((string?)made["type"] == "table") Fill(made);
                     if ((string?)made["type"] == "chart") Draw(made);
+                    if ((string?)made["type"] == "code") made["text"] = string.Join('\n', Enumerable.Range(0, random.Next(1, 9)).Select(_ => new string(' ', random.Next(3) * 4) + Say(9))) + "\n```\n}";
                     if ((string?)made["type"] == "list") for (int i = 0, level = 0; i < made["items"]!.AsArray().Count; i++) made["items"]![i]!["level"] = level = random.Next(1, Math.Min(3, level + 1) + 1);
                     return made;
                 case "array": return new JsonArray([.. Enumerable.Range(0, name == "blocks" ? random.Next(1, 14) : random.Next(1, 5)).Select(_ => Make(schema["items"]!, name))]);

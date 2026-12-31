@@ -6,7 +6,7 @@ Turns the answer of a language model into a PDF with [Druk](https://www.nuget.or
 using Druk;
 using Druk.Fonts;
 
-var look = new DocumentLook { Font = Liberation.Sans };
+var look = new DocumentLook { Font = Liberation.Sans, Code = new() { Font = Liberation.Mono } };
 List<string> talk = ["Write an offer for the customer below. Answer with JSON only, by this schema:\n" + DocumentJson.Schema, customer];
 
 for (var turn = 0; turn < 3; turn++)
@@ -39,7 +39,7 @@ If your provider has structured outputs, give it `DocumentJson.Schema` there ins
 
 ## What a model can ask for
 
-Headings, paragraphs with simple Markdown, lists, tables with columns of text, numbers, amounts and dates, pairs of names and values, callouts, quotations, charts, QR codes, lines for signatures, new pages, footnotes and a list of sources that the text refers to with `[^id]`.
+Headings, paragraphs with simple Markdown, lists, tables with columns of text, numbers, amounts and dates, pairs of names and values, callouts, quotations, lines of code, charts, QR codes, lines for signatures, new pages, footnotes and a list of sources that the text refers to with `[^id]`.
 
 - **Druk adds up, not the model.** A column with `"sum": true` gets its total in exact decimals.
 - **Numbers and dates are written as the language of the document has them.** `1234.5` becomes 1,234.50 in English and 1 234,50 in Polish.

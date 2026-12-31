@@ -11,7 +11,7 @@ internal static class Schema
     public const string Text = """
         {
           "type": "object",
-          "description": "A business document that is printed as PDF. A program does the layout: fonts, colours, page numbers, totals and the form of numbers and dates. You give the contents. Fields called text, and cells of columns of the type text, may hold this Markdown and no other: **bold**, *italic*, `code`, links as [words](https://example.com), and [^id] where a note or a source belongs. No HTML, no headings, lists, tables or pictures inside a text: there are blocks for them. Write everything in the language of the document. A field that does not apply is an empty string or an empty list.",
+          "description": "A business document that is printed as PDF. A program does the layout: fonts, colours, page numbers, totals and the form of numbers and dates. You give the contents. Fields called text, and cells of columns of the type text, may hold this Markdown and no other: **bold**, *italic*, `code`, links as [words](https://example.com), and [^id] where a note or a source belongs. No HTML, no headings, lists, tables, pictures or lines of code inside a text: there are blocks for them. Write everything in the language of the document. A field that does not apply is an empty string or an empty list.",
           "properties": {
             "title": { "type": "string", "description": "The title, printed large on top of the first page. Do not repeat it as a heading. Plain text." },
             "subtitle": { "type": "string", "description": "A line under the title, or empty. Plain text." },
@@ -144,6 +144,16 @@ internal static class Schema
                   },
                   {
                     "type": "object",
+                    "description": "Lines of a program, of a file or of a terminal, printed letter by letter with their indentation.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["code"] },
+                      "text": { "type": "string", "description": "The code itself, without ``` around it. Nothing in it is Markdown. Lines of more than 80 letters are broken." }
+                    },
+                    "required": ["type", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
                     "description": "A chart of numbers that you know. Never invent them.",
                     "properties": {
                       "type": { "type": "string", "enum": ["chart"] },
@@ -151,7 +161,7 @@ internal static class Schema
                       "title": { "type": "string", "description": "What the chart shows, printed above it, or empty." },
                       "description": { "type": "string", "description": "What can be seen in the chart, in one sentence, for people who cannot see it." },
                       "unit": { "type": "string", "description": "The unit of all numbers, such as EUR, t or %, or empty." },
-                      "names": { "type": "array", "description": "What the numbers belong to: months, places, products. Short.", "items": { "type": "string" } },
+                      "names": { "type": "array", "description": "What the numbers belong to: months, places, products. Short, and without the values: the program prints them itself.", "items": { "type": "string" } },
                       "series": {
                         "type": "array",
                         "description": "At most eight.",

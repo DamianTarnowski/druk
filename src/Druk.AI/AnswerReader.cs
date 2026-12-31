@@ -11,9 +11,9 @@ namespace Druk.AI;
 /// <summary>Makes a document of the answer of a model. One is used for one answer.</summary>
 internal sealed partial class AnswerReader(DocumentLook look)
 {
-    private const int MostText = 20_000_000, MostBlocks = 10_000, MostCells = 500_000, MostColumns = 50;
+    private const int MostText = 20_000_000, MostBlocks = 10_000, MostCells = 500_000, MostColumns = 50, MostTogether = 16;
 
-    private static readonly string[] Kinds = ["heading", "paragraph", "list", "table", "facts", "callout", "quote", "chart", "qr", "signatures", "page_break", "sources"];
+    private static readonly string[] Kinds = ["heading", "paragraph", "list", "table", "facts", "callout", "quote", "code", "chart", "qr", "signatures", "page_break", "sources"];
 
     private readonly Findings _findings = new();
     private readonly Places _places = new();
@@ -186,10 +186,52 @@ internal sealed partial class AnswerReader(DocumentLook look)
     {
         _text = path;
         if (text.Length > 5 && Beginning().Match(text) is { Success: true } wrong)
-            _findings.Wrong(path, wrong.Groups[1].Success ? "There is a heading in the text. Make it a block of the type heading." : wrong.Groups[2].Success ? "There is a list in the text. Make it a block of the type list." : wrong.Groups[3].Success ? "There is a table in the text. Make it a block of the type table." : "There is a block of code in the text, and only `code` in a line can be printed.");
+            _findings.Wrong(path, wrong.Groups[1].Success ? "There is a heading in the text. Make it a block of the type heading." : wrong.Groups[2].Success ? "There is a list in the text. Make it a block of the type list." : wrong.Groups[3].Success ? "There is a table in the text. Make it a block of the type table." : "There are lines of code in the text. Make them a block of the type code, without the fences.");
         var said = Markdown.ReadInline(text.ReplaceLineEndings("\n").Trim().Replace("\n", "  \n", StringComparison.Ordinal), _words, out var losses);
         foreach (var loss in losses) _findings.Wrong(path, loss.Replace(", and to headings of the same text", "", StringComparison.Ordinal));
-        return said;
+        return Referred(said);
+    }
+
+    /// <summary>
+    /// Models put a space or a new line before <c>[^1]</c>, and then the raised number stands alone at the beginning of a line. It belongs to the word before it. Numbers of two notes that
+    /// follow each other would look like one.
+    /// </summary>
+    private static IReadOnlyList<Inline> Referred(IReadOnlyList<Inline> said)
+    {
+        if (!said.Any(Refers)) return said;
+        var words = new List<Inline>(said.Count);
+        foreach (var one in said)
+        {
+            if (Refers(one))
+            {
+                while (words.Count > 0 && words[^1] is Text before && before.Style?.Font is null && before.Value.AsSpan().TrimEnd().Length is var length && length < before.Value.Length)
+                {
+                    words.RemoveAt(words.Count - 1);
+                    if (length == 0 && words.Count == 0) break;
+                    if (one is not Footnote) // a number in brackets is as high as the words, so a space stays, but no line ends there
+                    {
+                        words.Add(before with { Value = before.Value[..length] + "\u00A0" });
+                        break;
+                    }
+                    if (length > 0) words.Add(before with { Value = before.Value[..length] });
+                }
+                if (one is Footnote && words.Count > 0 && words[^1] is Footnote) words.Add(new Text(",\u202F", TextStyle.Superscript));
+            }
+            words.Add(one);
+        }
+        return words;
+
+        static bool Refers(Inline one) => one is Footnote || one is Link link && link.Target.StartsWith("#source-", StringComparison.Ordinal);
+    }
+
+    /// <summary>Code as it is, in the frame that Druk.Markdown gives it.</summary>
+    private Frame? Verbatim(Fields? fields, string where)
+    {
+        if (fields is null) return null;
+        _places.Add(where, fields.Path + ".text");
+        var text = fields.Needed("text").ReplaceLineEndings("\n").Trim('\n');
+        var fence = new string('`', Math.Max(3, Values.Longest(text, '`') + 1));
+        return Markdown.Read($"{fence}\n{text}\n{fence}", _words! with { Code = look.Code with { Size = look.Code.Size ?? _size * 0.88 } }) is [Frame frame] ? frame : null;
     }
 
     /// <summary>What a model writes when it forgets that there are blocks for it: a heading, two points of a list one after another, a table, a fence.</summary>
@@ -241,14 +283,20 @@ internal sealed partial class AnswerReader(DocumentLook look)
             "facts" => Facts(Own("items"), where),
             "callout" => Callout(Own("tone", "title", "text"), where),
             "quote" => Quote(Own("text", "by"), where),
+            "code" => Verbatim(Own("text"), where),
             "chart" => Chart(Own("kind", "title", "description", "unit", "names", "series"), where),
-            "qr" => Code(Own("content", "text"), where),
+            "qr" => Qr(Own("content", "text"), where),
             "signatures" => Signatures(Own("people"), where),
             "page_break" => Own() is null ? null : new PageBreak(),
             "sources" => Sources(Own("title", "items"), where),
             _ => null,
         };
         if (block is not null) _body.Add(block is Druk.Table or Frame or FirstThatFits || kind is "table" or "chart" ? block with { SpaceAfter = _size * 0.3 } : block);
+        else if (Array.IndexOf(Kinds, kind) >= 0)
+        {
+            // Most often it has been told already, and for some blocks before anything was printed: twice the same id of a source is found first of all.
+            if (_findings.Problems.Count == wrong && !_findings.Problems.Exists(problem => problem.Path.StartsWith(path + ".", StringComparison.Ordinal))) _findings.Wrong(path, "Nothing of the block can be printed. Mend it, or leave it out.");
+        }
         else if (_findings.Problems.Count == wrong) _findings.Wrong(path + ".type", $"There is no block of the type '{Fields.Cut(kind)}'. It is one of: {string.Join(", ", Kinds)}.");
     }
 
@@ -322,7 +370,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
 
     private static readonly Func<int, string> Dot = _ => "•", Dash = _ => "–";
 
-    private sealed record Kept(string Header, string Kind, string Unit, Align Align, bool Sum);
+    private sealed record Kept(string Header, string Kind, string Unit, Align Align, bool Sum, bool Apart = false);
 
     private Block? Table(Fields? fields, string where)
     {
@@ -350,6 +398,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         if (columns.Count == 0) return null;
 
         var (rows, sums) = (new List<TableRow>(), new decimal[columns.Count]);
+        var written = new List<(Cell[] Cells, decimal?[] Numbers)>();
         var last = Array.Empty<decimal?>();
         var lastWords = "";
         foreach (var (row, path) in fields.List("rows"))
@@ -381,9 +430,16 @@ internal sealed partial class AnswerReader(DocumentLook look)
                 if (numbers[at] is { } number && columns[at].Sum) Sum(ref sums[at], number, place);
                 at++;
             }
-            rows.Add(new(cells));
+            written.Add((cells, numbers));
             last = numbers;
         }
+        for (var i = 0; i < columns.Count; i++)
+        {
+            // When one number of a column has its thousands apart, they all have.
+            if (columns[i].Sum || written.Exists(row => row.Numbers[i] is { } number && Math.Abs(number) >= 10_000)) columns[i] = columns[i] with { Apart = true };
+            foreach (var (cells, numbers) in written) if (numbers[i] is { } number) cells[i] = Write(number, columns[i]);
+        }
+        foreach (var (cells, _) in written) rows.Add(new(cells));
         if (rows.Count == 0) _findings.Wrong(fields.Path + ".rows", "The table has no rows. Add some, or leave the table out.");
 
         var label = fields.Text("total_label");
@@ -402,27 +458,36 @@ internal sealed partial class AnswerReader(DocumentLook look)
         else if (label.Trim().Length > 0) _findings.Wrong(fields.Path + ".total_label", "There are words for a row of sums, and no column has sum set to true. Set it where the numbers are to be added up, or leave the words empty.");
 
         var headers = columns.Select((column, i) => new Cell(new Paragraph([.. Words(column.Header, string.Create(CultureInfo.InvariantCulture, $"{fields.Path}.columns[{i}].header")), .. Unit(column)]))).ToArray();
-        // One column of words takes what the others leave, so that the table is as wide as the page.
-        var wide = columns.Index().Where(one => one.Item.Kind == "text").Select(one => one.Index).DefaultIfEmpty(-1).MaxBy(i => i < 0 ? 0 : rows.Take(200).Sum(row => (long)Builder.Plain((row.Cells[i].Content as Paragraph)?.Content ?? []).Length));
+        for (var i = 0; i < columns.Count; i++) if (columns[i].Kind == "text" && rows.TrueForAll(row => row.Cells[i].Content is null)) columns[i] = columns[i] with { Align = Align.Left }; // to be filled in by hand
+        const double Side = 5;
+        // A table that fits on a page is not divided, and of a longer one more than a row stands below its header.
+        var small = rows.Count <= MostTogether;
+        if (!small) for (var i = 0; i < 2; i++) rows[i] = rows[i] with { KeepWithNext = true };
         var mark = Values.Mark(_language);
-        Block table(double size) => new Table([.. columns.Select((column, i) => new TableColumn(i == wide ? Width.Share() : Width.Auto, column.Align) { LineUpAt = column.Kind is "number" or "amount" && column.Align == Align.Right ? mark : null, NamesRows = i == 0 && column.Kind == "text" && columns.Count > 1 })])
+        Block table(double size)
         {
-            Header = [new(headers)],
-            Rows = rows,
-            Style = new() { Size = size },
-            Padding = new(5, 3.5),
-            HeaderBackground = Pale,
-            HeaderLine = new(0.8, look.Accent),
-            RowLine = new(0.4, Colour.Grey(215)),
-            BottomLine = new(0.8, look.Accent),
-        };
+            var widths = Divided(columns, headers, rows, size, Side);
+            return new Table([.. columns.Select((column, i) => new TableColumn(widths[i], column.Align) { LineUpAt = column.Kind is "number" or "amount" && column.Align == Align.Right ? mark : null, NamesRows = i == 0 && column.Kind == "text" && columns.Count > 1 })])
+            {
+                Header = [new(headers)],
+                Rows = rows,
+                Style = new() { Size = size },
+                Padding = new(Side, 3.5),
+                HeaderBackground = Pale,
+                HeaderLine = new(0.8, look.Accent),
+                RowLine = new(0.4, Colour.Grey(215)),
+                BottomLine = new(0.8, look.Accent),
+                KeepTogether = small,
+            };
+        }
+
         var usual = _size * 0.93;
         var inside = where;
         Block block = columns.Count < 5 ? table(usual) : new FirstThatFits(table(usual), table(usual * 0.88), table(usual * 0.76), table(usual * 0.66));
         if (title.Trim().Length > 0)
         {
             _places.Add(where + ".Blocks[0]", fields.Path + ".title");
-            block = Titled(Words(title, fields.Path + ".title"), block);
+            block = Titled(Words(title, fields.Path + ".title"), block) with { KeepTogether = small };
             inside += ".Blocks[1]";
         }
         if (columns.Count >= 5) inside += ".Variants[?]";
@@ -431,6 +496,86 @@ internal sealed partial class AnswerReader(DocumentLook look)
         _places.Add(inside + ".Rows[*].Cells[*]", fields.Path + ".rows[*][*]");
         _places.Add(string.Create(CultureInfo.InvariantCulture, $"{inside}.Rows[{fields.List("rows").Count()}].Cells[?]"), fields.Path + ".total_label");
         return block;
+    }
+
+    /// <summary>
+    /// The widths of the columns. Numbers, dates and short words are as wide as they are. Longer texts divide the rest by how much they say, so that none is several times as high as the one
+    /// beside it, but none gets less than its longest word needs. Columns without a word are to be filled in by hand, and get as much as an average one.
+    /// </summary>
+    private Width[] Divided(List<Kept> columns, Cell[] headers, List<TableRow> rows, double size, double side)
+    {
+        const int Read = 200; // rows; the rest will be much the same
+        const double Least = 60; // points to write something into
+        var count = columns.Count;
+        var (whole, word, usual) = (new double[count], new double[count], new double[count]);
+        for (var i = 0; i < count; i++)
+        {
+            Take(headers[i], i, bold: true);
+            var (sum, some) = (0.0, 0);
+            foreach (var row in rows.Take(Read))
+            {
+                var width = Take(row.Cells[i], i, bold: false);
+                if (width <= 0) continue;
+                sum += width * width;
+                some++;
+            }
+            usual[i] = some == 0 ? 0 : Math.Sqrt(sum / some); // long ones count for more, because they make the rows high
+        }
+        var page = look.Page ?? new();
+        var room = Math.Max(50, page.Width - page.Margins.Left - page.Margins.Right);
+        var texts = Enumerable.Range(0, count).Where(i => columns[i].Kind == "text").ToArray();
+        var empty = Enumerable.Range(0, count).Where(i => usual[i] == 0 && rows.TrueForAll(row => row.Cells[i].Content is null)).ToArray();
+        var widths = new Width[count];
+        Array.Fill(widths, Width.Auto);
+        foreach (var i in empty) widths[i] = Width.Share().AtLeast(Math.Min(Least, room / count));
+        var rest = room - Enumerable.Range(0, count).Except(texts).Sum(i => whole[i]);
+        rest = Math.Max(rest, room * 0.3); // the names of columns with numbers may be broken
+        if (whole.Sum() <= room)
+        {
+            // Everything stands in one line, and the widest text takes what is left over, so that the table is as wide as the page.
+            if (empty.Length == 0 && texts.Length > 0) widths[texts.MaxBy(i => whole[i])] = Width.Share();
+            return widths;
+        }
+        var longer = texts.Except(empty).Where(i => whole[i] > rest * 0.2).ToList();
+        if (longer.Count == 0 && empty.Length == 0 && texts.Length > 0) longer.Add(texts.MaxBy(i => whole[i]));
+        if (longer.Count == 0) return widths;
+        var (parts, floors) = (new double[count], new double[count]);
+        var most = longer.Max(i => usual[i]);
+        foreach (var i in longer) (parts[i], floors[i]) = (Math.Max(usual[i] / most, 0.2), word[i]);
+        var average = longer.Average(i => parts[i]);
+        foreach (var i in empty) (parts[i], floors[i]) = (average, Math.Max(Least, word[i]));
+        var free = rest - texts.Where(i => parts[i] == 0).Sum(i => whole[i]);
+        // Words that do not fit all together are divided, or the table is made smaller.
+        var scale = columns.Count < 5 ? Math.Min(1, Math.Max(20, free) / Math.Max(1, floors.Sum())) : 1;
+        for (var i = 0; i < count; i++) if (parts[i] > 0) widths[i] = Width.Share(parts[i]).AtLeast(scale < 1 ? Math.Floor(floors[i] * scale) : Math.Ceiling(floors[i]));
+        return widths;
+
+        double Take(Cell cell, int column, bool bold)
+        {
+            if (cell.Content is null) return 0;
+            var text = Builder.Plain((cell.Content as Paragraph)?.Content ?? []);
+            if (text.Length > 1000) text = text[..1000]; // it is far from one line anyway
+            var width = Long(text, size, bold) + 2 * side;
+            foreach (var part in text.Split(' ')) word[column] = Math.Max(word[column], Long(part, size, bold) + 2 * side);
+            whole[column] = Math.Max(whole[column], width);
+            return width;
+        }
+    }
+
+    /// <summary>How long some words are in one line, near enough to divide a page by.</summary>
+    private double Long(string text, double size, bool bold)
+    {
+        var font = (bold ? look.Font.Bold : null) ?? look.Font.Regular;
+        try
+        {
+            long sum = 0;
+            foreach (var rune in text.EnumerateRunes()) sum += font.Glyph(rune.Value) is not 0 and var glyph ? font.Advance(glyph) : font.UnitsPerEm;
+            return sum * size / font.UnitsPerEm;
+        }
+        catch (DamagedFontException) // it is refused when the document is printed
+        {
+            return text.Length * size / 2;
+        }
     }
 
     /// <summary>What the last row begins with when it has the sums.</summary>
@@ -469,13 +614,13 @@ internal sealed partial class AnswerReader(DocumentLook look)
             return "";
         }
         number = Values.Number(text, column.Unit);
-        if (number is { } value) return Write(value, column);
+        if (number is not null) return ""; // it is written when all of them are known
         _findings.Wrong(path, $"'{Fields.Cut(text)}' is not a number that can be read in only one way. Write it with digits and a decimal point only, such as 1234.50, and put the unit into the unit of the column. For anything else make the type of the column text.");
         return "";
     }
 
     /// <summary>A number as it stands in its column. Four digits that nobody adds up and that have no unit may be a year, so they stay together.</summary>
-    private string Write(decimal value, Kept column) => Values.Write(value, _language, column.Kind == "amount" ? 2 : 0, column.Kind == "amount" || column.Sum || column.Unit.Length > 0 ? 4 : 5) + (column.Unit is "%" or "‰" ? Values.Before(column.Unit, _language) : "");
+    private string Write(decimal value, Kept column) => Values.Write(value, _language, column.Kind == "amount" ? 2 : 0, column.Kind == "amount" || column.Apart || column.Unit.Length > 0 ? 4 : 5) + (column.Unit is "%" or "‰" ? Values.Before(column.Unit, _language) : "");
 
     private Column Titled(IReadOnlyList<Inline> title, Block block) => new(new Paragraph(title) { Style = TextStyle.Strong, KeepWithNext = true }, block) { Gap = _size * 0.4 };
 
@@ -559,7 +704,8 @@ internal sealed partial class AnswerReader(DocumentLook look)
 
         var colours = new Druk.Charts.Look { Small = new() { Size = _size * 0.78, Colour = Colour.Grey(95) }, Value = new() { Size = _size * 0.8, Bold = true } };
         colours = colours with { Colours = [look.Accent, .. colours.Colours.Where(colour => Far(colour, look.Accent)).Take(7)] };
-        string format(double value) => Values.Write(value, _language) + Values.Before(unit, _language);
+        var grouped = series.Exists(one => Array.Exists(one.Values, value => Math.Abs(value) >= 9999.995)) ? 4 : 5;
+        string format(double value) => Values.Write(value, _language, grouped) + Values.Before(unit, _language);
         var heard = description.Length > 0 ? description : title.Trim().Length > 0 ? Builder.Plain(Markdown.ReadInline(title)) : string.Join(", ", series.Select(one => one.Name).Where(name => name.Length > 0).DefaultIfEmpty(kind));
         Block block;
         if (kind == "shares")
@@ -567,7 +713,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
             for (var i = 0; i < names.Length; i++)
                 if (!(series[0].Values[i] >= 0)) _findings.Wrong(string.Create(CultureInfo.InvariantCulture, $"{fields.Path}.series[0].values[{i}]"), "A share of a whole is a number that is not below zero.");
             if (names.Length > 8) _findings.Wrong(fields.Path + ".names", "A chart of shares shows at most eight parts, because nobody could tell more colours apart. Join the smallest ones.");
-            block = new Shares([.. names.Select((name, i) => new Part(name, series[0].Values[i]))]) { Look = colours, Format = format, Description = heard };
+            block = new Shares([.. names.Select((name, i) => new Part(name, series[0].Values[i]))]) { Look = colours, Format = format, Description = heard, OnlyAmounts = unit == "%" };
         }
         else
         {
@@ -579,7 +725,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         if (title.Trim().Length == 0 && unit.Length == 0) return block;
         _places.Add(where + ".Blocks[0]", fields.Path + ".title");
         var words = Words(title, fields.Path + ".title");
-        return title.Trim().Length == 0 ? block : Titled(unit.Length == 0 || title.Contains(unit, StringComparison.OrdinalIgnoreCase) ? words : [.. words, new Text($" ({unit})", new() { Bold = false })], block);
+        return title.Trim().Length == 0 ? block : Titled(unit is "" or "%" || title.Contains(unit, StringComparison.OrdinalIgnoreCase) ? words : [.. words, new Text($" ({unit})", new() { Bold = false })], block);
 
         static bool Far(Colour one, Colour other) => Math.Abs(one.Red - other.Red) + Math.Abs(one.Green - other.Green) + Math.Abs(one.Blue - other.Blue) > 90;
     }
@@ -618,7 +764,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         return double.NaN;
     }
 
-    private Block? Code(Fields? fields, string where)
+    private Block? Qr(Fields? fields, string where)
     {
         if (fields is null) return null;
         var (content, text) = (fields.Needed("content").Trim(), fields.Text("text"));
