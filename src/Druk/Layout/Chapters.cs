@@ -20,7 +20,7 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     private readonly int[] _counts = new int[6], _before = new int[6]; // in this version, and in the one before it
     private int _notesNow, _notesBefore;
     private RefusedException? _refused;
-    private bool _known;
+    private bool _known, _moved; // the second one says that what is gone is counted here and has moved a number
     private Dictionary<Footnote, int>? _places; // of the notes
     private readonly List<(Footnote Note, string Mark, TextChange? Change)> _notes = [];
     private readonly HashSet<Footnote> _repeated = new(ReferenceEqualityComparer.Instance);
@@ -207,7 +207,7 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     private string? Next(int level, ChangeKind? change)
     {
         if (level > document.HeadingNumbers.Count || document.HeadingNumbers[level - 1] is not { Format: { Length: > 0 } format }) return null;
-        if (all) change = null;
+        if (all && change is not null) (change, _moved) = (null, true);
         if (change != ChangeKind.Inserted) Count(_before);
         if (change != ChangeKind.Deleted) Count(_counts);
         var counts = change == ChangeKind.Deleted ? _before : _counts;

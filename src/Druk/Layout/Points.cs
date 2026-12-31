@@ -34,6 +34,17 @@ internal sealed partial class Chapters
     private int _lists;
     private bool _sought;
 
+    /// <summary>The numbers of the new version, which is what text has to say that nobody counts anew when changes are accepted. This itself, unless what is gone is counted here.</summary>
+    public Chapters Lasting
+    {
+        get
+        {
+            if (!all) return this;
+            Seek();
+            return _moved ? field ??= new(document, effort) : this;
+        }
+    }
+
     /// <summary>What a text says that refers to a heading or a point, or nothing when there is no such place.</summary>
     public string? Find(NumberOf asked) => TrySay(asked, out var said) ? Join(said) : null;
 
@@ -196,7 +207,8 @@ internal sealed partial class Chapters
                 if (IsNumbered(list)) _lists++;
                 if (!counts) goto default;
                 around = Builder.ChangeOf(list) ?? around;
-                var numbers = all ? null : Builder.Count(list, around);
+                var numbers = Builder.Count(list, around);
+                if (all && numbers is not null) (numbers, _moved) = (null, true);
                 for (var i = 0; i < list.Items.Count; i++)
                     Seek(list.Items[i], depth + 1, around, new(point ?? Section(Builder.ChangeOf(list.Items[i]) ?? around), null, i, list, unchecked(list.Start + (numbers?[i] ?? i))), true);
                 break;

@@ -529,6 +529,29 @@ public class ChangeTests
         }
     }
 
+    /// <summary>Word counts what is gone until somebody accepts that, and renews no reference then. So a contract would speak of the wrong clause, and nobody would see it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Text_that_word_does_not_count_has_the_numbers_of_the_new_version(bool counted)
+    {
+        // Word has no way to write the second kinds of numbers.
+        static string Star(int number) => $"*{number * 2}*";
+        Document Made(string[] sections, string[] points) => Document(
+            [.. sections.Select(one => (Block)new Heading(1, one) { Id = one }), new List([.. points.Select(one => (Block)new Paragraph(one + " of the contract") { Id = one })]) { Marker = counted ? List.Numbers : Star },
+                new Paragraph("See ", new NumberOf("payment"), " and ", new NumberOf("delivery"), " and ", new NumberOf("End"), ".")]) with { HeadingNumbers = [counted ? "{1}." : "{1:i}/{1}."] };
+        // The number of the delivery is the same in both, although one point before it went and another came.
+        var (before, after) = (Made(["Start", "Gone", "End"], ["parties", "secrets", "delivery", "payment"]), Made(["Start", "End"], ["parties", "courts", "delivery", "costs", "payment"]));
+        var paragraphs = Paragraphs(DocxTests.Word(after.ChangesSince(before).Document).Bytes);
+        string Said(string kind) => string.Concat(paragraphs[^1].Text.Where(one => one.Kind is null || one.Kind == kind).Select(one => one.Text)).Replace('\u00A0', ' ');
+        Assert.Equal(counted ? "See 4 and 3 and 3." : "See *8* and *6* and iii/3.", Said("del"));
+        Assert.Equal(counted ? "See 5 and 3 and 2." : "See *10* and *6* and ii/2.", Said("ins"));
+        if (counted) return;
+        var all = paragraphs.Select(one => string.Concat(one.Text.Select(piece => piece.Text)).Replace('\u00A0', ' ')).ToList();
+        Assert.Contains(all, one => one.StartsWith("ii/2. End", StringComparison.Ordinal));
+        Assert.Contains(all, one => one.StartsWith("*10*", StringComparison.Ordinal));
+    }
+
     private static List<(List<(string Text, string? Kind)> Text, string? Mark)> Paragraphs(byte[] docx)
     {
         using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(docx));
