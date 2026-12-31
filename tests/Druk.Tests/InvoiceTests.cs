@@ -133,9 +133,9 @@ public class InvoiceTests
     [Fact]
     public void Basic_has_no_place_for_some_things_and_says_so()
     {
-        Assert.Equal(["Seller.Contact", "Payment.Bic", "Lines[0].Description", "Lines[0].ItemNumber"], Refused(German with
+        Assert.Equal(["Seller.Contact", "Payment.Bic", "Lines[0].Description", "Lines[0].ItemNumber", "Lines[0].Discounts[0].Percent"], Refused(German with
         {
-            Payment = new InvoicePayment.Transfer("DE89370400440532013000") { Bic = "COBADEFFXXX" }, Lines = [new("a", 1, 1, new Vat.Zero()) { Description = "x", ItemNumber = "y" }],
+            Payment = new InvoicePayment.Transfer("DE89370400440532013000") { Bic = "COBADEFFXXX" }, Lines = [new("a", 1, 1, new Vat.Zero()) { Description = "x", ItemNumber = "y", Discounts = [InvoiceAdjustment.OfPercent("z", 1, 1)] }],
         }, FacturXProfile.Basic));
         Assert.Equal("Profile", Assert.IsType<InvoiceResult.Rejected>(Plain.Check(FacturXProfile.Extended)).Problems.Single().Where);
     }
@@ -222,7 +222,7 @@ public class InvoiceTests
         var random = new Random(2026);
         for (var i = 0; i < 300; i++)
         {
-            var profile = i % 2 == 0 ? FacturXProfile.EN16931 : FacturXProfile.XRechnung;
+            var profile = new[] { FacturXProfile.EN16931, FacturXProfile.XRechnung, FacturXProfile.Basic }[i % 3];
             var invoice = Random(random, profile);
             var done = Fine(invoice, profile);
             var totals = done.Totals;
@@ -232,6 +232,9 @@ public class InvoiceTests
             foreach (var one in totals.Vat) Assert.True(Math.Abs(one.Tax - one.Net * one.Vat.Rate / 100) <= 0.005m);
             Assert.Equal(done.Xml, Fine(invoice with { }, profile).Xml);
             Assert.Equal([totals.ToPay.ToString("0.00", CultureInfo.InvariantCulture)], Values(Tree(done), "DuePayableAmount"));
+            var page = Said(done.ToBlocks()).ToHashSet(); // the paper says what the data say
+            foreach (var amount in (decimal[])[.. totals.LineNets, totals.Net, totals.Tax, totals.Gross]) Assert.Contains(amount.ToString("#,##0.00", CultureInfo.InvariantCulture).Replace('-', '\u2212'), page);
+            Assert.Contains(page, one => one.EndsWith(Math.Abs(totals.ToPay).ToString("#,##0.00", CultureInfo.InvariantCulture) + (invoice.Currency == "PLN" ? "\u00A0zł" : ""), StringComparison.Ordinal));
             if (i % 10 == 0) done.ToDocument(Liberation.Sans, new() { Labels = Languages[i / 10 % 4], ShowPaymentCode = true }).Print(new() { Standard = PdfStandard.PdfA3a });
         }
     }
@@ -258,8 +261,8 @@ public class InvoiceTests
         var invoice = Plain with { Lines = [new("Sign", 1234.5m, 10, new Vat.Standard(19)) { Unit = InvoiceUnit.Hour }] };
         foreach (var (labels, words) in new[]
         {
-            (InvoiceLabels.English, new[] { "Invoice", "1,234.5\u00A0h", "€14,690.55", "15 March 2026" }), (InvoiceLabels.German, ["Rechnung", "1.234,5\u00A0Std.", "14.690,55\u00A0€", "15.03.2026"]),
-            (InvoiceLabels.Polish, ["Faktura", "1\u00A0234,5\u00A0godz.", "14\u00A0690,55\u00A0€", "15.03.2026"]), (InvoiceLabels.French, ["Facture", "1\u00A0234,5\u00A0h", "14\u00A0690,55\u00A0€", "15/03/2026"]),
+            (InvoiceLabels.English, new[] { "Invoice", "1,234.5", "h", "€14,690.55", "15 March 2026" }), (InvoiceLabels.German, ["Rechnung", "1.234,5", "Std.", "14.690,55\u00A0€", "15.03.2026"]),
+            (InvoiceLabels.Polish, ["Faktura", "1\u00A0234,5", "godz.", "14\u00A0690,55\u00A0€", "15.03.2026"]), (InvoiceLabels.French, ["Facture", "1\u00A0234,5", "h", "14\u00A0690,55\u00A0€", "15/03/2026"]),
         })
         {
             var text = string.Join('\n', Said(Fine(invoice).ToBlocks(new() { Labels = labels })));
@@ -275,6 +278,7 @@ public class InvoiceTests
             var done = Fine(Long(count)).ToDocument(Liberation.Sans).Print(new() { Standard = PdfStandard.PdfA3b });
             Assert.Equal(done.Areas["invoice-lines"][^1].Page, done.Areas["invoice-sums"][0].Page);
             Assert.Single(done.Areas["invoice-sums"]);
+            Assert.Equal(done.Areas["invoice-sums"][0].Page, Assert.Single(done.Areas["invoice-payment"]).Page);
         }
     }
 
@@ -300,6 +304,27 @@ public class InvoiceTests
     internal static Druk.Invoice Long(int lines) => Plain with
     {
         Lines = [.. Enumerable.Range(1, lines).Select(i => new InvoiceLine(i % 7 == 0 ? $"A thing with a very long name, made to order after drawing {i} and brought to the third floor of the building behind the station" : $"Thing {i}", i % 5 + 0.5m * (i % 2), 12.5m + i, new Vat.Standard(i % 4 == 0 ? 7 : 19)) { Unit = i % 3 == 0 ? InvoiceUnit.Hour : InvoiceUnit.Piece, ItemNumber = i % 2 == 0 ? $"T-{i}" : null })],
+    };
+
+    /// <summary>One with everything that can stand on an invoice, and long names.</summary>
+    internal static Druk.Invoice Full { get; } = German with
+    {
+        Kind = InvoiceKind.Correction, Number = "KOR/2026/03/000147-B", Currency = "PLN", Delivered = new(2026, 2, 27), Period = new(new(2026, 2, 1), new(2026, 2, 28)), OrderNumber = "4500012345/2026-02-28/ZAM", ContractNumber = "UM-77/2025",
+        Earlier = [new("FV/2026/02/000101", new(2026, 2, 12)), new("FV/2026/02/000102")],
+        Seller = German.Seller with { Name = "Przedsiębiorstwo Produkcyjno-Usługowo-Handlowe „Drogowskaz” Spółka z ograniczoną odpowiedzialnością", TaxNumber = "27/123/45678", RegistrationNumber = "HRB 123456 B", Number = "K-900", LegalNotice = "Directors: Rosa Klein, Jan Nowak. Registered at the court of Berlin, HRB 123456 B." },
+        Buyer = German.Buyer with { Name = "Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft", VatNumber = "PL1234567890", Number = "10023", Contact = new("Accounts payable", null, "a.very.long.address.of.somebody@subsidiary.council.example") },
+        DeliveredTo = new(new("Industriestraße 200", "20095", "Hamburg", "DE") { SecondLine = "Gate 4, ask for the yard master", Region = "Hamburg" }, "The yard"),
+        Lines =
+        [
+            new("Steel girder HEB 300, cut to length and drilled after drawing 17-B, revision 4, with primer", 1234567.891m, 98765.4321m, new Vat.Standard(23)) { Unit = InvoiceUnit.Kilogram, PriceFor = 1000, Gtin = "4006381333931", ItemNumber = "HEB-300", BuyerItemNumber = "ST/77", Description = "Yield strength 355 MPa. Delivered on three lorries.", Note = "Replaces position 4 of the wrong invoice", Period = new(new(2026, 2, 1), new(2026, 2, 14)) },
+            new("Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaftsmitgliedsausweise", -3, 12.5m, new Vat.Standard(8)) { Discounts = [new("Old stock", 2)], Surcharges = [InvoiceAdjustment.OfPercent("Small quantity", 10, 37.5m)], Unit = InvoiceUnit.Piece },
+            new("Course on reading drawings", 2, 400, new Vat.Exempt("Art. 43 sec. 1 no. 29 of the VAT act")) { Unit = InvoiceUnit.Day },
+            new("Design", 1, 5000, new Vat.ReverseCharge()) { Unit = InvoiceUnit.LumpSum },
+            new("Book", 1, 20, new Vat.Zero()) { Unit = "NMP" },
+        ],
+        Discounts = [InvoiceAdjustment.OfPercent("For a long acquaintance and many orders", 1.5m, 100000) with { Vat = new Vat.Standard(23) }], Surcharges = [new("Freight", 250) { Vat = new Vat.Standard(23) }],
+        Payment = new InvoicePayment.Transfer("PL61 1090 1014 0000 0712 1981 2874") { Bic = "WBKPPLPP", Holder = "Drogowskaz", Reference = "KOR/2026/03/000147-B, customer 10023" },
+        Terms = "Interest is charged from the day after the invoice is due.", EarlyPayments = [new(7, 2), new(10, 1)], Paid = 1000.5m, Notes = ["This invoice corrects the quantity in line 1.", "Keep it for ten years."],
     };
 
     private static IEnumerable<string> Said(object? thing) => thing switch
@@ -334,8 +359,8 @@ public class InvoiceTests
             _ => [new Vat.Standard(19), new Vat.Standard(7), new Vat.Zero(), new Vat.Exempt("§ 4 Nr. 21 UStG", One(null, "VATEX-EU-132-1I")), new Vat.ReverseCharge()],
         };
         var outside = rates[0] is Vat.OutOfScope;
-        var german = profile == FacturXProfile.XRechnung;
-        InvoiceAdjustment Adjusted(bool ofLine) => (Some() ? new(Name(), Money(20)) : InvoiceAdjustment.OfPercent(Name(), random.Next(0, 5000) / 100m, Money(300))) with { Vat = ofLine ? null : One(rates) };
+        bool german = profile == FacturXProfile.XRechnung, more = profile != FacturXProfile.Basic;
+        InvoiceAdjustment Adjusted(bool ofLine) => (Some() || ofLine && !more ? new(Name(), Money(20)) : InvoiceAdjustment.OfPercent(Name(), random.Next(0, 5000) / 100m, Money(300))) with { Vat = ofLine ? null : One(rates) };
         InvoiceAdjustment[] Few(bool ofLine) => Some(0.7) ? [] : [.. Enumerable.Range(0, random.Next(1, 4)).Select(_ => Adjusted(ofLine))];
         InvoiceAddress Address() => new(Some(0.9) ? "Kirchplatz 1" : german ? "x" : "", "20095", One("Hamburg", "Łódź"), One("DE", "PL", "FR", "AT")) { SecondLine = Some(0.2) ? "2nd floor" : null, Region = Some(0.1) ? "North" : null };
 
@@ -350,21 +375,21 @@ public class InvoiceTests
             Currency = One("EUR", "EUR", "PLN", "CHF"),
             Seller = new(Name(), Address())
             {
-                VatNumber = outside ? null : "DE 123 456 789", TaxNumber = Some(0.3) ? "27/123/45678" : null, RegistrationNumber = outside || Some(0.3) ? "HRB 12345" : null, LegalNotice = Some(0.2) ? "Directors: R. Klein" : null, Number = Some(0.3) ? "77" : null,
-                Contact = german || Some(0.3) ? new("Rosa Klein", "+49 30 5550147", "rosa@signpost.example") : null, ElectronicAddress = german || Some(0.3) ? new("rosa@signpost.example") : null,
+                VatNumber = outside ? null : "DE 123 456 789", TaxNumber = Some(0.3) ? "27/123/45678" : null, RegistrationNumber = outside || Some(0.3) ? "HRB 12345" : null, LegalNotice = more && Some(0.2) ? "Directors: R. Klein" : null, Number = Some(0.3) ? "77" : null,
+                Contact = german || more && Some(0.3) ? new("Rosa Klein", "+49 30 5550147", "rosa@signpost.example") : null, ElectronicAddress = german || Some(0.3) ? new("rosa@signpost.example") : null,
             },
             Buyer = new(Name(), Address())
             {
                 VatNumber = outside ? null : One("PL1234567890", "FR12345678901"), Number = Some(0.3) ? "10023" : null, RegistrationNumber = Some(0.2) ? "552 100 554" : null,
-                Contact = Some(0.2) ? new("Jan", null, "jan@council.example") : null, ElectronicAddress = german || Some(0.3) ? One(new ElectronicAddress("04011000-12345-34", "0204"), new("in@council.example")) : null,
+                Contact = more && Some(0.2) ? new("Jan", null, "jan@council.example") : null, ElectronicAddress = german || Some(0.3) ? One(new ElectronicAddress("04011000-12345-34", "0204"), new("in@council.example")) : null,
             },
             DeliveredTo = rates[0] is Vat.WithinEU || Some(0.2) ? new(Address(), Some() ? "The yard" : null) : null,
             Lines =
             [
                 .. Enumerable.Range(0, random.Next(1, Some(0.1) ? 60 : 8)).Select(_ => new InvoiceLine(Name(), random.Next(-300, 9000) / One(1m, 10, 100, 1000), random.Next(0, 90000) / One(1m, 100, 1000, 10000), One(rates))
                 {
-                    Unit = One(InvoiceUnit.One, InvoiceUnit.Piece, InvoiceUnit.Hour, InvoiceUnit.Kilogram, InvoiceUnit.KilowattHour), PriceFor = One(1m, 1, 1, 100, 0.5m), Description = Some(0.3) ? Name() : null, ItemNumber = Some(0.3) ? "A-1" : null,
-                    BuyerItemNumber = Some(0.1) ? "B-1" : null, Gtin = Some(0.2) ? "4006381333931" : null, Note = Some(0.1) ? Name() : null, Period = Some(0.1) ? whole ?? Time() : null, Discounts = Few(true), Surcharges = Few(true),
+                    Unit = One(InvoiceUnit.One, InvoiceUnit.Piece, InvoiceUnit.Hour, InvoiceUnit.Kilogram, InvoiceUnit.KilowattHour), PriceFor = One(1m, 1, 1, 100, 0.5m), Description = more && Some(0.3) ? Name() : null, ItemNumber = more && Some(0.3) ? "A-1" : null,
+                    BuyerItemNumber = more && Some(0.1) ? "B-1" : null, Gtin = Some(0.2) ? "4006381333931" : null, Note = Some(0.1) ? Name() : null, Period = Some(0.1) ? whole ?? Time() : null, Discounts = Few(true), Surcharges = Few(true),
                 }),
             ],
             Discounts = Few(false),
@@ -376,10 +401,10 @@ public class InvoiceTests
             Payment = random.Next(6) switch
             {
                 0 => new InvoicePayment.Cash(),
-                1 => new InvoicePayment.Card("1234"),
+                1 when more => new InvoicePayment.Card("1234"),
                 2 => new InvoicePayment.DirectDebit("M-1", "DE98ZZZ09999999999", "PL61 1090 1014 0000 0712 1981 2874"),
                 3 when !german => null,
-                _ => new InvoicePayment.Transfer(One("DE89 3704 0044 0532 0130 00", "PL61109010140000071219812874")) { Bic = Some() ? "COBADEFFXXX" : null, Holder = Some(0.3) ? Name() : null, Reference = Some(0.3) ? "RF 1" : null },
+                _ => new InvoicePayment.Transfer(One("DE89 3704 0044 0532 0130 00", "PL61109010140000071219812874")) { Bic = more && Some() ? "COBADEFFXXX" : null, Holder = more && Some(0.3) ? Name() : null, Reference = Some(0.3) ? "RF 1" : null },
             },
             Due = Day(),
             Terms = Some(0.2) ? "Within a fortnight\nby transfer" : null,

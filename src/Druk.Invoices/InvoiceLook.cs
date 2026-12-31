@@ -120,6 +120,9 @@ public sealed record InvoiceLabels
     /// <summary>Above rates of VAT, and before the VAT.</summary>
     public string Vat { get; init; } = "VAT";
 
+    /// <summary>Above the rates of VAT beside the sums.</summary>
+    public string Rate { get; init; } = "VAT rate";
+
     /// <summary>Above amounts without VAT, and before their sum.</summary>
     public string Net { get; init; } = "Net";
 
@@ -205,10 +208,10 @@ public sealed record InvoiceLabels
         Units = Named("Stk.", "pauschal", "Satz", "Min.", "Std.", "Tage", "Wochen", "Monate", "Jahre"),
         Invoice = "Rechnung", Correction = "Rechnungskorrektur", CreditNote = "Gutschrift", Seller = "Verkäufer", Buyer = "Käufer", DeliveredTo = "Lieferadresse",
         VatNumber = "USt-IdNr.", TaxNumber = "Steuernummer", RegistrationNumber = "Registernr.", SupplierNumber = "Lieferantennr.", CustomerNumber = "Kundennr.",
-        Issued = "Rechnungsdatum", Delivered = "Lieferdatum", Period = "Zeitraum", Due = "Fällig am", BuyerReference = "Ihre Referenz", Order = "Bestellung", Contract = "Vertrag", Earlier = "Zur Rechnung",
-        Item = "Bezeichnung", Quantity = "Menge", Price = "Einzelpreis", Vat = "USt.", Net = "Netto", ItemNumber = "Art.-Nr.", BuyerItemNumber = "Ihre Art.-Nr.",
+        Issued = "Datum", Delivered = "Lieferdatum", Period = "Zeitraum", Due = "Fällig am", BuyerReference = "Ihre Referenz", Order = "Bestellung", Contract = "Vertrag", Earlier = "Zur Rechnung",
+        Item = "Bezeichnung", Quantity = "Menge", Price = "Einzelpreis", Vat = "USt.", Rate = "Steuersatz", Net = "Netto", ItemNumber = "Art.-Nr.", BuyerItemNumber = "Ihre Art.-Nr.",
         CarriedForward = "Übertrag", Sum = "Summe der Positionen", Gross = "Gesamt mit USt.", Paid = "Bereits gezahlt", ToPay = "Zu zahlen", ToRefund = "Zu Ihren Gunsten",
-        Exempt = "steuerfrei", ReverseCharge = "§ 13b UStG", ReverseChargeNote = "Steuerschuldnerschaft des Leistungsempfängers.", WithinEUNote = "Steuerfreie innergemeinschaftliche Lieferung.",
+        Exempt = "steuerfrei", ReverseCharge = "§" + Space + "13b" + Space + "UStG", ReverseChargeNote = "Steuerschuldnerschaft des Leistungsempfängers.", WithinEUNote = "Steuerfreie innergemeinschaftliche Lieferung.",
         ExportNote = "Steuerfreie Ausfuhrlieferung.", OutOfScopeNote = "Nicht steuerbar.",
         Payment = "Zahlung", Holder = "Kontoinhaber", Reference = "Verwendungszweck", Card = "Mit Karte, Endziffern {digits}", Cash = "In bar", EarlyPayment = "{percent} Skonto bei Zahlung bis {date}",
         DirectDebit = "Der Betrag wird per SEPA-Lastschrift vom Konto {iban} eingezogen. Mandat {mandate}, Gläubiger-ID {creditor}.",
@@ -223,7 +226,7 @@ public sealed record InvoiceLabels
         Invoice = "Faktura", Correction = "Faktura korygująca", CreditNote = "Nota kredytowa", Seller = "Sprzedawca", Buyer = "Nabywca", DeliveredTo = "Miejsce dostawy",
         VatNumber = "NIP", TaxNumber = "Numer podatkowy", RegistrationNumber = "Nr rejestrowy", SupplierNumber = "Nr dostawcy", CustomerNumber = "Nr klienta",
         Issued = "Data wystawienia", Delivered = "Data dostawy", Period = "Okres", Due = "Termin płatności", BuyerReference = "Państwa numer", Order = "Zamówienie", Contract = "Umowa", Earlier = "Do faktury",
-        Item = "Nazwa towaru lub usługi", Quantity = "Ilość", Price = "Cena netto", Vat = "VAT", Net = "Netto", ItemNumber = "Nr art.", BuyerItemNumber = "Państwa nr art.",
+        Item = "Nazwa towaru lub usługi", Quantity = "Ilość", Price = "Cena netto", Vat = "VAT", Rate = "Stawka", Net = "Netto", ItemNumber = "Nr art.", BuyerItemNumber = "Państwa nr art.",
         CarriedForward = "Do przeniesienia", Sum = "Suma pozycji", Gross = "Razem z VAT", Paid = "Już zapłacono", ToPay = "Do zapłaty", ToRefund = "Na Państwa korzyść",
         Exempt = "zw.", ReverseCharge = "odwr. obc.", ReverseChargeNote = "Odwrotne obciążenie.", WithinEUNote = "Wewnątrzwspólnotowa dostawa towarów, stawka 0%.",
         ExportNote = "Eksport towarów, stawka 0%.", OutOfScopeNote = "Nie podlega opodatkowaniu VAT.",
@@ -240,7 +243,7 @@ public sealed record InvoiceLabels
         Invoice = "Facture", Correction = "Facture rectificative", CreditNote = "Avoir", Seller = "Vendeur", Buyer = "Acheteur", DeliveredTo = "Lieu de livraison",
         VatNumber = "N° TVA", TaxNumber = "N° fiscal", RegistrationNumber = "SIREN", SupplierNumber = "N° fournisseur", CustomerNumber = "N° client",
         Issued = "Date d’émission", Delivered = "Date de livraison", Period = "Période", Due = "Échéance", BuyerReference = "Votre référence", Order = "Commande", Contract = "Contrat", Earlier = "Pour la facture",
-        Item = "Désignation", Quantity = "Quantité", Price = "Prix unitaire", Vat = "TVA", Net = "Montant HT", ItemNumber = "Réf.", BuyerItemNumber = "Votre réf.",
+        Item = "Désignation", Quantity = "Quantité", Price = "Prix unitaire", Vat = "TVA", Rate = "Taux", Net = "Montant HT", ItemNumber = "Réf.", BuyerItemNumber = "Votre réf.",
         CarriedForward = "À reporter", Sum = "Total des lignes", Gross = "Total TTC", Paid = "Déjà payé", ToPay = "Net à payer", ToRefund = "En votre faveur",
         Exempt = "exonéré", ReverseCharge = "autoliquidation", ReverseChargeNote = "Autoliquidation.", WithinEUNote = "Livraison intracommunautaire exonérée de TVA.",
         ExportNote = "Exportation exonérée de TVA.", OutOfScopeNote = "Non soumis à la TVA.",
@@ -275,6 +278,5 @@ public sealed record InvoiceLabels
 
     internal string Percent(decimal value) => Number(value, 0) + PercentSign;
 
-    /// <summary>A quantity with its unit, such as 12.5 h.</summary>
-    internal string Amount(decimal value, string unit) => (Units.TryGetValue(unit, out var name) ? name : unit) is { Length: > 0 } said ? Number(value, 0) + Space + said : Number(value, 0);
+    internal string UnitName(string unit) => Units.TryGetValue(unit, out var name) ? name ?? "" : unit;
 }

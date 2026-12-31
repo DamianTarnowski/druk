@@ -262,6 +262,7 @@ internal sealed class InvoiceCheck(Invoice invoice, FacturXProfile profile)
         if (one.Percent is null || one.Base is not < 0) Amount($"{where}.{nameof(one.Amount)}", one.Amount);
         if (ofLine)
         {
+            NotInBasic($"{where}.{nameof(one.Percent)}", one.Percent is not null);
             if (one.Vat is not null) Wrong($"{where}.{nameof(one.Vat)}", "What belongs to a line has the VAT of the line. Leave this out.");
         }
         else if (one.Vat is not null) Tax($"{where}.{nameof(one.Vat)}", one.Vat);

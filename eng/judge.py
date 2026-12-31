@@ -7,13 +7,13 @@
     qpdf        the structure of every file
     veraPDF     PDF/A-2b, 2u, 2a, 3b, 3u and 3a, for files named so and for every file with a picture; PDF/UA-1 for all 2a and 3a
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
-    Mustang     the electronic invoices, their XML and what the file says about it; 120 random ones by the rules of EN 16931 and XRechnung, and broken ones, in which it
+    Mustang     the electronic invoices, their XML and what the file says about it; 180 random ones by the rules of EN 16931, XRechnung and Basic, and broken ones, in which it
                 has to find the rule that was broken; MUSTANG says where Mustang-CLI.jar is
     pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
     HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
     cmark-gfm   random Markdown, which it turns into the same HTML
     fontTools   outlines and widths of the glyphs in a file against the font they came from
-    zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium
+    zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium, and those for transfers on invoices
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
     resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them. It also draws the
                 SVG in Word files, for Druk's own pixels to be compared with, and there zxing-cpp reads the barcodes.
@@ -120,6 +120,16 @@ def invoices(folder):
     if missed := {one.name for one in folder.glob("*.xml")} - seen:
         problems.append(f"Mustang: {folder.name}: {len(missed)} files not looked at, such as {min(missed)}: {code} {said[-300:]}")
     return problems
+
+
+def transfers(file):
+    """The QR code for the transfer, read from the pages as a telephone would."""
+    import pypdfium2
+    import zxingcpp
+
+    wanted = file.with_suffix(".txt").read_text("utf-8")
+    found = [one.text for page in pypdfium2.PdfDocument(file) for one in zxingcpp.read_barcodes(page.render(scale=3).to_pil(), formats=zxingcpp.BarcodeFormat.QRCode)]
+    return None if found == [wanted] * bool(wanted) else f"transfer: {file.name}: {wanted!r} became {found}"
 
 
 def text(file):
@@ -1062,6 +1072,8 @@ def main():
             jobs.append(("electronic invoices", threads.map(invoice, printed), len(printed)))
             data = sorted(one for one in (folder / "invoices").glob("*") if one.is_dir())
             jobs.append(("folders with the data of invoices", threads.map(invoices, data), len(data)))
+        payable = sorted((folder / "invoices").glob("*.pdf"))
+        jobs.append(("invoices with their codes for transfers", processes.map(transfers, payable), len(payable)))
         words = sorted((folder / "docx").glob("*.docx"))
         if os.environ.get("SOFFICE"):
             compared = [file for file in words if file.stem.startswith(("text-", "random-"))]

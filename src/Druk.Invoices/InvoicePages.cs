@@ -25,7 +25,7 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
         {
             Margins = Units.Mm(18),
             Footer = new Row(
-                new Paragraph($"{Clean(_invoice.Seller.Name)} · {Title} {Clean(_invoice.Number)}") { Style = Quiet, MaxLines = 1 },
+                new Paragraph($"{Title} {Clean(_invoice.Number)} · {Clean(_invoice.Seller.Name)}") { Style = Quiet, MaxLines = 1 },
                 new RowItem(new Paragraph($"{_labels.Page} ", new PageNumber(), "/", new PageCount()) { Align = Align.Right, Style = Quiet }, 70)) { Gap = 12 },
         },
     };
@@ -33,10 +33,12 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
     public IReadOnlyList<Block> Blocks()
     {
         var title = new Column(new Heading(1, Title) { Style = new() { Size = 22, Colour = look.Accent } }, new Paragraph(Clean(_invoice.Number)!) { Style = new() { Size = 12, Bold = true } }) { Gap = 2 };
-        List<Block> body = [look.Logo is null ? title : new Row(title, new RowItem(look.Logo, look.LogoWidth)) { Gap = 24 }, Sides(), Lines(), Sums()];
-        if (Mentions() is { Count: > 0 } mentions) body.Add(new Column(mentions) { Gap = 3 });
-        if (Payment() is { } payment) body.Add(payment);
-        body.AddRange(_invoice.Notes.Select(Clean).OfType<string>().Select(note => new Paragraph(note)));
+        List<Block> body = [look.Logo is null ? title : new Row(title, new RowItem(look.Logo, look.LogoWidth)) { Gap = 24 }, Sides(), Lines()];
+        var payment = Payment();
+        body.Add(Sums() with { KeepWithNext = payment is not null }); // the amount and the account stand on one page
+        if (Mentions() is { Count: > 0 } mentions) body.Add(new Column(mentions) { Gap = 3, KeepWithNext = payment is not null });
+        if (payment is not null) body.Add(payment);
+        if (_invoice.Notes.Select(Clean).OfType<string>().Select(note => new Paragraph(note)).ToArray() is { Length: > 0 } notes) body.Add(new Column(notes) { Gap = 4 });
         if (Clean(_invoice.Seller.LegalNotice) is { } notice) body.Add(new Paragraph(notice) { Style = Quiet });
         return Fixed<Block>.Of(body);
     }
@@ -113,20 +115,21 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
     {
         var soFar = new decimal[_invoice.Lines.Count + 1]; // kept, because the bottom of a page is asked for more than once
         for (var i = 0; i < _invoice.Lines.Count; i++) soFar[i + 1] = soFar[i] + _totals.LineNets[i];
+        var units = _invoice.Lines.Any(line => _labels.UnitName(line.Unit).Length > 0) ? 1 : 0;
         TableColumn number = new(Width.Auto, Align.Right) { LineUpAt = _labels.DecimalMark };
-        return new(new TableColumn(Width.Auto, Align.Right), new TableColumn(Width.Share()) { NamesRows = true }, number, number, new TableColumn(Width.Auto, Align.Right), number)
+        return new([new(Width.Auto, Align.Right), new(Width.Share()) { NamesRows = true }, number, .. Enumerable.Repeat(new TableColumn(Width.Auto), units), number, new(Width.Auto, Align.Right), number])
         {
             Id = "invoice-lines",
-            Header = [new("", _labels.Item, _labels.Quantity, $"{_labels.Price}, {_invoice.Currency}", _labels.Vat, $"{_labels.Net}, {_invoice.Currency}")],
+            Header = [new("", _labels.Item, new Cell(_labels.Quantity) { Columns = 1 + units, Align = units > 0 ? Align.Centre : Align.Right }, $"{_labels.Price}, {_invoice.Currency}", _labels.Vat, $"{_labels.Net}, {_invoice.Currency}")],
             HeaderStyle = new() { Bold = true, Size = 8 },
             HeaderLine = new(1, look.Accent),
             RowLine = new(0.5, Thin),
             BottomLine = new(1, look.Accent),
             Padding = new(4, 4),
-            Footer = part => part.IsLast ? [] : [new(new Cell(_labels.CarriedForward) { Columns = 5, Align = Align.Right }, _labels.Number(soFar[part.End], 2))],
+            Footer = part => part.IsLast ? [] : [new(new Cell(_labels.CarriedForward) { Columns = 5 + units, Align = Align.Right }, _labels.Number(soFar[part.End], 2))],
             FooterLine = new(1, look.Accent),
-            Rows = [.. _invoice.Lines.Select((line, i) => new TableRow($"{i + 1}", Item(line), _labels.Amount(line.Quantity, line.Unit),
-                _labels.Number(line.Price, 2) + (line.PriceFor == 1 ? "" : $"\u00A0/\u00A0{_labels.Number(line.PriceFor, 0)}"), Rate(line.Vat), _labels.Number(_totals.LineNets[i], 2)))],
+            Rows = [.. _invoice.Lines.Select((line, i) => new TableRow([$"{i + 1}", Item(line), _labels.Number(line.Quantity, 0), .. Enumerable.Repeat<Cell>(_labels.UnitName(line.Unit), units),
+                _labels.Number(line.Price, 2) + (line.PriceFor == 1 ? "" : $"\u00A0/\u00A0{_labels.Number(line.PriceFor, 0)}"), Rate(line.Vat), _labels.Number(_totals.LineNets[i], 2)]))],
         };
     }
 
@@ -169,14 +172,16 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
 
         var refund = _invoice.Kind == InvoiceKind.CreditNote || _totals.ToPay < 0;
         var amount = refund && _totals.ToPay < 0 ? -_totals.ToPay : _totals.ToPay;
+        var words = new Column(new Paragraph(refund ? _labels.ToRefund : _labels.ToPay) { Style = TextStyle.Strong });
+        if (!refund && _invoice.Due is { } due) words = new(words, new Paragraph($"{_labels.Due} {_labels.Date(due)}") { Style = Quiet });
         var sums = new Column(
             new Table(Width.Share(), new(Width.Auto, Align.Right)) { Rows = rows, Padding = new(8, 2.5) },
-            new Frame(new Row(new Paragraph(refund ? _labels.ToRefund : _labels.ToPay) { Style = TextStyle.Strong }, new RowItem(new Paragraph(Money(amount)) { Align = Align.Right, Style = new() { Size = 14, Bold = true, Colour = look.Accent } }, Width.Share(2))) { Align = VerticalAlign.Middle })
+            new Frame(new Row(words, new RowItem(new Paragraph(Money(amount)) { Align = Align.Right, Style = new() { Size = 14, Bold = true, Colour = look.Accent } }, Width.Auto)) { Gap = 8, Align = VerticalAlign.Middle })
             { Id = "invoice-to-pay", Background = Pale, LeftBar = new(3, look.Accent), Padding = new(8, 7) }) { Gap = 4 };
 
         Block left = _totals.Vat.Count < 2 ? new Spacer(0) : new Table(Width.Share(), new(Width.Auto, Align.Right), new(Width.Auto, Align.Right))
         {
-            Header = [new(_labels.Vat, _labels.Net, _labels.Vat)],
+            Header = [new(_labels.Rate, _labels.Net, _labels.Vat)],
             HeaderStyle = new() { Bold = true },
             HeaderLine = new(0.5, Thin),
             Style = Small,
@@ -233,8 +238,9 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
         }
         if (said.Count == 0) return null;
         var text = new Column([Label(_labels.Payment), .. said]) { Gap = 2 };
+        // The paper around the code is its quiet zone: it stands at the margin, and there is more room beside, above and below it than four of its modules.
         return look.ShowPaymentCode && done.PaymentCode is { } code
-            ? new Row(new RowItem(new QrCode(code) { Size = 90, QuietZone = 4, Description = _labels.PaymentCode }, 90), text) { Id = "invoice-payment", Gap = 14, KeepTogether = true, Align = VerticalAlign.Middle }
+            ? new Row(new RowItem(new QrCode(code) { Size = 85, QuietZone = 0, Description = _labels.PaymentCode }, 85), text) { Id = "invoice-payment", Gap = 16, KeepTogether = true, Align = VerticalAlign.Middle }
             : text with { Id = "invoice-payment", KeepTogether = true };
     }
 

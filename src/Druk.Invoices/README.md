@@ -1,30 +1,64 @@
-# Druk.Charts
+# Druk.Invoices
 
-Charts for documents made with [Druk](https://www.nuget.org/packages/Druk). They are shapes and not pictures, so they stay sharp at every size, their words can be
-found and copied, and a chart takes a few kilobytes.
+Electronic invoices for [Druk](https://www.nuget.org/packages/Druk). The same data give the XML that programs read (Factur-X, ZUGFeRD 2, XRechnung: the European standard EN 16931) and the pages that people read, so the two always say the same. In plain C#, without any other library.
 
 ```csharp
 using Druk;
-using Druk.Charts;
+using Druk.Fonts;
 
-new Chart(["Jan", "Feb", "Mar", "Apr"], new Bars("Sales", [310, 298, 342, 356]) { Highlight = 3 }, new Trend("Plan", [300, 310, 320, 330]) { Dashed = true })
+var invoice = new Invoice
 {
-    Height = 140,
-    Limits = [new("Capacity", 400)],
-    Axis = new() { Format = tonnes => $"{tonnes} t" },
+    Number = "2026/147", Issued = new(2026, 1, 2), Delivered = new(2026, 1, 2), Due = new(2026, 1, 16),
+    Seller = new("Signpost GmbH", new("Mühlenweg 12", "10115", "Berlin", "DE")) { VatNumber = "DE123456789" },
+    Buyer = new("Upper Springs Council", new("Kirchplatz 1", "20095", "Hamburg", "DE")),
+    Lines =
+    [
+        new("Road sign, 900 mm", 8, 187.34m, new Vat.Standard(19)) { Unit = InvoiceUnit.Piece, ItemNumber = "S-900" },
+        new("Setting up", 6.5m, 58, new Vat.Standard(19)) { Unit = InvoiceUnit.Hour },
+    ],
+    Payment = new InvoicePayment.Transfer("DE89 3704 0044 0532 0130 00"),
+};
+
+switch (invoice.Check())
+{
+    case InvoiceResult.Done done:
+        Console.WriteLine(done.Totals.ToPay);
+        var document = done.ToDocument(Liberation.Sans, new() { Labels = InvoiceLabels.German, ShowPaymentCode = true });
+        if (document.ToPdf(new() { Standard = PdfStandard.PdfA3b }) is PdfResult.Done pdf) File.WriteAllBytes("invoice.pdf", pdf.Bytes);
+        break;
+    case InvoiceResult.Rejected refused:
+        foreach (var problem in refused.Problems) Console.WriteLine(problem); // Lines[2].Price: A price is never negative. For what is taken back, make the quantity negative. (BR-27)
+        break;
 }
 ```
 
+`invoice.Check(FacturXProfile.XRechnung)` asks for what a German administration wants as well, such as the Leitweg-ID in `BuyerReference`. `done.Xml` is then the file to send.
+
+## What it does
+
+- **Adds up** as EN 16931 says: every line rounded, the VAT of a rate from its sum, halves away from zero. `done.Totals` has all of it, to compare with your own program.
+- **Looks before it writes.** All mistakes come at once, each with its place, a sentence and the rule behind it: what is missing, sums that need a due date, wrong check digits of an IBAN or a GTIN, countries and currencies that do not exist, what each kind of VAT asks of the seller and the buyer. Whatever the data say, the answer is a file or a refusal, never an exception.
+- **Seven kinds of VAT**: `Vat.Standard`, `Zero`, `Exempt`, `ReverseCharge`, `WithinEU`, `Export` and `OutOfScope`. The sentence that the law wants stands on the page.
+- Discounts and surcharges on lines and on the whole, prices for 100 pieces, early payment, what was already paid, periods, orders and contracts, corrected invoices (384) and credit notes (381).
+- Payment by SEPA transfer, direct debit, card or cash, and a **QR code for the transfer** (EPC069-12, known as GiroCode).
+- **Pages** in English, German, Polish and French: a table that carries its sum over to the next page, a total that never stands without lines, small print for the VAT. Every word, colour and way to write a number can be changed: `InvoiceLabels.German with { Invoice = "Honorarnote" }`.
+
+`done.ToDocument` gives a `Document` like any other, so `with { Page = ..., Created = ... }` changes what you like. For pages of your own take `done.ToBlocks()`, or write them yourself and put in `done.Attachment`.
+
+Has your program a class called `Invoice` as well? Say which one you mean: `using Invoice = Druk.Invoice;`.
+
+## Profiles
+
 | | |
 |---|---|
-| `Chart` with `Bars` | One kind of bars, several side by side or `Stacked`, standing or `Sideways`, below zero too, one of them highlighted |
-| `Chart` with `Trend` | Lines, filled or dashed, with gaps where a number is not known; also over bars |
-| `Shares` | A ring with the amounts and percentages of its parts. The percentages always make 100 |
-| `Sparkline` | A small line for a cell of a table |
+| `EN16931` | Factur-X and ZUGFeRD 2 with everything below |
+| `XRechnung` | version 3.0, in the syntax CII |
+| `Basic` | has no place for descriptions, item numbers, contacts, cards, the BIC and some more. An invoice that has them is refused, and nothing is left out quietly |
 
-- The axis ends on round numbers. Bars start at zero, always.
-- Lines are named beside their ends, and the names move apart when they would touch. The value that matters is written on the chart; `Labels.All` writes every one.
-- What cannot be read is refused with a reason that says what would help: names that do not fit, more series than colours.
-- The colours were chosen so that neighbours differ for people who do not tell red from green.
-- In a tagged file a chart says all of its numbers to those who cannot see it.
-- A chart is an ordinary block: it stands in columns and tables, keeps its distance and has an `Id`. Your own kinds can be made the same way, from `Canvas` in Druk.
+## What it does not do
+
+It does not read invoices, write UBL or send anything. It knows no tax representatives, no payee other than the seller (as in factoring), no VAT in a second currency, no attachments inside the XML and no prices before a discount. Codes of units and of reasons for exemption are looked at only for their shape. An electronic address is where a program sends the invoice, so it is in the XML and not on the page. Whether an invoice is right in the eyes of a tax office, a program cannot promise.
+
+One validator, Mustang, may remark on an empty element `ApplicableHeaderTradeDelivery` when an invoice says neither when nor where it was delivered. Older versions of the schema demand it, so it stays; give `Delivered`, and it is gone.
+
+Licensed under Apache-2.0.

@@ -63,7 +63,7 @@ public class JudgeFiles
     }
 
     /// <summary>
-    /// Invoices of Druk.Invoices: pages with data, data alone in the folders of their profiles, and in the folder "wrong" data that nobody may take for an invoice.
+    /// Invoices of Druk.Invoices: pages with data and what their QR codes say, data alone in the folders of their profiles, and in the folder "wrong" data that nobody may take for an invoice.
     /// </summary>
     [Fact]
     public void Invoices()
@@ -73,11 +73,16 @@ public class JudgeFiles
         {
             ("english", InvoiceTests.Plain, FacturXProfile.EN16931, InvoiceLabels.English), ("german", InvoiceTests.German, FacturXProfile.XRechnung, InvoiceLabels.German),
             ("polish", InvoiceTests.Plain with { Kind = InvoiceKind.CreditNote }, FacturXProfile.Basic, InvoiceLabels.Polish), ("french-long", InvoiceTests.Long(90), FacturXProfile.EN16931, InvoiceLabels.French),
+            ("full", InvoiceTests.Full, FacturXProfile.XRechnung, InvoiceLabels.German), ("full-english", InvoiceTests.Full with { Currency = "EUR" }, FacturXProfile.EN16931, InvoiceLabels.English),
         })
-            File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA3a.pdf"), InvoiceTests.Fine(invoice, profile).ToDocument(Liberation.Sans, new() { Labels = labels, ShowPaymentCode = true }).Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+        {
+            var done = InvoiceTests.Fine(invoice, profile);
+            File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA3a.pdf"), done.ToDocument(Liberation.Sans, new() { Labels = labels, ShowPaymentCode = true }).Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+            File.WriteAllText(Path.Combine(folder, $"{name}-PdfA3a.txt"), done.PaymentCode ?? ""); // what a telephone has to read there
+        }
 
         var random = new Random(147);
-        foreach (var profile in new[] { FacturXProfile.EN16931, FacturXProfile.XRechnung })
+        foreach (var profile in new[] { FacturXProfile.EN16931, FacturXProfile.XRechnung, FacturXProfile.Basic })
         {
             var data = Directory.CreateDirectory(Path.Combine(folder, profile.ToString())).FullName;
             for (var i = 0; i < 60; i++) File.WriteAllBytes(Path.Combine(data, $"{i}.xml"), InvoiceTests.Fine(InvoiceTests.Random(random, profile), profile).Xml);
