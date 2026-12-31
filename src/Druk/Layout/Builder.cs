@@ -4,14 +4,17 @@ using static Druk.Layout.RefusedException;
 namespace Druk.Layout;
 
 /// <summary>Lays blocks out for the width they have: turns what was asked for into boxes with places and sizes.</summary>
-internal sealed class Builder(Document document, Shaper shaper, Effort effort)
+internal sealed partial class Builder(Document document, Shaper shaper, Effort effort)
 {
-    private const int Deepest = 64;
+    public const int Deepest = 64;
 
     private readonly TextStyle[] _headings = [.. document.Headings];
-    private readonly Dictionary<Block, (TextStyle Style, (int, int)? Page, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Block, (TextStyle Style, OnPage? Page, string? Number, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
+    private readonly List<TextShape.Line> _lines = []; // of one text after another
+
+    /// <summary>Where a text was cut off after its <see cref="Paragraph.MaxLines"/>.</summary>
+    public List<string> Shortened { get; } = [];
     private readonly Stack<int> _above = []; // levels of the headings that the next one may stand under
-    private List<(int Number, int Level, string Text)>? _contents; // the headings a list of contents shows
     private int _depth;
 
     /// <summary>What a block takes from around it.</summary>
@@ -25,7 +28,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     public Effort Effort => effort;
 
     /// <summary>Where the block is that is being laid out.</summary>
-    public Way Way { get; } = new();
+    public Way Way => shaper.Way;
 
     /// <summary>
     /// The mistakes found so far. A block with one is left out and the work goes on, so that whoever wrote the document hears of all of them at once. Null when the
@@ -47,6 +50,9 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     /// <summary>The element of the structure that blocks laid out now belong to, or nothing when they are not to be read.</summary>
     public Tag? Parent { get; set; }
 
+    /// <summary>Whether every block has to know how wide its place is, because a line is drawn around it.</summary>
+    public bool ShowBlocks { get; init; }
+
     /// <summary>How many headings of the body have been laid out, or less than 0 in headers and footers, where they do not count.</summary>
     public int Headings { get; set; } = -1;
 
@@ -55,13 +61,48 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     {
         _measured.Clear();
         _above.Clear();
+        _notes.Clear();
+        _drawn.Clear();
     }
 
     /// <summary>What a heading is called when the list of contents points to it. No block can have such an Id.</summary>
     public static string NameOf(int heading) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"\0{heading}");
 
+    /// <summary>What a note is called when its number points to it.</summary>
+    public static string NameOfNote(int note) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"\0n{note}");
+
+    /// <summary>How wide the page is on which blocks are laid out now, because that is how wide their notes are.</summary>
+    public double NoteWidth { get; set; }
+
+    private readonly Dictionary<(int, double), NoteBox> _notes = [];
+    private readonly Dictionary<int, bool[]> _drawn = []; // of every note
+    private bool _inColumns;
+
+    /// <summary>A note as it stands at the bottom of a page.</summary>
+    public NoteBox Note(int number, double width)
+    {
+        if (_notes.TryGetValue((number, width), out var known)) return known;
+        var (note, mark) = shaper.Chapters.Note(number);
+        var style = Shaper.Combine(document.NoteStyle, Shaper.Combine((document.Style ?? new()) with { Font = document.Style?.Font ?? document.Font }, Press.Plain));
+        TextShape shape;
+        shaper.InNote = true;
+        try
+        {
+            shape = shaper.Shape([new Text(mark, Shaper.Raised(style)), "\u00A0", .. note.Content], style);
+        }
+        finally
+        {
+            shaper.InNote = false;
+        }
+        if (!_drawn.TryGetValue(number, out var drawn)) _drawn[number] = drawn = [false];
+        return _notes[(number, width)] = new(number, Lines(shape, width, Align.Left, 0, 2, null), drawn) { Marks = new(null, width, Note: number) };
+    }
+
     /// <summary>A new element inside the present one.</summary>
     public Tag? Under(string kind, string about = "", bool takesText = false) => Parent is null ? null : new(kind, Parent, about) { TakesText = takesText };
+
+    /// <summary>Lets go of what was measured and never laid out.</summary>
+    public void Forget() => _measured.Clear();
 
     public Box Build(Block? block, double width, Around around)
     {
@@ -76,8 +117,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         try
         {
             box = Make(block, width, around);
-            box.Before = Check(block.SpaceBefore, nameof(Block.SpaceBefore));
-            box.After = Check(block.SpaceAfter, nameof(Block.SpaceAfter));
+            (box.Before, box.After) = CheckedRoom(document, block);
         }
         catch (RefusedException refused) when (GoesOn(refused))
         {
@@ -87,8 +127,10 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             return new SpaceBox(0);
         }
         box.KeepWithNext = block.KeepWithNext || block is Heading || box is ColumnBox { EndKeeps: true };
+        Check(block.LinesBefore, nameof(Block.LinesBefore), 0, 1000);
+        box.LinesBefore = Math.Max(block.LinesBefore, box is ColumnBox start ? start.StartWants : 0);
         box.Solid = block.KeepTogether || block is Heading;
-        box.Id = block.Id;
+        if (block.Id is not null || ShowBlocks) box.Marks = (box.Marks ?? new(null, width)) with { Id = block.Id, Way = ShowBlocks ? Way.ToString() : null };
         _depth--;
         return box;
     }
@@ -104,17 +146,22 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return Lines(Shape(paragraph, paragraph.Content, look.Style, keep: false), width, look.Align, Check(paragraph.FirstLineIndent, nameof(Paragraph.FirstLineIndent), 0, width), paragraph.LinesTogether, Parent is { TakesText: true } ? Parent : Under("P"), paragraph.MaxLines);
             case Heading heading:
                 var level = HeadingLook(heading, around);
-                var shape = Shape(heading, heading.Content, level.Style, keep: false);
+                if (Headings >= 0) Headings++;
+                var number = shaper.Chapters.Number(Headings);
+                var shape = Shape(heading, Numbered(heading, number, level.Style), level.Style, keep: false, number);
                 var box = Lines(shape, width, level.Align, 0, 1, shape.HasInk ? UnderHeadings(heading.Level) : Under("P")); // nobody hears an empty heading, so the ones under it may not count on it
-                if (Headings >= 0) box.Heading = ++Headings;
-                if (heading.Bookmark) box.Bookmark = (heading.Level, Plain(heading.Content));
+                box.Marks = new(null, width, heading.Bookmark ? (heading.Level, Chapters.Title(heading, number)) : null, Math.Max(0, Headings));
                 return box;
             case Contents contents:
                 return MakeContents(contents, width, around);
+            case FirstThatFits choice:
+                return Choose(choice, width, around);
             case Column column:
                 return Stack(column.Blocks, nameof(Column.Blocks), 0, column.Blocks.Count, width, around.With(column.Style), Check(column.Gap, nameof(Column.Gap)));
             case Row row:
                 return MakeRow(row, width, around);
+            case MultiColumn columns:
+                return MakeColumns(columns, width, around);
             case Frame frame:
                 return MakeFrame(frame, width, around);
             case List list:
@@ -135,6 +182,12 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
                 effort.Add(matrix.Size * matrix.Size / 8);
                 return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size), Tag = Figure(code.Description ?? text) };
+            case Drawing drawing:
+                return MakeDrawing(drawing, width, around);
+            case Canvas canvas:
+                return MakeDrawing(Sketch(canvas, width, around), width, around);
+            case Barcode barcode:
+                return MakeBarcode(barcode, width, around);
             case Rule rule:
                 var length = Math.Min(Check(rule.Width ?? width, "The length of a rule"), width);
                 Check(rule.Line.Width, "The thickness of a line");
@@ -149,13 +202,24 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     }
 
     /// <summary>The glyphs of a block. What was needed to find the width of a column is kept until the block itself is laid out.</summary>
-    private TextShape Shape(Block block, IReadOnlyList<Inline> content, TextStyle style, bool keep)
+    private TextShape Shape(Block block, IReadOnlyList<Inline> content, TextStyle style, bool keep, string? number = null)
     {
-        var known = _measured.TryGetValue(block, out var found) && found.Style == style && found.Page == shaper.Page;
+        var known = _measured.TryGetValue(block, out var found) && found.Style == style && found.Page == shaper.Page && found.Number == number;
         var shape = known ? found.Shape : shaper.Shape(content, style, block is Paragraph { MaxLines: not null });
-        if (!keep) _measured.Remove(block);
-        else if (!known) _measured[block] = (style, shaper.Page, shape);
+        if (!keep)
+        {
+            _measured.Remove(block);
+            if (shape.HasNotes) LayNotes(shape); // now, because here it is known where a mistake in them is
+        }
+        else if (!known) _measured[block] = (style, shaper.Page, number, shape);
         return shape;
+    }
+
+    private void LayNotes(TextShape shape)
+    {
+        var notes = new List<int>();
+        foreach (ref readonly var run in shape.Runs) if (run.Lead is { Note: > 0 and var note }) notes.Add(note);
+        foreach (var note in notes) Note(note, NoteWidth);
     }
 
     /// <summary>Some blocks of a list one under another.</summary>
@@ -173,20 +237,42 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new([.. boxes], gap);
     }
 
-    private static TextBox Lines(TextShape shape, double width, Align align, double indent, int together, Tag? tag, int? most = null)
+    private TextBox Lines(TextShape shape, double width, Align align, double indent, int together, Tag? tag, int? most = null)
     {
-        var lines = shape.Break(width, indent, align == Align.Justify);
-        if (most is { } limit) shape.Limit(lines, limit, width);
-        return new(shape, lines, width, align, together) { Tag = tag };
+        shape.Break(width, indent, align == Align.Justify, _lines);
+        if (_lines.Count > most)
+        {
+            shape.Limit(_lines, most.Value, width);
+            Shortened.Add(Way.ToString());
+        }
+        return new(shape, [.. _lines], width, align, together) { Tag = tag };
     }
 
     private static double Shift(Align align, double spare) => align switch { Align.Centre => spare / 2, Align.Right => spare, _ => 0 };
 
-    private Around HeadingLook(Heading heading, Around around)
+    /// <summary>The room above and below a block, its own or that of all the headings of its level.</summary>
+    public static (double Before, double After) Room(Document document, Block block)
+    {
+        var (before, after) = (block.SpaceBefore, block.SpaceAfter);
+        if (block is not Heading { Level: >= 1 and var level } || document.HeadingSpaces is not { Count: > 0 and var count } spaces || spaces[Math.Min(level, count) - 1] is not { } space) return (before, after);
+        return (before != 0 ? before : space.Before, after != 0 ? after : space.After);
+    }
+
+    public static (double Before, double After) CheckedRoom(Document document, Block block)
+    {
+        var (before, after) = Room(document, block);
+        return (Check(before, nameof(Block.SpaceBefore)), Check(after, nameof(Block.SpaceAfter)));
+    }
+
+    public Around HeadingLook(Heading heading, Around around)
     {
         var look = _headings.Length == 0 ? around : around.With(_headings[Math.Min(heading.Level, _headings.Length) - 1]);
         return look.With(heading.Style, heading.Align);
     }
+
+    /// <summary>What a heading says, with its number in front. One space that does not break is between them, wider than others.</summary>
+    public static IReadOnlyList<Inline> Numbered(Heading heading, string? number, TextStyle style) =>
+        string.IsNullOrEmpty(number) ? heading.Content : [new Text(number), new Text("\u00A0", new() { LetterSpacing = style.LetterSpacing + style.Size * 0.25 }), .. heading.Content];
 
     /// <summary>
     /// The element of a heading. Levels in it never leave one out, because people jump from one to the next: a heading counts as one below the nearest more
@@ -204,14 +290,52 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     private Tag? Figure(string? description)
     {
         if (Parent is null) return null;
+        CheckDescription(description);
+        return string.IsNullOrWhiteSpace(description) ? Tag.Decoration : Under("Figure", $" /Alt {Pdf.PdfFile.TextString(description)}");
+    }
+
+    public static void CheckDescription(string? description)
+    {
         if (description is null)
             throw new RefusedException(PdfRejection.NotAccessible, $"A picture has no {nameof(Image.Description)}, so somebody who cannot see it would not know what it shows. Set it, or make it empty when the picture says nothing.");
-        return string.IsNullOrWhiteSpace(description) ? Tag.Decoration : Under("Figure", $" /Alt {Pdf.PdfFile.TextString(description)}");
     }
 
     /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
     public static string Plain(IReadOnlyList<Inline> content, int depth = 0) => depth > Shaper.Deepest ? "" :
-        string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+        string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), InlineDrawing shown => shown.Drawing?.Description, _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+
+    public static void CheckVariants(FirstThatFits choice)
+    {
+        Check(choice.MaxHeight ?? 1, nameof(FirstThatFits.MaxHeight));
+        if (choice.Variants.Count == 0 || choice.Variants.Contains(null!)) throw new RefusedException(PdfRejection.Misplaced, "There is nothing to choose the first that fits from.");
+    }
+
+    /// <summary>Lays out one variant after another until one fits. The last one stays, whether it does or not.</summary>
+    private ColumnBox Choose(FirstThatFits choice, double width, Around around)
+    {
+        CheckVariants(choice);
+        var (length, headings, shortened) = (Way.Length, Headings, Shortened.Count);
+        Headings = -1; // nobody knows beforehand which of them will be printed, so a list of contents cannot count on them
+        for (var i = 0; ; i++)
+        {
+            var last = i == choice.Variants.Count - 1;
+            Way.Enter(nameof(FirstThatFits.Variants), i);
+            if (last || Measure(choice.Variants[i], around).Least <= width + 0.01)
+            {
+                var elements = Parent?.Kids.Count ?? 0;
+                var box = Build(choice.Variants[i], width, around);
+                if (last || choice.MaxHeight is not { } most || box.Height <= most + 0.01)
+                {
+                    Headings = headings;
+                    Way.Back(length);
+                    return new([box], 0);
+                }
+                Parent?.Forget(elements);
+                Shortened.RemoveRange(shortened, Shortened.Count - shortened);
+            }
+            Way.Back(length);
+        }
+    }
 
     private ColumnBox MakeContents(Contents contents, double width, Around around)
     {
@@ -230,60 +354,57 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new(boxes, Check(contents.Gap, nameof(Contents.Gap)));
     }
 
-    /// <summary>The lines of a list of contents.</summary>
-    private Frame[] Entries(Contents contents)
+    /// <summary>The headings that a list of contents shows, and the level of the most important one in the document.</summary>
+    public (int First, List<(int Number, int Level, string Text)> Headings) Listed(Contents contents)
     {
         Check(contents.Levels, nameof(Contents.Levels), 1, 1000);
         Check(contents.Indent, nameof(Contents.Indent));
-        if (_contents is null)
-        {
-            _contents = [];
-            var number = 0;
-            foreach (var block in document.Body) Collect(block, 0, ref number);
-        }
-        if (_contents.Count == 0) return [];
-        var first = _contents.Min(heading => heading.Level);
-        return [.. _contents.Where(heading => heading.Level - first < contents.Levels).Select(heading => new Frame(
+        var all = shaper.Chapters.Listed;
+        var first = all.Count == 0 ? 1 : all.Min(heading => heading.Level);
+        return (first, all.FindAll(heading => heading.Level - first < contents.Levels));
+    }
+
+    /// <summary>The lines of a list of contents.</summary>
+    private Frame[] Entries(Contents contents)
+    {
+        var (first, headings) = Listed(contents);
+        return [.. headings.Select(heading => new Frame(
             new Paragraph(new Link("#" + NameOf(heading.Number), heading.Text, new Leader(contents.Leader), new PageOf(NameOf(heading.Number))))
             {
                 Style = contents.Styles.Count == 0 ? null : contents.Styles[Math.Min(heading.Level - first, contents.Styles.Count - 1)],
-            }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0) })];
+            }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0), SpaceBefore = LevelGap(contents, heading.Level - first) })];
     }
 
-    /// <summary>Finds the headings in a block in the order in which they are laid out.</summary>
-    private void Collect(Block? block, int depth, ref int number)
+    /// <summary>The room above a line of a list of contents.</summary>
+    public static double LevelGap(Contents contents, int level) => level < contents.LevelGaps.Count ? Check(contents.LevelGaps[level], nameof(Contents.LevelGaps)) : 0;
+
+    public static int CheckCount(MultiColumn columns)
     {
-        if (block is null || depth > Deepest) return; // too deep is refused when it comes to that
-        effort.Add(1);
-        switch (block)
+        Check(columns.ColumnGap, nameof(MultiColumn.ColumnGap));
+        Check(columns.Line?.Width ?? 0, "The thickness of a line");
+        return (int)Check(columns.Count, nameof(MultiColumn.Count), 1, 20);
+    }
+
+    private MultiColumnBox MakeColumns(MultiColumn columns, double width, Around around)
+    {
+        // Every column would try many heights for the columns in it, and they would for theirs.
+        if (_inColumns) throw new RefusedException(PdfRejection.Misplaced, "Columns stand in other columns.");
+        var step = (width + columns.ColumnGap) / CheckCount(columns);
+        if (step - columns.ColumnGap <= 0) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"{columns.Count} columns and the room between them do not fit in {width:0.##} points."));
+        _inColumns = true;
+        try
         {
-            case Heading heading:
-                number++;
-                if (heading.Bookmark && Plain(heading.Content) is { Length: > 0 } text) _contents!.Add((number, heading.Level, text));
-                break;
-            case Column column:
-                foreach (var inside in column.Blocks) Collect(inside, depth + 1, ref number);
-                break;
-            case Row row:
-                foreach (var item in row.Items) Collect(item?.Content, depth + 1, ref number);
-                break;
-            case Frame frame:
-                Collect(frame.Content, depth + 1, ref number);
-                break;
-            case List list:
-                foreach (var item in list.Items) Collect(item, depth + 1, ref number);
-                break;
-            case Table table:
-                foreach (var line in table.Header.Concat(table.Rows))
-                    if (line is not null) foreach (var cell in line.Cells) Collect(cell?.Content, depth + 1, ref number);
-                break;
+            return new(new(columns.Count, step, columns.ColumnGap, columns.Line, effort), Stack(columns.Blocks, nameof(MultiColumn.Blocks), 0, columns.Blocks.Count, step - columns.ColumnGap, around.With(columns.Style), Check(columns.Gap, nameof(MultiColumn.Gap))));
+        }
+        finally
+        {
+            _inColumns = false;
         }
     }
 
     private RowBox MakeRow(Row row, double width, Around around)
     {
-        var free = width - Check(row.Gap, nameof(Row.Gap)) * Math.Max(0, row.Items.Count - 1);
-        var widths = Widths([.. row.Items.Select(item => item?.Width ?? Width.Auto)], free, i => MeasureItem(row, i, around));
+        var widths = RowWidths(row, width, around);
         var parts = new (Box?, double)[row.Items.Count];
         double x = 0;
         var length = Way.Length;
@@ -295,6 +416,13 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             x += widths[i] + row.Gap;
         }
         return new(parts, row.Align);
+    }
+
+    /// <summary>The widths of the parts of a row, without the room between them.</summary>
+    public double[] RowWidths(Row row, double width, Around around)
+    {
+        var free = width - Check(row.Gap, nameof(Row.Gap)) * Math.Max(0, row.Items.Count - 1);
+        return Widths([.. row.Items.Select(item => item?.Width ?? Width.Auto)], free, i => MeasureItem(row, i, around));
     }
 
     private Need MeasureItem(Row row, int index, Around around)
@@ -315,7 +443,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new(frame, inside, own) { Shift = Shift(frame.Align ?? around.Align, width - own) };
     }
 
-    private static double Sideways(Frame frame)
+    public static double Sideways(Frame frame)
     {
         CheckSides(frame.Padding, "The padding of a frame");
         return frame.Padding.Across + 2 * Check(frame.Border?.Width ?? 0, "The border of a frame") + Check(frame.LeftBar?.Width ?? 0, "The bar beside a frame");
@@ -378,7 +506,7 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
     }
 
     /// <summary>What stands before the items, and how far those stand from the edge: as far as was asked for, or more when a mark needs it.</summary>
-    private (Paragraph[] Marks, double Indent) Marks(List list, Around around)
+    public (Paragraph[] Marks, double Indent) Marks(List list, Around around)
     {
         var indent = Check(list.Indent, nameof(List.Indent));
         if ((long)list.Start + list.Items.Count - 1 > int.MaxValue) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
@@ -391,18 +519,50 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return (marks, indent);
     }
 
-    private (double Width, double Height) PictureSize(Image image, double room)
+    public (double Width, double Height) PictureSize(Image image, double room)
     {
         if (image.Picture is null) throw new RefusedException(PdfRejection.Misplaced, "An image has no picture.");
-        double wide = image.Picture.Width, high = image.Picture.Height;
-        if (image.Width is { } width) Check(width, "The width of a picture", 0.1);
-        if (image.Height is { } height) Check(height, "The height of a picture", 0.1);
-        var scale = (image.Width, image.Height) switch
+        return Fit(image.Picture.Width, image.Picture.Height, image.Width, image.Height, 0.75, room, "a picture"); // 96 pixels to an inch
+    }
+
+    /// <summary>How wide a picture or a drawing without a size of its own has to be to cover the paper, and where its left top corner is then.</summary>
+    public static (double Width, double Left, double Top)? Cover(Block block, double width, double height)
+    {
+        var (wide, high) = block switch
+        {
+            Image { Width: null, Height: null, Picture: { } picture } => (picture.Width, picture.Height),
+            Drawing { Width: null, Height: null } drawing => (Check(drawing.CanvasWidth, "The width of a canvas", 0.01, 1_000_000), Check(drawing.CanvasHeight, "The height of a canvas", 0.01, 1_000_000)),
+            _ => (0.0, 0.0),
+        };
+        if (!(wide > 0 && high > 0)) return null;
+        var across = Math.Max(width, height * wide / high);
+        return (across, (width - across) / 2, (height - across * high / wide) / 2);
+    }
+
+    /// <summary>Lays out what lies under a whole page.</summary>
+    public (Box Box, double Left, double Top) Under(Block block, double width, double height, Around around)
+    {
+        try
+        {
+            if (Cover(block, width, height) is var (across, left, top))
+                return (Build(block switch { Image image => image with { Width = across, Align = Align.Left }, Drawing drawing => drawing with { Width = across, Align = Align.Left }, _ => block }, across, around), left, top);
+            var box = Build(block, width, around);
+            return box.Height <= height + 0.01 ? (box, 0, 0) : throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"What lies under the page is {box.Height:0.#} points high, and the paper {height:0.#}."));
+        }
+        catch (RefusedException refused) when (refused.In(Way.ToString())) { throw; }
+    }
+
+    /// <summary>The size on the page of something with proportions of its own.</summary>
+    private static (double Width, double Height) Fit(double wide, double high, double? width, double? height, double otherwise, double room, string what)
+    {
+        if (width is { } across) Check(across, $"The width of {what}", 0.1);
+        if (height is { } down) Check(down, $"The height of {what}", 0.1);
+        var scale = (width, height) switch
         {
             ({ } w, { } h) => Math.Min(w / wide, h / high),
             ({ } w, null) => w / wide,
             (null, { } h) => h / high,
-            _ => 0.75, // 96 pixels to an inch
+            _ => otherwise,
         };
         scale = Math.Min(scale, room / wide);
         return (wide * scale, high * scale);
@@ -431,6 +591,10 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
         return new(Check(need.Must, "The width of a block", 0, double.MaxValue), Check(need.Least, "The width of a block", 0, double.MaxValue), Check(need.Most, "The width of a block", 0, double.MaxValue));
     }
 
+    /// <summary>Its own method, because a lambda in <see cref="MeasureInside"/> would make an object for every block.</summary>
+    private Need MeasureRow(Row row, Around around) =>
+        Together([.. row.Items.Select(item => item?.Width ?? Width.Auto)], i => MeasureItem(row, i, around)) + row.Gap * Math.Max(0, row.Items.Count - 1);
+
     private Need MeasureInside(Block block, Around around)
     {
         switch (block)
@@ -438,7 +602,17 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
             case Paragraph paragraph:
                 return Shape(paragraph, paragraph.Content, around.With(paragraph.Style).Style, keep: true).Widths(paragraph.FirstLineIndent);
             case Heading heading:
-                return Shape(heading, heading.Content, HeadingLook(heading, around).Style, keep: true).Widths(0);
+                var (style, counted) = (HeadingLook(heading, around).Style, Headings < 0 ? null : shaper.Chapters.Number(heading));
+                return Shape(heading, Numbered(heading, counted, style), style, keep: true, counted).Widths(0);
+            case FirstThatFits choice:
+                CheckVariants(choice);
+                Need widest = Measure(choice.Variants[0], around), least = widest;
+                for (var i = 1; i < choice.Variants.Count; i++)
+                {
+                    var need = Measure(choice.Variants[i], around);
+                    least = new(Math.Min(least.Must, need.Must), Math.Min(least.Least, need.Least), widest.Most);
+                }
+                return least;
             case Contents contents:
                 return Widest(Entries(contents), nameof(Contents), around);
             case Column column:
@@ -450,8 +624,11 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 var framed = Measure(frame.Content, around.With(frame.Style)) + Sideways(frame);
                 return frame.Width is { } own ? new(Math.Min(own, framed.Must), own, own) : framed;
             case Row row:
-                var gaps = row.Gap * Math.Max(0, row.Items.Count - 1);
-                return Together([.. row.Items.Select(item => item?.Width ?? Width.Auto)], i => MeasureItem(row, i, around)) + gaps;
+                return MeasureRow(row, around);
+            case MultiColumn columns:
+                var narrow = Widest(columns.Blocks, nameof(MultiColumn.Blocks), around.With(columns.Style));
+                var (times, between) = (CheckCount(columns), columns.ColumnGap * (columns.Count - 1));
+                return new(narrow.Must * times + between, narrow.Least * times + between, narrow.Most * times + between);
             case Table table:
                 return new TableBuilder(this, table, 0, around.With(table.Style)).Measure();
             case Image image:
@@ -459,6 +636,13 @@ internal sealed class Builder(Document document, Shaper shaper, Effort effort)
                 return new(Math.Min(width, 1), image.Width is null && image.Height is null ? Math.Min(width, 24) : width, width); // it is made smaller when it has to be
             case QrCode code:
                 return new(code.Size, code.Size, code.Size);
+            case Drawing drawing:
+                return MeasureDrawing(drawing);
+            case Canvas canvas:
+                return canvas.Width is { } wide ? new(wide, wide, wide) : new(1, 24, 200);
+            case Barcode barcode:
+                var bars = ReadBarcode(barcode).Width;
+                return new(bars, bars, bars);
             case Rule rule:
                 return new(Math.Min(rule.Width ?? 0, 1), rule.Width ?? 0, rule.Width ?? 0);
             default:
@@ -588,14 +772,20 @@ internal sealed class ListItemBox : Box
 {
     private readonly Box? _marker;
     private readonly Box _content;
-    private readonly double _indent;
+    private readonly double _indent, _lower;
 
     public ListItemBox(Box? marker, Box content, double indent)
     {
         (_marker, _content, _indent) = (marker, content, indent);
-        Height = Math.Max(marker?.Height ?? 0, content.Height);
+        _lower = Math.Max(0, content.Baseline - marker?.Baseline ?? 0); // it stands on the first line of the item, however high that is
+        Height = Math.Max(Marked, content.Height);
         (Before, After, KeepWithNext) = (content.Before, content.After, content.KeepWithNext);
     }
+
+    /// <summary>The height that the mark needs.</summary>
+    private double Marked => _marker is null ? 0 : _lower + _marker.Height;
+
+    public override double? Baseline => _content.Baseline;
 
     public override void Visit(Action<Box> see)
     {
@@ -605,27 +795,29 @@ internal sealed class ListItemBox : Box
 
     public override void Draw(Painter painter, double x, double y)
     {
-        if (_marker is not null) painter.Place(_marker, x, y);
+        if (_marker is not null) painter.Place(_marker, x, y + _lower);
         painter.Place(_content, x + _indent, y);
     }
 
     public override bool Nothing => Id is null && _marker is null && _content.Nothing;
 
-    protected override double LeastHeight() => Math.Max(_marker?.Height ?? 0, _content.Least);
+    protected override double LeastHeight() => Math.Max(Marked, _content.Least);
 
     protected override Box Shortened(double height) => new ListItemBox(_marker, _content.Shorten(height), _indent) { Shift = Shift };
 
     protected override Cut? Divide(double room, bool force)
     {
-        if (_marker is null || _marker.Height <= room) return Halves(_content.Split(room, force));
+        if (Marked <= room) return Halves(_content.Split(room, force));
         if (!force) return null;
         var (markAbove, markBelow) = RowBox.Halves(_marker, room);
         var (above, below) = RowBox.Halves(_content, room);
-        if (markAbove is null && above is null) return null;
+        if (markAbove is null && (above is null || above.Idle)) return null; // or the mark would go from page to page
         return new(new ListItemBox(markAbove, above ?? new SpaceBox(0), _indent), new ListItemBox(markBelow, below ?? new SpaceBox(0), _indent));
     }
 
-    protected override Cut? DivideEnd() => Halves(_content.SplitEnd());
+    protected override Cut? DivideEnd(int lines) => Halves(_content.SplitEnd(lines));
+
+    public override int Lines(int most) => Math.Min(most, Math.Max(1, _content.Lines(most)));
 
     private Cut? Halves(Cut? cut) => cut is { } parts ? new(new ListItemBox(_marker, parts.First, _indent), new ListItemBox(null, parts.Rest, _indent)) : null;
 }

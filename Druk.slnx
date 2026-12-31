@@ -1,6 +1,17 @@
 <Solution>
   <Project Path="src/Druk/Druk.csproj" />
+  <Project Path="src/Druk.Charts/Druk.Charts.csproj" />
+  <Project Path="src/Druk.Docx/Druk.Docx.csproj" />
+  <Project Path="src/Druk.Fonts.Emoji/Druk.Fonts.Emoji.csproj" />
   <Project Path="src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
+  <Project Path="src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
+  <Project Path="src/Druk.Invoices/Druk.Invoices.csproj" />
+  <Project Path="src/Druk.Markdown/Druk.Markdown.csproj" />
+  <Project Path="src/Druk.Math/Druk.Math.csproj" />
+  <Project Path="src/Druk.Pages/Druk.Pages.csproj" />
+  <Project Path="src/Druk.Tool/Druk.Tool.csproj" />
+  <Project Path="src/Druk.Signing/Druk.Signing.csproj" />
+  <Project Path="src/Druk.Preview/Druk.Preview.csproj" />
   <Project Path="bench/Druk.Bench/Druk.Bench.csproj" />
   <Project Path="samples/Druk.Samples/Druk.Samples.csproj" />
   <Project Path="tests/Druk.Tests/Druk.Tests.csproj" />

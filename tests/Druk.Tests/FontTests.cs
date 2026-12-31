@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Text;
 using Druk.Fonts;
 using Druk.Pdf;
+using static Druk.Tests.Printing;
 
 namespace Druk.Tests;
 
@@ -46,16 +48,122 @@ public class FontTests
     }
 
     [Theory]
-    [InlineData("OTTO", "PostScript")]
-    [InlineData("ttcf", "collections")]
+    [InlineData("OTTO", "'head'")]
+    [InlineData("ttcf", "cut short")]
     [InlineData("wOFF", "Web fonts")]
     [InlineData("wOF2", "Web fonts")]
-    [InlineData("%PDF", "Not a TrueType")]
+    [InlineData("%PDF", "Not a TrueType or OpenType")]
     public void Other_kinds_of_font_are_refused_by_name(string start, string expected)
     {
         Assert.False(Font.TryLoad([.. Encoding.ASCII.GetBytes(start), .. new byte[100]], out _, out var problem));
         Assert.Contains(expected, problem);
         Assert.Throws<InvalidDataException>(() => Font.Load(Encoding.ASCII.GetBytes(start)));
+    }
+
+    /// <summary>Several fonts in one file. Tables that are the same are there once.</summary>
+    internal static byte[] Collected(params byte[][] fonts)
+    {
+        var (head, body) = (new ByteWriter(), new ByteWriter());
+        var room = 12 + 4 * fonts.Length + fonts.Sum(font => 12 + 16 * BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4)));
+        head.Bytes("ttcf"u8);
+        head.U32(0x00010000);
+        head.U32((uint)fonts.Length);
+        var place = 12 + 4 * fonts.Length;
+        foreach (var font in fonts)
+        {
+            head.U32((uint)place);
+            place += 12 + 16 * BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4));
+        }
+        var known = new Dictionary<string, int>();
+        foreach (var font in fonts)
+        {
+            head.Bytes(font.AsSpan(0, 12));
+            for (var i = 0; i < BinaryPrimitives.ReadUInt16BigEndian(font.AsSpan(4)); i++)
+            {
+                var record = font.AsSpan(12 + 16 * i, 16);
+                var table = font.AsSpan(BinaryPrimitives.ReadInt32BigEndian(record[8..]), BinaryPrimitives.ReadInt32BigEndian(record[12..]));
+                var sum = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(table));
+                if (known.TryAdd(sum, room + body.Length)) body.Bytes(table);
+                head.Bytes(record[..8]);
+                head.U32((uint)known[sum]);
+                head.U32((uint)table.Length);
+            }
+        }
+        return [.. head.ToArray(), .. body.ToArray()];
+    }
+
+    [Fact]
+    public void One_font_of_a_collection_is_the_same_as_in_a_file_of_its_own()
+    {
+        string[] names = ["LiberationSans", "LiberationSans-Bold", "LiberationMono-Italic"];
+        byte[][] files = [Liberation("LiberationSans-Regular"), Liberation("LiberationSans-Bold"), Liberation("LiberationMono-Italic")];
+        var collection = Collected(files);
+        Assert.Equal(names, Font.NamesIn(collection));
+        foreach (var (name, file) in names.Zip(files))
+        {
+            Assert.Equal([name], Font.NamesIn(file));
+            var (alone, among) = (Font.Load(file), Font.Load(collection, name));
+            Assert.Equal((alone.Name, alone.IsBold, alone.IsItalic), (among.Name, among.IsBold, among.IsItalic));
+            Assert.Equal((Document("Zażółć gęślą jaźń") with { Font = new(alone) }).Print().Bytes, (Document("Zażółć gęślą jaźń") with { Font = new(among) }).Print().Bytes);
+            Assert.Equal(Font.Load(file, name).Name, name);
+        }
+        Assert.False(Font.TryLoad(collection, out _, out var problem));
+        Assert.Equal("There are 3 fonts in the file. Choose one of them by its name: LiberationSans, LiberationSans-Bold, LiberationMono-Italic.", problem);
+        Assert.False(Font.TryLoad(collection, "Arial", out _, out problem));
+        Assert.StartsWith("There is no font 'Arial' in the file. There is: LiberationSans,", problem);
+        Assert.False(Font.TryLoad(files[0], "Arial", out _, out problem));
+        Assert.Throws<InvalidDataException>(() => Font.Load(collection));
+        // One alone needs no name, and two of the same name are told apart.
+        Assert.Equal("LiberationSans", Font.Load(Collected(files[0])).Name);
+        Assert.Equal(["LiberationSans", "LiberationSans#2"], Font.NamesIn(Collected(files[0], files[0])));
+        Assert.Equal("LiberationSans", Font.Load(Collected(files[0], files[0]), "LiberationSans#2").Name);
+        // A damaged table of names does not hide the other fonts.
+        var damaged = Collected(files);
+        var second = BinaryPrimitives.ReadInt32BigEndian(damaged.AsSpan(16));
+        for (var i = second + 12; ; i += 16)
+        {
+            if (!damaged.AsSpan(i).StartsWith("name"u8)) continue;
+            BinaryPrimitives.WriteInt32BigEndian(damaged.AsSpan(i + 12), 10);
+            break;
+        }
+        Assert.Equal(["LiberationSans", "Font", "LiberationMono-Italic"], Font.NamesIn(damaged));
+        Assert.Empty(Font.NamesIn("nothing like a font"u8));
+        Assert.Empty(Font.NamesIn([]));
+    }
+
+    [Fact]
+    public void Damaged_collections_are_refused()
+    {
+        var whole = Collected(Liberation("LiberationSans-Regular"), Liberation("LiberationSans-Bold"));
+        var random = new Random(5);
+        for (var i = 0; i < 300; i++)
+        {
+            var file = whole.ToArray();
+            for (var k = random.Next(1, 4); k > 0; k--) file[random.Next(i % 2 == 0 ? 20 : 700)] = (byte)random.Next(256);
+            if (i % 5 == 0) file = file[..random.Next(file.Length)];
+            foreach (var name in Font.NamesIn(file).Append("LiberationSans").Take(5))
+                if (!Font.TryLoad(file, name, out _, out var problem)) Assert.NotEmpty(problem);
+            Font.TryLoad(file, out _, out _);
+        }
+        // Many fonts whose names all lie in the same long table.
+        var many = new byte[2_000_000];
+        "ttcf"u8.CopyTo(many);
+        BinaryPrimitives.WriteInt32BigEndian(many.AsSpan(8), 256);
+        for (var i = 0; i < 256; i++) BinaryPrimitives.WriteInt32BigEndian(many.AsSpan(12 + 4 * i), 2000);
+        BinaryPrimitives.WriteUInt16BigEndian(many.AsSpan(2004), 65_535);
+        for (var i = 0; i < 65_535; i++) many.AsSpan(2012 + 16 * i, 16).Fill(1);
+        var last = many.AsSpan(2012 + 16 * 65_534, 16);
+        "name"u8.CopyTo(last);
+        BinaryPrimitives.WriteInt32BigEndian(last[8..], 1_100_000);
+        BinaryPrimitives.WriteInt32BigEndian(last[12..], 900_000);
+        BinaryPrimitives.WriteUInt16BigEndian(many.AsSpan(1_100_002), 65_535);
+        BinaryPrimitives.WriteUInt16BigEndian(many.AsSpan(1_100_004), 0);
+        for (var i = 0; i < 10_000; i++) (many[1_100_006 + 12 * i + 7], many[1_100_006 + 12 * i + 9]) = (6, 200);
+        var clock = Stopwatch.StartNew();
+        Assert.Equal(256, Font.NamesIn(many).Count);
+        Assert.True(clock.Elapsed < Patience(20), clock.Elapsed.ToString());
+        BinaryPrimitives.WriteInt32BigEndian(many.AsSpan(8), 257);
+        Assert.Empty(Font.NamesIn(many));
     }
 
     [Fact]
@@ -158,7 +266,7 @@ public class FontTests
     }
 
     /// <summary>A GPOS table with these scripts, features of a script, lookups of a feature, and one lookup.</summary>
-    private static byte[] Kerns(int scripts, int features, int lookups, byte[] lookup, string script = "latn") => Table(table =>
+    internal static byte[] Kerns(int scripts, int features, int lookups, byte[] lookup, string script = "latn") => Table(table =>
     {
         int feature = 10 + 2 + 6 * scripts + 4 + 6 + 2 * features, list = feature + 8 + 4 + 2 * lookups;
         table.U32(0x00010000).U16(10).U16(feature).U16(list).U16(scripts);
@@ -172,7 +280,7 @@ public class FontTests
         table.Bytes(lookup);
     });
 
-    private static byte[] Lookup(int subtables, byte[] subtable) => Table(table =>
+    internal static byte[] Lookup(int subtables, byte[] subtable) => Table(table =>
     {
         table.U16(2).U16(0).U16(subtables);
         for (var i = 0; i < subtables; i++) table.U16(6 + 2 * subtables);

@@ -1,21 +1,41 @@
 """Shows what Druk made to programs that owe it nothing.
 
-    DRUK_JUDGE=folder DRUK_FONTS=fonts DRUK_PICTURES=pictures dotnet run --project tests/Druk.Tests -c Release -f net11.0
+    DRUK_JUDGE=folder DRUK_FONTS=fonts DRUK_PICTURES=pictures DRUK_DRAWINGS=drawings dotnet run --project tests/Druk.Tests -c Release -f net11.0
     python eng/judge.py folder pictures            everything, and nothing may be missing
     python eng/judge.py --part folder [pictures]   whatever there is
 
     qpdf        the structure of every file
     veraPDF     PDF/A-2b, 2u, 2a, 3b, 3u and 3a, for files named so and for every file with a picture; PDF/UA-1 for all 2a and 3a
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
-    Mustang     the electronic invoice, its XML and what the file says about it; MUSTANG says where Mustang-CLI.jar is
-    HarfBuzz    kerning of every pair of letters
+    Mustang     the electronic invoices, their XML and what the file says about it; 180 random ones by the rules of EN 16931, XRechnung and Basic, and broken ones, in which it
+                has to find the rule that was broken; MUSTANG says where Mustang-CLI.jar is
+    pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
+    HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
+    cmark-gfm   random Markdown, which it turns into the same HTML
     fontTools   outlines and widths of the glyphs in a file against the font they came from
-    zxing-cpp   reads the QR codes, as modules and from a page drawn by PDFium
-    PDFium      draws every picture; Pillow says how it should look
+    zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium, and those for transfers on invoices
+    PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
+    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them. It also draws the
+                SVG in Word files, for Druk's own pixels to be compared with, and there zxing-cpp reads the barcodes.
+                It draws the pages that Druk made as SVG as well, which have to look like PDFium's drawing of the PDF
+    Skia        draws every emoji of Unicode by way of blackrenderer, HarfBuzz says that each is one glyph, and PDFium draws and reads what Druk made of them;
+                DRUK_EMOJI says where emoji-test.txt from https://www.unicode.org/Public/emoji/ is
+    ziamath     sets simple formulas with the same font, and signs stand as high and are as large; PDFium finds every letter of a formula at its place; HarfBuzz reads the
+                same from the table MATH
+    Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
+    LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
+    pyHanko     signatures: whole, by the right certificate, with the attributes of PAdES, and nothing suspicious added after them; so do pdfsig of Poppler and
+                openssl cms, and none of the three may pass a file with a changed byte
+    EU DSS      the level of every signature, PAdES-BASELINE-B or T; DSS says where its jars are, as a class path
+    python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
-Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pillow numpy.
+Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx cmarkgfm
+pyhanko blackrenderer skia-python ziamath latex2mathml.
+The jars of DSS 6.5 come from Maven Central: eu.europa.ec.joinup.sd-dss: dss-pades-pdfbox, dss-validation, dss-utils-apache-commons, dss-crl-parser-x509crl,
+dss-policy-jaxb and dss-cms-object, and what they need. Java has to be a JDK.
 """
+import glob
 import json
 import os
 import re
@@ -23,12 +43,13 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from importlib.util import find_spec
 from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
 
-WORKERS = min(8, os.cpu_count() or 1)
+WORKERS = min(8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
 
 
 def run(*command):
@@ -77,6 +98,40 @@ def invoice(file):
     return None if code == 0 and answers == ["valid"] * 3 else f"Mustang: {file.name}: {code} {answers} {re.findall('<error.*', said)[:3]}"
 
 
+def invoices(folder):
+    """The XML of many invoices at once. Those in the folder "wrong" are named after the rule that each of them breaks."""
+    wrong = folder.name == "wrong"
+    code, said = run("java", "-jar", os.environ["MUSTANG"], "--action", "validateExpectInvalid" if wrong else "validateExpectValid", "-d", folder, "--disable-file-logging")
+    problems, before, seen = [], [], set()
+    for line in said.splitlines():
+        if not (tested := re.search(r"Testing file \d+: +\w+ \((.*)\)", line)):
+            before.append(line)
+            continue
+        file, about = Path(tested[1]), "\n".join(before)
+        errors = re.findall(r"Error \d+:\s*(.*)", about)
+        # The schemas before Factur-X 1.08 want ApplicableHeaderTradeDelivery even when there is nothing to put in it, and one newer rule would rather not see it.
+        warnings = [one for one in re.findall(r"Warning \d+:\s*(.*)", about) if "PEPPOL-EN16931-R008" not in one]
+        if not re.search("XML:invalid" if wrong else "XML:valid", about) or not re.search("EN16931-CII-validation.xslt.*Applying Schematron" if not seen else "Applying Schematron", about, re.S):
+            problems.append(f"Mustang: {folder.name}/{file.name}: not said to be {'wrong' if wrong else 'right'}")
+        if wrong and not any(f"[{file.stem}]" in one for one in errors) or not wrong and errors + warnings:
+            problems.append(f"Mustang: {folder.name}/{file.name}: {(errors + warnings)[:2]}")
+        seen.add(file.name)
+        before = []
+    if missed := {one.name for one in folder.glob("*.xml")} - seen:
+        problems.append(f"Mustang: {folder.name}: {len(missed)} files not looked at, such as {min(missed)}: {code} {said[-300:]}")
+    return problems
+
+
+def transfers(file):
+    """The QR code for the transfer, read from the pages as a telephone would."""
+    import pypdfium2
+    import zxingcpp
+
+    wanted = file.with_suffix(".txt").read_text("utf-8")
+    found = [one.text for page in pypdfium2.PdfDocument(file) for one in zxingcpp.read_barcodes(page.render(scale=3).to_pil(), formats=zxingcpp.BarcodeFormat.QRCode)]
+    return None if found == [wanted] * bool(wanted) else f"transfer: {file.name}: {wanted!r} became {found}"
+
+
 def text(file):
     wanted = file.with_suffix(".txt").read_text("utf-8")
     layout = ["-layout"] if file.stem == "prose" else []  # otherwise Poppler takes away every hyphen at the end of a line
@@ -106,6 +161,148 @@ def reading(file):
     return None
 
 
+def office(files):
+    """Text of Word files as LibreOffice prints them against the PDF files that Druk made of the same documents."""
+    problems = []
+    with tempfile.TemporaryDirectory() as folder:
+        for start in range(0, len(files), 40):
+            part = files[start:start + 40]
+            code, said = run(os.environ["SOFFICE"], f"-env:UserInstallation={(Path(folder) / 'profile').as_uri()}", "--headless", "--convert-to", "pdf", "--outdir", folder, *part)
+            if code:
+                problems.append(f"LibreOffice: {code} {said[-300:]}")
+        for file in files:
+            printed = Path(folder) / f"{file.stem}.pdf"
+            if not printed.exists():
+                problems.append(f"LibreOffice: {file.name} was not printed")
+                continue
+            repeats = file.with_suffix(".repeats")
+            repeats = [letters(line) for line in repeats.read_text("utf-8").splitlines()] if repeats.exists() else []
+            # In the order in which it is drawn, because each of the two would put columns together again in its own way.
+            a, b = (letters(run("pdftotext", "-raw", "-enc", "UTF-8", one, "-")[1]) for one in (file.with_suffix(".pdf"), printed))
+            b = b.replace("**", "*")  # it puts a mark of one's own before a note once more
+            for line in filter(None, repeats):
+                a, b = (value.replace(line, "\0", 1).replace(line, "").replace("\0", line) for value in (a, b))
+            notes = file.with_suffix(".notes")  # at the end of both, wherever they stand
+            for line in filter(None, (letters(line) for line in notes.read_text("utf-8").splitlines()) if notes.exists() else []):
+                a, b = (value.replace(line, "", 1) + line if line in value else value for value in (a, b))
+            # A number of a page in the text is written in figures there, even when Word has that of the page in Roman numerals.
+            if len(a) != len(b) or any(x != y and x + y != "I1" for x, y in zip(a, b)):
+                at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+                problems.append(f"LibreOffice: {file.name}: from character {at} of {len(a)}: {a[max(0, at - 10):at + 30]!r} became {b[max(0, at - 10):at + 30]!r}")
+    return problems
+
+
+def letters(said):
+    """Text without spaces and hyphens, which fall differently when lines do, and without the dots that fill a line, of which there are more or fewer."""
+    return re.sub(r"[.\s\u00ad\u2010\u2011\ufffe-]", "", said)
+
+
+def word(file):
+    import docx
+
+    wanted = json.loads(file.with_suffix(".json").read_text("utf-8"))
+    document = docx.Document(str(file))
+    found = {
+        "title": document.core_properties.title,
+        "author": document.core_properties.author,
+        "headings": [{"level": int(one.style.name[-1]), "text": one.text.replace("\u00a0", " ")} for one in document.paragraphs if re.fullmatch(r"[Hh]eading \d", one.style.name)],
+        "tables": [{"rows": len(one.rows), "columns": len(one.columns)} for one in document.tables if one.style is None or one.rows],
+        "sections": [{"width": one.page_width.pt, "height": one.page_height.pt} for one in document.sections if one.start_type != 0],  # one that goes on on the same page is there for columns
+    }
+    problems = [f"python-docx: {file.name}: {name}: {found[name]} not {wanted[name]}" for name in ("title", "author", "headings") if found[name] != wanted[name]]
+    left = iter(found["tables"])  # rows of blocks are tables as well
+    if not all(one in left for one in wanted["tables"]):
+        problems.append(f"python-docx: {file.name}: tables: {found['tables']} without {wanted['tables']}")
+    if len(found["sections"]) != len(wanted["sections"]) or any(abs(a[side] - b[side]) > 0.03 for a, b in zip(found["sections"], wanted["sections"]) for side in a):
+        problems.append(f"python-docx: {file.name}: sections: {found['sections']} not {wanted['sections']}")
+    return problems
+
+
+def figures(job):
+    """The pictures in a Word file against the ones they were made from. How they are turned is said beside them."""
+    file, source = job
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    from PIL import Image, ImageOps
+
+    space = {"wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing", "a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+    problems = []
+    with zipfile.ZipFile(file) as package:
+        links = {one.get("Id"): one.get("Target") for one in ElementTree.fromstring(package.read("word/_rels/document.xml.rels"))}
+        for inline in ElementTree.fromstring(package.read("word/document.xml")).iterfind(".//wp:inline", space):
+            name = inline.find("wp:docPr", space).get("descr")
+            blip, frame = inline.find(".//a:blip", space), inline.find(".//a:xfrm", space)
+            with Image.open(source / name) as wanted, Image.open(io.BytesIO(package.read("word/" + links[blip.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")]))) as found:
+                deep = wanted.mode.startswith("I")
+                if deep and not found.mode.startswith("I"):  # 16 bits became 8
+                    a, b = (np.asarray(wanted).astype(np.int64) >> 8), np.asarray(found.convert("LA"))[..., 0].astype(np.int64)
+                else:
+                    turned = found.convert("RGBA")
+                    if frame.get("flipH"):
+                        turned = ImageOps.mirror(turned)
+                    if frame.get("flipV"):
+                        turned = ImageOps.flip(turned)
+                    turned = turned.rotate(-int(frame.get("rot", 0)) / 60000, expand=True)
+                    a, b = (np.asarray(one).astype(np.int64) for one in (ImageOps.exif_transpose(wanted).convert("RGBA"), turned))
+                    a, b = (one[..., :3] * one[..., 3:] // 255 + 255 - one[..., 3:] for one in (a, b))  # on white, as above
+                if a.shape != b.shape or np.abs(a - b).max() > 1:
+                    problems.append(f"picture in Word: {name}: {a.shape} {b.shape} {np.abs(a - b).max() if a.shape == b.shape else ''}")
+    return problems
+
+
+def outlines(descriptor, unit):
+    """For a font in a file, what gives the outline and the width of a glyph by its number."""
+    import io
+
+    from fontTools.cffLib import CFFFontSet
+    from fontTools.pens.recordingPen import DecomposingRecordingPen, RecordingPen
+    from fontTools.ttLib import TTFont
+
+    if "/FontFile2" in descriptor:
+        part = TTFont(io.BytesIO(descriptor.FontFile2.read_bytes()))
+        glyphs = part.getGlyphSet()
+
+        def drawn(number):
+            name = part.getGlyphName(number)
+            glyphs[name].draw(pen := DecomposingRecordingPen(glyphs))
+            return pen.value, part["hmtx"][name][0]
+    else:
+        fonts = CFFFontSet()
+        fonts.decompile(io.BytesIO(descriptor.FontFile3.read_bytes()), None)
+        top = fonts[0]
+        assert descriptor.FontFile3.Subtype == "/CIDFontType0C" and abs(top.FontMatrix[0] * unit - 1) < 1e-6
+
+        def drawn(number):
+            outline = top.CharStrings[f"cid{number:05}"]
+            outline.draw(pen := RecordingPen())
+            return pen.value, outline.width
+    return drawn
+
+
+def sizes(file, glyphs, characters, unit):
+    """Letters of the first page that PDFium sees larger or smaller than the font draws them. It is up to 1.5% of the em off itself, with any font."""
+    import pypdfium2
+    from fontTools.pens.boundsPen import ControlBoundsPen
+
+    page = pypdfium2.PdfDocument(file)[0].get_textpage()
+    wrong = []
+    for i in range(page.count_chars()):
+        character = page.get_text_range(i, 1)
+        if len(character) != 1 or character.isspace():
+            continue
+        glyphs[characters[ord(character)]].draw(pen := ControlBoundsPen(glyphs))
+        left, bottom, right, top = page.get_charbox(i)
+        size = pypdfium2.raw.FPDFText_GetFontSize(page, i)
+        if pen.bounds and max(abs((right - left) / size - (pen.bounds[2] - pen.bounds[0]) / unit), abs((top - bottom) / size - (pen.bounds[3] - pen.bounds[1]) / unit)) > 0.02:
+            wrong.append(character)
+    return wrong
+
+
+FEATURES = {"Ligatures": "liga", "TabularFigures": "tnum", "LiningFigures": "lnum", "OldStyleFigures": "onum", "SmallCapitals": "smcp", "SlashedZero": "zero"}
+
+
 def kerning(job):
     listing, fonts = job
     import io
@@ -115,13 +312,29 @@ def kerning(job):
     from fontTools.pens.recordingPen import DecomposingRecordingPen
     from fontTools.ttLib import TTFont
 
-    source = fonts / (listing.stem + ".ttf")
+    name, _, place = listing.stem.partition("@")  # Font.ttf@wght=650,wdth=80 is one of the many fonts in a variable font
+    place = {axis: float(value) for axis, value in (one.split("=") for one in place.split(",") if one)}
+    source = next(one for one in (listing.with_name(name), fonts / name) if one.exists())
     face = hb.Face(hb.Blob.from_file_path(str(source)))
     font = hb.Font(face)
-    off = {tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
+    font.set_variations(place)
+    off = {tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk")} | {tag: bool(place) for tag in ("rvrn", "rclt")}
     wrong = []
     for line in listing.read_text().splitlines():
         script, *numbers = line.split()
+        if script in FEATURES:
+            text, said = ([int(one) for one in many.split(",")] for many in numbers)
+            buffer = hb.Buffer()
+            buffer.add_str("".join(map(chr, text)))
+            buffer.guess_segment_properties()
+            buffer.language = "en"
+            if buffer.script in (None, "", "Zyyy"):
+                buffer.script = "Latn"  # digits among letters
+            hb.shape(font, buffer, {**off, "kern": False, **{tag: tag == FEATURES[script] for tag in FEATURES.values()}})
+            found = [one.codepoint for one in buffer.glyph_infos]
+            if found != said:
+                wrong.append(f"{script} {''.join(map(chr, text))} {said} not {found}")
+            continue
         left, right, value = map(int, numbers)
         widths = []
         for kern in (True, False):
@@ -136,23 +349,36 @@ def kerning(job):
     problems = [f"kerning: {listing.stem}: {len(wrong)} pairs differ: {', '.join(wrong[:8])}"] if wrong else []
 
     original = TTFont(source)
+    if place:
+        from fontTools.varLib import instancer
+        instancer.instantiateVariableFont(original, place).save(whole := io.BytesIO())
+        original = TTFont(whole)  # only what is written is in whole units
     characters = original.getBestCmap()
-    with pikepdf.open(listing.with_suffix(".pdf")) as pdf:
-        for face in pdf.pages[0].Resources.Font.values():
-            below = face.DescendantFonts[0]
-            part = TTFont(io.BytesIO(below.FontDescriptor.FontFile2.read_bytes()))
-            meaning = {int(a, 16): bytes.fromhex(b).decode("utf-16-be") for a, b in re.findall(r"^<(\w{4})> <(\w+)>$", face.ToUnicode.read_bytes().decode("latin-1"), re.M) if a != "0000"}
-            glyphs, pieces = part.getGlyphSet(), original.getGlyphSet()
-            for number, character in meaning.items():
-                name, old = part.getGlyphName(number), characters[ord(character)]
-                pens = [DecomposingRecordingPen(glyphs), DecomposingRecordingPen(pieces)]
-                glyphs[name].draw(pens[0])
-                pieces[old].draw(pens[1])
-                if pens[0].value != pens[1].value:
-                    problems.append(f"outline: {listing.stem}: {character!r}")
-                width = original["hmtx"][old][0]
-                if part["hmtx"][name][0] != width or abs(float(below.W[1][number - 1]) - width * 1000 / original["head"].unitsPerEm) > 0.0051:
-                    problems.append(f"width: {listing.stem}: {character!r}")
+    if place:  # some letters are others when they are heavy
+        for code in characters:
+            buffer = hb.Buffer()
+            buffer.add_codepoints([code])
+            buffer.script, buffer.direction = "Latn", "ltr"
+            hb.shape(font, buffer, {**{tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "kern")}, "rvrn": True, "rclt": True})
+            characters[code] = original.getGlyphName(buffer.glyph_infos[0].codepoint)
+    pieces, unit = original.getGlyphSet(), original["head"].unitsPerEm
+    for file in [listing.with_suffix(".pdf"), *sorted(listing.parent.glob(f"{listing.stem}-*.pdf"))]:
+        with pikepdf.open(file) as pdf:
+            for face in pdf.pages[0].Resources.Font.values():
+                below = face.DescendantFonts[0]
+                drawn = outlines(below.FontDescriptor, unit)
+                meaning = {int(a, 16): bytes.fromhex(b).decode("utf-16-be") for a, b in re.findall(r"^<(\w{4})> <(\w+)>$", face.ToUnicode.read_bytes().decode("latin-1"), re.M) if a != "0000"}
+                for number, character in meaning.items():
+                    old = characters[ord(character)]
+                    pen = DecomposingRecordingPen(pieces)
+                    pieces[old].draw(pen)
+                    lines, advance = drawn(number)
+                    if lines != pen.value:
+                        problems.append(f"outline: {file.name}: {character!r}")
+                    width = original["hmtx"][old][0]
+                    if advance != width or abs(float(below.W[1][number - 1]) - width * 1000 / unit) > 0.0051:
+                        problems.append(f"width: {file.name}: {character!r}")
+    problems += [f"size: {listing.stem}: {character!r}" for character in sizes(listing.with_suffix(".pdf"), pieces, characters, unit)]
     return problems
 
 
@@ -171,6 +397,408 @@ def code(file):
     if printed.shape != image.shape or (np.abs(printed.astype(int) - image) > 100).any():
         return f"QR: {file.stem}: the page does not show the same modules"
     return None
+
+
+def barcodes(file):
+    import pypdfium2
+    import zxingcpp
+
+    kinds = {"Code128": zxingcpp.BarcodeFormat.Code128, "Gs1128": zxingcpp.BarcodeFormat.Code128, "Ean13": zxingcpp.BarcodeFormat.EAN13, "Ean8": zxingcpp.BarcodeFormat.EAN8}
+    kind = file.stem.split("-")[0]
+    problems = []
+    with_text = pypdfium2.PdfDocument(file.with_suffix(".pdf"))
+    lines = file.read_text("utf-8").splitlines()
+    for page, line in enumerate(lines):
+        wanted, widths = json.loads(line)
+        if kind.startswith("Ean"):
+            weights = sum(int(digit) * (3 if i % 2 == 0 else 1) for i, digit in enumerate(reversed(wanted)))
+            wanted += str(-weights % 10)
+        row = np.concatenate([np.full(int(width), 0 if i % 2 == 0 else 255, np.uint8) for i, width in enumerate(widths)])
+        image = np.tile(np.pad(row, 12, constant_values=255).repeat(3), (60, 1))
+        printed = np.asarray(with_text[page].render(scale=1.5).to_pil().convert("L"))
+        for name, one in (("", image), (" on a page", printed)):
+            found = zxingcpp.read_barcodes(one, formats=kinds[kind], text_mode=zxingcpp.TextMode.HRI if kind == "Gs1128" else zxingcpp.TextMode.Plain)
+            if len(found) != 1 or found[0].text != wanted:
+                problems.append(f"barcode: {file.stem} {page + 1}{name}: {wanted!r} became {[one.text for one in found]}")
+    if len(with_text) != len(lines):
+        problems.append(f"barcode: {file.stem}: {len(with_text)} pages")
+    # The same ones as pixels in a Word file, as they are and as a printer of 600 dots would have them.
+    shown = list(sketched(file.with_name(kind + ".docx")))
+    if len(shown) != len(lines):
+        problems.append(f"barcode: {kind} in Word: {len(shown)}")
+    for number, ((_, wide, pixels, _), line) in enumerate(zip(shown, lines), 1):
+        wanted = json.loads(line)[0]
+        if kind.startswith("Ean"):
+            wanted += str(-sum(int(digit) * (3 if i % 2 == 0 else 1) for i, digit in enumerate(reversed(wanted))) % 10)
+        pixels = pixels.convert("L")
+        dots = pixels.resize((round(wide / 72 * 600), round(wide / 72 * 600 * pixels.height / pixels.width)))
+        for name, one in (("", pixels), (" on paper", dots)):
+            found = zxingcpp.read_barcodes(np.asarray(one), formats=kinds[kind], text_mode=zxingcpp.TextMode.HRI if kind == "Gs1128" else zxingcpp.TextMode.Plain)
+            if len(found) != 1 or found[0].text != wanted:
+                problems.append(f"barcode: {kind} {number} in Word{name}: {wanted!r} became {[one.text for one in found]}")
+    return problems
+
+
+def sketched(file):
+    """The drawings in a Word file: the words about each, its width in points, its pixels on white paper and its SVG."""
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    from PIL import Image
+
+    embed = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+    with zipfile.ZipFile(file) as package:
+        links = {one.get("Id"): "word/" + one.get("Target") for one in ElementTree.fromstring(package.read("word/_rels/document.xml.rels"))}
+        for inline in ElementTree.fromstring(package.read("word/document.xml")).iterfind(".//{*}inline"):
+            if (outlines := inline.find(".//{*}svgBlip")) is None:
+                continue
+            with Image.open(io.BytesIO(package.read(links[inline.find(".//{*}blip").get(embed)]))) as image:
+                image = image.convert("RGBA")
+                paper = Image.new("RGBA", image.size, "white")
+                paper.alpha_composite(image)
+            yield inline.find("{*}docPr").get("descr"), int(inline.find("{*}extent").get("cx")) / 12700, paper.convert("RGB"), package.read(links[outlines.get(embed)]).decode("utf-8")
+
+
+def sketches(job):
+    """Drawings in a Word file. The SVG has to look like the one it came from, and the pixels like the SVG, both drawn by resvg."""
+    import io
+
+    import resvg_py
+    from PIL import Image
+
+    file, source = job
+    problems = []
+    known = excused(source)
+    quirks = {
+        "painting/stroke-dasharray/n-0.svg",  # dashes with nothing between them: resvg joins the first two at a corner, and PDFium, Poppler and Druk do not
+        "painting/shape-rendering/inheritance.svg", "painting/shape-rendering/on-horizontal-line.svg",  # ask for hard edges, and Druk always has soft ones
+    }
+
+    def drawn(**what):
+        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(**what, dpi=96, background="white", skip_system_fonts=True)))) as image:
+            return np.asarray(image.convert("RGB")).astype(float)
+
+    for name, _, pixels, svg in sketched(file):
+        found = np.asarray(pixels).astype(float)
+        high, wide = found.shape[:2]
+        # A picture has whole pixels, and Word pulls both to the same size. By itself resvg would keep the shape.
+        pulled = re.sub(r'^(<svg [^>]*?)width="[^"]*" height="[^"]*"', rf'\1width="{wide}" height="{high}" preserveAspectRatio="none"', svg)
+        compared = {"the pixels and the SVG": (found, drawn(svg_string=pulled))}
+        if name and len(name) < 200 and name not in known and (source / name).is_file():  # a formula is described by its source, which may be too long for a name
+            # Larger, as with PDF files above, so that edges count for less.
+            compared["the SVG and the file"] = (drawn(svg_string=svg, width=2 * wide, height=2 * high), drawn(svg_path=str(source / name), width=2 * wide, height=2 * high))
+        for who, (one, other) in compared.items():
+            if one.shape != other.shape:
+                problems.append(f"in Word: {file.stem}: {name}: {who}: {one.shape} and {other.shape}")
+                continue
+            part, most = difference(one, other)
+            # In a formula two squares are already much of the picture, so there it also counts how far off they are.
+            if part > (0.0005 if one is not found else 0.001) and (most > 20 or part > 0.01) and name not in quirks:
+                problems.append(f"in Word: {file.stem}: {name}: {who} differ in {part:.2%}, at most by {most:.0f}")
+    return problems
+
+
+def difference(drawn, wanted):
+    """How much of a picture is not like the other one, and by how much at most."""
+    height, width = min(drawn.shape[0], wanted.shape[0]) // 4 * 4, min(drawn.shape[1], wanted.shape[1]) // 4 * 4
+    # Squares of 4 by 4 pixels, so that the two ways of softening an edge do not count.
+    squares = [image[:height, :width].reshape(height // 4, 4, width // 4, 4, 3).mean((1, 3)) for image in (drawn, wanted)]
+    # An edge may lie a little off: each square has to be between the darkest and the lightest of those around the same place in the other picture.
+    off = np.zeros(squares[0].shape[:2])
+    for one, other in (squares, squares[::-1]):
+        near = np.pad(other, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        around = np.stack([near[y : y + one.shape[0], x : x + one.shape[1]] for y in range(3) for x in range(3)])
+        off = np.maximum(off, np.maximum(one - around.max(0), around.min(0) - one).max(-1))
+    return (off > 12).mean(), off.max()
+
+
+def excused(source):
+    """Drawings that need not agree, a line for each: the name, a tab and why."""
+    return {(place.parent / line.split("\t")[0]).relative_to(source).as_posix() for place in (source / "known.txt", *source.glob("*/known.txt")) if place.exists() for line in place.read_text("utf-8").splitlines()}
+
+
+def drawing(job):
+    """Pages of one file, drawn by PDFium and by Poppler, against what resvg makes of the SVG files they came from."""
+    import io
+
+    import pypdfium2
+    import resvg_py
+    from PIL import Image
+
+    file, source = job
+    problems = []
+    pdf = pypdfium2.PdfDocument(file)
+    names = file.with_suffix(".txt").read_text("utf-8").split("\n")
+    known = excused(source)
+    for number, (page, name) in enumerate(zip(pdf, names, strict=True), 1):
+        if name in known:
+            continue
+        wide, high = page.get_size()
+        zoom = max(1, round(800 / max(wide / 0.75, high / 0.75)))
+        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(source / name), zoom=zoom, dpi=96, background="white", skip_system_fonts=True)))) as image:
+            wanted = np.asarray(image.convert("RGB")).astype(float)
+        with tempfile.TemporaryDirectory() as folder:
+            run("pdftoppm", "-r", 96 * zoom, "-png", "-singlefile", "-f", number, "-l", number, file, Path(folder) / "page")
+            with Image.open(Path(folder) / "page.png") as image:
+                poppler = np.asarray(image.convert("RGB")).astype(float)
+        drawn = {"PDFium": np.asarray(page.render(scale=zoom / 0.75).to_pil().convert("RGB")).astype(float), "Poppler": poppler}
+        if wrong := [f"{who} {image.shape}" for who, image in drawn.items() if abs(image.shape[0] - wanted.shape[0]) > zoom or abs(image.shape[1] - wanted.shape[1]) > zoom]:
+            problems.append(f"drawing: {name}: {', '.join(wrong)}, not {wanted.shape}")
+            continue
+        found = {who: difference(image, wanted) for who, image in drawn.items()}
+        # Each of them has faults of its own in little places. So one has to agree, and the other must not be far off.
+        parts = sorted(part for part, _ in found.values())
+        if parts[0] > 0.0005 or parts[1] > 0.005:
+            problems.append(f"drawing: {name}: " + ", ".join(f"{who} differs in {part:.2%}, at most by {most:.0f}" for who, (part, most) in found.items()))
+    return problems
+
+
+def nearly(drawn, wanted):
+    """The same for two large pictures of a page, where even one letter that is missing has to be found."""
+    from PIL import ImageChops, ImageFilter
+
+    off = None
+    soft = [image.reduce(2).filter(ImageFilter.BoxBlur(0.5)) for image in (drawn, wanted)]
+    for one, other in (soft, soft[::-1]):
+        # Each point has to be between the darkest and the lightest of those at most two away.
+        lightest = darkest = other
+        for _ in range(2):
+            lightest, darkest = lightest.filter(ImageFilter.MaxFilter(3)), darkest.filter(ImageFilter.MinFilter(3))
+        beyond = ImageChops.lighter(ImageChops.subtract(one, lightest), ImageChops.subtract(darkest, one))
+        off = ImageChops.lighter(off, beyond) if off else beyond
+    off = np.asarray(off).max(-1)
+    return (off > 80).mean(), off.max()
+
+
+def emoji(file):
+    """A file with one emoji on a page: how many glyphs HarfBuzz makes of it, whether Skia draws the same picture and PDFium reads the same characters."""
+    import ctypes
+    from types import SimpleNamespace
+
+    import numpy
+    import pypdfium2
+    import skia
+    import uharfbuzz as hb
+    from blackrenderer.backends.skia import SkiaCanvas
+    from blackrenderer.font import BlackRendererFont
+
+    path = Path(__file__).resolve().parent.parent / "src" / "Druk.Fonts.Emoji" / "Fonts" / "NotoColorEmoji.ttf"
+    skias, shaper, problems, off = BlackRendererFont(path), hb.Font(hb.Face(hb.Blob.from_file_path(str(path)))), [], []
+    everywhere = skia.PathBuilder()
+    everywhere.addRect(skia.Rect.MakeLTRB(-1e4, -1e4, 1e4, 1e4))
+    everywhere = SimpleNamespace(path=everywhere.detach())
+
+    class Canvas(SkiaCanvas):  # blackrenderer knows of no paint without an outline
+        def drawPathSolid(self, path, *rest):
+            super().drawPathSolid(path or everywhere, *rest)
+
+        def drawPathLinearGradient(self, path, *rest):
+            super().drawPathLinearGradient(path or everywhere, *rest)
+
+        def drawPathRadialGradient(self, path, *rest):
+            super().drawPathRadialGradient(path or everywhere, *rest)
+
+    pdf = pypdfium2.PdfDocument(str(file))
+    for page, line in zip(pdf, file.with_suffix(".txt").read_text("ascii").splitlines()):
+        text = "".join(chr(int(code, 16)) for code in line.split())
+        buffer = hb.Buffer()
+        buffer.add_str(text)
+        buffer.guess_segment_properties()
+        hb.shape(shaper, buffer)
+        if len(buffer.glyph_infos) != 1:
+            problems.append(f"emoji: {line}: {len(buffer.glyph_infos)} glyphs for HarfBuzz")
+            continue
+        words = page.get_textpage()
+        if words.get_text_range().strip().replace("\ufe0f", "") != text.replace("\ufe0f", ""):
+            problems.append(f"emoji: {line}: PDFium reads {words.get_text_range()!r}")
+        ours = numpy.asarray(page.render(scale=2, rev_byteorder=True).to_pil().convert("RGB")).astype(int)
+        x, y = ctypes.c_double(), ctypes.c_double()
+        pypdfium2.raw.FPDFText_GetCharOrigin(words, 0, ctypes.byref(x), ctypes.byref(y))
+        height, width = ours.shape[:2]
+        surface = skia.Surface(width, height)
+        surface.getCanvas().clear(skia.ColorWHITE)
+        canvas = Canvas(surface.getCanvas())
+        with canvas.savedState():
+            canvas.translate(2 * x.value, height - 2 * y.value)
+            canvas.scale(128 / skias.unitsPerEm, -128 / skias.unitsPerEm)
+            skias.drawGlyph(skias.glyphNames[buffer.glyph_infos[0].codepoint], canvas)
+        wanted = numpy.asarray(surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType))[:, :, :3].astype(int)
+        # Of the picture, how much has another colour. Along thin lines two programs always differ a little.
+        share = (numpy.abs(ours - wanted).max(axis=2) > 48).sum() / max(1, ((255 - wanted).max(axis=2) > 8).sum())
+        off.append(share)
+        if share > 0.07:
+            problems.append(f"emoji: {line}: Skia draws something else, {share:.1%} of the picture")
+    if off and numpy.median(off) > 0.005:
+        problems.append(f"emoji: {file.name}: {numpy.median(off):.2%} of an ordinary picture is off")
+    return problems
+
+
+def formulas(file):
+    """A file with one formula on a page: PDFium finds every letter where Druk put it, and ziamath, with the same font, puts signs at the same height and in the same size."""
+    import ctypes
+    from unicodedata import combining, normalize
+    from xml.etree import ElementTree
+
+    import pypdfium2
+    import ziamath
+    from ziamath import drawable
+
+    font = Path(__file__).resolve().parent.parent / "src" / "Druk.Math" / "Fonts" / "DrukMath.otf"
+    # Where the two differ, Druk does what the font or The TeXbook says and ziamath does not.
+    excused = {
+        r"\sqrt{x}": "what a root is too high is shared between above and below", r"\sqrt[3]{x}": "the same, and a degree is as small as a script of a script",
+        r"\sqrt{\frac{a}{b}}": "RadicalDisplayStyleVerticalGap asks for a larger root", r"\sum_{i=1}^{n} i": "UpperLimitBaselineRiseMin; beside the sign in text", r"\lim_{x\to 0} x": "LowerLimitBaselineDropMin",
+        r"\int_0^1 x": "SuperscriptBaselineDropMax, and beside the sign in text", r"\int_a^b f(x)\,dx": "the same", r"\left(\frac{a}{b}\right)": "brackets may be a little lower than what they hold",
+        r"\left[\frac{\frac{a}{b}}{c}\right]": "the same", r"\hat{x}": "a combining accent instead of a sign of its own", r"\bar{A}": "the same", r"\vec{F}": "the same", r"\hat{i}": "the same",
+        r"\binom{n}{k}": "StackTopDisplayStyleShiftUp", r"\begin{matrix}a&b\\c&d\end{matrix}": "nothing says how far apart rows are", r"x^{\frac{a}{b}}": "SuperscriptBottomMin counts from the bottom of the whole script",
+        r"(x+y)^n": "a script of a bracket that is one letter stands as with any letter",
+    }
+    small = {r"\frac{a}{b}", r"\frac{x+1}{y_1}", r"\frac12"}  # ziamath sets parts of a fraction in text as large as the text
+
+    seen = []
+
+    def glyph(self, x, y, svg):
+        if not self.phantom and self.char.strip():
+            seen.append((normalize("NFKC", self.char), -y, self.size))
+        return x + self.funit_to_points(self.glyph.advance()), y
+
+    def line(self, x, y, svg):
+        return x + self.length, y
+
+    drawable.Glyph.draw, drawable.HLine.draw = glyph, line
+    problems, compared = [], 0
+    for page, one in zip(pypdfium2.PdfDocument(str(file)), json.loads(file.with_suffix(".json").read_text("utf-8")), strict=True):
+        source = one["Source"]
+        signs = [sign for sign in one["Signs"] if sign[1]]
+        words = page.get_textpage()
+        x, y = ctypes.c_double(), ctypes.c_double()
+        places = []
+        for i in range(words.count_chars()):
+            letter = pypdfium2.raw.FPDFText_GetUnicode(words, i)
+            if 0xDC00 <= letter < 0xE000 and places:  # PDFium counts the letters of formulas as two
+                places[-1] = ((places[-1][0] + chr(letter)).encode("utf-16", "surrogatepass").decode("utf-16", "replace"), *places[-1][1:])
+            elif letter > 32 and not pypdfium2.raw.FPDFText_IsGenerated(words, i):
+                pypdfium2.raw.FPDFText_GetCharOrigin(words, i, ctypes.byref(x), ctypes.byref(y))
+                places.append((chr(letter), x.value, y.value))
+        wanted = [(means, across, up) for means, _, across, up, *_ in signs if means.strip()]
+        # An accent stands over its letter, and PDFium may read it one letter later.
+        wanted, places = (sorted(every, key=lambda one: combining(one[0]) > 0) for every in (wanted, places))
+        if [place[0] for place in places] != [sign[0] for sign in wanted]:
+            problems.append(f"formula: {source}: PDFium reads {''.join(place[0] for place in places)!r}, not {''.join(sign[0] for sign in wanted)!r}")
+        elif places:
+            aside, over = places[0][1] - wanted[0][1], places[0][2] - wanted[0][2]
+            if most := max(max(abs(place[1] - sign[1] - aside), abs(place[2] - sign[2] - over)) for place, sign in zip(places, wanted)):
+                if most > 0.06:
+                    problems.append(f"formula: {source}: a letter is {most:.2f} points away from its place in a formula of 100")
+        if source in excused or one["InText"] and source in small or file.stem[0] != "0":
+            continue
+        seen.clear()
+        ziamath.Math.fromlatex(source, size=100, font=str(font), inline=one["InText"]).node.draw(0, 0, ElementTree.Element("svg"))
+        left = list(seen)
+        compared += 1
+        for means, _, _, up, size, _ in signs:
+            means = normalize("NFKC", means)
+            other = next((sign for sign in left if sign[0] == means), None)
+            if other is None:
+                problems.append(f"formula: {source}: ziamath has no {means!r}")
+                continue
+            left.remove(other)
+            if abs(other[1] - up) > 2.5 or abs(other[2] - size) > 0.1 and not (abs(size - 55) < 0.1 and abs(other[2] - 49) < 0.1):  # it makes a script of a script 0.7 of 0.7, and the font says 0.55
+                problems.append(f"formula: {source}: {means!r} at {up:.1f} of size {size:.0f}, for ziamath at {other[1]:.1f} of size {other[2]:.0f}")
+        if left:
+            problems.append(f"formula: {source}: ziamath has {''.join(sign[0] for sign in left)!r} as well")
+    if file.stem[0] == "0" and compared < 20:
+        problems.append(f"formula: only {compared} compared with ziamath")
+    return problems
+
+
+def measures(file):
+    """All that Druk has read from the table MATH, against what HarfBuzz reads there."""
+    import uharfbuzz as hb
+
+    path = Path(__file__).resolve().parent.parent / "src" / "Druk.Math" / "Fonts" / "DrukMath.otf"
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+    ours, problems = json.loads(file.read_text("utf-8")), []
+
+    def same(what, one, other):
+        if one != other:
+            problems.append(f"table MATH: {what}: {one}, for HarfBuzz {other}")
+
+    every = [hb.ot_math_get_constant(font, one) for one in hb.OTMathConstant]
+    same("constants", ours["Constants"], every[4:-1])
+    same("scales", [round(100 * ours[one]) for one in ("ScriptScale", "SmallestScale", "DegreeRise")], [every[0], every[1], every[-1]])
+    same("the least height of a sum", ours["LeastOperator"], every[3])
+    same("overlap", ours["LeastOverlap"], hb.ot_math_get_min_connector_overlap(font, "ttb"))
+    corners = (hb.OTMathKern.TOP_RIGHT, hb.OTMathKern.TOP_LEFT, hb.OTMathKern.BOTTOM_RIGHT, hb.OTMathKern.BOTTOM_LEFT)
+    for number, glyph in enumerate(ours["Glyphs"]):
+        same(f"slant of {number}", glyph["Slant"] or 0, hb.ot_math_get_glyph_italics_correction(font, number))
+        if glyph["Hook"] is not None:  # HarfBuzz answers with half the width where the font says nothing
+            same(f"hook of {number}", glyph["Hook"], hb.ot_math_get_glyph_top_accent_attachment(font, number))
+        for way, sizes, parts in (("ttb", "Up", "PartsUp"), ("ltr", "Across", "PartsAcross")):
+            same(f"sizes of {number}", glyph[sizes], [[one.glyph, one.advance] for one in hb.ot_math_get_glyph_variants(font, number, way)])
+            found = hb.ot_math_get_glyph_assembly(font, number, way)
+            same(f"parts of {number}", glyph[parts], [[one.glyph, one.start_connector_length, one.end_connector_length, one.full_advance, int(one.flags) & 1] for one in found[0]])
+        for corner, kerns in zip(corners, glyph["Kerns"]):
+            same(f"kerning of {number}", kerns, [hb.ot_math_get_glyph_kerning(font, number, corner, height * 70) for height in range(-6, 14)])
+    return problems
+
+
+def pages(file):
+    """Pages as SVG, drawn by resvg, against the PDF of the same document drawn by PDFium. Then what else is wrong with them, and how much the worst one differs."""
+    import io
+    from xml.etree import ElementTree
+
+    import pypdfium2
+    import resvg_py
+    from PIL import Image
+
+    problems, worst = [], (0, 0, "")
+    pdf = pypdfium2.PdfDocument(file)
+    drawings = sorted(file.parent.glob(glob.escape(file.stem) + ".*.svg"), key=lambda one: int(one.stem.rsplit(".", 1)[1]))
+    if not drawings or len(drawings) < min(12, len(pdf)):
+        problems.append(f"svg: {file.name}: {len(drawings)} pages of {len(pdf)}")
+    for one in drawings:
+        page = pdf[int(one.stem.rsplit(".", 1)[1]) - 1]
+        said = one.read_text("utf-8")
+        for element in ElementTree.fromstring(said).iter():
+            leads = [value for name, value in element.attrib.items() if name.endswith("href")]
+            if element.tag.split("}")[1] in ("script", "style", "foreignObject") or any(name.startswith("on") for name in element.attrib):
+                problems.append(f"svg: {one.name}: has {element.tag}")
+            if not element.tag.endswith("}a") and any(not lead.startswith(("#", "data:image/png;base64,", "data:image/jpeg;base64,")) for lead in leads):
+                problems.append(f"svg: {one.name}: leads to {leads}")
+        # PDFium moves the edges of boxes to whole pixels, so there have to be many of those. But every program enlarges a picture in its own way, so those stay as they are.
+        zoom = 1 if one.name.startswith("picture-") else max(4, min(8, 400 / max(page.get_size())))
+        wanted = page.render(scale=zoom).to_pil().convert("RGB")
+        # PDFium stretches a page to whole pixels, and so must resvg.
+        stretched = re.sub(r' width="[\d.]+pt" height="[\d.]+pt"', f' width="{wanted.width}" height="{wanted.height}" preserveAspectRatio="none"', said, count=1)
+        try:
+            answer = bytes(resvg_py.svg_to_bytes(svg_string=stretched, background="white", skip_system_fonts=True))
+        except ValueError as problem:
+            problems.append(f"svg: {one.name}: resvg says {problem}")
+            continue
+        with Image.open(io.BytesIO(answer)) as image:
+            drawn = image.convert("RGB")
+        if drawn.size != wanted.size:
+            problems.append(f"svg: {one.name}: {drawn.size} not {wanted.size}")
+            continue
+        part, most = nearly(drawn, wanted)
+        worst = max(worst, (part, most, one.name))
+        # In some drawings the two do not agree on dashes and points without a length. Elsewhere not even one point may be off.
+        if part > (0.012 if one.name.startswith("drawing-") else 0):
+            problems.append(f"svg: {one.name}: differs in {part:.3%}, at most by {most:.0f}")
+    return problems, worst, len(drawings)
+
+
+def apart(answers):
+    """The problems of all documents drawn as SVG, and at the end how far the two are from each other."""
+    total, all_worst = 0, []
+    for problems, worst, count in answers:
+        total += count
+        all_worst.append(worst)
+        yield problems
+    if all_worst := sorted(all_worst, reverse=True):
+        print(f"{total} pages as SVG; the documents that differ most: " + ", ".join(f"{name} in {part:.3%} by {most:.0f}" for part, most, name in all_worst[:4]))
 
 
 def picture(job):
@@ -210,25 +838,219 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "text", "kerning", "codes", "pictures"):
+    for group in ("samples", "attached", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
         if not wanted or there != wanted:
             problems.append(f"missing: {group}: {there} files, {wanted or 'none'} promised")
     if not os.environ.get("MUSTANG"):
-        problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoice")
+        problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoices")
+    if not os.environ.get("SOFFICE"):
+        problems.append("missing: SOFFICE is not set, so nobody has opened the Word files")
+    if not os.environ.get("DRUK_EMOJI"):
+        problems.append("missing: DRUK_EMOJI is not set, so nobody has looked at the emoji")
+    if not os.environ.get("DSS"):
+        problems.append("missing: DSS is not set, so nobody has said what level the signatures have")
     if pictures is None:
         problems.append("missing: the folder of pictures was not named")
     else:
         said = folder / "pictures" / "said.txt"
         told = {line.split("\t")[0] for line in said.read_text("utf-8").splitlines()} if said.exists() else set()
         problems += [f"missing: picture: {one.name}" for one in sorted(pictures.iterdir()) if one.suffix in (".png", ".jpg") and one.name not in told]
+    if not os.environ.get("DRUK_DRAWINGS"):
+        problems.append("missing: DRUK_DRAWINGS is not set, so nobody has looked at the drawings")
+    elif (said := folder / "drawings" / "said.txt").exists():
+        lines = said.read_text("utf-8").splitlines()
+        fine = sum(line.endswith("\tfine") for line in lines)
+        print(f"{fine} SVG files drawn, {len(lines) - fine} refused")
+        if fine == 0:
+            problems.append("missing: not one SVG file was drawn")
     if fonts is None:
         problems.append("missing: DRUK_FONTS is not set, so nobody has compared the kerning")
     else:
-        problems += [f"missing: font: {one.name}" for one in sorted(fonts.glob("*.ttf")) if not (folder / "kerning" / f"{one.stem}.txt").exists()]
+        problems += [f"missing: font: {one.name}" for one in sorted(fonts.iterdir()) if one.suffix in (".ttf", ".otf") and not (folder / "kerning" / f"{one.name}.txt").exists()]
+        problems += [f"missing: font: none of the kind {kind}" for kind in (".ttf", ".otf") if not any(fonts.glob("*" + kind))]
     return problems
+
+
+def locked(file):
+    """A file with a password must not open without it, and with it hold what the open one does. OpenSSL, GnuTLS, Poppler's own code and PDFium's do the deciphering."""
+    import pikepdf
+    import pypdfium2
+
+    password, problems = file.with_suffix(".txt").read_text("utf-8-sig"), []
+    for wrong in ("", password + "x" if len(password.encode()) < 127 else "x"):
+        try:
+            pikepdf.open(file, password=wrong)
+            problems.append(f"password: {file.name}: opens with {wrong!r}")
+        except pikepdf.PasswordError:
+            pass
+    with pikepdf.open(file, password=password) as ours, pikepdf.open(file.with_suffix(".open")) as plain:
+        if ours.encryption.R != 6 or "aesv3" not in str(ours.encryption.stream_method).lower():
+            problems.append(f"password: {file.name}: {ours.encryption}")
+
+        def contents(pdf):
+            return [one.read_raw_bytes() for one in pdf.objects if isinstance(one, pikepdf.Stream) and one.get("/Type") not in ("/ObjStm", "/XRef", "/Metadata")]
+
+        if sorted(contents(ours)) != sorted(contents(plain)) or str(ours.docinfo.get("/Title")) != str(plain.docinfo.get("/Title")):
+            problems.append(f"password: {file.name}: is not what the open one is")
+        if ours.check_pdf_syntax():
+            problems.append(f"password: {file.name}: {ours.check_pdf_syntax()[:3]}")
+    # pdftotext takes no more than 32 bytes of a password, whoever locked the file.
+    texts = [subprocess.run(["pdftotext", "-upw", password, str(one), "-"], capture_output=True) for one in (file, file.with_suffix(".open")) if len(password.encode()) <= 32]
+    if texts and (texts[0].returncode or texts[0].stderr or texts[0].stdout != texts[1].stdout):
+        problems.append(f"password: {file.name}: Poppler: {texts[0].stderr[:200]}")
+    drawn = [pypdfium2.PdfDocument(str(one), password=key)[0].render(scale=0.5).to_numpy().tobytes() for one, key in ((file, password), (file.with_suffix(".open"), None))]
+    if drawn[0] != drawn[1]:
+        problems.append(f"password: {file.name}: PDFium draws something else")
+    return problems
+
+
+def signed(file):
+    """What Poppler, OpenSSL and pyHanko say about the signatures in a file, and that they notice a changed byte."""
+    import io
+    import logging
+    import warnings
+
+    warnings.filterwarnings("ignore", message="DSA is deprecated")  # said by what pyHanko is made of
+    from asn1crypto import core, crl
+    from pyhanko.keys import load_cert_from_pemder
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
+
+    logging.getLogger("pyhanko").setLevel(logging.CRITICAL)  # it is asked for changes below
+    wanted, data = json.loads(file.with_suffix(".json").read_text("utf-8")), file.read_bytes()
+    given = next(one for one in file.parents if (one / "root.pem").exists())
+    key = ["-upw", wanted["password"]] if wanted["password"] else []
+    problems = []
+
+    def poppler(path):
+        said = run("pdfsig", "-nocert", *key, path)[1]
+        return re.split(r"^Signature #\d+:$", said, flags=re.M)[1:]
+
+    found = poppler(file)
+    if len(found) != len(wanted["signatures"]):
+        problems.append(f"{len(found)} signatures for Poppler")
+    for number, (said, one) in enumerate(zip(found, wanted["signatures"]), 1):
+        whole = "Total document signed" if number == len(found) else "Not total document signed"
+        for line in ("Signature is Valid.", "Signature Type: ETSI.CAdES.detached", f"Signature Field Name: Signature{number}", f"full Distinguished Name: {one['signer'].replace(', ', ',')}", f"- {whole}"):
+            if line not in said:
+                problems.append(f"Poppler does not say '{line}' of signature {number}")
+
+    # The bytes at the start are only there to say that the file is not text, so the file stays readable.
+    changed = data[:12] + bytes([data[12] ^ 1]) + data[13:]
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        for number, match in enumerate(re.finditer(rb"/ByteRange \[0 (\d+) (\d+) (\d+) *\] /Contents <([0-9A-F]+)>", data), 1):
+            before, after, rest = map(int, match.groups()[:3])
+            (folder / "cms").write_bytes(core.Any.load(bytes.fromhex(match[4].decode())).dump())
+            for name, content in (("fine", data), ("changed", changed)):
+                (folder / "content").write_bytes(content[:before] + content[after:after + rest])
+                code, said = run("openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", folder / "cms", "-content", folder / "content", "-CAfile", given / "root.pem", "-purpose", "any", "-out", os.devnull)
+                if (code == 0) != (name == "fine"):
+                    problems.append(f"OpenSSL: signature {number}, {name}: {code} {said[-200:]}")
+        if number != len(wanted["signatures"]):
+            problems.append(f"{number} signatures for OpenSSL")
+        (folder / "changed.pdf").write_bytes(changed)
+        if any("Signature is Valid" in said for said in poppler(folder / "changed.pdf")):
+            problems.append("Poppler passes a changed file")
+
+    trust = {"trust_roots": [load_cert_from_pemder(given / "root.pem")], "crls": [crl.CertificateList.load((given / f"{name}.crl").read_bytes()) for name in ("root", "issuer")], "revocation_mode": "require", "allow_fetching": False}
+    for content in (data, changed):
+        reader = PdfFileReader(io.BytesIO(content))
+        if wanted["password"]:
+            reader.decrypt(wanted["password"])
+        every = reader.embedded_signatures
+        if len(every) != len(wanted["signatures"]):
+            problems.append(f"{len(every)} signatures for pyHanko")
+        for number, (ours, one) in enumerate(zip(every, wanted["signatures"]), 1):
+            status = validate_pdf_signature(ours, ValidationContext(**trust), ValidationContext(**trust))
+            if content is changed:
+                if status.intact or status.bottom_line:
+                    problems.append("pyHanko passes a changed file")
+                continue
+            # It knows no way to add a tag for a field, so an accessible file may only have signatures in places that were kept for them.
+            fine = status.intact and status.valid and status.trusted if one["retagged"] else status.bottom_line
+            if not fine or status.coverage.name != ("ENTIRE_FILE" if number == len(every) else "ENTIRE_REVISION"):
+                problems.append(f"pyHanko: signature {number}: {status.summary()} {status.coverage}")
+            if one["stamped"] != (status.timestamp_validity is not None) or one["stamped"] and not (status.timestamp_validity.valid and status.timestamp_validity.intact and status.timestamp_validity.trusted):
+                problems.append(f"pyHanko: signature {number}: time stamp: {status.timestamp_validity}")
+            told = ours.sig_object
+            said = [str(told[f"/{name}"]) if f"/{name}" in told else None for name in ("Name", "Reason", "Location", "ContactInfo")]
+            if said != [one[name] for name in ("Name", "Reason", "Location", "Contact")]:
+                problems.append(f"pyHanko: signature {number}: {said}")
+            when = ours.self_reported_timestamp
+            if (when and int(when.timestamp())) != one["time"]:
+                problems.append(f"pyHanko: signature {number}: {when}")
+            level = ours.docmdp_level
+            if (level and level.value) != one["certify"]:
+                problems.append(f"pyHanko: signature {number}: certified as {level}")
+            attributes = sorted(attribute["type"].native for attribute in ours.signer_info["signed_attrs"])
+            if attributes != ["content_type", "message_digest", "signing_certificate_v2"] or "/Cert" in told or len(ours.signed_data["certificates"]) != 2:
+                problems.append(f"pyHanko: signature {number}: {attributes} and {len(ours.signed_data['certificates'])} certificates")
+    return [f"signed: {file.name}: {problem}" for problem in problems]
+
+
+def levels(folder, files):
+    """What the validator of the European Commission calls the signatures. It takes them all at once, because Java starts slowly."""
+    wanted = {str(file): json.loads(file.with_suffix(".json").read_text("utf-8")) for file in files}
+    with tempfile.TemporaryDirectory() as place:
+        listing = Path(place) / "files.txt"
+        listing.write_text("".join(f"{file}\t{about['password'] or ''}\n" for file, about in wanted.items()), "utf-8")
+        code, said = run("java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-cp", os.environ["DSS"], Path(__file__).parent / "Dss.java", folder, listing)
+    problems = [f"DSS: {code} {said[-500:]}"] if code else []
+    answers = {}
+    for line in said.splitlines():
+        if len(parts := line.split("\t")) == 5:
+            answers.setdefault(parts[0], []).append(parts[1:])
+    for file, about in wanted.items():
+        # Without a time it is no baseline signature, and DSS passes no judgement for that reason alone: Druk leaves that to whoever signs.
+        right = [("PAdES-BASELINE-T" if one["stamped"] else "PAdES-BASELINE-B" if one["time"] else "PAdES-BES") for one in about["signatures"]]
+        found = answers.get(file, [])
+        # It warns about a signature in a place that was kept for it in an accessible file, though that is what such places are for, and still passes all of them.
+        warned = [any(later["filled"] for later in about["signatures"][number + 1:]) for number in range(len(about["signatures"]))]
+        held = ["TOTAL_PASSED" if one["time"] else "INDETERMINATE SIG_CONSTRAINTS_FAILURE" for one in about["signatures"]]
+        lacks = [("'signing-time' is not present" in one[2]) == (one[1] != "TOTAL_PASSED") for one in found]
+        if [one[0] for one in found] != right or [one[1] for one in found] != held or not all(lacks) or any(one[3] != "[]" and not later for one, later in zip(found, warned)):
+            problems.append(f"DSS: {Path(file).name}: {found}")
+    return problems
+
+
+def hyphens(listing):
+    """Words that another program divides elsewhere, given the same patterns."""
+    import pyphen
+
+    patterns, exceptions = (Path(__file__).parent.parent / "src/Druk.Hyphenation/Patterns" / listing.name).read_text("utf-8").split("\n=\n")
+    known = {word.replace("-", "") for word in exceptions.split()}
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "patterns.dic"
+        file.write_text("UTF-8\n" + patterns + "\n", "utf-8")
+        other = pyphen.Pyphen(filename=file, left=2, right=3 if listing.stem in ("en-gb", "en-us", "pt", "sk") else 2)
+        pairs = [line.split(" ") for line in listing.read_text("utf-8-sig").splitlines()]
+        return [f"hyphens: {listing.stem}: {theirs} became {ours}" for word, ours in pairs if word not in known and (theirs := other.inserted(word)) != ours][:5]
+
+
+def marked(listing):
+    """
+    Markdown that the reader of GitHub takes for something else. Up to one text in fifty is not counted, because these are peculiar to it: a box of a nested list that
+    begins in the line of the outer one is text, a box is checked when [x] stands anywhere in the line, HTML may end a paragraph that goes on lazily, a line under
+    nothing but names of links is text, and struck-out text ends at the nearest tildes even when there are fewer of them.
+    """
+    import cmarkgfm
+    from cmarkgfm.cmark import Options
+
+    def plain(html):
+        html = re.sub(r'<pre lang="(.*?)"><code>', r'<pre><code class="language-\1">', html)
+        html = re.sub(r'<input type="checkbox" (checked="" )?disabled="" /> ', lambda found: "[x] " if found[1] else "[ ] ", html)
+        html = re.sub(r'alt="([^"]*)"', lambda found: 'alt="' + " ".join(re.sub("<.*?>|&lt;.*?&gt;", "", found[1]).split()) + '"', html)
+        return re.sub("\n+", "\n", re.sub(r" *(</li>|\n)", r"\1", html)).strip()
+
+    texts = json.loads(listing.read_text("utf-8"))
+    other = [(said, html) for said, html in texts if plain(cmarkgfm.github_flavored_markdown_to_html(said, options=Options.CMARK_OPT_UNSAFE)) != plain(html)]
+    if len(texts) < 5000 or len(other) * 50 > len(texts):
+        return [f"markdown: {listing.name}: {len(other)} of {len(texts)} texts differ, such as {min(other, key=lambda one: len(one[0]))}"]
 
 
 def main():
@@ -237,7 +1059,7 @@ def main():
     fonts = Path(os.environ["DRUK_FONTS"]) if os.environ.get("DRUK_FONTS") else None
     partial = "--part" in sys.argv
     problems = [] if partial else missing(folder, pictures, fonts)
-    every = sorted(folder.rglob("*.pdf"))
+    every = sorted(file for file in folder.rglob("*.pdf") if file.parent.name not in ("locked", "svg"))
     with ThreadPoolExecutor(WORKERS) as threads, ProcessPoolExecutor(WORKERS, get_context("spawn")) as processes:
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
         texts = sorted((folder / "text").glob("*.pdf"))
@@ -247,16 +1069,57 @@ def main():
         holders = sorted((folder / "attached").glob("*.pdf"))
         jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
         if os.environ.get("MUSTANG"):
-            invoices = [file for file in holders if file.stem.startswith("electronic")]
-            jobs.append(("electronic invoice", threads.map(invoice, invoices), len(invoices)))
+            printed = [file for file in holders if file.stem.startswith("electronic")] + sorted((folder / "invoices").glob("*.pdf"))
+            jobs.append(("electronic invoices", threads.map(invoice, printed), len(printed)))
+            data = sorted(one for one in (folder / "invoices").glob("*") if one.is_dir())
+            jobs.append(("folders with the data of invoices", threads.map(invoices, data), len(data)))
+        payable = sorted((folder / "invoices").glob("*.pdf"))
+        jobs.append(("invoices with their codes for transfers", processes.map(transfers, payable), len(payable)))
+        words = sorted((folder / "docx").glob("*.docx"))
+        if os.environ.get("SOFFICE"):
+            compared = [file for file in words if file.stem.startswith(("text-", "random-"))]
+            jobs.append(("Word files printed", threads.submit(office, compared) if compared else [], len(compared)))
+        if not partial or find_spec("docx"):
+            described = [file for file in words if file.with_suffix(".json").exists()]
+            jobs.append(("Word files read", threads.map(word, described), len(described)))
         codes = sorted((folder / "codes").glob("*.txt"))
         jobs.append(("QR codes", processes.map(code, codes, chunksize=8), len(codes)))
+        bars = sorted((folder / "barcodes").glob("*.txt"))
+        jobs.append(("kinds of barcodes", processes.map(barcodes, bars), len(bars)))
+        if os.environ.get("DRUK_DRAWINGS"):
+            drawings = sorted((folder / "drawings").glob("*.pdf"))
+            jobs.append(("files with fifty drawings each", processes.map(drawing, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in drawings]), len(drawings)))
+            inside = sorted((folder / "drawings").glob("*.docx"))
+            jobs.append(("Word files with drawings", processes.map(sketches, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in inside]), len(inside)))
+        vectors = sorted((folder / "svg").glob("*.pdf"))
+        jobs.append(("documents as SVG", apart(processes.map(pages, vectors, chunksize=4)), len(vectors)))
+        smileys = sorted((folder / "emoji").glob("*.pdf"))
+        jobs.append(("files with 200 emoji each", processes.map(emoji, smileys), len(smileys)))
+        written = sorted((folder / "math").glob("*.pdf"))
+        if not partial or find_spec("ziamath"):
+            jobs.append(("files with formulas", processes.map(formulas, written), len(written)))
+        tables = sorted((folder / "math").glob("table.json"))
+        jobs.append(("table for formulas", processes.map(measures, tables), len(tables)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
+        closed = sorted((folder / "locked").glob("*.pdf"))
+        jobs.append(("files with a password", processes.map(locked, closed), len(closed)))
+        signatures = sorted((folder / "signed").rglob("*.pdf"))
+        if not partial or find_spec("pyhanko"):
+            jobs.append(("signed files", processes.map(signed, signatures), len(signatures)))
+        if os.environ.get("DSS"):
+            jobs.append(("signed files by their level", threads.submit(levels, folder / "signed", signatures) if signatures else [], len(signatures)))
+        divided = sorted((folder / "hyphens").glob("*.txt"))
+        jobs.append(("languages to divide words in", processes.map(hyphens, divided), len(divided)))
+        if not partial or find_spec("cmarkgfm"):
+            texts = sorted((folder / "markdown").glob("*.json"))
+            jobs.append(("times 5000 texts in Markdown", processes.map(marked, texts), len(texts)))
         listings = sorted((folder / "kerning").glob("*.txt")) if fonts else []
         jobs.append(("fonts", processes.map(kerning, [(listing, fonts) for listing in listings]), len(listings)))
         if pictures is not None:
             drawn = sorted((folder / "pictures").glob("*.pdf"))
+            shown = [file for file in words if file.stem == "pictures"]
+            jobs.append(("Word file with pictures", processes.map(figures, [(file, pictures) for file in shown]), len(shown)))
             jobs.append(("pictures", processes.map(picture, [(file, pictures / file.stem) for file in drawn], chunksize=8), len(drawn)))
         for flavour in ("2b", "2u", "2a", "3b", "3u", "3a", "ua1"):
             files = [file for file in every if file.stem.endswith(("PdfA2a", "PdfA3a") if flavour == "ua1" else "PdfA" + flavour) or (file.parent.name, flavour) in (("pictures", "2b"), ("text", "2u"))]

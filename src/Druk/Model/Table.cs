@@ -20,6 +20,16 @@ public sealed record Table : Block
     /// <summary>The rows.</summary>
     public IReadOnlyList<TableRow> Rows { get; init => field = Fixed<TableRow>.Of(value); } = Fixed<TableRow>.Empty;
 
+    /// <summary>
+    /// Makes the rows at the bottom of every page the table is on, such as the sum of the page, what is carried from the pages before and the total. It is told which
+    /// rows are on the page, and may give others for the last one:
+    /// <code>
+    /// Footer = part => [new(part.IsLast ? "Total" : "Carried forward", Money(items[part.SoFar].Sum(item => item.Price)))]
+    /// </code>
+    /// It is called several times for a page, so it must give the same for the same part.
+    /// </summary>
+    public Func<TablePart, IReadOnlyList<TableRow>>? Footer { get; init; }
+
     /// <summary>Room around the contents of a cell.</summary>
     public Sides Padding { get; init; } = new(4, 3);
 
@@ -35,6 +45,9 @@ public sealed record Table : Block
     /// <summary>A line under the header.</summary>
     public Line? HeaderLine { get; init; }
 
+    /// <summary>A line above the footer.</summary>
+    public Line? FooterLine { get; init; }
+
     /// <summary>A line above the table, and again at the top of every page it goes over to.</summary>
     public Line? TopLine { get; init; }
 
@@ -46,6 +59,12 @@ public sealed record Table : Block
 
     /// <summary>The look of text in the header. Bold unless set.</summary>
     public TextStyle HeaderStyle { get; init; } = TextStyle.Strong;
+
+    /// <summary>The colour behind the footer.</summary>
+    public Colour? FooterBackground { get; init; }
+
+    /// <summary>The look of text in the footer. Bold unless set.</summary>
+    public TextStyle FooterStyle { get; init; } = TextStyle.Strong;
 
     /// <summary>The colour behind every second row.</summary>
     public Colour? Stripe { get; init; }
@@ -61,6 +80,12 @@ public sealed record TableColumn(Width Width, Align Align = Align.Left)
 {
     /// <summary>Whether its cells say what their rows are about, as a column of names does. It changes nothing on the page; in a file that is <see cref="PdfOptions.Accessible"/> they are read together with the other cells of the row.</summary>
     public bool NamesRows { get; init; }
+
+    /// <summary>
+    /// The character that numbers below the header stand with one under another, such as a decimal comma: 12 over 3,5 over 0,125. A number without it ends where it
+    /// would stand, and what follows the number, such as a unit, comes after that. It is looked for in cells of plain text that set no <see cref="Cell.Align"/>.
+    /// </summary>
+    public char? LineUpAt { get; init; }
 
     /// <summary>The look of text in its cells below the header, where the row and the cell say nothing else.</summary>
     public TextStyle? Style { get; init; }
@@ -93,6 +118,12 @@ public sealed record TableRow
 
     /// <summary>A line above the row, as over a total.</summary>
     public Line? LineAbove { get; init; }
+
+    /// <summary>
+    /// Makes the row the heading of a group: of all the rows under it up to the next one with the same number or a smaller one. 1 is for groups, 2 for the parts of a group,
+    /// and so on; 0 is a plain row. A heading is never the last row on a page, and comes back at the top of every page that its group goes on to.
+    /// </summary>
+    public int GroupLevel { get; init; }
 
     /// <summary>Never the last row on a page.</summary>
     public bool KeepWithNext { get; init; }

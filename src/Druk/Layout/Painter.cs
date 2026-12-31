@@ -4,7 +4,7 @@ using Druk.Pdf;
 namespace Druk.Layout;
 
 /// <summary>Draws one page. Places are counted from the top left corner; the file counts from the bottom, and only this class knows.</summary>
-internal sealed class Painter(Resources resources, double pageHeight, ByteWriter operations, Structure? structure = null)
+internal sealed partial class Painter(Resources resources, double pageHeight, ByteWriter operations, Structure? structure = null)
 {
     /// <summary>What is not read aloud, as the file says it (ISO 32000-1, 14.8.2.2).</summary>
     public const string Header = "/Pagination /Subtype /Header", Footer = "/Pagination /Subtype /Footer", Watermark = "/Pagination /Subtype /Watermark", Repeated = "/Pagination", Looks = "/Layout";
@@ -13,9 +13,12 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     private static readonly State Fresh = new(null, null, 1, null, 0, 1);
 
+    private static readonly Colour[] Shades = [new(214, 40, 57), new(25, 103, 210), new(24, 128, 56), new(196, 98, 0)];
+
     private readonly ByteWriter _ops = operations;
     private readonly Stack<State> _saved = [];
     private State _state = Fresh;
+    private int _depth; // how many blocks what is being drawn stands in
     private Tag? _tag; // whose the text is that is being drawn
     private string? _aside; // or why it is nobody's
     private object? _open; // what the last marked piece of the page belongs to: a tag or a reason
@@ -23,8 +26,11 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
     /// <summary>Areas that open something, as left, top, right and bottom, and the element of the link when the file has tags.</summary>
     public List<(Sides Area, Lead Lead, Tag? Tag)> Links { get; } = [];
 
-    /// <summary>Blocks that start on this page and have a name or a bookmark, with their distance from the top.</summary>
-    public List<(Box Box, double Top)> Starts { get; } = [];
+    /// <summary>Blocks on this page that have a name or a bookmark, and where they stand.</summary>
+    public List<(Box Box, double Left, double Top)> Marked { get; } = [];
+
+    /// <summary>Whether a line goes around every block.</summary>
+    public bool ShowBlocks { get; init; }
 
     /// <summary>Whether something on the page can be seen through.</summary>
     public bool Transparent { get; private set; }
@@ -36,12 +42,18 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     public void Place(Box box, double x, double y)
     {
-        if (box.Id is not null || box.Bookmark is not null || box.Heading > 0) Starts.Add((box, y));
+        if (box.Marks is not null) Marked.Add((box, x, y));
         var before = _tag;
         _tag = box.Tag ?? before;
+        _depth++;
         box.Draw(this, x + box.Shift, y);
+        _depth--;
         _tag = before;
+        if (ShowBlocks && box.Marks is { } marks) Edges(x, y, marks.Width, box.Height);
     }
+
+    /// <summary>Its own method, because a lambda in <see cref="Place"/> would make an object for every box.</summary>
+    private void Edges(double x, double y, double width, double height) => Aside(Looks, () => Panel(x, y, width, height, 0, null, new(0.35, Shades[_depth % Shades.Length]), false, false));
 
     /// <summary>Draws something that is not part of what the document says, such as what comes back on every page.</summary>
     public void Aside(string reason, Action draw)
@@ -52,16 +64,38 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
         _aside = before;
     }
 
-    /// <summary>Text from here on belongs to a link, until <see cref="EndLink"/> gets back what this returns.</summary>
+    /// <summary>Text from here on belongs to a link, until <see cref="End"/> gets back what this returns.</summary>
     public Tag? StartLink(Lead lead, Sides area)
     {
         var before = _tag;
-        if (structure is not null) _tag = before is null ? structure.Edge(lead) : _aside is null ? before.Link(lead) : before.Again(lead);
+        if (structure is not null)
+        {
+            _tag = before is null ? structure.Edge(lead) : _aside is null ? before.Link(lead) : before.Again(lead);
+            if (lead.Note > 0 && _aside is null && before is not null) structure.StartNote(lead.Note, before);
+        }
         Links.Add((area, lead, structure is null ? null : _tag));
         return before;
     }
 
-    public void EndLink(Tag? before) => _tag = before;
+    /// <summary>Text from here on is in another language than the document, until <see cref="End"/> gets back what this returns.</summary>
+    public Tag? StartLanguage(string language)
+    {
+        var before = _tag;
+        if (_aside is null) _tag = before?.Span(language);
+        return before;
+    }
+
+    public void End(Tag? before) => _tag = before;
+
+    /// <summary>Draws a note at the bottom of the page. It is read where its number stands, and when it comes back on another page, not again.</summary>
+    public void Note(int number, bool again, Box box, double x, double y)
+    {
+        var before = _tag;
+        _tag = structure?.Note(number);
+        if (again) Aside(Repeated, () => Place(box, x, y));
+        else Place(box, x, y);
+        _tag = before;
+    }
 
     /// <summary>Ends the last marked piece of the page.</summary>
     public void Finish()
@@ -83,14 +117,43 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
     }
 
     /// <summary>Tells where on the page a picture is, once it is known.</summary>
-    private void Locate(double x, double y, double width, double height)
+    private void Locate(double x, double y, double width, double height, bool inLine = false)
     {
         if (_tag is { Kind: "Figure" } tag && IsRead)
-            tag.About += $" /A <</O /Layout /Placement /Block /BBox [{PdfFile.Number(x)} {PdfFile.Number(pageHeight - y - height)} {PdfFile.Number(x + width)} {PdfFile.Number(pageHeight - y)}]>>";
+            tag.About += $" /A <</O /Layout /Placement /{(inLine ? "Inline" : "Block")} /BBox [{PdfFile.Number(x)} {PdfFile.Number(pageHeight - y - height)} {PdfFile.Number(x + width)} {PdfFile.Number(pageHeight - y)}]>>";
     }
 
     /// <summary>One run of glyphs in one line. The place of each is worked out in full, so rounding in the file never adds up along the line.</summary>
     public void Glyphs(FontUse font, double size, Colour colour, double x, double baseline, ReadOnlySpan<Glyph> glyphs, double perSpace)
+    {
+        if (!font.Font.IsColoured) Letters(font, size, colour, x, baseline, glyphs, perSpace);
+        else Emblems(font, size, colour, x, baseline, glyphs, perSpace);
+    }
+
+    /// <summary>A run in which some glyphs are drawings. Their characters are there as well, not to be seen, but to be found, copied and read aloud.</summary>
+    private void Emblems(FontUse font, double size, Colour colour, double x, double baseline, ReadOnlySpan<Glyph> glyphs, double perSpace)
+    {
+        for (int from = 0, to; from < glyphs.Length; from = to)
+        {
+            double start = x, scale = size / font.Font.UnitsPerEm;
+            var drawn = Emblem(glyphs[from]) is not null;
+            for (to = from; to < glyphs.Length && Emblem(glyphs[to]) is not null == drawn; to++) x += Step(glyphs[to]);
+            Letters(font, size, colour, start, baseline, glyphs[from..to], perSpace, seen: !drawn);
+            for (var i = from; drawn && i < to; start += Step(glyphs[i]), i++)
+            {
+                if (Emblem(glyphs[i]) is not { Form: { Operations.Length: > 0 } form } emblem) continue;
+                Transparent |= form.Transparent;
+                Opacity(1);
+                _ops.Text("q ").Matrix(new Transform(scale, 0, 0, -scale, start + emblem.Left * scale, pageHeight - baseline + emblem.Top * scale)).Text(" cm /D").Int(resources.Drawing(form)).Text(" Do Q\n");
+            }
+        }
+
+        FontUse.Emblem? Emblem(in Glyph glyph) => glyph.Slot == 0 ? null : font.InColours(glyph.Slot, colour);
+
+        double Step(in Glyph glyph) => glyph.Advance + glyph.Kern + (glyph.Kind is GlyphKind.Space or GlyphKind.Held ? perSpace : 0);
+    }
+
+    private void Letters(FontUse font, double size, Colour colour, double x, double baseline, ReadOnlySpan<Glyph> glyphs, double perSpace, bool seen = true)
     {
         var any = false;
         foreach (ref readonly var glyph in glyphs) any |= glyph.Slot != 0;
@@ -102,7 +165,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
             _ops.Text("/F").Int(font.Index).Byte((byte)' ').Number(size).Text(" Tf\n");
             _state = _state with { Font = font, Size = size };
         }
-        _ops.Text("BT ").Number(x).Byte((byte)' ').Number(pageHeight - baseline).Text(" Td [<");
+        _ops.Text(seen ? "BT " : "BT 3 Tr ").Number(x).Byte((byte)' ').Number(pageHeight - baseline).Text(" Td [<");
         double wanted = 0, pen = 0;
         var together = 0;
         foreach (ref readonly var glyph in glyphs)
@@ -123,7 +186,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
             pen += font.Width(glyph.Slot) * size / 1000;
             wanted += glyph.Advance + glyph.Kern + (glyph.Kind is GlyphKind.Space or GlyphKind.Held ? perSpace : 0);
         }
-        _ops.Text(">] TJ ET\n");
+        _ops.Text(seen ? ">] TJ ET\n" : ">] TJ 0 Tr ET\n");
     }
 
     /// <summary>A filled rectangle: something to look nice, unless it is a line under text or through it.</summary>
@@ -246,7 +309,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
     public void Turned(double x, double y, double degrees, Action draw)
     {
         var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
-        (sin, cos) = (Math.Round(sin, 5), Math.Round(cos, 5)); // sine and cosine may differ in the last digit from one processor to another
+        (sin, cos) = (Rounding.To(sin, 5), Rounding.To(cos, 5)); // sine and cosine may differ in the last digit from one processor to another
         double px = x, py = pageHeight - y;
         Mark(); // all of it is one piece, so none starts or ends while the paper is turned
         _saved.Push(_state);
@@ -311,7 +374,7 @@ internal sealed class Painter(Resources resources, double pageHeight, ByteWriter
 
     private void Opacity(double opacity)
     {
-        opacity = Math.Round(RefusedException.Check(opacity, "The opacity of a colour", 0, 1), 3);
+        opacity = Rounding.To(RefusedException.Check(opacity, "The opacity of a colour", 0, 1), 3);
         if (opacity < 1) Transparent = true;
         if (_state.Opacity == opacity) return;
         _ops.Text("/G").Int(resources.Opacity(opacity)).Text(" gs\n");

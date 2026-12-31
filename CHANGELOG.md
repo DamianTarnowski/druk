@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.2.0-preview.1 (2026-12-31)
+
+New in Druk, for whole books and reports:
+
+- `Contents` makes a table of contents, `PageOf` says on which page a block stands, and `Leader` fills a line with dots or room.
+- `Document.HeadingNumbers` numbers headings, `NumberOf` says the number of one, and `RunningTitle` puts the title of the section into a header or a footer.
+- `Footnote`: notes at the foot of the page, which go on on the next one when they are long.
+- `MultiColumn`: text in columns that end at the same height.
+- Page numbers in Roman numerals or letters and from any number (`PageSetup.Numbers`, `FirstNumber`), other headers and footers on even pages (`EvenHeader`, `EvenFooter`) and margins that change sides there (`Mirrored`). `PageBreak.Side` begins a chapter on a right page.
+- `PageSetup.Background` and `FirstBackground`: what lies under the whole page, such as a cover, a bar along the edge or marks to fold a letter at.
+- `Document.HeadingSpaces` and `Contents.LevelGaps` say once how much room there is around headings and in a table of contents.
+
+For tables:
+
+- `Table.Footer`: rows at the bottom of every page of a table, such as the sum of the page and what is carried forward.
+- `TableRow.GroupLevel`: headings of groups that come back when their group goes on on the next page.
+- `TableColumn.LineUpAt` puts numbers one under another at their decimal mark; `TableColumn.Style` gives a column a look of its own.
+
+For text:
+
+- Fonts with PostScript outlines (`.otf`), those for Chinese, Japanese and Korean included, and variable fonts (`Font.At`). Variable ones with PostScript outlines (`CFF2`) are refused. `Font.Load(file, name)` takes one font of a collection (`.ttc`), and `Font.NamesIn` says which there are.
+- Emoji in colours, from fonts with the tables `COLR` and `CPAL`.
+- `TextStyle.Features`: ligatures, small capitals, old-style figures and figures of one width. `TextStyle.Superscript` and `Subscript`.
+- `TextStyle.Hyphenation` divides long words at the ends of lines.
+- `Paragraph.MaxLines`, `TextStyle.Unbroken` and `Block.LinesBefore`, which keeps a signature together with the last lines of the letter.
+- Text that runs from right to left or whose letters join is refused (`UnknownScript`) instead of coming out wrong.
+
+For pictures:
+
+- `Drawing`: shapes, gradients, clips, opacity and words as a block. Used many times, it is in the file once. `InlineDrawing` puts one into a line of text, such as an icon, and with `TextSize` it grows with the text.
+- `Drawing.LoadSvg` and `TryLoadSvg` read the drawing part of SVG. What they do not know is refused by name or listed.
+- `Barcode`: Code 128 in its shortest form, GS1-128, EAN-13 and EAN-8.
+- `Canvas`: blocks that draw themselves once they know their room.
+
+For the file:
+
+- Accessible files: `PdfOptions.Accessible` writes a tagged PDF that conforms to PDF/UA-1, and there are PDF/A-2a and 3a. `Description`, `NamesRows` and `TextStyle.Language` say what a page only shows.
+- `PdfOptions.Password` encrypts the file with AES-256.
+- `FirstThatFits` prints the first of several variants for which there is room.
+- A refusal lists all mistakes at once (`Rejected.Others`).
+- `Done.Areas` says where on the pages blocks stand, and `PdfOptions.ShowBlocks` draws lines around them.
+- `Done.Shortened` lists the places where text was left out because of `MaxLines`.
+- A report of 200 pages takes a quarter less time, an invoice a sixth less. Files are packed in a slightly different way, so their bytes differ from those of 0.1.
+
+New packages:
+
+- `Druk.Charts`: bars, lines, shares of a whole and small lines in tables, drawn as shapes.
+- `Druk.Math`: formulas written as in LaTeX, set by the rules that a font for formulas has in its table `MATH`, as drawings whose letters are text. What it does not know is refused by name and place.
+- `Druk.Invoices`: one set of data gives both the XML (Factur-X and ZUGFeRD in the profiles EN 16931 and Basic, XRechnung 3.0) and the visible invoice, in English, German, Polish or French, with a QR code for transfers in euros (SEPA) or in zlotys. Mistakes come back all at once, each with its place and its rule. `TransferCode` makes the text of such a code for any document.
+- `Druk.Markdown`: CommonMark with the tables, notes and lists of things to do of GitHub as blocks of a document, and formulas between dollars with `Druk.Math`. What could not be printed as written is told in sentences.
+- `Druk.Docx`: `document.ToDocx()` writes the same document as a Word file to go on editing, with styles, numbering, notes, tables, sections and fields of Word, and tells what Word will show otherwise.
+- `Druk.Signing`: PAdES signatures (B-B, and B-T with your time stamp function), with a certificate or a key kept elsewhere, several signatures in one file, certification, and files with a password.
+- `Druk.Pages`: joins, splits, reorders and turns pages of existing PDF files, puts stamps and page numbers on them, prints on a letterhead. Opens damaged and encrypted files.
+- `Druk.Preview`: `document.ToSvg()` draws every page as an SVG picture that needs nothing beside it, and `Preview.Show` shows a document in the browser and follows changes under `dotnet watch`.
+- `Druk.Tool`: the command `druk` makes PDF and Word files from Markdown and joins PDF files, and `druk mcp` does it for language models.
+- `Druk.Hyphenation`: where words are divided in 12 languages. `Druk.Fonts.Emoji`: Noto Color Emoji.
+
 ## 0.1.0-preview.2 (2026-12-30)
 
 - A table with a header and no rows no longer throws an exception when it ends just where the page does and empty room follows.

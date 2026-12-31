@@ -44,11 +44,11 @@ public sealed record Link : Inline
     public TextStyle? Style { get; init; }
 }
 
-/// <summary>The number of the page. Works in headers and footers.</summary>
+/// <summary>The number of the page, written and counted as <see cref="PageSetup.Numbers"/> and <see cref="PageSetup.FirstNumber"/> say. Works in headers and footers.</summary>
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageNumber(TextStyle? Style = null) : Inline;
 
-/// <summary>How many pages there are. Works in headers and footers.</summary>
+/// <summary>How many pages there are in the whole document. Works in headers and footers.</summary>
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageCount(TextStyle? Style = null) : Inline;
 
@@ -56,6 +56,59 @@ public sealed record PageCount(TextStyle? Style = null) : Inline;
 /// <param name="Id">The <see cref="Block.Id"/> of the block.</param>
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageOf(string Id, TextStyle? Style = null) : Inline;
+
+/// <summary>
+/// A note at the bottom of the page. Where it stands in the text there is only its number, raised, and a click on that leads to the note. Notes are counted through the
+/// document; the same object in two places is one note with one number. A note too long for its page goes on at the bottom of the next one. Works in the body of the
+/// document.
+/// </summary>
+public sealed record Footnote : Inline
+{
+    /// <summary>Makes a note.</summary>
+    /// <param name="content">What it says.</param>
+    public Footnote(params IReadOnlyList<Inline> content)
+    {
+        Content = Fixed<Inline>.Of(content);
+    }
+
+    /// <summary>What it says.</summary>
+    public IReadOnlyList<Inline> Content { get; }
+
+    /// <summary>A sign of its own, such as <c>*</c>. A note that has one is not counted.</summary>
+    public string? Mark { get; init; }
+}
+
+/// <summary>The number of a heading, as in "see section 2.3". A full stop at its end is left out.</summary>
+/// <param name="Id">The <see cref="Block.Id"/> of the heading, whose level has to be among <see cref="Document.HeadingNumbers"/>.</param>
+/// <param name="Style">What differs from the paragraph.</param>
+public sealed record NumberOf(string Id, TextStyle? Style = null) : Inline;
+
+/// <summary>
+/// The heading that the page is about: the first of its level on the page, or else the last one before, as long as no more important heading has come since, there or on
+/// this page. Works in headers and footers. Headings whose <see cref="Heading.Bookmark"/> is off do not count.
+/// </summary>
+/// <param name="Level">The level of the heading, from 1 to 6.</param>
+/// <param name="Style">What differs from the paragraph.</param>
+public sealed record RunningTitle(int Level = 1, TextStyle? Style = null) : Inline
+{
+    /// <summary>Whether it is the last heading of its level on the page rather than the first. A dictionary has the first word of a page on the left and the last one on the right.</summary>
+    public bool Last { get; init; }
+}
+
+/// <summary>
+/// A drawing that stands in a line of text like a letter: an icon, a formula, a small chart. It is as large as <see cref="Drawing.Width"/> and
+/// <see cref="Drawing.Height"/> say, or else as its canvas, and the line makes room for it.
+/// </summary>
+/// <param name="Drawing">The drawing. Its <see cref="Drawing.Align"/> says nothing here.</param>
+/// <param name="Depth">How far it reaches below the line on which the letters stand, in points. With 0 it stands on that line.</param>
+public sealed record InlineDrawing(Drawing Drawing, double Depth = 0) : Inline
+{
+    /// <summary>
+    /// The size of the text it was drawn for, in points. In text of another size, such as a heading or a note, it is made larger or smaller together with that text.
+    /// Unless given, it is always as large as it was drawn.
+    /// </summary>
+    public double? TextSize { get; init; }
+}
 
 /// <summary>
 /// Takes all the room that is left in its line and fills it with a character: dots up to a page number, or a line to sign on. What stands after it ends at the right

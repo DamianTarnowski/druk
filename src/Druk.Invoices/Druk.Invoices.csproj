@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Druk</RootNamespace>
+    <Description>Electronic invoices for Druk: the same data give the XML of Factur-X, ZUGFeRD and XRechnung (EN 16931) and the pages that people read, so the two always agree. Sums after the rules of the standard, mistakes told in plain words, labels in English, German, Polish and French, QR codes for transfers in euros and in zlotys. Plain C#, no dependencies but Druk.</Description>
+    <PackageTags>invoice;e-invoice;factur-x;zugferd;xrechnung;en16931;cii;pdf;pdfa;girocode;nativeaot</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <Compile Include="../Druk/Model/Fixed.cs" Link="Fixed.cs" />
+    <Compile Include="../Druk/Typography/Accents.cs" Link="Accents.cs" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+</Project>

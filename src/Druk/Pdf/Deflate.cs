@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Buffers.Binary;
+using System.Numerics;
 
 namespace Druk.Pdf;
 
@@ -8,8 +10,8 @@ namespace Druk.Pdf;
 /// </summary>
 internal static class Deflate
 {
-    private const int Window = 32_768, HashSize = 1 << 15, MinMatch = 3, MaxMatch = 258;
-    private const int Chain = 96;         // earlier places looked at for one match
+    private const int Window = 32_768, HashSize = 1 << 15, ShortHashSize = 1 << 12, MinMatch = 3, MaxMatch = 258;
+    private const int Chain = 32;         // earlier places looked at for one match
     private const int Good = 32;          // with a match this long in hand the next byte gets only a short look
     private const int BlockSymbols = 24_576;
     private const int LiteralCodes = 286, DistanceCodes = 30, EndOfBlock = 256;
@@ -71,29 +73,23 @@ internal static class Deflate
 
     private static void Compress(ReadOnlySpan<byte> data, Bits bits)
     {
-        var head = ArrayPool<int>.Shared.Rent(HashSize);
-        var previous = ArrayPool<int>.Shared.Rent(Window);
+        var tables = ArrayPool<int>.Shared.Rent(HashSize + ShortHashSize + Window);
         var symbols = ArrayPool<uint>.Shared.Rent(BlockSymbols + 1);
         try
         {
-            head.AsSpan(0, HashSize).Fill(-1);
+            tables.AsSpan(0, HashSize + ShortHashSize).Fill(-1);
+            var places = new Places(data, tables);
             var block = new Block(symbols);
             int at = 0, start = 0, heldLength = 0, heldDistance = 0;
             var held = false; // the byte before this one is waiting to see whether a longer match starts here
             while (at < data.Length)
             {
-                int length = 0, distance = 0;
-                if (at + MinMatch <= data.Length)
-                {
-                    var candidate = Enter(data, at, head, previous);
-                    if (heldLength < MaxMatch) (length, distance) = Longest(data, at, candidate, previous, heldLength, heldLength >= Good ? Chain / 4 : Chain);
-                    if (length == MinMatch && distance > 4096) length = 0; // costs more than three bytes on their own
-                }
+                var (length, distance) = places.Longest(at, heldLength, heldLength >= Good ? Chain / 4 : Chain);
                 if (held && heldLength >= MinMatch && length <= heldLength)
                 {
                     block.Match(heldLength, heldDistance);
                     var end = at - 1 + heldLength;
-                    for (at++; at < end; at++) if (at + MinMatch <= data.Length) Enter(data, at, head, previous);
+                    for (at++; at < end; at++) places.Enter(at);
                     held = false;
                     heldLength = 0;
                 }
@@ -114,43 +110,76 @@ internal static class Deflate
         }
         finally
         {
-            ArrayPool<int>.Shared.Return(head);
-            ArrayPool<int>.Shared.Return(previous);
+            ArrayPool<int>.Shared.Return(tables);
             ArrayPool<uint>.Shared.Return(symbols);
         }
     }
 
-    /// <summary>Records this place under its next three bytes and gives the latest earlier place with the same ones.</summary>
-    private static int Enter(ReadOnlySpan<byte> data, int at, int[] head, int[] previous)
+    /// <summary>
+    /// Where the bytes seen so far stand. Places with the same four bytes make a chain, from the latest one back. Of those with the same three only the latest is known,
+    /// because a match that short pays only when it is near.
+    /// </summary>
+    private readonly ref struct Places(ReadOnlySpan<byte> data, int[] tables)
     {
-        var hash = (int)(((uint)(data[at] | data[at + 1] << 8 | data[at + 2] << 16) * 0x9E3779B1u) >> 17);
-        var candidate = head[hash];
-        previous[at & (Window - 1)] = candidate;
-        head[hash] = at;
-        return candidate;
-    }
+        private readonly ReadOnlySpan<byte> _data = data;
+        private readonly Span<int> _latest = tables.AsSpan(0, HashSize), _latestShort = tables.AsSpan(HashSize, ShortHashSize), _previous = tables.AsSpan(HashSize + ShortHashSize, Window);
 
-    private static (int Length, int Distance) Longest(ReadOnlySpan<byte> data, int at, int candidate, int[] previous, int atLeast, int tries)
-    {
-        var here = data.Slice(at, Math.Min(MaxMatch, data.Length - at));
-        int best = Math.Max(atLeast, MinMatch - 1), distance = 0;
-        if (best >= here.Length) return (0, 0);
-        for (; candidate >= 0 && at - candidate <= Window && tries > 0; tries--)
+        /// <summary>Records a place and gives the latest earlier ones that begin with the same four and the same three bytes, as far as a hash can tell.</summary>
+        public (int Four, int Three) Enter(int at)
         {
-            if (data[candidate + best] == here[best] && data[candidate] == here[0])
-            {
-                var length = here.CommonPrefixLength(data.Slice(candidate, here.Length));
-                if (length > best)
-                {
-                    (best, distance) = (length, at - candidate);
-                    if (length == here.Length) break;
-                }
-            }
-            var next = previous[candidate & (Window - 1)];
-            if (next >= candidate) break; // that place has been taken over by a newer one
-            candidate = next;
+            if (at + 4 > _data.Length) return (-1, -1);
+            var bytes = BinaryPrimitives.ReadUInt32LittleEndian(_data.Slice(at, 4));
+            ref var latest = ref _latest[(int)(bytes * 0x9E3779B1u >> 17)];
+            ref var latestShort = ref _latestShort[(int)((bytes << 8) * 0x9E3779B1u >> 20)];
+            var found = (latest, latestShort);
+            _previous[at & (Window - 1)] = latest;
+            latest = latestShort = at;
+            return found;
         }
-        return distance == 0 ? (0, 0) : (best, distance);
+
+        /// <summary>Records a place and gives the longest match for it that is longer than the one in hand, or nothing.</summary>
+        public (int Length, int Distance) Longest(int at, int inHand, int tries)
+        {
+            var (candidate, near) = Enter(at);
+            var most = Math.Min(MaxMatch, _data.Length - at);
+            int best = Math.Max(inHand, MinMatch - 1), distance = 0;
+            if (best >= most) return (0, 0);
+            if (best < MinMatch && near >= 0 && at - near <= 4096 && Same(near, at, most) is >= MinMatch and var few) (best, distance) = (few, at - near);
+            if (best < MinMatch) best = MinMatch; // what a chain finds is longer
+            if (best >= most) return distance == 0 ? (0, 0) : (best, distance);
+            var end = BinaryPrimitives.ReadUInt32LittleEndian(_data.Slice(at + best - 3, 4));
+            for (; candidate >= 0 && at - candidate <= Window && tries > 0; tries--)
+            {
+                // A longer match has to agree in the byte after the best one, and then in the three before it.
+                if (BinaryPrimitives.ReadUInt32LittleEndian(_data.Slice(candidate + best - 3, 4)) == end)
+                {
+                    var length = Same(candidate, at, most);
+                    if (length > best)
+                    {
+                        (best, distance) = (length, at - candidate);
+                        if (length == most) break;
+                        end = BinaryPrimitives.ReadUInt32LittleEndian(_data.Slice(at + best - 3, 4));
+                    }
+                }
+                var next = _previous[candidate & (Window - 1)];
+                if (next >= candidate) break; // that place has been taken over by a newer one
+                candidate = next;
+            }
+            return distance == 0 ? (0, 0) : (best, distance);
+        }
+
+        /// <summary>How many bytes from two places on are the same.</summary>
+        private int Same(int before, int at, int most)
+        {
+            var length = 0;
+            for (; length + 8 <= most; length += 8)
+            {
+                var difference = BinaryPrimitives.ReadUInt64LittleEndian(_data.Slice(before + length, 8)) ^ BinaryPrimitives.ReadUInt64LittleEndian(_data.Slice(at + length, 8));
+                if (difference != 0) return length + BitOperations.TrailingZeroCount(difference) / 8;
+            }
+            while (length < most && _data[before + length] == _data[at + length]) length++;
+            return length;
+        }
     }
 
     private sealed class Block(uint[] symbols)
@@ -321,15 +350,17 @@ internal static class Deflate
     private static byte[] Huffman(int[] uses, int limit)
     {
         var lengths = new byte[uses.Length];
-        var order = new List<(int Use, int Symbol)>();
+        var order = new List<(int Use, int Symbol)>(uses.Length);
         for (var i = 0; i < uses.Length; i++) if (uses[i] > 0) order.Add((uses[i], i));
         for (var i = 0; order.Count < 2; i++) if (uses[i] == 0) order.Add((0, i));
         order.Sort(); // the symbol settles a tie, so the result never depends on how the sort works
         var count = order.Count;
 
         // The classic construction with two queues: the sorted leaves and the pairs, which come out sorted by themselves.
-        var weights = new long[count * 2];
-        var parents = new int[count * 2];
+        Span<long> weights = stackalloc long[count * 2]; // no alphabet here has over 286 symbols
+        Span<int> parents = stackalloc int[count * 2], depths = stackalloc int[count * 2];
+        weights.Clear();
+        depths.Clear();
         for (var i = 0; i < count; i++) weights[i] = order[i].Use;
         int leaf = 0, pair = count;
         for (var next = count; next < count * 2 - 1; next++)
@@ -341,7 +372,6 @@ internal static class Deflate
                 parents[pick] = next;
             }
         }
-        var depths = new int[count * 2];
         var perLength = new int[limit + 1];
         for (var i = count * 2 - 3; i >= 0; i--)
         {
@@ -397,17 +427,15 @@ internal static class Deflate
         {
             _held |= (ulong)value << _count;
             _count += count;
-            while (_count >= 8)
-            {
-                Output.Byte((byte)_held);
-                _held >>= 8;
-                _count -= 8;
-            }
+            if (_count < 32) return;
+            BinaryPrimitives.WriteUInt32LittleEndian(Output.Take(4), (uint)_held);
+            _held >>= 32;
+            _count -= 32;
         }
 
         public void Align()
         {
-            if (_count > 0) Output.Byte((byte)_held);
+            for (; _count > 0; _count -= 8, _held >>= 8) Output.Byte((byte)_held);
             _held = 0;
             _count = 0;
         }

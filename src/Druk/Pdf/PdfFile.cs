@@ -7,17 +7,19 @@ namespace Druk.Pdf;
 /// The file itself: numbered objects, packed into object streams, and the cross-reference stream at the end (ISO 32000-1, 7.5). It holds no clock and no
 /// random numbers; the identifier of the file comes from its contents.
 /// </summary>
-internal sealed class PdfFile
+/// <param name="password">What opens the file, or nothing.</param>
+internal sealed class PdfFile(string? password = null)
 {
     private const int ObjectsPerStream = 128;
 
-    private readonly ByteWriter _output = new(64 * 1024);
+    private readonly ByteWriter _output = new ByteWriter(64 * 1024).Text("%PDF-1.7\n%âãÏÓ\n");
     private readonly List<(byte Kind, int Place, int Index)> _entries = [(0, 0, 65_535)];
     private readonly List<(int Number, byte[] Body)> _waiting = [];
 
-    public PdfFile() => _output.Text("%PDF-1.7\n%âãÏÓ\n");
+    // Streams wait to be encrypted, because the key comes from all of them.
+    private readonly List<(int Number, string Dictionary, byte[] Data)> _open = [];
 
-    public int Length => _output.Length;
+    public bool IsProtected => password is not null;
 
     public int Reserve()
     {
@@ -52,6 +54,12 @@ internal sealed class PdfFile
                 dictionary += " /Filter /FlateDecode";
             }
         }
+        if (IsProtected) _open.Add((number, dictionary, data.ToArray()));
+        else Write(number, dictionary, data);
+    }
+
+    private void Write(int number, string dictionary, ReadOnlySpan<byte> data)
+    {
         _entries[number] = (1, _output.Length, 0);
         _output.Int(number).Text(" 0 obj\n<<").Text(dictionary).Text(" /Length ").Int(data.Length).Text(">>\nstream\n").Bytes(data).Text("\nendstream\nendobj\n");
     }
@@ -86,6 +94,7 @@ internal sealed class PdfFile
     public byte[] Finish(int root, int info)
     {
         Pack();
+        var encryption = IsProtected ? $" /Encrypt {Protect(password!)} 0 R" : "";
         var id = Convert.ToHexString(SHA256.HashData(_output.Written).AsSpan(0, 16));
         var self = Reserve();
         var start = _output.Length;
@@ -102,10 +111,27 @@ internal sealed class PdfFile
             for (var i = 0; i < 7; i++) rows.Byte((byte)(row[i] - above[i]));
             row.CopyTo(above);
         }
-        SetStream(self, $"/Type /XRef /Size {_entries.Count} /W [1 4 2] /Root {root} 0 R /Info {info} 0 R /ID [<{id}> <{id}>]" +
-            " /DecodeParms <</Predictor 12 /Columns 7>> /Filter /FlateDecode", Deflate.Zlib(rows.Written), pack: false);
+        Write(self, $"/Type /XRef /Size {_entries.Count} /W [1 4 2] /Root {root} 0 R /Info {info} 0 R /ID [<{id}> <{id}>]{encryption}" +
+            " /DecodeParms <</Predictor 12 /Columns 7>> /Filter /FlateDecode", Deflate.Zlib(rows.Written));
         _output.Text("startxref\n").Int(start).Text("\n%%EOF\n");
         return _output.ToArray();
+    }
+
+    /// <summary>Writes all streams encrypted, and the only object that has to stand on its own: the one that says how.</summary>
+    private int Protect(string password)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var (_, dictionary, data) in _open)
+        {
+            hash.AppendData(SHA256.HashData(Encoding.Latin1.GetBytes(dictionary)));
+            hash.AppendData(SHA256.HashData(data));
+        }
+        var encryption = new Encryption(password, hash.GetHashAndReset());
+        foreach (var (number, dictionary, data) in _open) Write(number, dictionary, encryption.Encrypt(number, data));
+        var self = Reserve();
+        _entries[self] = (1, _output.Length, 0);
+        _output.Int(self).Text(" 0 obj\n").Text(encryption.Dictionary).Text("\nendobj\n");
+        return self;
     }
 
     /// <summary>A text string for people to read, in UTF-16 when it needs more than ASCII.</summary>

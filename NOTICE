@@ -1,8 +1,8 @@
 Druk
 Copyright 2026 Damian Tarnowski
 
-The library in src/Druk was written from the specifications of the formats and
-contains no code from other projects.
+The libraries in this repository were written from the specifications
+of the formats and contain no code from other projects.
 
 Unicode data
 ------------
@@ -12,6 +12,15 @@ Unicode Character Database.
 
 Copyright (c) 1991-2026 Unicode, Inc. Used under the Unicode License v3, which is
 in src/Druk/UNICODE-LICENSE.txt and in the package as UNICODE-LICENSE.txt.
+
+Codes in electronic invoices
+----------------------------
+The lists in src/Druk.Invoices/InvoiceCodes.cs and LongCodes.cs hold the codes of
+ISO 4217 (currencies), ISO 3166-1 (countries), UN/ECE Recommendations 20 and 21 (units and
+packages) and of the lists EAS (electronic addresses) and VATEX (reasons for no VAT) of the
+European Commission, as the published validation rules of EN 16931 name them
+(https://github.com/ConnectingEurope/eInvoicing-EN16931). Only the codes were taken, nothing
+of the rules themselves.
 
 Liberation fonts
 ----------------
@@ -24,3 +33,33 @@ with Reserved Font Name Liberation.
 
 They are licensed under the SIL Open Font License, Version 1.1, which is in
 src/Druk.Fonts.Liberation/Fonts/OFL.txt and in the package as OFL.txt.
+
+Noto Color Emoji
+----------------
+src/Druk.Fonts.Emoji contains Noto Color Emoji 2.055 without the table SVG, which
+holds the same pictures once more, and without the names of glyphs.
+
+Copyright 2021 Google Inc. All Rights Reserved.
+
+It is licensed under the SIL Open Font License, Version 1.1, which is in
+src/Druk.Fonts.Emoji/Fonts/OFL.txt and in the package as OFL.txt. In the package
+Druk.Tool the file is called OFL-emoji.txt.
+
+STIX Two Math
+-------------
+src/Druk.Math contains the font Druk Math, which is STIX Two Math 2.13 b171 without
+hints and without the characters and shapes that formulas do not need.
+eng/make_math.py makes it.
+
+Copyright 2001-2021 The STIX Fonts Project Authors
+(https://github.com/stipub/stixfonts), with Reserved Font Name "TM Math".
+STIX is a trademark of The Institute of Electrical and Electronics Engineers, Inc.
+
+It is licensed under the SIL Open Font License, Version 1.1, which is in
+src/Druk.Math/Fonts/OFL.txt and in the package as OFL.txt.
+
+Hyphenation patterns
+--------------------
+src/Druk.Hyphenation/Patterns contains patterns made from files of the hyph-utf8
+package (https://github.com/hyphenation/tex-hyphen). Their authors and terms are
+in src/Druk.Hyphenation/Patterns/LICENSES.txt and in the package as LICENSES.txt.

@@ -18,13 +18,22 @@ public class FileTests
             var (file, _) = PngMaker.Make(kind, depth, interlaced, 24, 24, false, new(kind + depth));
             pictures.Add(Picture.Load(file));
         }
-        yield return ("invoice", Invoice.Make());
-        yield return ("invoice-long", Invoice.Make(90));
+        yield return ("invoice", Druk.Samples.Invoice.Make());
+        yield return ("invoice-long", Druk.Samples.Invoice.Make(90));
         yield return ("letter", Letter.Make());
         yield return ("report", Report.Make(3, 80));
         yield return ("specimen", Specimen.Make([.. pictures]));
         yield return ("electronic", ElectronicInvoice.Make());
         yield return ("handbook", Handbook.Make());
+        yield return ("statement", Statement.Make());
+        // Fonts with PostScript outlines, one whose glyphs have names and one whose glyphs have numbers.
+        yield return ("outlines", Document([.. new[] { 48, 24, 12 }.SelectMany(size => new[] { false, true }.Select(numbered =>
+            (Block)new Paragraph("LOT VIA AVIÓN, NOVI LATINO") { Style = new() { Size = size, Font = new(OutlineTests.Capitals(numbered)) } }))]) with { Fallback = [Fonts.Liberation.Sans], Title = "Outlines", Language = "pl" });
+        yield return ("graphics", Graphics.Make());
+        yield return ("charts", Druk.Samples.Charts.Make());
+        yield return ("inspection", Inspection.Make());
+        yield return ("proposal", Proposal.Make());
+        yield return ("formulas", Druk.Samples.Formulas.Make());
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>
@@ -41,6 +50,8 @@ public class FileTests
         foreach (var (name, document) in Samples())
             foreach (var standard in Standards(document))
                 sums.Append(name).Append('-').Append(standard).Append(' ').Append(Convert.ToHexStringLower(SHA256.HashData(document.Print(new() { Standard = standard }).Bytes))).Append('\n');
+        foreach (var (name, document) in Samples()) sums.Append(name).Append("-docx ").Append(Convert.ToHexStringLower(SHA256.HashData(Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes))).Append('\n');
+        sums.Append("pages ").Append(Convert.ToHexStringLower(SHA256.HashData(PagesTests.Stamped()))).Append('\n');
         if (Environment.GetEnvironmentVariable("DRUK_GOLDEN") is { Length: > 0 } path) File.WriteAllText(path, sums.ToString());
         else Assert.Equal(Encoding.UTF8.GetString(PictureTests.File("golden.txt")).ReplaceLineEndings("\n"), sums.ToString());
     }
@@ -48,14 +59,14 @@ public class FileTests
     [Fact]
     public void The_culture_of_the_machine_changes_nothing()
     {
-        var expected = Invoice.Make().Print().Bytes;
+        var expected = Druk.Samples.Invoice.Make().Print().Bytes;
         var before = Thread.CurrentThread.CurrentCulture;
         try
         {
             foreach (var culture in new[] { "ar-SA", "tr-TR", "pl-PL", "fa-IR" })
             {
                 Thread.CurrentThread.CurrentCulture = new(culture);
-                Assert.Equal(expected, Invoice.Make().Print().Bytes);
+                Assert.Equal(expected, Druk.Samples.Invoice.Make().Print().Bytes);
             }
         }
         finally

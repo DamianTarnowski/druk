@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Charts for Druk documents: bars, lines and both together, shares of a whole and small lines in tables. They are drawn as shapes, with labels in the font of the document, axes that end on round numbers and colours that colour-blind people can tell apart. Plain C#, no dependencies but Druk.</Description>
+    <PackageTags>chart;graph;pdf;report;bar-chart;line-chart;donut;sparkline;nativeaot</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <Compile Include="../Druk/Pdf/Rounding.cs" Link="Rounding.cs" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <InternalsVisibleTo Include="Druk.Tests" />
+  </ItemGroup>
+</Project>

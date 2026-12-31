@@ -1,4 +1,6 @@
+using Druk.Pdf;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using Druk.Typography;
 
@@ -34,11 +36,16 @@ internal enum GlyphKind : byte
 /// <param name="Advance">Width in points.</param>
 /// <param name="Kern">How much further the next glyph of the run stands, in points.</param>
 /// <param name="Seam">Whether a line is better ended here than inside a word, when it has to be one of them: after a mark in a long address, or at a space that is
-/// held only by the custom of a language.</param>
+/// held only by the custom of a language. A soft hyphen that has it was put there by <see cref="Hyphenation"/>.</param>
+[StructLayout(LayoutKind.Auto)] // a long report has a million of them, and left as written each would have ten bytes of nothing
 internal readonly record struct Glyph(ushort Slot, ushort Run, GlyphKind Kind, double Advance, double Kern, bool Seam = false);
 
 /// <summary>Text with one font and one look.</summary>
-internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise, bool Underline, bool Strike, Lead? Lead, double Above, double Below, bool IsLeader);
+internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise, bool Underline, bool Strike, Lead? Lead, double Above, double Below, bool IsLeader, string? Language)
+{
+    /// <summary>What stands there instead of letters.</summary>
+    public Within? Drawing { get; init; }
+}
 
 /// <summary>A paragraph as glyphs, not yet broken into lines.</summary>
 /// <param name="glyphs">The glyphs.</param>
@@ -54,6 +61,16 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
 
     /// <summary>What a line may stick out by because of rounding, in points.</summary>
     private const double Tolerance = 0.01;
+
+    /// <summary>Whether numbers of notes stand in it.</summary>
+    public bool HasNotes { get; init; }
+
+    /// <summary>Finds the notes whose numbers stand in a line.</summary>
+    public void FindNotes(in Line line, List<int> found, HashSet<int> known)
+    {
+        for (var i = line.Start; i < line.End; i++)
+            if (runs[glyphs[i].Run].Lead is { Note: > 0 and var note } && known.Add(note)) found.Add(note);
+    }
 
     private readonly bool _hasLeaders = Array.Exists(runs, run => run.IsLeader);
 
@@ -74,6 +91,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     /// <param name="Indent">Where it starts.</param>
     /// <param name="Above">Room above the baseline.</param>
     /// <param name="Below">Room below it.</param>
+    [StructLayout(LayoutKind.Auto)]
     public readonly record struct Line(int Start, int End, bool Hyphen, bool Last, double Width, double Indent, double Above, double Below, bool Ellipsis = false)
     {
         public double Height => Above + Below;
@@ -83,9 +101,12 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     /// <param name="width">Room for a line.</param>
     /// <param name="firstIndent">How much of it the first line leaves empty.</param>
     /// <param name="even">For justified text: choose the breaks so that spaces are of similar width in the whole paragraph. It never takes more lines.</param>
-    public List<Line> Break(double width, double firstIndent, bool even)
+    /// <param name="lines">A list to put them into, whatever is in it. Without one there is a new one.</param>
+    public List<Line> Break(double width, double firstIndent, bool even, List<Line>? lines = null)
     {
-        var lines = Fill(width, firstIndent);
+        lines ??= [];
+        lines.Clear();
+        Fill(lines, width, firstIndent);
         if (!even) return lines;
         for (int first = 0, last; first < lines.Count; first = last + 1)
         {
@@ -215,16 +236,15 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             if (line == count) return free > Room(line) * 0.85 ? 1 : 0; // a word alone in the last line is not nice, but only just
             var spaces = white[places[at].End - start] - white[places[before].Next - start];
             var growth = free < Tolerance ? 0 : spaces > 0 ? free / spaces : MostGrowth + 1;
-            if (growth > MostGrowth) return 10_000 + free;
+            if (growth > MostGrowth) return 10_000 + free * free; // it stays ragged, so it had better be nearly full
             var badness = 0.1 + 8 * growth * growth * growth;
             return badness * badness + (places[at].Hyphen > 0 ? 0.25 : 0);
         }
     }
 
     /// <summary>Puts as much as fits in every line.</summary>
-    private List<Line> Fill(double width, double firstIndent)
+    private void Fill(List<Line> lines, double width, double firstIndent)
     {
-        var lines = new List<Line>(1); // most cells of a table have no more
         var start = 0;
         while (true)
         {
@@ -245,14 +265,14 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
                     break;
                 }
                 if (glyph.Kind is GlyphKind.Space or GlyphKind.MayBreak) last = (end, at + 1, seen, false);
-                if (glyph.Kind == GlyphKind.SoftHyphen && HyphenAt(at, start) is { } hyphen && seen + hyphen.Advance <= room) last = (at, at + 1, seen + hyphen.Advance, true);
+                if (glyph.Kind == GlyphKind.SoftHyphen && HyphenAt(at, start) is { } hyphen && seen + hyphen.Advance <= room && !(glyph.Seam && last is { } better && Spares(lines, better.Hyphen, room - better.Width, room))) last = (at, at + 1, seen + hyphen.Advance, true);
                 if (IsTie(at) && end > start && !IsTie(at - 1)) tie = (end, at + 1, seen);
                 if (glyph.Kind is GlyphKind.Visible or GlyphKind.Held or GlyphKind.Leader)
                 {
                     if (used + glyph.Advance > room)
                     {
                         if (end > start) break;
-                        throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a letter of {glyph.Advance:0.##}."));
+                        throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a {(runs[glyph.Run].Drawing is null ? "letter" : "drawing")} of {glyph.Advance:0.##}."));
                     }
                     end = at + 1;
                     seen = used + glyph.Advance;
@@ -263,7 +283,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             if (forced || at == glyphs.Length)
             {
                 lines.Add(Measure(start, end, false, true, seen, indent));
-                if (!forced) return lines;
+                if (!forced) return;
                 start = next;
                 continue;
             }
@@ -283,6 +303,9 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             start = Skip(last.Value.Next, glyphs.Length);
         }
     }
+
+    /// <summary>Whether a line does better to end where a word ends than to divide the next one by the rules: little room is left, or the two lines above are divided already.</summary>
+    private static bool Spares(List<Line> lines, bool hyphen, double left, double room) => !hyphen && (left < room * 0.08 || lines.Count > 1 && lines[^1].Hyphen && lines[^2].Hyphen);
 
     /// <summary>Spaces where a line ended are not carried over to the next one.</summary>
     private int Skip(int at, int end)
@@ -405,23 +428,36 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             else if (to == line.End && painter.IsRead && to < glyphs.Length && glyphs[to].Kind is GlyphKind.Space or GlyphKind.Held or GlyphKind.NewLine && run.Font.Slot(' ') is var space and not 0)
                 glyphsOfRun = (Glyph[])[.. glyphsOfRun, new(space, glyphs[from].Run, GlyphKind.Space, 0, 0)]; // read aloud, two lines are one, and words need the space that the end of a line took
             var around = run.Lead is { } lead ? painter.StartLink(lead, new(start, y, end, y + line.Height)) : null;
-            if (glyphs[from].Kind == GlyphKind.Leader) Lead(painter, run, glyphs[from], start, x, baseline - run.Rise);
+            var speaking = run.Language is { } language ? painter.StartLanguage(language) : null;
+            if (run.Drawing is { } drawing)
+            {
+                painter.Drawing(drawing, start, baseline - run.Above - run.Rise);
+                if (glyphsOfRun.Length > 1) painter.Glyphs(run.Font, run.Size, run.Colour, start + drawing.Width, baseline - run.Rise, glyphsOfRun[1..], perSpace);
+            }
+            else if (glyphs[from].Kind == GlyphKind.Leader) Lead(painter, run, glyphs[from], start, x, baseline - run.Rise, from > line.Start, to < line.End);
             else painter.Glyphs(run.Font, run.Size, run.Colour, start, baseline - run.Rise, glyphsOfRun, perSpace);
             var font = run.Font.Font;
             var thickness = run.Size * font.UnderlineThickness / font.UnitsPerEm;
             if (run.Underline) painter.Rectangle(start, baseline - run.Rise - run.Size * font.UnderlinePosition / font.UnitsPerEm, end - start, thickness, run.Colour, ofText: true);
             if (run.Strike) painter.Rectangle(start, baseline - run.Rise - run.Size * font.CapHeight * 0.38 / font.UnitsPerEm, end - start, thickness, run.Colour, ofText: true);
-            if (run.Lead is not null) painter.EndLink(around);
+            if (run.Language is not null) painter.End(speaking);
+            if (run.Lead is not null) painter.End(around);
         }
     }
 
     /// <summary>Fills a part of a line with one character. The places are counted from the edge of the paper, so that dots of one line stand under those of another.</summary>
-    private static void Lead(Painter painter, Run run, Glyph mark, double from, double to, double baseline)
+    private static void Lead(Painter painter, Run run, Glyph mark, double from, double to, double baseline, bool after, bool before)
     {
         const int Most = 5000;
         var step = run.Font.Width(mark.Slot) * run.Size / 1000;
-        if (step > 0 && !Rune.IsWhiteSpace(run.Font.Character(mark.Slot)))
+        if (step > 0 && run.Font.Character(mark.Slot) is var sign && !Rune.IsWhiteSpace(sign))
         {
+            if (sign.Value == '.')
+            {
+                // A dot must not look like one of the words or the number beside it.
+                if (after) from += run.Size * 0.15;
+                if (before) to -= run.Size * 0.15;
+            }
             double first = Math.Ceiling(from / step - 0.01), count = Math.Min(Most, Math.Floor(to / step + 0.01) - first);
             if (count > 0)
             {
@@ -435,6 +471,22 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     }
 }
 
+/// <summary>What a header or a footer may say of its page.</summary>
+/// <param name="number">Its number, as it is written.</param>
+/// <param name="count">How many pages there are.</param>
+/// <param name="titles">The headings that the page is about: the first of each level, level 1 first, and then the last of each.</param>
+internal sealed class OnPage(string number, int count, string?[] titles)
+{
+    /// <summary>How many levels of headings there are.</summary>
+    public const int Levels = 6;
+
+    public string Number => number;
+
+    public int Count => count;
+
+    public string?[] Titles => titles;
+}
+
 /// <summary>Turns the contents of a paragraph into glyphs.</summary>
 internal sealed class Shaper(Document document, Resources resources, PdfOptions options, Effort effort, bool tagged)
 {
@@ -444,7 +496,12 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>Characters printed as something else because no font had them.</summary>
     public SortedSet<Rune> Replaced { get; } = [];
 
-    private readonly record struct Piece(string Text, TextStyle Style, Lead? Lead, bool IsLeader = false);
+    public Resources Resources => resources;
+
+    private readonly record struct Piece(string Text, TextStyle Style, Lead? Lead, bool IsLeader = false, Run? Drawing = null);
+
+    /// <summary>What Unicode has for something in a line of text that is no text.</summary>
+    private const string Object = "\uFFFC";
 
     // Kept from one paragraph to the next, so that a table of ten thousand cells does not make ten thousand of each.
     private readonly List<Glyph> _glyphs = [];
@@ -452,10 +509,23 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private readonly List<Glyph?> _hyphens = [];
     private readonly List<Piece> _pieces = [];
     private readonly Dictionary<(FontFamily, bool, bool), FontUse[]> _fonts = [];
-    private bool[] _held = [];
+    private bool[] _held = [], _words = [];
+    private Func<Drawing, Form>? _drawn; // makes emoji
+    private Sketcher? _sketcher;
+    private readonly (TextStyle Look, Run Run)[] _lastRuns = new (TextStyle, Run)[16];
+    private readonly Run[]?[] _only = new Run[]?[16];
 
-    /// <summary>What <see cref="PageNumber"/> and <see cref="PageCount"/> say here, or nothing outside headers and footers.</summary>
-    public (int Number, int Count)? Page { get; set; }
+    /// <summary>What <see cref="PageNumber"/>, <see cref="PageCount"/> and <see cref="RunningTitle"/> say here, or nothing outside headers and footers.</summary>
+    public OnPage? Page { get; set; }
+
+    /// <summary>Where in the document the block is that is laid out now.</summary>
+    public Way Way { get; } = new();
+
+    /// <summary>Makes the drawings, each once.</summary>
+    public Sketcher Sketcher => _sketcher ??= new(this, effort, Way);
+
+    /// <summary>The headings of the document.</summary>
+    public Chapters Chapters { get; } = new(document, effort);
 
     /// <summary>Whether the number of the page has been printed since this was last cleared.</summary>
     public bool SaidNumber { get; set; }
@@ -463,22 +533,57 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>Whether the number of all pages has been printed since this was last cleared.</summary>
     public bool SaidCount { get; set; }
 
+    /// <summary>Whether <see cref="TextStyle.Features"/> count for nothing, because another program will choose the shapes.</summary>
+    public bool Plainly { get; init; }
+
+    /// <summary>Whether the text laid out now is that of a note.</summary>
+    public bool InNote { get; set; }
+
+    /// <summary>Whether some text has the number of a note in it.</summary>
+    public bool HasNotes { get; private set; }
+
+    /// <summary>The notes that the text laid out last speaks of.</summary>
+    public List<int> Notes { get; } = [];
+
+    /// <summary>Whether the title of a section has been printed since this was last cleared.</summary>
+    public bool SaidTitle { get; set; }
+
     /// <summary>A target known to lead nowhere, to be refused where it stands.</summary>
     public string? Lost { get; init; }
 
+    /// <summary>For measuring what another program will print: a font or a character that is missing is passed over instead of refused.</summary>
+    public bool Lenient { get; init; }
+
     /// <summary>The pages that <see cref="PageOf"/> asks about, as far as they are known, and the fewest characters to say each with.</summary>
-    public Dictionary<string, (int Page, int Length)> Places { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, (int Page, string Number, int Length)> Places { get; } = new(StringComparer.Ordinal);
+
+    // Short texts said lately, because tables say the same things over and over. A new one takes the place of another.
+    private readonly (string Text, TextStyle Style, TextShape Shape, int Effort)[] _said = new (string, TextStyle, TextShape, int)[128];
 
     /// <param name="content">What it says.</param>
     /// <param name="style">The look of the paragraph, complete.</param>
     /// <param name="limited">Whether some of it may be left out.</param>
     public TextShape Shape(IReadOnlyList<Inline> content, TextStyle style, bool limited = false)
     {
+        if (limited || content.Count != 1 || content[0] is not Text { Value: { Length: > 0 and <= 24 } text, Style: null }) return New(content, style, limited);
+        ref var said = ref _said[(text.GetHashCode() ^ System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(style)) & 127];
+        if (said.Style == (object)style && said.Text == text) effort.Add(said.Effort); // as much as if it were done again: what is remembered differs from one run to another
+        else
+        {
+            var left = effort.Left;
+            said = (text, style, New(content, style, limited), (int)(left - effort.Left));
+        }
+        return said.Shape;
+    }
+
+    private TextShape New(IReadOnlyList<Inline> content, TextStyle style, bool limited)
+    {
         var (glyphs, runs, hyphens, pieces) = (_glyphs, _runs, _hyphens, _pieces);
         glyphs.Clear();
         runs.Clear();
         hyphens.Clear();
         pieces.Clear();
+        Notes.Clear();
         Flatten(content, style, null, pieces, 0);
         var all = pieces.Count == 1 ? pieces[0].Text : string.Concat(pieces.Select(piece => piece.Text));
         if (_held.Length < all.Length) _held = new bool[Math.Max(256, all.Length)];
@@ -487,28 +592,58 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         Typography.LineRules.Hold(all, document.Language, held);
 
         var place = 0;
-        var divided = all.Contains('\u00AD');
+        var words = Divided(all, pieces); // empty when no word is divided by the rules
+        var divided = !words.IsEmpty || all.Contains('\u00AD');
         bool seen = false, empty = false; // on the line so far; whether some line has nothing on it
-        (int End, bool IsAddress) word = default;
+        (int Start, int End, bool IsAddress) word = default;
         FontUse? current = null;
         TextStyle? currentLook = null; // of the last thing printed: a piece in which nothing is has no say
         Lead? currentLead = null;
         ushort lastGlyph = 0;
         ulong taken = 0;
         Script? script = null;
-        foreach (var (text, look, lead, leads) in pieces)
+        foreach (var (text, look, lead, leads, drawing) in pieces)
         {
+            if (drawing is not null)
+            {
+                var number = Number(runs);
+                runs.Add(drawing);
+                if (divided) hyphens.Add(null);
+                glyphs.Add(new(0, number, GlyphKind.Visible, drawing.Drawing!.Width, look.LetterSpacing!.Value));
+                (current, lastGlyph, seen, place) = (null, 0, true, place + text.Length);
+                continue;
+            }
             var fonts = Fonts(look);
             // Two pieces next to each other are kerned as one word, whatever their colours, as long as the letters are of one font and size.
             var changed = lead != currentLead || look != currentLook || leads || runs.Count > 0 && runs[^1].IsLeader;
             var unbroken = look.Unbroken == true;
+            var features = Plainly ? FontFeatures.None : look.Features ?? FontFeatures.None;
+            var ligatures = (features & FontFeatures.Ligatures) != 0 && look.LetterSpacing == 0 && !leads;
+            var (offset, skip) = (place, 0); // of the piece in all the text; how many more characters are in the last ligature
+            var pictures = Array.Exists(fonts, static use => use.Font.IsColoured);
             foreach (var rune in text.EnumerateRunes())
             {
                 var here = place;
                 place += rune.Utf16SequenceLength;
-                if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF) continue; // say nothing in the scripts Druk sets
+                if (skip > 0)
+                {
+                    skip--;
+                    continue;
+                }
+                if (!words.IsEmpty && words[here] && !unbroken && glyphs.Count > 0 && glyphs[^1].Kind == GlyphKind.Visible) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.SoftHyphen, 0, 0, Seam: true));
+                if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF or (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF)) continue; // say nothing in the scripts Druk sets, or ask for another shape of the character before
                 var holds = held[here] || unbroken;
-                var (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD);
+                FontUse font;
+                ushort slot;
+                GlyphKind kind;
+                // A digit may begin a key with that digit on it, and nothing else before 0xA9 begins a picture.
+                if (pictures && rune.Value is '#' or '*' or (>= '0' and <= '9') or >= 0xA9 && Together(fonts, text.AsSpan(here - offset)) is var (use, picture, characters)) (font, slot, kind, skip) = (use, picture, GlyphKind.Visible, characters - 1);
+                else
+                {
+                    (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD, features);
+                    if (ligatures && kind == GlyphKind.Visible && slot != 0 && font.Ligature(Together(text.AsSpan(here - offset), words.IsEmpty ? default : words[here..]), features) is var (joined, count)) (slot, skip) = (joined, count - 1);
+                }
+                if (font.Font.IsColoured && slot != 0 && !Plainly) font.Colour(slot, look.Colour!.Value, _drawn ??= Drawer(style));
                 if (unbroken && kind is GlyphKind.MayBreak or GlyphKind.SoftHyphen) continue;
                 if (font != current || changed)
                 {
@@ -539,7 +674,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     script = spoken;
                 }
                 if (lastGlyph == 0) taken = 0;
-                var (kern, own) = lastGlyph == 0 ? default : font.Font.Kern(script ?? Script.Latin, lastGlyph, glyph, ref taken);
+                var (kern, own) = lastGlyph == 0 ? default : font.Kern(script ?? Script.Latin, lastGlyph, glyph, ref taken);
                 if (kern != 0)
                 {
                     var before = glyphs.Count - 1;
@@ -555,7 +690,47 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         }
         // Only a line with nothing in it is as high as the style of the paragraph says.
         var (above, below) = !seen || empty ? Heights(Fonts(style)[0].Font, style) : default;
-        return new([.. glyphs], [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below);
+        return new([.. glyphs], runs.Count == 1 ? Only(runs[0]) : [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below) { HasNotes = Notes.Count > 0 };
+    }
+
+    /// <summary>Makes emoji. It stands apart because it takes the style along, and where it is written every text would have to make room for that.</summary>
+    private Func<Drawing, Form> Drawer(TextStyle style) => drawing => new Sketcher(this, effort, new()).Make(drawing, style);
+
+    /// <summary>The beginning of a text in which no word may be divided.</summary>
+    private static ReadOnlySpan<char> Together(ReadOnlySpan<char> text, ReadOnlySpan<bool> words)
+    {
+        text = text[..Math.Min(text.Length, 8)];
+        for (var i = 1; i < text.Length; i++) if (!words.IsEmpty && words[i]) return text[..i];
+        return text;
+    }
+
+    /// <summary>The array for a text of one look, which is what most texts are. The next text mostly has the same.</summary>
+    private Run[] Only(Run run)
+    {
+        ref var only = ref _only[(run.Font.Index * 4 + (int)(run.Size * 4)) & 15];
+        return only is not null && ReferenceEquals(only[0], run) ? only : only = [run];
+    }
+
+    /// <summary>The letters that may start a new line by the rules of <see cref="TextStyle.Hyphenation"/>, or nothing when the text has none.</summary>
+    private ReadOnlySpan<bool> Divided(string all, List<Piece> pieces)
+    {
+        var any = false;
+        foreach (var piece in pieces) any |= piece.Style.Hyphenation is not null;
+        if (!any) return default;
+        if (_words.Length < all.Length) _words = new bool[Math.Max(256, all.Length)];
+        var words = _words.AsSpan(0, all.Length);
+        words.Clear();
+        var last = (0, false);
+        for (int i = 0, from = 0, to = 0; i < pieces.Count; i++)
+        {
+            to += pieces[i].Text.Length;
+            var rules = pieces[i].Style.Hyphenation;
+            if (i + 1 < pieces.Count && pieces[i + 1].Style.Hyphenation == rules) continue; // a word may go on in the next piece
+            if (rules is not null) Typography.LineRules.Divide(all, from, to, rules, words, ref last);
+            effort.Add(to - from);
+            from = to;
+        }
+        return words;
     }
 
     /// <summary>The ellipsis of every run: one character, or three dots when the font does not have it, or nothing when it has no dot either.</summary>
@@ -585,10 +760,27 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private static ushort Number(List<Run> runs) =>
         runs.Count < ushort.MaxValue ? (ushort)runs.Count : throw new RefusedException(PdfRejection.TooLarge, "A paragraph changes its look over 65,000 times.");
 
-    private static Run MakeRun(FontUse font, TextStyle look, Lead? lead, bool leads)
+    private Run MakeRun(FontUse font, TextStyle look, Lead? lead, bool leads)
     {
+        if (lead is not null || leads) return NewRun(font, look, lead, leads);
+        ref var last = ref _lastRuns[System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(look) & 15];
+        if (last.Look != (object)look || last.Run.Font != font) last = (look, NewRun(font, look, null, false));
+        return last.Run;
+    }
+
+    /// <summary>The picture that several characters make together, in the first font that has it.</summary>
+    private static (FontUse Font, ushort Slot, int Count)? Together(FontUse[] fonts, ReadOnlySpan<char> text)
+    {
+        foreach (var font in fonts) if (font.Font.IsColoured && font.Sequence(text) is var (slot, count)) return (font, slot, count);
+        return null;
+    }
+
+    private Run NewRun(FontUse font, TextStyle look, Lead? lead, bool leads)
+    {
+        var language = tagged && look.Language is { Length: > 0 } own && !string.Equals(own, document.Language, StringComparison.OrdinalIgnoreCase) ? own : null;
+        if (language is not null && !LineRules.IsLanguage(language)) throw new RefusedException(PdfRejection.NotAccessible, $"The text is in '{language}', which is not a language, such as pl or en-GB.");
         var (above, below) = Heights(font.Font, look);
-        return new(font, look.Size!.Value, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, lead, above, below, leads);
+        return new(font, look.Size!.Value, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, lead, above, below, leads, language);
     }
 
     /// <summary>Room for a line above and below its baseline.</summary>
@@ -613,21 +805,44 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     if (!string.IsNullOrEmpty(text.Value)) pieces.Add(new(Accents.Compose(text.Value), Checked(text.Style, style), lead));
                     break;
                 case Link link:
-                    Flatten(link.Content, Checked(link.Style, style), new(CheckTarget(link.Target), tagged ? Builder.Plain(link.Content) : ""), pieces, depth + 1);
+                    var (look, to) = (Checked(link.Style, style), CheckTarget(link.Target));
+                    Way.Enter(nameof(Link.Content), i);
+                    Flatten(link.Content, look, new(to, tagged ? Builder.Plain(link.Content) : ""), pieces, depth + 1);
+                    Way.Back(Way.Length - 1);
                     break;
-                case PageNumber number:
+                case InlineDrawing drawing:
+                    Way.Enter(nameof(Link.Content), i);
+                    pieces.Add(new(Object, style, lead, Drawing: Stand(drawing, style, lead)));
+                    Way.Back(Way.Length - 1);
+                    break;
+                case PageNumber here:
                     SaidNumber = true;
-                    pieces.Add(new(OnPage().Number.ToString(CultureInfo.InvariantCulture), Checked(number.Style, style), lead));
+                    pieces.Add(new(Numbers().Number, Checked(here.Style, style), lead));
                     break;
                 case PageCount count:
                     SaidCount = true;
-                    pieces.Add(new(OnPage().Count.ToString(CultureInfo.InvariantCulture), Checked(count.Style, style), lead));
+                    pieces.Add(new(Numbers().Count.ToString(CultureInfo.InvariantCulture), Checked(count.Style, style), lead));
                     break;
                 case PageOf place:
                     if (string.IsNullOrEmpty(place.Id) || "#" + place.Id == Lost) throw LeadsNowhere("#" + place.Id);
-                    if (!Places.TryGetValue(place.Id, out var known)) Places[place.Id] = known = (0, 1);
+                    if (!Places.TryGetValue(place.Id, out var known)) Places[place.Id] = known = (0, "0", 1);
                     // Room for more digits is made of spaces as wide as one.
-                    pieces.Add(new(known.Page.ToString(CultureInfo.InvariantCulture).PadLeft(known.Length, '\u2007'), Checked(place.Style, style), lead));
+                    pieces.Add(new(known.Number.PadLeft(known.Length, '\u2007'), Checked(place.Style, style), lead));
+                    break;
+                case NumberOf number:
+                    pieces.Add(new(Chapters.Number(number), Checked(number.Style, style), lead));
+                    break;
+                case Footnote note:
+                    if (InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
+                    if (Page is not null || Chapters.Place(note) is not (> 0 and var its)) throw NoPlaceForNote();
+                    Notes.Add(its);
+                    HasNotes = true;
+                    pieces.Add(new(Accents.Compose(Chapters.Note(its).Mark), Raised(style), new("#" + Builder.NameOfNote(its), tagged ? Builder.Plain(note.Content) : "", its)));
+                    break;
+                case RunningTitle title:
+                    CheckTitle(title, Page is not null);
+                    SaidTitle = true;
+                    if (Page!.Titles[title.Level - 1 + (title.Last ? OnPage.Levels : 0)] is { Length: > 0 } words) pieces.Add(new(Accents.Compose(words), Checked(title.Style, style), lead));
                     break;
                 case Leader leader:
                     effort.Add(Effort.Block); // it can fill a line with more than it says
@@ -641,18 +856,61 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         }
     }
 
-    private (int Number, int Count) OnPage() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
+    /// <summary>Has a drawing stand in a line of text.</summary>
+    private Run Stand(InlineDrawing shown, TextStyle style, Lead? lead)
+    {
+        var drawing = shown.Drawing ?? throw new RefusedException(PdfRejection.Misplaced, "A drawing in a line of text is missing.");
+        if (tagged && Page is null) Builder.CheckDescription(drawing.Description);
+        effort.Add(Effort.Block);
+        var form = Sketcher.Make(drawing, style);
+        var (width, height) = Builder.DrawingSize(drawing, double.PositiveInfinity);
+        RefusedException.Check(shown.Depth, "How far a drawing reaches below its line", -2000, 2000);
+        var (larger, depth) = (Larger(shown, style), shown.Depth);
+        (width, height, depth) = (width * larger, height * larger, depth * larger);
+        RefusedException.Check(height, "The height of a drawing");
+        return new(Fonts(style)[0], style.Size!.Value, style.Colour!.Value, style.Rise!.Value, false, false, lead, height - depth, depth, false, null) { Drawing = new(form, width / drawing.CanvasWidth, width, height, drawing.Description) };
+    }
+
+    /// <summary>How many times larger than it was drawn a drawing in a line of text is.</summary>
+    public static double Larger(InlineDrawing shown, TextStyle style) => shown.TextSize is { } made ? style.Size!.Value / RefusedException.Check(made, "The size of the text a drawing was made for", 0.5, 2000) : 1;
+
+    public static RefusedException NoPlaceForNote() => new(PdfRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
+
+    public static void CheckTitle(RunningTitle title, bool edge)
+    {
+        if (title.Level is < 1 or > 6) throw new RefusedException(PdfRejection.WrongNumber, $"There are no headings of level {title.Level}. The levels are 1 to 6.");
+        if (!edge) throw new RefusedException(PdfRejection.Misplaced, "Titles of sections work only in headers and footers.");
+    }
+
+    private const double Smaller = 0.65, Higher = 0.35;
+
+    /// <summary>The look of the number of a note.</summary>
+    public static TextStyle Raised(TextStyle style) => Checked(new() { Size = Math.Max(0.5, style.Size!.Value * Smaller), Rise = style.Rise + style.Size * Higher, Underline = false, Strike = false, LetterSpacing = 0, Unbroken = true }, style);
+
+    private OnPage Numbers() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
 
     private static TextStyle Checked(TextStyle? style, TextStyle under)
     {
         if (style is null) return under;
         var full = style.Over(under);
+        if (full.Script is { } script)
+        {
+            // Turned into numbers at once, so that text in it does not become smaller again.
+            var whole = full.Size!.Value;
+            full = script switch
+            {
+                TextScript.Normal => full with { Script = null },
+                TextScript.Superscript => full with { Script = null, Size = Math.Max(Math.Min(whole, 0.5), whole * Smaller), Rise = full.Rise + whole * Higher },
+                TextScript.Subscript => full with { Script = null, Size = Math.Max(Math.Min(whole, 0.5), whole * Smaller), Rise = full.Rise - whole * 0.15 },
+                _ => throw new RefusedException(PdfRejection.WrongNumber, $"There is no script {script}."),
+            };
+        }
         RefusedException.Check(full.Size!.Value, "A font size", 0.5, 2000);
         RefusedException.Check(full.LineHeight!.Value, "A line height", 0.1, 20);
         RefusedException.Check(full.LetterSpacing!.Value, "Letter spacing", -100, 1000);
         RefusedException.Check(full.Rise!.Value, "The rise of text", -2000, 2000);
         // The file has two decimals, and text measured with more of them would run away from its place.
-        var size = Math.Round(full.Size!.Value, 2);
+        var size = Rounding.To(full.Size!.Value, 2);
         return size == full.Size ? full : full with { Size = size };
     }
 
@@ -660,7 +918,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     public static RefusedException LeadsNowhere(string target) => new(PdfRejection.WrongLink, $"The text points to '{target}', and no block has the Id '{target[1..]}'.");
 
-    private string CheckTarget(string target)
+    public string CheckTarget(string target)
     {
         if (target == Lost) throw LeadsNowhere(target);
         if (target.StartsWith('#') && target.Length > 1) return target;
@@ -676,13 +934,13 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private FontUse[] NewFonts(TextStyle look, bool bold, bool italic)
     {
         if (look.Font!.Regular is null) throw new RefusedException(PdfRejection.MissingFont, "A typeface has no upright font.");
-        var first = look.Font.Pick(bold, italic)
+        var first = look.Font.Pick(bold, italic) ?? (Lenient ? look.Font.Regular : null)
             ?? throw new RefusedException(PdfRejection.MissingFont, $"The typeface of {look.Font.Regular.Name} has no {(bold, italic) switch { (true, false) => "bold", (false, true) => "italic", _ => "bold italic" }} font, and the document uses it.");
         return _fonts[(look.Font!, bold, italic)] = [resources.Use(first), .. document.Fallback.Select((family, i) =>
             resources.Use(family?.Pick(bold, italic) ?? family?.Regular ?? throw new RefusedException(PdfRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.")))];
     }
 
-    private (FontUse Font, ushort Slot, GlyphKind Kind) Find(FontUse[] fonts, Rune rune, bool held, bool half)
+    private (FontUse Font, ushort Slot, GlyphKind Kind) Find(FontUse[] fonts, Rune rune, bool held, bool half, FontFeatures features)
     {
         var first = fonts[0];
         switch (rune.Value)
@@ -707,13 +965,17 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             _ => Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator ? GlyphKind.Space : GlyphKind.Visible,
         };
         // Some fonts have an empty glyph for these, but nobody means to print one.
-        if (!half && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value) is var slot and not 0) return (use, slot, kind);
+        var strange = !half && !Lenient && Scripts.NeedMore(rune.Value);
+        if (!half && !strange && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value, features) is var slot and not 0) return (use, slot, kind);
         if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator && first.Font.Glyph(' ') is var space and not 0) return (first, first.Slot(rune.Value, space), kind);
+        if (Lenient) return (first, 0, kind);
         if (options.Replacement is { } replacement && !Rune.IsControl(replacement))
         {
             Replaced.Add(rune);
             foreach (var use in fonts) if (use.Slot(replacement.Value) is var slot and not 0) return (use, slot, GlyphKind.Visible);
         }
+        if (strange)
+            throw new RefusedException(PdfRejection.UnknownScript, $"Druk cannot set the character U+{rune.Value:X4} ({rune}). Its script runs from right to left, or its letters change beside one another. Show such text as a picture with a {nameof(Image.Description)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
         if (half) throw new RefusedException(PdfRejection.MissingCharacter, $"The text has half of a character in it: one of two UTF-16 surrogates. Mend the text, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
         throw new RefusedException(PdfRejection.MissingCharacter,
             $"No font has the character U+{rune.Value:X4}{(Rune.IsControl(rune) ? "" : $" ({rune})")}. Add a typeface that has it to {nameof(Document)}.{nameof(Document.Fallback)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");

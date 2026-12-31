@@ -11,7 +11,8 @@ internal sealed class DamagedPictureException(string message) : Exception(messag
 /// <param name="Profile">ICC profile when the colours are not sRGB.</param>
 /// <param name="MaskDictionary">The same as <paramref name="Dictionary"/>, for opacity.</param>
 /// <param name="Mask">Compressed opacity.</param>
-internal sealed record PictureData(string Dictionary, byte[] Bytes, int Channels, byte[]? Palette = null, byte[]? Profile = null, string? MaskDictionary = null, byte[]? Mask = null);
+/// <param name="Depth">Bits of a sample.</param>
+internal sealed record PictureData(string Dictionary, byte[] Bytes, int Channels, byte[]? Palette = null, byte[]? Profile = null, string? MaskDictionary = null, byte[]? Mask = null, int Depth = 8);
 
 internal static class IccHeader
 {

@@ -50,6 +50,28 @@ public class RefusalTests
         Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(link)).Refuse());
     }
 
+    [Theory]
+    [InlineData("שלום")] // Liberation Sans has these letters, and they would stand in the wrong order
+    [InlineData("سلام")]
+    [InlineData("नमस्ते")]
+    [InlineData("สวัสดี")]
+    [InlineData("\uFE8D")]
+    public void Scripts_that_would_come_out_wrong_are_refused(string text)
+    {
+        Assert.Equal(PdfRejection.UnknownScript, Document($"So: {text}").Refuse());
+        Assert.NotEmpty(Document($"So: {text}").Print(new() { Replacement = new('?') }).Replaced);
+    }
+
+    [Theory]
+    [InlineData("฿")] // money of Thailand, Bangladesh and Cambodia, and digits that run from left to right
+    [InlineData("৳")]
+    [InlineData("៛")]
+    [InlineData("๑๒")]
+    public void Signs_and_digits_from_their_blocks_only_need_a_font(string text) => Assert.Equal(PdfRejection.MissingCharacter, (Document($"5 {text}") with { Font = new(OutlineTests.Capitals(false)), Fallback = [new(Fonts.Liberation.Mono.Regular!)] }).Refuse());
+
+    [Fact]
+    public void Scripts_beside_them_are_not() => Assert.Equal(["Łódź Київ Αθήνα ﬁ ẞ №"], Document("Łódź Київ Αθήνα ﬁ ẞ №").Read().Lines(1));
+
     [Fact]
     public void Two_blocks_with_one_name_are_refused() => Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph("a") { Id = "x" }, new Paragraph("b") { Id = "x" }).Refuse());
 
@@ -109,7 +131,7 @@ public class RefusalTests
         for (var i = 0; i < 14; i++) nested = new Table(Width.Auto) { Rows = [new(nested)], Padding = 1 };
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Document(nested).Print();
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience(5), clock.Elapsed.ToString());
     }
 
     [Fact]
@@ -128,9 +150,9 @@ public class RefusalTests
             static string Letters(IEnumerable<string> texts) => string.Concat(texts.SelectMany(text => text).Where(ch => ch is >= 'a' and <= 'z').Order());
             Assert.True(Letters(words) == Letters(pages.SelectMany(page => page).Select(piece => piece.Text)), $"seed {seed}: {words.Count} words did not come out the same");
             // Read aloud, they come in the very order of the document, whatever pages and columns they stand in.
-            var read = new PrintedFile((document with { Title = "t", Language = "pl" }).Print(new() { MaxPages = 300, Accessible = true }).Bytes);
+            var read = new PrintedFile((document with { Title = "t", Language = document.Language ?? "en" }).Print(new() { MaxPages = 300, Accessible = true }).Bytes);
             Assert.Equal(done.Pages, read.Pages.Count);
-            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H'], StringSplitOptions.RemoveEmptyEntries)));
+            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u00A0', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H', 'I', 'V', 'X', 'L', 'C', 'D', 'M'], StringSplitOptions.RemoveEmptyEntries)));
             foreach (var page in pages)
             {
                 var pieces = page.Where(piece => piece.Text.AsSpan().Trim().Length > 0).Select(piece => (piece.X, piece.Top, piece.Size, piece.Text, End: piece.X + piece.Width - (piece.Text.Length - piece.Text.TrimEnd().Length) * 0.278 * piece.Size)).ToArray();
@@ -163,7 +185,18 @@ public class RefusalTests
             Language = random.Next(2) == 0 ? "pl" : null,
             Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
         };
-        return (document, _words);
+        return (document with
+        {
+            HeadingSpaces = random.Next(2) == 0 ? [new(random.Next(0, 9), random.Next(0, 5)), new(random.Next(0, 5))] : [],
+            Page = document.Page with
+            {
+                Margins = random.Next(3) == 0 ? new(random.Next(0, 25), 9, random.Next(0, 25), 9) : document.Page.Margins,
+                Mirrored = random.Next(2) == 0,
+                Numbers = random.Next(2) == 0 ? NumberStyle.Arabic : NumberStyle.UpperRoman,
+                FirstNumber = random.Next(3) == 0 ? random.Next(1, 100) : null,
+                EvenFooter = random.Next(4) == 0 ? new Paragraph(new PageNumber(), new Text("H", TextStyle.Superscript), new Text("H", TextStyle.Subscript)) : null,
+            },
+        }, _words);
     }
 
     private static string Words(Random random) => string.Concat(Enumerable.Range(0, random.Next(0, 30)).Select(_ =>
@@ -174,14 +207,14 @@ public class RefusalTests
 
     private static Block Any(Random random, int depth, Picture picture)
     {
-        var kind = random.Next(depth > 3 ? 5 : 11);
+        var kind = random.Next(depth > 3 ? 5 : 14);
         Block Inside() => Any(random, depth + 1, picture);
         Block[] Some() => [.. Enumerable.Range(0, random.Next(0, 4)).Select(_ => Inside())];
         Width Wide() => random.Next(3) switch { 0 => Width.Auto, 1 => Width.Share(random.Next(1, 4)), _ => random.Next(10, 80) };
         Block block = kind switch
         {
             0 => new Paragraph(new Text(Words(random), new() { Unbroken = random.Next(4) == 0 }), new Leader(random.Next(2) == 0 ? '.' : ' '), new PageOf("end")) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4) },
-            1 => new Paragraph(Words(random)) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
+            1 => new Paragraph(random.Next(5) == 0 ? [new Text(Words(random)), new Footnote(Words(random))] : random.Next(6) == 0 ? [new Text(Words(random)), new InlineDrawing(new Drawing(random.Next(1, 30), random.Next(1, 40), new Shape.Ellipse(5, 5, 5, 5) { Fill = Colour.Black }) { Description = random.Next(2) == 0 ? "" : "9" }, random.Next(-3, 20))] : [new Text(Words(random))]) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
             2 => new Rule(new(random.Next(1, 4), Colour.Black)),
             3 => new Spacer(random.Next(0, 60)),
             4 => new Image(picture) { Width = random.Next(1, 90), Description = random.Next(2) == 0 ? "" : "7" },
@@ -190,15 +223,19 @@ public class RefusalTests
             7 => new Row([.. Some().Select(item => new RowItem(item, Wide()))]) { Gap = random.Next(0, 5), Align = (VerticalAlign)random.Next(3) },
             8 => new Frame(Inside()) { Padding = random.Next(0, 9), Border = random.Next(2) == 0 ? new(1, Colour.Black) : null, CornerRadius = random.Next(0, 9), Background = random.Next(2) == 0 ? Colour.Grey(200) : null, MinHeight = random.Next(0, 40) },
             9 => new List(Some()) { Marker = random.Next(2) == 0 ? List.Numbers : null, Indent = random.Next(0, 20) },
-            _ => MakeTable(),
+            10 => MakeTable(),
+            11 => new Drawing(random.Next(1, 90), random.Next(1, 90), new Shape.Ellipse(5, 5, 5, 5) { Fill = Colour.Black }) { Width = random.Next(3) == 0 ? random.Next(1, 90) : null, Description = random.Next(2) == 0 ? "" : "8" },
+            12 => new MultiColumn(random.Next(1, 4), Some()) { Gap = random.Next(0, 5), ColumnGap = random.Next(0, 9), Line = random.Next(2) == 0 ? new(1, Colour.Black) : null },
+            _ => new Barcode("1234") { ModuleWidth = 0.5, Height = random.Next(1, 40), ShowText = false },
         };
-        return block with { KeepWithNext = random.Next(4) == 0, KeepTogether = random.Next(4) == 0, SpaceBefore = random.Next(3) == 0 ? 5 : 0, SpaceAfter = random.Next(3) == 0 ? 5 : 0 };
+        if (random.Next(15) == 0) block = new FirstThatFits(block with { KeepTogether = true }, block, block) { MaxHeight = random.Next(2) == 0 ? random.Next(0, 90) : null };
+        return block with { LinesBefore = random.Next(6) == 0 ? random.Next(1, 4) : 0, KeepWithNext = random.Next(4) == 0, KeepTogether = random.Next(4) == 0, SpaceBefore = random.Next(3) == 0 ? 5 : 0, SpaceAfter = random.Next(3) == 0 ? 5 : 0 };
 
         Table MakeTable()
         {
             int columns = random.Next(1, 4), rows = random.Next(0, 5);
             var joined = columns > 1 && random.Next(3) == 0; // two rows each, in the first column
-            return new(Enumerable.Range(0, columns).Select(_ => new TableColumn(Wide(), (Align)random.Next(4))).ToArray())
+            return new(Enumerable.Range(0, columns).Select(_ => new TableColumn(Wide(), (Align)random.Next(4)) { LineUpAt = random.Next(4) == 0 ? '1' : null }).ToArray())
             {
                 Padding = random.Next(0, 5),
                 Header = random.Next(2) == 0 ? [new([.. Enumerable.Range(0, columns).Select(_ => (Cell)"H")])] : [],
@@ -225,6 +262,10 @@ public class RefusalTests
         Assert.Equal("Body[1].Blocks[1]", Where(Document("a", new Column(new Paragraph(new Link("#here", "b")) { Id = "here" }, new Paragraph(new Link("#nowhere", "c"))))));
         Assert.Equal("Page.Footer", Where(Document("a") with { Page = new() { Footer = new Paragraph(new Link("#nowhere", new PageNumber())) } }));
     }
+
+    [Fact]
+    public void A_mark_higher_than_the_page_is_refused() =>
+        Assert.Equal(PdfRejection.TooLarge, (Document(new List(new Rule(new(2, Colour.Black)), "a")) with { Page = new() { Width = 200, Height = 28, Margins = 10 } }).Refuse());
 
     [Fact]
     public void All_mistakes_are_told_at_once()
@@ -255,12 +296,12 @@ public class RefusalTests
     {
         // What a reader of JSON may leave: any one property, or any one entry of a list, that is null although it should not be.
         var style = new TextStyle { Font = Fonts.Liberation.Serif };
-        var document = Document(new Heading(1, "a"), new Paragraph("b", new Link("#x", "c"), new Text("d", style)) { Id = "x", Style = style }, new Row(new RowItem("e", 30), new Column("f")), new Frame("g"),
-            new List("h") { Marker = List.Numbers }, new QrCode("i"), new Rule(new(1, Colour.Black)), new Spacer(3), new Image(Picture.Load(PngMaker.Make(2, 8, false, 4, 4, false, new Random(1)).File)),
+        var document = Document(new Heading(1, "a"), new Paragraph("b", new Link("#x", "c"), new Text("d", style), new InlineDrawing(new(9, 9, new Shape.Ellipse(1, 1, 1, 1) { Fill = Colour.Black }))) { Id = "x", Style = style }, new Row(new RowItem("e", 30), new Column("f")), new Frame("g"),
+            new List("h") { Marker = List.Numbers }, new QrCode("i"), new Rule(new(1, Colour.Black)), new Spacer(3), new Barcode("v") { Style = style }, new Drawing(50, 50, new Shape.Label("w", 5, 20) { Style = style }, new Shape.Group(new Shape.Rectangle(1, 1, 9, 9) { Fill = new Paint.Linear(0, 0, 9, 9, new Paint.Stop(0, Colour.Black), new Paint.Stop(1, Colour.White)), Stroke = new Pen(1, Colour.Black) { Dashes = [2, 1] } }, new Shape.Path(Shape.Step.Move(1, 1), Shape.Step.Line(5, 5)) { Stroke = new Pen(1, Colour.Black) }) { Clip = new Shape.Polyline((1, 1), (20, 20), (1, 20)) }), new Image(Picture.Load(PngMaker.Make(2, 8, false, 4, 4, false, new Random(1)).File)),
             new Table(50, Width.Auto) { Header = [new("j", "k")], Rows = [new("l", new Cell("m") { Style = style })] }, new PageBreak(new() { FirstHeader = "n" }), "o") with
         {
             Fallback = [Fonts.Liberation.Mono], Style = style, Title = "p", Language = "pl", Attachments = [new("q.txt", "text/plain", "r"u8) { Description = "s" }],
-            Page = new() { Header = "t", Footer = new Paragraph(new PageNumber()), Watermark = new("u") { Style = style } },
+            Page = new() { Header = "t", Footer = new Paragraph(new PageNumber()), Watermark = new("u") { Style = style }, Background = new Drawing(9, 9, new Shape.Ellipse(4, 4, 4) { Fill = Colour.Grey(240) }), FirstBackground = new Column("v") },
         };
         document.Print();
         int prints = 0, refused = 0;
@@ -268,36 +309,37 @@ public class RefusalTests
             if (broken.ToPdf() is PdfResult.Done) prints++;
             else refused++;
         Assert.True(prints > 40 && refused > 5, $"{prints} {refused}");
+    }
 
-        static IEnumerable<object> Without(object whole)
+    /// <summary>What a reader of JSON may make of it: the same thing time after time, with something else missing each time.</summary>
+    internal static IEnumerable<object> Without(object whole)
+    {
+        const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        if (whole is Font or Picture or string or Delegate) yield break;
+        foreach (var property in whole.GetType().GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Where(property => !property.PropertyType.IsValueType && property.GetIndexParameters().Length == 0 && property.GetValue(whole) is not null))
         {
-            const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
-            if (whole is Font or Picture or string or Delegate) yield break;
-            foreach (var property in whole.GetType().GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public).Where(property => !property.PropertyType.IsValueType && property.GetIndexParameters().Length == 0 && property.GetValue(whole) is not null))
+            var value = property.GetValue(whole)!;
+            var backing = property.DeclaringType!.GetField($"<{property.Name}>k__BackingField", Any)!;
+            object With(object? other)
             {
-                var value = property.GetValue(whole)!;
-                var backing = property.DeclaringType!.GetField($"<{property.Name}>k__BackingField", Any)!;
-                object With(object? other)
-                {
-                    var copy = whole.GetType().GetMethod("<Clone>$", Any)!.Invoke(whole, null)!;
-                    backing.SetValue(copy, other);
-                    return copy;
-                }
-                if (value is System.Collections.IEnumerable list and not string)
-                {
-                    var items = list.Cast<object>().ToArray();
-                    for (var i = 0; i < items.Length; i++)
-                        foreach (var other in Without(items[i]).Prepend(null!))
-                        {
-                            var changed = Array.CreateInstance(backing.FieldType.GetGenericArguments()[0], items.Length);
-                            for (var j = 0; j < items.Length; j++) changed.SetValue(j == i ? other : items[j], j);
-                            yield return With(typeof(Fixed<>).MakeGenericType(backing.FieldType.GetGenericArguments()).GetMethods().First(method => method.Name == "Of" && method.GetParameters().Length == 2).Invoke(null, [changed, null]));
-                        }
-                    continue;
-                }
-                if (property.SetMethod is not null) yield return With(null);
-                foreach (var other in Without(value)) yield return With(other);
+                var copy = whole.GetType().GetMethod("<Clone>$", Any)!.Invoke(whole, null)!;
+                backing.SetValue(copy, other);
+                return copy;
             }
+            if (value is System.Collections.IEnumerable list and not string)
+            {
+                var items = list.Cast<object>().ToArray();
+                for (var i = 0; i < items.Length; i++)
+                    foreach (var other in Without(items[i]).Prepend(null!))
+                    {
+                        var changed = Array.CreateInstance(backing.FieldType.GetGenericArguments()[0], items.Length);
+                        for (var j = 0; j < items.Length; j++) changed.SetValue(j == i ? other : items[j], j);
+                        yield return With(typeof(Fixed<>).MakeGenericType(backing.FieldType.GetGenericArguments()).GetMethods().First(method => method.Name == "Of" && method.GetParameters().Length == 2).Invoke(null, [changed, null]));
+                    }
+                continue;
+            }
+            if (property.SetMethod is not null) yield return With(null);
+            foreach (var other in Without(value)) yield return With(other);
         }
     }
 
@@ -320,6 +362,6 @@ public class RefusalTests
                 for (var i = 0; i < 40; i++) deep = wrap(deep) with { KeepTogether = kept == 1, KeepWithNext = kept == 1 };
                 (Document(deep, "b") with { Page = Small(3) }).Print();
             }
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience(8), clock.Elapsed.ToString());
     }
 }

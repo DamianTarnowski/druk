@@ -144,7 +144,7 @@ public class PageTests
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var done = Document([.. Enumerable.Range(0, 10_000).Select(i => (Block)$"p{i}")]).Print();
         Assert.True(done.Pages > 150);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience(20), clock.Elapsed.ToString());
     }
 
     [Fact]

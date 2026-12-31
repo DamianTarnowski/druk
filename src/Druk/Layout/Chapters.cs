@@ -1,0 +1,231 @@
+using System.Globalization;
+using System.Text;
+
+namespace Druk.Layout;
+
+/// <summary>The headings and the notes of a document in the order in which they are laid out, with their numbers. It is found out only when something asks.</summary>
+internal sealed class Chapters(Document document, Effort effort)
+{
+    private readonly record struct Entry(Heading Heading, string? Number);
+
+    private readonly List<Entry> _entries = [];
+    private readonly Dictionary<Heading, string> _first = new(ReferenceEqualityComparer.Instance); // the number of the first place where a heading stands
+    private readonly Dictionary<string, string> _named = new(StringComparer.Ordinal);
+    private readonly int[] _counts = new int[6];
+    private bool _known;
+    private Dictionary<Footnote, int>? _places; // of the notes
+    private readonly List<(Footnote Note, string Mark)> _notes = [];
+    private readonly HashSet<Footnote> _repeated = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Whether any heading has a number.</summary>
+    public bool Counts { get; } = document.HeadingNumbers.Count > 0;
+
+    /// <summary>The headings with something to say that a list of contents may show.</summary>
+    public List<(int Place, int Level, string Text)> Listed
+    {
+        get
+        {
+            if (field is not null) return field;
+            Find();
+            field = [];
+            for (var i = 0; i < _entries.Count; i++)
+                if (_entries[i].Heading is { Bookmark: true } heading && Title(heading, _entries[i].Number) is { Length: > 0 } text) field.Add((i + 1, heading.Level, text));
+            return field;
+        }
+    }
+
+    /// <summary>All the headings that are counted among the places, with their numbers.</summary>
+    public IEnumerable<(int Level, string? Number)> All
+    {
+        get
+        {
+            Find();
+            return _entries.Select(entry => (entry.Heading.Level, entry.Number));
+        }
+    }
+
+    /// <summary>The number of a heading, by its place among all of them, counted from 1.</summary>
+    public string? Number(int place)
+    {
+        if (!Counts || place < 1) return null;
+        Find();
+        return place <= _entries.Count ? _entries[place - 1].Number : null;
+    }
+
+    /// <summary>The number of a heading where it stands first. The same one may stand in a document many times.</summary>
+    public string? Number(Heading heading)
+    {
+        if (!Counts) return null;
+        Find();
+        return _first.GetValueOrDefault(heading);
+    }
+
+    /// <summary>The number of the heading with this name, as it is written in the middle of a sentence.</summary>
+    public string? Number(string? id)
+    {
+        if (!Counts || id is null) return null;
+        Find();
+        return _named.GetValueOrDefault(id)?.TrimEnd('.', ' ');
+    }
+
+    /// <summary>The same, for a text that cannot do without it.</summary>
+    public string Number(NumberOf asked) => Number(asked.Id) ?? throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{asked.Id}', and no numbered heading has this Id.");
+
+    /// <summary>The place of a note among all of them, counted from 1, or 0 when it is not in the body of the document.</summary>
+    public int Place(Footnote note)
+    {
+        if (_places is null)
+        {
+            _places = new(ReferenceEqualityComparer.Instance);
+            var counted = 0;
+            foreach (var block in document.Body) FindNotes(block, 0, ref counted);
+        }
+        return _places.GetValueOrDefault(note);
+    }
+
+    /// <summary>Whether a note stands in more than one place.</summary>
+    public bool IsRepeated(Footnote note) => Place(note) > 0 && _repeated.Contains(note);
+
+    /// <summary>A note and its number.</summary>
+    public (Footnote Note, string Mark) Note(int place) => _notes[place - 1];
+
+    /// <summary>What bookmarks and lists of contents call a heading.</summary>
+    public static string Title(Heading heading, string? number) => Builder.Plain(heading.Content) is { Length: > 0 } text ? string.IsNullOrEmpty(number) ? text : $"{number} {text}" : "";
+
+    private void Find()
+    {
+        if (_known) return;
+        _known = true;
+        foreach (var block in document.Body) Collect(block, 0);
+    }
+
+    private void Collect(Block? block, int depth)
+    {
+        if (block is null || depth > Builder.Deepest) return; // too deep is refused when it comes to that
+        effort.Add(1);
+        switch (block)
+        {
+            case Heading heading:
+                var number = Counts && heading.Numbered ? Next(heading.Level) : null;
+                _entries.Add(new(heading, number));
+                if (number is null) break;
+                _first.TryAdd(heading, number);
+                if (heading.Id is { } id) _named.TryAdd(id, number);
+                break;
+            case not FirstThatFits: // nobody knows beforehand which of its variants will be printed
+                foreach (var inside in Inside(block)) Collect(inside, depth + 1);
+                break;
+        }
+    }
+
+    /// <summary>The blocks that stand right in this one, in their order.</summary>
+    public static IEnumerable<Block?> Inside(Block block) => block switch
+    {
+        Column column => column.Blocks,
+        MultiColumn columns => columns.Blocks,
+        Row row => row.Items.Select(item => item?.Content),
+        Frame frame => [frame.Content],
+        List list => list.Items,
+        Table table => table.Header.Concat(table.Rows).SelectMany(line => line?.Cells ?? []).Select(cell => cell?.Content),
+        _ => [],
+    };
+
+    private void FindNotes(Block? block, int depth, ref int counted)
+    {
+        if (block is null || depth > Builder.Deepest) return;
+        effort.Add(1);
+        if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, ref counted);
+        else if (block is Heading heading) FindNotes(heading.Content, 0, ref counted);
+        else if (block is FirstThatFits choice)
+        {
+            // Only one of them will be printed, so they all count from the same number.
+            var (before, most) = (counted, counted);
+            foreach (var variant in choice.Variants)
+            {
+                counted = before;
+                FindNotes(variant, depth + 1, ref counted);
+                most = Math.Max(most, counted);
+            }
+            counted = most;
+        }
+        else foreach (var inside in Inside(block)) FindNotes(inside, depth + 1, ref counted);
+    }
+
+    private void FindNotes(IReadOnlyList<Inline> content, int depth, ref int counted)
+    {
+        effort.Add(content.Count);
+        for (var i = 0; i < content.Count; i++)
+            if (content[i] is Link link && depth < Shaper.Deepest) FindNotes(link.Content, depth + 1, ref counted);
+            else if (content[i] is Footnote note)
+            {
+                if (_places!.TryAdd(note, _places.Count + 1)) _notes.Add((note, string.IsNullOrEmpty(note.Mark) ? (++counted).ToString(CultureInfo.InvariantCulture) : note.Mark));
+                else _repeated.Add(note);
+            }
+    }
+
+    /// <summary>Counts one more heading and writes its number, or nothing when headings of its level have none.</summary>
+    private string? Next(int level)
+    {
+        if (level > document.HeadingNumbers.Count || document.HeadingNumbers[level - 1] is not { Format: { Length: > 0 } format }) return null;
+        _counts[level - 1]++;
+        for (var i = level; i < _counts.Length; i++) if (i >= document.HeadingNumbers.Count || document.HeadingNumbers[i] is not { Restarts: false }) _counts[i] = 0;
+        effort.Add(format.Length);
+        var text = new StringBuilder();
+        for (var i = 0; i < format.Length; i++)
+        {
+            if (format[i] != '{')
+            {
+                text.Append(format[i]);
+                continue;
+            }
+            var end = format.IndexOf('}', i);
+            if (end < 0 || Place(format.AsSpan((i + 1)..end)) is not var (from, kind) || from > level)
+                throw new RefusedException(PdfRejection.WrongNumber, $"The numbers of headings of level {level} are written as '{format}'. In braces there may be a level from 1 to {level}, and after a colon one of 1, I, i, A and a, as in {{1:I}}.");
+            text.Append(Write(_counts[from - 1], kind));
+            i = end;
+        }
+        return text.ToString();
+    }
+
+    /// <summary>What stands in braces in a format: the level whose number is meant, and how it is written.</summary>
+    public static (int Level, char Kind)? Place(ReadOnlySpan<char> inside) => inside switch
+    {
+        [>= '1' and <= '6' and var level] => (level - '0', '1'),
+        [>= '1' and <= '6' and var level, ':', '1' or 'I' or 'i' or 'A' or 'a'] => (level - '0', inside[2]),
+        _ => null,
+    };
+
+    /// <summary>The number of a page. Letters are doubled after the last one, as PDF and Word have it, and the numbers of headings go on as in a spreadsheet.</summary>
+    public static string Write(int number, NumberStyle style) => style switch
+    {
+        NumberStyle.LowerRoman => Write(number, 'i'),
+        NumberStyle.UpperRoman => Write(number, 'I'),
+        NumberStyle.LowerLetter or NumberStyle.UpperLetter when number is > 0 and < 1000 => new((char)((style == NumberStyle.LowerLetter ? 'a' : 'A') + (number - 1) % 26), (number + 25) / 26),
+        _ => number.ToString(CultureInfo.InvariantCulture),
+    };
+
+    private static string Write(int number, char kind) => (number, kind) switch
+    {
+        ( > 0 and < 4000, 'I') => Roman(number),
+        ( > 0 and < 4000, 'i') => Roman(number).ToLowerInvariant(),
+        ( > 0, 'A' or 'a') => Letters(number, kind),
+        _ => number.ToString(CultureInfo.InvariantCulture),
+    };
+
+    private static string Roman(int number)
+    {
+        ReadOnlySpan<(int Value, string Sign)> signs = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+        var text = new StringBuilder();
+        foreach (var (value, sign) in signs)
+            for (; number >= value; number -= value) text.Append(sign);
+        return text.ToString();
+    }
+
+    /// <summary>A to Z, and then AA, AB as the columns of a spreadsheet.</summary>
+    private static string Letters(int number, char first)
+    {
+        var text = "";
+        for (; number > 0; number = (number - 1) / 26) text = (char)(first + (number - 1) % 26) + text;
+        return text;
+    }
+}

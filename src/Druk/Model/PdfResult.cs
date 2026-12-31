@@ -50,8 +50,21 @@ public sealed record PdfOptions
     /// <summary>The most pages a document may have.</summary>
     public int MaxPages { get; init; } = 10_000;
 
+    /// <summary>Draws a thin line around every block, to see while a template is being made why the page looks as it does.</summary>
+    public bool ShowBlocks { get; init; }
+
     /// <summary>Whether the reader opens the file with the list of its bookmarks beside the page.</summary>
     public bool ShowBookmarks { get; init; }
+
+    /// <summary>
+    /// Without this password nobody opens the file: it is encrypted with AES-256, which every program of the last ten years reads. A short password can be guessed by a
+    /// machine that tries them all; twelve letters picked by chance cannot. PDF/A does not allow one.
+    /// </summary>
+    public string? Password { get; init; }
+
+    /// <summary>Everything but the password, so that it does not get into a log.</summary>
+    public override string ToString() =>
+        $"{nameof(PdfOptions)} {{ {nameof(Standard)} = {Standard}, {nameof(Accessible)} = {Accessible}, {nameof(Replacement)} = {Replacement}, {nameof(MaxPages)} = {MaxPages}, {nameof(ShowBlocks)} = {ShowBlocks}, {nameof(ShowBookmarks)} = {ShowBookmarks}, {nameof(Password)} = {(Password is null ? "" : "***")} }}";
 }
 
 /// <summary>Why a document was refused.</summary>
@@ -93,9 +106,29 @@ public enum PdfRejection
     /// <summary>An attached file has no proper name or type, two have the same name, or the kind of PDF does not allow it.</summary>
     WrongAttachment,
 
+    /// <summary>The text of a barcode has a character this kind of code does not know, a wrong length or a wrong check digit.</summary>
+    WrongBarcode,
+
+    /// <summary>A block that draws itself, such as a chart, cannot be drawn as it is. See <see cref="CanvasSpace.Refuse"/>.</summary>
+    CannotDraw,
+
+    /// <summary>The <see cref="PdfOptions.Password"/> is empty, too long or hard to type, or the kind of PDF does not allow one.</summary>
+    WrongPassword,
+
+    /// <summary>The text has letters that Druk cannot set, whatever font there is: they run from right to left, as in Hebrew, or change beside one another, as in Arabic and Hindi.</summary>
+    UnknownScript,
+
     /// <summary>Something is missing that people who cannot see the page need: a title, a language or what a picture shows. Only when the file is to be <see cref="PdfOptions.Accessible"/>.</summary>
     NotAccessible,
 }
+
+/// <summary>Where something stands on the paper, in points from the left and the top edge.</summary>
+/// <param name="Page">The page, counted from 1.</param>
+/// <param name="Left">How far from the left edge of the paper it starts.</param>
+/// <param name="Top">How far from the top edge of the paper it starts.</param>
+/// <param name="Width">How wide its place is. What is in it may be narrower.</param>
+/// <param name="Height">How high it is.</param>
+public readonly record struct Area(int Page, double Left, double Top, double Width, double Height);
 
 /// <summary>A finished PDF or the reason there is none. A document that cannot be printed is an ordinary outcome here, not an exception.</summary>
 public abstract record PdfResult
@@ -107,7 +140,20 @@ public abstract record PdfResult
     /// <param name="Pages">How many pages it has.</param>
     /// <param name="Places">The page, counted from 1, on which each block with an <see cref="Block.Id"/> starts.</param>
     /// <param name="Replaced">Characters no font had, printed as <see cref="PdfOptions.Replacement"/>.</param>
-    public sealed record Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<System.Text.Rune> Replaced) : PdfResult;
+    public sealed record Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<System.Text.Rune> Replaced) : PdfResult
+    {
+        /// <summary>
+        /// Where each block with an <see cref="Block.Id"/> stands: one area on every page it reaches, in their order. With it a test can say that the total is on
+        /// the page of the last item, and a program can put a stamp or a signature where the document left room for it.
+        /// </summary>
+        public IReadOnlyDictionary<string, IReadOnlyList<Area>> Areas { get; init; } = new Dictionary<string, IReadOnlyList<Area>>();
+
+        /// <summary>
+        /// Where text was left out because a paragraph had more than its <see cref="Paragraph.MaxLines"/>, such as <c>Body[4].Rows[17].Cells[3]</c>. With it a test can say
+        /// that no name was cut, and a program can write to the log that one was.
+        /// </summary>
+        public IReadOnlyList<string> Shortened { get; init; } = [];
+    }
 
     /// <summary>The document was refused.</summary>
     /// <param name="Reason">Why, for the program.</param>

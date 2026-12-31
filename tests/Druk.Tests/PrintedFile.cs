@@ -246,6 +246,6 @@ internal sealed partial class PrintedFile
     [GeneratedRegex(@"startxref\s+(\d+)")]
     private static partial Regex StartXref();
 
-    [GeneratedRegex(@"/(?<font>F\d+) (?<size>[\d.]+) Tf|BT (?<x>-?[\d.]+) (?<y>-?[\d.]+) Td \[(?<show>[^\]]*)\] TJ")]
+    [GeneratedRegex(@"/(?<font>F\d+) (?<size>[\d.]+) Tf|BT (?:3 Tr )?(?<x>-?[\d.]+) (?<y>-?[\d.]+) Td \[(?<show>[^\]]*)\] TJ")]
     private static partial Regex Shown();
 }

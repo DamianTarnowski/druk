@@ -6,9 +6,9 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 2. **No `unsafe`, `Unsafe.*` or `MemoryMarshal.GetReference`.** What a document says never causes an exception: the answer is a file or a refusal with a reason. The same holds for damaged fonts and pictures.
 3. **Every loop and buffer has a bound.** Fonts and pictures come from users, and many entries of a font may point to one place. The same block may stand in a document any number of times, so work is counted in `Effort`.
 4. **The library depends on nothing**, at run time or when built.
-5. **The same document gives the same bytes everywhere.** No clock, no randomness, no order of a hash table, no `ZLibStream` for writing (its output differs between systems). `tests/Druk.Tests/Files/golden.txt` holds the sums. Change them only on purpose and say why in the commit.
+5. **The same document gives the same bytes everywhere.** No clock, no randomness, no order of a hash table, no `ZLibStream` for writing (its output differs between systems), no `Math.Round` to a number of places (it differs between .NET 10 and 11; use `Rounding.To`). `tests/Druk.Tests/Files/golden.txt` holds the sums. Change them only on purpose and say why in the commit.
 6. **Something new enters only after** programs that owe us nothing agree with it (`eng/judge.py`), it survives broken input, and it is measured. Write the result into the roadmap even when it is bad.
-7. The scope is narrow: no reading of PDF files, no HTML, no forms.
+7. The scope is narrow: no HTML, no forms. The core reads no PDF files; `Druk.Pages` opens them, but only to work on whole pages. Of SVG only drawings: no text, filters or scripts.
 8. No personal data and no photos of real people in the repository. Names in samples are made up.
 
 ## Tests
@@ -17,14 +17,18 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 
 After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of golden.txt>` writes the new sums.
 
-The judges need Linux with qpdf, veraPDF, Poppler and Mustang, some Python packages and a folder of TrueType fonts; the list is at the top of `eng/judge.py`:
+The judges need Linux with qpdf, veraPDF, Poppler, Mustang and LibreOffice, some Python packages and a folder of fonts, both `.ttf` and `.otf`; the list is at the top of `eng/judge.py`:
 
 1. Unpack [PngSuite](http://www.schaik.com/pngsuite/) into a folder and run `python eng/make_pictures.py folder` to add JPEG files to it.
-2. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>` and `DRUK_PICTURES=<pictures>`.
-3. `python eng/judge.py <folder with the output> <pictures>`. Anything that is missing counts as a mistake. With `--part` in front it judges whatever there is.
+2. For the drawings, run `python eng/make_drawings.py folder/own` and put more SVG files next to them, for example the folders `masking`, `painting`, `paint-servers`, `shapes` and `structure` of the [resvg tests](https://github.com/linebender/resvg) (Apache-2.0 or MIT). Files that need not agree stand in `known.txt` in the folder or in one below it, each with a tab and the reason.
+3. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>`, `DRUK_PICTURES=<pictures>`, `DRUK_DRAWINGS=<drawings>` and `DRUK_EMOJI=<emoji-test.txt of Unicode>`. Set `DRUK_DRAWINGS` and `DRUK_EMOJI` for the judge as well.
+4. `python eng/judge.py <folder with the output> <pictures>`. Anything that is missing counts as a mistake. With `--part` in front it judges whatever there is.
+5. For `Druk.Pages`, `python eng/judge_pages.py`, with `DRUK_PDFS=<folder of PDF files of others>`; for `Druk.Markdown`, the tests with `DRUK_MARKDOWN=<folder>`. What each needs is at its top.
+
+`eng/make_variable.py`, `eng/make_colour.py` and `eng/make_emoji.py` make the small fonts of the tests and the font in `Druk.Fonts.Emoji`. On a machine that is busy with other things, `DRUK_PATIENCE=10` gives tests that must be quick ten times as long.
 
 Samples: `dotnet run --project samples/Druk.Samples -c Release -f net11.0 -- <folder>`. Look at them after every change in the layout; no test notices that a page is ugly.
 
-Before a package goes out: `dotnet pack` both projects from a commit into an empty folder, then `python eng/check_packages.py <folder>`.
+Before a package goes out: `dotnet pack` every project in `src` from a commit into an empty folder, then `python eng/check_packages.py <folder>`.
 
 Benchmark: `dotnet run --project bench/Druk.Bench -c Release`. It uses QuestPDF under its Community licence; check that you may use it too.

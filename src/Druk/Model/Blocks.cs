@@ -20,6 +20,12 @@ public abstract record Block
     /// <summary>Never the last thing on a page: its last lines go to the next page together with what follows.</summary>
     public bool KeepWithNext { get; init; }
 
+    /// <summary>
+    /// How many lines of text, or rows of a table, right above this block have to stand on the same page with it. With 2 a signature is never alone on the last
+    /// page: the end of the letter goes with it.
+    /// </summary>
+    public int LinesBefore { get; init; }
+
     /// <summary>Moves to the next page rather than being divided, as long as it fits on one page.</summary>
     public bool KeepTogether { get; init; }
 
@@ -83,6 +89,11 @@ public sealed record Heading : Block
 
     /// <summary>Whether it becomes a bookmark. In headers and footers it never does.</summary>
     public bool Bookmark { get; init; } = true;
+
+    /// <summary>
+    /// Whether it is counted, when <see cref="Document.HeadingNumbers"/> numbers its level. Those in headers, in footers and in a <see cref="FirstThatFits"/> never are.
+    /// </summary>
+    public bool Numbered { get; init; } = true;
 }
 
 /// <summary>
@@ -103,8 +114,30 @@ public sealed record Contents : Block
     /// <summary>Room between lines, in points.</summary>
     public double Gap { get; init; } = 3;
 
+    /// <summary>More room above the lines of a level, in points, the most important level first. Levels without an entry have none.</summary>
+    public IReadOnlyList<double> LevelGaps { get; init => field = Fixed<double>.Of(value); } = Fixed<double>.Empty;
+
     /// <summary>What leads from a heading to the number of its page. A space for nothing.</summary>
     public char Leader { get; init; } = '.';
+}
+
+/// <summary>
+/// One of several ways to print the same thing: the first that fits, or the last when none does. A table of nine columns can be given once in letters of 9 points,
+/// once in 8 and once in 7. A variant fits when no word or <see cref="TextStyle.Unbroken"/> text in it is wider than its place.
+/// </summary>
+public sealed record FirstThatFits : Block
+{
+    /// <summary>Chooses from these, the best first.</summary>
+    public FirstThatFits(params IReadOnlyList<Block> variants)
+    {
+        Variants = Fixed<Block>.Of(variants);
+    }
+
+    /// <summary>The variants, the best first. Headings in them are not in <see cref="Contents"/>.</summary>
+    public IReadOnlyList<Block> Variants { get; }
+
+    /// <summary>How high it may be, in points, to fit. Left out, only the width counts.</summary>
+    public double? MaxHeight { get; init; }
 }
 
 /// <summary>Blocks one under another.</summary>
@@ -121,6 +154,40 @@ public sealed record Column : Block
 
     /// <summary>Room between them, in points.</summary>
     public double Gap { get; init; }
+
+    /// <summary>The look of text inside, where it says nothing itself.</summary>
+    public TextStyle? Style { get; init; }
+}
+
+/// <summary>
+/// Blocks that run through narrow columns, as in a newspaper: from the bottom of one to the top of the next. On the page on which they end, the columns are about
+/// equally high, and what follows stands under them across the whole width.
+/// </summary>
+public sealed record MultiColumn : Block
+{
+    /// <summary>Lets blocks run through columns.</summary>
+    /// <param name="count">How many columns stand side by side, from 1 to 20.</param>
+    /// <param name="blocks">What is in them.</param>
+    public MultiColumn(int count, params IReadOnlyList<Block> blocks)
+    {
+        Count = count;
+        Blocks = Fixed<Block>.Of(blocks);
+    }
+
+    /// <summary>How many columns stand side by side.</summary>
+    public int Count { get; init; }
+
+    /// <summary>The blocks, in their order.</summary>
+    public IReadOnlyList<Block> Blocks { get; }
+
+    /// <summary>Room between two blocks in a column, in points.</summary>
+    public double Gap { get; init; }
+
+    /// <summary>Room between two columns, in points.</summary>
+    public double ColumnGap { get; init; } = 18;
+
+    /// <summary>A line between the columns.</summary>
+    public Line? Line { get; init; }
 
     /// <summary>The look of text inside, where it says nothing itself.</summary>
     public TextStyle? Style { get; init; }
@@ -302,4 +369,21 @@ public sealed record Spacer(double Height) : Block;
 
 /// <summary>Ends the page. It may stand only directly in <see cref="Document.Body"/>. Its <see cref="Block.Id"/> is a name for the next page.</summary>
 /// <param name="Page">How the pages from here on look, if they change.</param>
-public sealed record PageBreak(PageSetup? Page = null) : Block;
+public sealed record PageBreak(PageSetup? Page = null) : Block
+{
+    /// <summary>
+    /// On which side what follows has to begin, such as every chapter of a book on the right. Pages with an odd number are on the right. When the next one is not,
+    /// it stays empty, without a header and a footer, and is counted all the same.
+    /// </summary>
+    public PageSide? Side { get; init; }
+}
+
+/// <summary>One of the two pages that lie side by side in an open book.</summary>
+public enum PageSide
+{
+    /// <summary>The right one, which has an odd number.</summary>
+    Right,
+
+    /// <summary>The left one, which has an even number.</summary>
+    Left,
+}

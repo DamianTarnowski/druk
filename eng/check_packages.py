@@ -1,8 +1,9 @@
 """Looks into the packages before they go out: what has to be there is there, and nothing tells about the machine that built them.
 
-    dotnet pack src/Druk -c Release -o folder && dotnet pack src/Druk.Fonts.Liberation -c Release -o folder
+    for one in src/*/; do dotnet pack $one -c Release -o folder; done
     python eng/check_packages.py folder
 """
+import json
 import re
 import sys
 import zipfile
@@ -12,9 +13,23 @@ ROOT = Path(__file__).resolve().parent.parent
 COMMON = {"README.md", "LICENSE", "NOTICE", "icon.png"}
 WANTED = {
     "Druk": COMMON | {"UNICODE-LICENSE.txt"} | {f"lib/{net}/Druk.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Hyphenation": COMMON | {"LICENSES.txt"} | {f"lib/net10.0/Druk.Hyphenation.{kind}" for kind in ("dll", "xml")},
+    "Druk.Docx": COMMON | {f"lib/{net}/Druk.Docx.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Signing": COMMON | {f"lib/{net}/Druk.Signing.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Fonts.Emoji": COMMON | {"OFL.txt"} | {f"lib/net10.0/Druk.Fonts.Emoji.{kind}" for kind in ("dll", "xml")},
     "Druk.Fonts.Liberation": COMMON | {"OFL.txt"} | {f"lib/net10.0/Druk.Fonts.Liberation.{kind}" for kind in ("dll", "xml")},
+    "Druk.Pages": COMMON | {f"lib/{net}/Druk.Pages.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Preview": COMMON | {f"lib/{net}/Druk.Preview.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Markdown": COMMON | {f"lib/{net}/Druk.Markdown.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Math": COMMON | {"OFL.txt"} | {f"lib/{net}/Druk.Math.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Charts": COMMON | {f"lib/{net}/Druk.Charts.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Invoices": COMMON | {f"lib/{net}/Druk.Invoices.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "OFL-emoji.txt", "OFL-math.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
+                 | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Emoji", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Math", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
 }
-SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt"}
+EXACTLY = {"Druk.Docx", "Druk.Math", "Druk.Pages", "Druk.Preview", "Druk.Signing"}  # they use parts of Druk that are not public, so no other version will do
+SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt",
+        "OFL-emoji.txt": "src/Druk.Fonts.Emoji/Fonts/OFL.txt", "OFL-math.txt": "src/Druk.Math/Fonts/OFL.txt", "LICENSES.txt": "src/Druk.Hyphenation/Patterns/LICENSES.txt"}
 
 
 def lines(data):
@@ -30,16 +45,20 @@ def check(folder, name):
         files = {file for file in package.namelist() if not file.endswith((".nuspec", ".rels", ".psmdcp", "[Content_Types].xml"))}
         if files != WANTED[name]:
             problems.append(f"missing {sorted(WANTED[name] - files)}, not expected {sorted(files - WANTED[name])}")
-        problems += [f"{file} is not the one in the repository" for file in files & SAME.keys() if lines(package.read(file)) != lines((ROOT / SAME[file]).read_bytes())]
+        same = SAME | ({"OFL.txt": SAME[{"Druk.Fonts.Emoji": "OFL-emoji.txt", "Druk.Math": "OFL-math.txt"}[name]]} if name in ("Druk.Fonts.Emoji", "Druk.Math") else {})
+        problems += [f"{file} is not the one in the repository" for file in files & same.keys() if lines(package.read(file)) != lines((ROOT / same[file]).read_bytes())]
         about = package.read(f"{name}.nuspec").decode("utf-8-sig")
         version = re.search(r"<version>(.*?)</version>", about)[1]
         commit = re.search(r'<repository type="git" url="https://github.com/[^"]+"[^>]* commit="([0-9a-f]{40})"', about)
         if not commit:
             problems.append("does not say which commit it was built from")
         for dependency, wanted in re.findall(r'<dependency id="([^"]+)" version="([^"]+)"', about):
-            if (dependency, wanted) != ("Druk", version):
+            if (dependency, wanted) != ("Druk", f"[{version}]" if name in EXACTLY else version):
                 problems.append(f"depends on {dependency} {wanted}")
         problems += folders(package)
+        if ".mcp/server.json" in files:
+            said = json.loads(package.read(".mcp/server.json"))
+            problems += [f".mcp/server.json speaks of {one}" for one in {said["version"], *(package["version"] for package in said["packages"])} if one != version]
     symbols = found[0].with_suffix(".snupkg")
     if symbols.exists():
         with zipfile.ZipFile(symbols) as package:
