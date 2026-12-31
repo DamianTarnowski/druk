@@ -34,7 +34,7 @@ internal static class InvoiceCodes
 
     /// <summary>ISO 9362: four letters or digits for the bank, two letters for the country, two for the place and perhaps three for the branch.</summary>
     public static bool IsBic(string tight) =>
-        tight.Length is 8 or 11 && tight.All(ch => char.IsAsciiDigit(ch) || char.IsAsciiLetterUpper(ch)) && Countries.Contains(tight[4..6]);
+        tight.Length is 8 or 11 && tight.All(ch => char.IsAsciiDigit(ch) || char.IsAsciiLetterUpper(ch)) && (Countries.Contains(tight[4..6]) || tight[4..6] == "XK"); // banks write Kosovo so, which ISO 3166 does not have
 
     /// <summary>The letters of a country, EL for Greece, and what the country put after them.</summary>
     public static bool IsVatNumber(string tight) =>

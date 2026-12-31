@@ -64,6 +64,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | `Druk` | everything above, with nothing underneath |
 | [`Druk.Charts`](https://www.nuget.org/packages/Druk.Charts) | bars, lines, shares of a whole and small lines in tables, drawn as shapes |
 | [`Druk.Math`](https://www.nuget.org/packages/Druk.Math) | formulas written as in LaTeX, in a line of text or on their own |
+| [`Druk.Invoices`](https://www.nuget.org/packages/Druk.Invoices) | electronic invoices (Factur-X, ZUGFeRD, XRechnung): the same data give the XML and the pages |
 | [`Druk.Markdown`](https://www.nuget.org/packages/Druk.Markdown) | Markdown, such as the answer of a language model, as blocks of a document |
 | [`Druk.Docx`](https://www.nuget.org/packages/Druk.Docx) | the same document as a Word file to go on editing: styles, numbering, notes, tables, headers and footers of Word |
 | [`Druk.Signing`](https://www.nuget.org/packages/Druk.Signing) | electronic signatures, PAdES B-B and B-T. PDF/A and PDF/UA stay valid |

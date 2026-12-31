@@ -13,6 +13,7 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 | Drawings: shapes, gradients, SVG, QR codes, Code 128, GS1-128, EAN; also in a line of text | done; no text, pictures, masks, patterns and markers in SVG |
 | PDF 1.7, PDF/A-2 and 3 in the levels a, b and u, PDF/UA-1, bookmarks, links, metadata, AES-256 | done |
 | Attached files, invoices with their data as XML (Factur-X, ZUGFeRD 2) | done |
+| Electronic invoices from plain data: the XML of EN 16931 and XRechnung, and the pages | done, a package of its own; no UBL and no reading |
 | Own compression, so that files are the same everywhere | done |
 | Charts, formulas, Markdown, Word files, SVG and live preview, a command with an MCP server | done, each a package of its own |
 | Signatures: PAdES B-B and B-T | done; B-LT, B-LTA and checking are not |
@@ -48,6 +49,7 @@ What the judges say about one part or another, with its weak sides:
 - **SVG.** resvg, PDFium and Poppler drew 802 files, 19 of them passed over with a reason: PDFium or Poppler agrees with resvg closely, the other within 0.5% of the picture. A logo on 200 pages adds 14 KB and about 0.35 ms.
 - **Pages as SVG.** Pages drawn by resvg agree with what PDFium draws from the PDF. The judge finds one missing letter, but not a line of text moved by 1 pt. An invoice takes 1.1 ms and 95 KB (23 KB packed), the report of 201 pages 210 ms and 27.8 MB (3.5 MB packed).
 - **Formulas.** HarfBuzz reads the same from the table `MATH` for all 4,433 glyphs. PDFium finds every letter of 106 formulas where it belongs, and ziamath gives simple ones the same height but for 17, for reasons that `eng/judge.py` names. 6,000 broken sources and 400 damaged fonts end in a formula or a refusal. A usual formula takes 5 µs, the first of a program some 40 ms, or 3 ms with NativeAOT. No breaking into lines, no macros.
+- **Electronic invoices.** Mustang 2.27 finds no error in 180 random invoices in three profiles, nor in 100 with odd data that Druk let through, and refuses four broken ones by the rule we expected. zxing-cpp reads the codes for transfers. An invoice of 90 lines takes 0.2 ms for the data and 2.75 ms with the PDF (NativeAOT, Mac mini M2). Weak: codes of units and reasons for no VAT are checked only by their shape, and Mustang warns when an invoice has neither a day nor a place of delivery. There is no payee, no tax representative, no VAT in a second currency and no attachment inside the XML.
 - **Markdown.** cmark-gfm turns 20,000 random texts into the same HTML in 99 of 100 cases; the rest are peculiarities of its own.
 - **Word files.** LibreOffice shows the same text and numbers as the PDF. Microsoft's Open XML validator finds nothing wrong in the samples and in 1500 random documents. An invoice of 30 lines takes some 4 ms and 9 KB, a file with charts about 100 ms, nearly all of it for pixels. LibreOffice counts a blank page into its numbers where Word and Druk do not, writes "see page 1" where the page says I, moves pictures turned by 90 degrees some 7 points aside, and text that only just fits a column of fixed width may wrap.
 - **Signatures.** pdfsig, OpenSSL, pyHanko and the DSS of the European Commission agree on all files, and the first three refuse a changed byte. A signature adds 3.5 KB to an invoice and takes 0.1 ms without RSA. In accessible files pyHanko rejects an earlier signature when a place for another is added later, and DSS warns when a kept place is filled. No qualified certificate has been tried.
@@ -73,9 +75,9 @@ Apple M2, macOS, .NET 11, every row in a process of its own:
 | Druk 0.2 / QuestPDF 2026.9.2 / MigraDoc 6.2.4 | Invoice | Report |
 |---|---|---|
 | First document, ms | 122 / 363 / 114 | 498 / 897 / 1782 |
-| Next ones, median, ms | 4.9 / 6.9 / 12.7 | 126 / 557 / 793 |
+| Next ones, median, ms | 4.9 / 6.9 / 12.7 | 117 / 557 / 793 |
 | File, KB | 18 / 36 / 48 | 460 / 873 / 870 |
-| Memory allocated by .NET, median, MB | 0.9 / 0.4 / 5.1 | 54 / 26 / 618 |
+| Memory allocated by .NET, median, MB | 0.9 / 0.4 / 5.1 | 48 / 26 / 618 |
 
 Each number is the middle one of three runs, on a machine that had other work as well. The first document is timed inside the process, after .NET has started; that of QuestPDF took between 0.5 and 1 second from one run to another. QuestPDF does its work in native code, whose memory .NET does not count. On Windows the whole process took at most 98 / 133 / 209 MB for the report (Druk 0.1).
 
@@ -89,6 +91,6 @@ A program compiled with NativeAOT that prints the invoice (`bench/Native`), Wind
 
 Where there is work left:
 
-- Druk allocates twice as much .NET memory as QuestPDF for a long report, and keeps the whole document in memory until it is written.
+- Druk allocates almost twice as much .NET memory as QuestPDF for a long report, and keeps the whole document in memory until it is written.
 - Without NativeAOT, most of the time of the first document is .NET compiling the library.
 - There was no quiet Linux or Windows machine for the comparison of speed, so it stands on one processor.

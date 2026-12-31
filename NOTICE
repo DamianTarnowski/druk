@@ -18,7 +18,8 @@ Codes in electronic invoices
 The lists of currencies, countries and kinds of electronic addresses in
 src/Druk.Invoices/InvoiceCodes.cs hold the codes of ISO 4217, ISO 3166-1 and the list
 EAS of the European Commission, as the published validation rules of EN 16931 name them
-(https://github.com/ConnectingEurope/eInvoicing-EN16931).
+(https://github.com/ConnectingEurope/eInvoicing-EN16931). Only the codes were taken, nothing
+of the rules themselves.
 
 Liberation fonts
 ----------------
