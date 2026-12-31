@@ -65,19 +65,20 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | [`Druk.Charts`](https://www.nuget.org/packages/Druk.Charts) | bars, lines, shares of a whole and small lines in tables, drawn as shapes |
 | [`Druk.Math`](https://www.nuget.org/packages/Druk.Math) | formulas written as in LaTeX, in a line of text or on their own |
 | [`Druk.Invoices`](https://www.nuget.org/packages/Druk.Invoices) | electronic invoices (Factur-X, ZUGFeRD, XRechnung): the same data give the XML and the pages |
+| [`Druk.Ksef`](https://www.nuget.org/packages/Druk.Ksef) | invoices of KSeF, the Polish national system, as pages that people like to read: FA(3), FA(2) and the official receipt |
+| [`Druk.AI`](https://www.nuget.org/packages/Druk.AI) | a document from the JSON of a language model: a schema for the model, the layout by Druk, and a list of what to mend when something is wrong |
+| [`Druk.Images`](https://www.nuget.org/packages/Druk.Images) | pages as PNG: thumbnails, previews, and pictures by which a model can see what it has made |
 | [`Druk.Markdown`](https://www.nuget.org/packages/Druk.Markdown) | Markdown, such as the answer of a language model, as blocks of a document |
 | [`Druk.Docx`](https://www.nuget.org/packages/Druk.Docx) | the same document as a Word file to go on editing: styles, numbering, notes, tables, headers and footers of Word |
 | [`Druk.Signing`](https://www.nuget.org/packages/Druk.Signing) | electronic signatures, PAdES B-B and B-T. PDF/A and PDF/UA stay valid |
 | [`Druk.Pages`](https://www.nuget.org/packages/Druk.Pages) | whole pages of PDF files that already exist: joining, splitting, stamps, letterheads |
 | [`Druk.Preview`](https://www.nuget.org/packages/Druk.Preview) | pages as SVG for browsers and thumbnails, and a live preview while you write a template |
-| [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF and Word files from Markdown with charts and formulas, and an MCP server that does it for language models |
+| [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF, Word and PNG files from Markdown with charts and formulas, and an MCP server that does it for language models and shows them the pages |
 | `Druk.Fonts.Liberation`, `Druk.Fonts.Emoji`, `Druk.Hyphenation` | fonts as wide as Arial, Times New Roman and Courier New; emoji; where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian |
 
 All of them are plain C# and depend on nothing but `Druk`. The libraries work with trimming and NativeAOT.
 
 Coming from another library? [From QuestPDF](https://github.com/DamianTarnowski/druk/blob/main/docs/from-questpdf.md) and [from MigraDoc](https://github.com/DamianTarnowski/druk/blob/main/docs/from-migradoc.md) show how the same things are written here, and what is missing.
-
-Writing with an AI? [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too, tells a language model in 9000 tokens how to think of Druk, with tested recipes and all types. With it models write programs that compile and pages that look right, instead of guessing.
 
 ## Examples
 
@@ -109,6 +110,21 @@ new Paragraph(new InlineDrawing(tick with { Height = 9 }, 1), " The brakes work"
 ```
 
 It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Variable fonts with PostScript outlines do not work.
+
+## With language models
+
+- **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk in 9000 tokens, with tested recipes and all types.
+- **A model that writes documents** in your program answers with JSON by the schema of `Druk.AI`, or with Markdown for `Druk.Markdown`. It says what stands in the document. Druk adds up the columns, writes numbers and dates as the language has them and decides how it looks. What cannot be printed comes back as sentences that the model understands, each with its place.
+- **An assistant**, such as Claude, makes PDF and Word files by itself through the MCP server in `Druk.Tool`, and sees small pictures of the pages to check its work.
+- **What an AI wrote can say so.** `Document.Origin` puts the mark for machines into the metadata, and one option prints a line for people.
+
+```csharp
+switch (DocumentJson.Read(answer, new() { Font = Liberation.Sans }))
+{
+    case DocumentJsonResult.Done done: return done.Document.ToPdf();
+    case DocumentJsonResult.Rejected rejected: return await AskAgain(rejected.Message); // "- $.blocks[3].rows[1]: ..."
+}
+```
 
 ## A document that can be tested
 
