@@ -18,6 +18,11 @@ With language models (`Druk.AI`):
 - `{{date of signing}}` in an answer becomes a `Blank`, so what is private never has to go to a model. `DocumentLook.Blanks` says which names there are, and `DocumentJson.Instructions` tells the model about both.
 - `Done.Json` is the JSON that was read, without the words around it.
 
+In `Druk.Tool`, for people and for language models:
+
+- `druk make new.md changes.docx --since old.md` shows what has changed between two versions of a text, as tracked changes of Word or marked in a PDF file, and lists it.
+- `druk join all.pdf one.pdf two.pdf --contents` makes a bundle of enclosures, in several files where `--max-size` asks for it, with words in English or Polish. `BundleWords.Polish` has them for programs.
+
 Besides:
 
 - A page taken from a file whose drawing is damaged keeps all fonts and pictures of its page. Before, some that other programs still find could stay behind.

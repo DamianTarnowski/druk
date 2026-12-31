@@ -87,6 +87,8 @@ namespace Druk.Tool
 
                 druk make report.md [report.pdf, .docx or .png] [settings]
                 druk join new.pdf one.pdf two.pdf:2-5,8 [settings]      whole files, or pages after a colon
+                druk make new.md changes.docx --since old.md            what has changed, for Word or as PDF
+                druk join all.pdf one.pdf two.pdf --contents            a bundle with a list and a label on every page
                 druk info file.pdf [--password text]
                 druk mcp [folder]                                       serves language models; they see nothing but the folder
 

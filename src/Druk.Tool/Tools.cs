@@ -23,20 +23,20 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
 
     public static readonly Tools[] All =
     [
-        new("make_document", "Make a PDF or Word file", "Makes a finished PDF or Word (.docx) file from Markdown, or pictures of its pages. With look you see the pages yourself: use it to check a document with tables, charts, pictures or formulas, and mend the text if something looks wrong.\n" + Language, false,
+        new("make_document", "Make a PDF or Word file", "Makes a finished PDF or Word (.docx) file from Markdown, or pictures of its pages. With look you see the pages yourself: use it to check a document with tables, charts, pictures or formulas, and mend the text if something looks wrong. With since you show somebody what you changed in a text.\n" + Language, false,
         [
             new("output", "string", "Name of the new file. It ends with .pdf, .docx or .png; several pages become name-1.png, name-2.png and so on. Only with look may it be left out: then nothing is written."),
             new("markdown", "string", "The text. Give either this or source."),
             new("source", "string", "Name of a file with the text."),
-            .. Setting.OfDocuments.Select(setting => new Input(setting.Name, setting.IsFlag ? "boolean" : setting.Name is "size" or "width" ? "number" : "string", setting.About) { Choices = setting.Choices }),
+            .. Setting.OfDocuments.Select(Said),
             new("look", "string", "Pages to show you as pictures, such as 1 or 2-4. At most four come at once, and each takes about as much room as 1,500 words."),
             new("replace", "boolean", "Whether a file of that name may be replaced."),
         ], Make),
-        new("join_pdf", "Join, split and stamp PDF files", "Makes a PDF file of pages of others: joins whole files, takes pages out, puts them in another order, turns them, draws a stamp over them or a letterhead under them. Pages stay as they are.", false,
+        new("join_pdf", "Join, split and stamp PDF files", "Makes a PDF file of pages of others: joins whole files, takes pages out, puts them in another order, turns them, draws a stamp over them or a letterhead under them. Pages stay as they are. With contents it makes a bundle, such as the enclosures of a letter to a court or an office, with a list of them and a label on every page.", false,
         [
             new("output", "string", "Name of the new file. It ends with .pdf.") { IsNeeded = true },
             new("files", "array", "The files in their order.") { IsNeeded = true },
-            .. Setting.OfPages.Select(setting => new Input(setting.Name, "string", setting.About)),
+            .. Setting.OfPages.Select(Said),
             new("replace", "boolean", "Whether a file of that name may be replaced."),
         ], Join),
         new("describe_pdf", "Describe a PDF file", "Says how many pages a PDF file has, how large they are, and whether it is locked or damaged.", true,
@@ -49,6 +49,8 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
             new("folder", "string", "Only what is in this folder. Left out, everything."),
         ], (files, said) => Unknown(said, "list_files") ?? files.List(Text(said, "folder"))),
     ];
+
+    private static Input Said(Setting setting) => new(setting.Name, setting.IsFlag ? "boolean" : setting.Name is "size" or "width" or "max-size" ? "number" : "string", setting.About) { Choices = setting.Choices };
 
     public void Write(Utf8JsonWriter json)
     {
@@ -104,10 +106,10 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
                 else
                 {
                     foreach (var part in one.EnumerateObject())
-                        if (part.Name is not ("file" or "pages" or "turn" or "password") || part.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) return new(false, $"'{part.Name}' of '{file}' is not understood. A file has file, pages, turn and password, all of them texts or numbers.");
+                        if (part.Name is not ("file" or "pages" or "turn" or "password" or "name") || part.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) return new(false, $"'{part.Name}' of '{file}' is not understood. A file has file, pages, turn, password and name, all of them texts or numbers.");
                     var degrees = 0;
                     if (one.TryGetProperty("turn", out var turn) && !int.TryParse(turn.ToString(), out degrees)) return new(false, $"'{file}' cannot be turned by '{turn}'. It is 90, 180 or 270 degrees.");
-                    pieces.Add(new(file, one.TryGetProperty("pages", out var pages) ? pages.ToString() : null, degrees, Text(one, "password")));
+                    pieces.Add(new(file, one.TryGetProperty("pages", out var pages) ? pages.ToString() : null, degrees, Text(one, "password"), Text(one, "name")));
                 }
                 if (pieces.Count > 10_000) return new(false, "There are more than 10,000 files.");
             }
@@ -174,6 +176,7 @@ internal sealed record Input(string Name, string Kind, string About)
             new Input("pages", "string", "Which pages, such as 1-3,7,9-. Left out, all of them. 5-1 puts them the other way round.").Write(json);
             new Input("turn", "integer", "By how many degrees they are turned to the right: 90, 180 or 270.").Write(json);
             new Input("password", "string", "What opens it, if it is locked.").Write(json);
+            new Input("name", "string", "What a bundle calls it, such as Contract of 3 March 2026. Left out, it is the name of the file.").Write(json);
             json.WriteEndObject();
             json.WriteStartArray("required");
             json.WriteStringValue("file");

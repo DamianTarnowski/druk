@@ -97,9 +97,16 @@ public sealed record Enclosure
     public override string ToString() => $"{nameof(Enclosure)} {{ {nameof(Name)} = {Name} }}";
 }
 
-/// <summary>The words in a <see cref="Bundle"/>. Change what you like: <c>new() { Name = "Exhibit" }</c>.</summary>
+/// <summary>The words in a <see cref="Bundle"/>, English unless you take <see cref="Polish"/>. Change what you like: <c>new() { Name = "Exhibit" }</c>.</summary>
 public sealed record BundleWords
 {
+    /// <summary>The words in Polish: "Załącznik 3, str. 2 z 5".</summary>
+    public static BundleWords Polish { get; } = new()
+    {
+        Stamp = page => $"Załącznik {page.Enclosure}, str. {page.Number} z {page.Count}", Contents = "Spis załączników", Number = "Nr", Name = "Załącznik", Pages = "Strony", Part = "Część",
+        PartOf = (part, parts) => $"Część {part} z {parts}",
+    };
+
     /// <summary>What a stamp says beside the number of the page in the bundle, such as "Enclosure 3, page 2 of 5".</summary>
     public Func<BundlePage, string> Stamp { get; init; } = page => $"Enclosure {page.Enclosure}, page {page.Number} of {page.Count}";
 

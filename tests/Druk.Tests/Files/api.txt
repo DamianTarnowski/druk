@@ -1712,6 +1712,7 @@ sealed class Druk.Pages.BundleWords
   Func<BundlePage, string> Stamp { get; init; }
   Func<int, int, string> PartOf { get; init; }
   new()
+  static BundleWords Polish { get; }
   string Contents { get; init; }
   string Name { get; init; }
   string Number { get; init; }

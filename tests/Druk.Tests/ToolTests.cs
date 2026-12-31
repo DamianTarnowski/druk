@@ -330,6 +330,46 @@ public sealed class ToolTests : IDisposable
         Assert.False(Joining.Describe(Confined, "none.pdf", null).Done);
     }
 
+    [Fact]
+    public void What_changed_is_shown_and_said()
+    {
+        File.WriteAllText(Path.Combine(_folder, "old.md"), "# Contract\n\n## Payment\n\nThe buyer pays 40,000 within 14 days.\n\n## Place\n\nThis part goes away entirely.");
+        const string text = "# Contract\n\n## Payment\n\nThe buyer pays 40,000 within 30 days.\n\n## Place\n";
+        var outcome = Report.Make(Confined, Confined, text, "new.pdf", Said(("since", "old.md"), ("numbered", "")), false);
+        Assert.True(outcome.Done, outcome.Text);
+        Assert.Contains("\nChanged since 'old.md', 2 places:\n- 1 Payment: 14 -> 30\n- 2 Place: gone: This part goes away entirely.", outcome.Text);
+        Assert.Contains(Printed("new.pdf").Lines(1), line => line.Contains("1430", StringComparison.Ordinal) || line.Contains("14 30", StringComparison.Ordinal));
+        outcome = Report.Make(Confined, Confined, text, "new.docx", Said(("since", "old.md")), false);
+        Assert.True(outcome.Done, outcome.Text);
+        using (var word = System.IO.Compression.ZipFile.OpenRead(Path.Combine(_folder, "new.docx")))
+        using (var reader = new StreamReader(word.GetEntry("word/document.xml")!.Open())) Assert.Contains("<w:del ", reader.ReadToEnd(), StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(_folder, "same.md"), text);
+        Assert.EndsWith("\nNothing has changed since 'same.md'.", Report.Make(Confined, Confined, text, "same.pdf", Said(("since", "same.md")), false).Text);
+        Assert.False(Report.Make(Confined, Confined, text, "x.pdf", Said(("since", "none.md")), false).Done);
+        Assert.False(Report.Make(Confined, Confined, text, "x.pdf", Said(("since", "../old.md")), false).Done);
+    }
+
+    [Fact]
+    public void Files_become_a_bundle()
+    {
+        Made("# One\n\n<!-- pagebreak -->\n\nTwo", "a.pdf");
+        Made("Three", "b.pdf");
+        var outcome = Joining.Join(Confined, [new("a.pdf"), new("b.pdf", Name: "Faktura"), new("a.pdf", "2")], "all.pdf", Said(("contents", ""), ("language", "pl"), ("title", "Załączniki")), false);
+        Assert.True(outcome.Done, outcome.Text);
+        Assert.StartsWith("all.pdf: 5 pages, ", outcome.Text);
+        Assert.Contains("\n- 1. a: pages 2-3\n- 2. Faktura: page 4\n- 3. a: page 5", outcome.Text);
+        Assert.Equal(5, Assert.IsType<OpenResult.Opened>(PdfPages.Open(File.ReadAllBytes(Path.Combine(_folder, "all.pdf")))).Pages.Count);
+        var page = new BundlePage { Enclosure = 1, Name = "a", Number = 2, Count = 5, NumberInBundle = 3, CountInBundle = 6, Size = new(595, 842) };
+        Assert.Equal(("Załącznik 1, str. 2 z 5", "Enclosure 1, page 2 of 5"), (BundleWords.Polish.Stamp(page), new BundleWords().Stamp(page)));
+        Assert.False(Joining.Join(Confined, [new("a.pdf")], "all.pdf", Said(("contents", "")), false).Done);
+        foreach (var said in new[] { Said(("language", "pl")), Said(("max-size", "10")), Said(("contents", ""), ("max-size", "no")), Said(("contents", ""), ("max-size", "0")), Said(("contents", ""), ("language", "de")) })
+            Assert.False(Joining.Join(Confined, [new("a.pdf")], "x.pdf", said, false).Done);
+
+        var answer = Talk($$$"""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"join_pdf","arguments":{"output":"m.pdf","files":[{"file":"a.pdf","name":"Contract"},{"file":"b.pdf"}],"contents":true,"max-size":2},{{{Meta}}}}}""")[0].GetProperty("result");
+        Assert.False(answer.TryGetProperty("isError", out var wrong) && wrong.GetBoolean(), answer.ToString());
+        Assert.Contains("1. Contract: pages 2-3", answer.ToString(), StringComparison.Ordinal);
+    }
+
     private JsonElement[] Talk(params string[] messages)
     {
         using var output = new MemoryStream();

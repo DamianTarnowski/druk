@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Druk.Fonts;
 using Druk.Pages;
 
 namespace Druk.Tool;
@@ -9,7 +10,8 @@ namespace Druk.Tool;
 /// <param name="Pages">Such as <c>1-3,7,9-</c>, or null for all.</param>
 /// <param name="Turn">By how many degrees they are turned to the right.</param>
 /// <param name="Password">What opens it, if it is locked.</param>
-internal sealed record Piece(string File, string? Pages = null, int Turn = 0, string? Password = null);
+/// <param name="Name">What the contents of a bundle call it, if not by the name of the file.</param>
+internal sealed record Piece(string File, string? Pages = null, int Turn = 0, string? Password = null, string? Name = null);
 
 /// <summary>Makes files of the pages of others, and says what is in a file.</summary>
 internal static class Joining
@@ -21,6 +23,11 @@ internal static class Joining
         if (pieces.Count == 0) return new(false, "There are no files to take pages from.");
         if (!output.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return new(false, $"The name of the new file must end with .pdf, and '{output}' does not.");
         if (files.Refuses(output, replace) is { } refusal) return new(false, refusal);
+        var limit = 0.0;
+        if (settings.TryGetValue("max-size", out var size) && !(double.TryParse(size, CultureInfo.InvariantCulture, out limit) && limit is >= 0.1 and <= 2000)) return new(false, $"The largest size of a file is a number of MB from 0.1 to 2000, not '{size}'.");
+        var isBundle = settings.ContainsKey("contents");
+        if (!isBundle && (limit > 0 || settings.ContainsKey("language"))) return new(false, "Only a bundle has a language and a largest size. Say contents to make one.");
+        var starts = new List<int>();
         var all = new List<PdfPage>();
         var losses = new List<string>();
         long read = 0;
@@ -36,6 +43,7 @@ internal static class Joining
             }
             if (piece.Turn % 90 != 0 || Math.Abs(piece.Turn) > 270) return new(false, $"Pages are turned by 90, 180 or 270 degrees, not by {piece.Turn}.");
             if (Pick(piece.Pages, pages.Count) is not { } picked) return new(false, $"'{piece.Pages}' does not say which pages of '{piece.File}' are wanted. It has {pages.Count}, and they are written as in 1-3,7,9-. One file may give up to 100,000.");
+            starts.Add(all.Count);
             foreach (var index in picked) all.Add(piece.Turn == 0 ? pages[index] : pages[index].Turned(piece.Turn));
             if (all.Count > 100_000) return new(false, "That would be more than 100,000 pages.");
         }
@@ -44,6 +52,7 @@ internal static class Joining
         if (settings.TryGetValue("stamp", out var stamp) && (over = Open(files, stamp, null, losses, out problem)) is null) return new(false, problem);
         if (settings.TryGetValue("letterhead", out var paper) && (under = Open(files, paper, null, losses, out problem)) is null) return new(false, problem);
         if (over is not null || under is not null) made = made.With(over, under);
+        if (isBundle) return Bundle([.. pieces.Select((piece, i) => new Enclosure(piece.Name ?? Path.GetFileNameWithoutExtension(piece.File), made[starts[i]..(i + 1 < starts.Count ? starts[i + 1] : made.Count)]))]);
         switch (made.ToPdf(new() { Title = settings.GetValueOrDefault("title") }))
         {
             case PagesResult.Done done:
@@ -53,6 +62,26 @@ internal static class Joining
                 return new(true, said.ToString());
             case PagesResult.Rejected rejected: return new(false, rejected.Message);
             default: return new(false, "The file cannot be written.");
+        }
+
+        Outcome Bundle(IReadOnlyList<Enclosure> enclosures)
+        {
+            var isPolish = settings.TryGetValue("language", out var language) && language is "pl" or "pl-PL";
+            if (language is not (null or "en" or "en-GB" or "en-US") && !isPolish) return new(false, $"A bundle has its words in en or pl, not in '{language}'.");
+            var bundle = new Bundle
+            {
+                Font = Liberation.Sans, Fallback = [Noto.Emoji], Replacement = new('▪'), Enclosures = enclosures, Title = settings.GetValueOrDefault("title"), Language = language ?? "en",
+                Words = isPolish ? BundleWords.Polish : new(), MaxBytes = limit > 0 ? (long)(limit * 1_000_000) : null, // offices count a million bytes or a little more
+            };
+            var result = bundle.ToPdf();
+            if (result is not BundleResult.Done done) return new(false, ((BundleResult.Rejected)result).Message);
+            string Name(int part) => done.Parts.Count == 1 ? output : FormattableString.Invariant($"{output[..^4]}-{part + 1}{output[^4..]}");
+            for (var i = 0; i < done.Parts.Count; i++) if (files.Refuses(Name(i), replace) is { } refusal) return new(false, refusal); // all of them or none
+            for (var i = 0; i < done.Parts.Count; i++) if (files.Write(Name(i), done.Parts[i].Bytes, replace) is { } wrong) return new(false, wrong);
+            var said = new StringBuilder().AppendJoin('\n', done.Parts.Select((part, i) => FormattableString.Invariant($"{Name(i)}: {Count(part.Pages)}, {part.Bytes.Length:N0} bytes.{(part.TooLarge ? " This is one page that alone is larger than was asked for." : "")}")));
+            foreach (var one in done.Entries.Take(100)) said.Append(CultureInfo.InvariantCulture, $"\n- {one.Number}. {one.Name}: {(one.FirstPage == one.LastPage ? $"page {one.FirstPage}" : $"pages {one.FirstPage}-{one.LastPage}")}");
+            foreach (var loss in losses.Concat(done.Lost.OrderBy(one => one.Key).SelectMany(one => one.Value.Select(loss => (Loss: loss, one.Key))).GroupBy(one => one.Loss, one => one.Key).Select(one => $"{(one.Count() == enclosures.Count ? "All enclosures" : $"Enclosures {string.Join(", ", one)}")}: {About(one.Key)}"))) said.Append("\n- ").Append(loss);
+            return new(true, said.ToString());
         }
     }
 

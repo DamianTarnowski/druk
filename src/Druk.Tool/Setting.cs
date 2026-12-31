@@ -31,6 +31,7 @@ internal sealed record Setting(string Name, string About)
         new("watermark", "Large pale text across every page, such as DRAFT."),
         new("letterhead", "A PDF file drawn under the pages: its first page under the first, its last one under all that are left. Only for PDF."),
         new("width", "How wide the pictures of a .png file are, in pixels, from 100 to 4000. Left out, it is 1200."),
+        new("since", "Name of a file with an earlier version of the text. What is new and what is gone since then is marked, in Word as changes that somebody can accept or reject, and the answer lists it."),
         new("archive", "Writes PDF/A-2a, for archives that keep files for decades. Every picture then needs a description.") { IsFlag = true },
     ];
 
@@ -39,5 +40,8 @@ internal sealed record Setting(string Name, string About)
         new("title", "Title of the new file."),
         new("stamp", "A PDF file drawn over the pages: its first page over the first, its last one over all that are left."),
         new("letterhead", "A PDF file drawn under the pages, in the same way."),
+        new("contents", "Makes a bundle of enclosures: a list of the files with links comes first, and every page says which enclosure it is from and which page of how many.") { IsFlag = true },
+        new("language", "Language of the words in a bundle. Left out, it is en.") { Choices = ["en", "pl"] },
+        new("max-size", "Largest size of a file in MB, such as 10. A bundle that is larger becomes several files, name-1.pdf, name-2.pdf and so on, each with the whole list."),
     ];
 }

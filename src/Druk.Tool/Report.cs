@@ -52,6 +52,13 @@ internal sealed class Report
         if (look is not null && Joining.Pick(look, MostPages) is null) throw new WrongException($"'{look}' does not say which pages to look at. They are written like 1-3,7.");
         var document = Document(markdown);
         var said = new StringBuilder();
+        IReadOnlyList<DocumentChange>? changes = null;
+        if (Said("since") is { } since)
+        {
+            if (_files.Read(since, out var missing) is not { } bytes) throw new WrongException(missing);
+            var older = new Report(_files, _files.Beside(since), _settings).Document(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
+            (document, changes) = document.ChangesSince(older, Said("author"));
+        }
         if (kind == ".png") Pictures(document, output!, replace, said);
         else if (output is not null)
         {
@@ -60,9 +67,18 @@ internal sealed class Report
             said.Append(CultureInfo.InvariantCulture, $"{output}: {about}{bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
         }
         IReadOnlyList<byte[]> shown = look is null ? [] : Look(document, look, kind, said);
+        if (changes is { Count: 0 }) said.Append(CultureInfo.InvariantCulture, $"\nNothing has changed since '{Said("since")}'.");
+        else if (changes is not null)
+        {
+            said.Append(CultureInfo.InvariantCulture, $"\nChanged since '{Said("since")}', {(changes.Count == 1 ? "1 place" : $"{changes.Count} places")}:");
+            foreach (var change in changes.Take(40)) said.Append("\n- ").Append(change.Section is { } section ? Short(section) + ": " : "").Append(change.Before.Length == 0 ? "new: " + Short(change.After) : change.After.Length == 0 ? "gone: " + Short(change.Before) : $"{Short(change.Before)} -> {Short(change.After)}");
+            if (changes.Count > 40) said.Append(CultureInfo.InvariantCulture, $"\n- and {changes.Count - 40} more");
+        }
         foreach (var loss in _losses.Take(40)) said.Append("\n- ").Append(loss);
         if (_losses.Count > 40) said.Append(CultureInfo.InvariantCulture, $"\n- and {_losses.Count - 40} more");
         return new(true, said.ToString()) { Pictures = shown };
+
+        static string Short(string text) => (text.Length > 120 ? text[..(char.IsHighSurrogate(text[118]) ? 118 : 119)] + "…" : text.Trim()).ReplaceLineEndings(" / ");
     }
 
     private const int MostPages = 10_000; // of a document, the same as the library allows
@@ -164,7 +180,7 @@ internal sealed class Report
     {
         if (Said("letterhead") is not null) throw new WrongException("Only PDF files can be drawn on a letterhead.");
         if (Is("archive")) throw new WrongException("Only PDF files can be made for archives.");
-        switch (document.ToDocx())
+        switch (document.ToDocx(new() { TrackChanges = Said("since") is not null }))
         {
             case DocxResult.Rejected rejected: throw new WrongException(rejected.Where is null ? rejected.Message : $"{rejected.Message} ({rejected.Where})");
             case DocxResult.Done done:
