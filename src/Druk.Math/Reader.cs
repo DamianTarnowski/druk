@@ -147,7 +147,11 @@ internal sealed class Reader
             ReadCommand(row);
             return;
         }
-        character = (char)0;
+        if (Raised.Contains(character) || Lowered.Contains(character))
+        {
+            AddSmall(row, at);
+            return;
+        }
         var sign = TakeCharacter();
         switch (sign)
         {
@@ -194,7 +198,21 @@ internal sealed class Reader
         throw Wrong($"There is no '{(char)character}' in that alphabet", at);
     }
 
-    private void AddScript(List<Node> row, int sign, int at)
+    // Characters that are scripts by themselves, as in x² and a₁, and what they are otherwise.
+    private const string Raised = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱᵀᵃᵇᶜᵈᵉᵍʰʲᵏˡᵐᵒᵖʳˢᵗᵘᵛʷˣʸᶻ", RaisedAre = "0123456789+-=()niTabcdeghjklmoprstuvwxyz";
+    private const string Lowered = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜᵢᵣᵤᵥⱼ", LoweredAre = "0123456789+-=()aeoxhklmnpstiruvj";
+
+    /// <summary>Reads scripts that are characters of their own, as many as stand together.</summary>
+    private void AddSmall(List<Node> row, int at)
+    {
+        var isRaised = Raised.Contains(_text[_at]);
+        var (small, are) = isRaised ? (Raised, RaisedAre) : (Lowered, LoweredAre);
+        var script = Count(new Row { At = at });
+        while (More && small.IndexOf(_text[_at]) is >= 0 and var i) script.Nodes.Add(Sign(are[i], _at++));
+        AddScript(row, isRaised ? '^' : '_', at, script);
+    }
+
+    private void AddScript(List<Node> row, int sign, int at, Row? given = null)
     {
         if (row.Count == 0 || row[^1] is Space or Resize) row.Add(Count(new Row { At = at }));
         if (row[^1] is not Scripted scripts)
@@ -210,7 +228,7 @@ internal sealed class Reader
         }
         var known = sign == '^' ? scripts.Above : scripts.Below;
         if (known is not null && (sign == '_' || known.Nodes.Exists(node => node is not Letter { Character: 0x2032 }))) throw Wrong(sign == '^' ? "Two superscripts belong to one thing; put braces around the first" : "Two subscripts belong to one thing; put braces around the first", at);
-        var script = ReadArgument(sign == '^' ? "^" : "_", at);
+        var script = given ?? ReadArgument(sign == '^' ? "^" : "_", at);
         if (sign == '_') scripts.Below = script;
         else if (known is null) scripts.Above = script;
         else known.Nodes.AddRange(script.Nodes);

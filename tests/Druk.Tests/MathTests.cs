@@ -86,6 +86,7 @@ public class MathTests
     [InlineData("α ≤ ∞", "α≤∞")]
     [InlineData(@"\mathbb{R}^{n}", "Rn")]
     [InlineData("x²", "x2")]
+    [InlineData("∫₀¹ a₁₂²", "∫10a212")]
     [InlineData("a'", "a′")]
     [InlineData(@"\text{jeśli } x", "jeśli x")]
     [InlineData(@"\operatorname{sgn} x", "sgnx")]
@@ -196,6 +197,7 @@ public class MathTests
             Assert.Equal(formula.Height - formula.Depth, Signs(formula).Last(sign => sign.Means == "𝑥").Y, 0.001);
             Assert.Equal((formula.Width, formula.Height), (formula.Drawing.CanvasWidth, formula.Drawing.CanvasHeight));
         }
+        Assert.Equal(Set("x_{12}^{-1}").Drawing.Shapes, Set("x₁₂⁻¹").Drawing.Shapes);
         Assert.Equal(2 * Set("x_i^2").Width, Formula.Read("x_i^2", new() { Size = 2 * Size }).Width, 0.21); // the margin around it does not grow
     }
 
