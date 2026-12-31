@@ -159,6 +159,9 @@ public enum DocxChangeKind
 
     /// <summary>A <see cref="Druk.Comment"/> stands in a header, a footer or a note, where Word has none.</summary>
     Comment,
+
+    /// <summary>The number of pages of a part that starts anew is that of a section of Word, and the part has several.</summary>
+    PageCount,
 }
 
 /// <summary>Something the file shows otherwise than the document asks.</summary>

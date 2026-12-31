@@ -76,6 +76,7 @@ internal sealed class Comparer
     /// </summary>
     private PageBreak? Turn(PageBreak? before, PageBreak? after)
     {
+        if (after is null && before is { StartsAnew: true }) return null; // two documents that have become one
         if ((before?.Page ?? after?.Page) is null) return after;
         (_was, _is) = (before?.Page ?? _was, after?.Page ?? _is);
         var page = Setup(_was, _is, nameof(PageBreak.Page));

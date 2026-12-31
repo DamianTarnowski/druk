@@ -12,7 +12,7 @@ internal sealed class DocxPress
     private const string Relation = Names.Relation + "/";
 
     /// <summary>Blocks for one kind of paper: from one place in the body up to another.</summary>
-    private sealed record Section(int From, int To, PageSetup Setup, string Where, PageSide? Side);
+    private sealed record Section(int From, int To, PageSetup Setup, string Where, PageSide? Side, bool Anew);
 
     private readonly Document _document;
     private readonly Allowance _allowance;
@@ -142,10 +142,13 @@ internal sealed class DocxPress
         main.Start("body");
         var body = new Flow(_shared, main, footer: null);
         var sections = Sections();
+        _shared.Parts = sections.Count(section => section.Anew);
+        _shared.Divided = _shared.Parts > 1 && sections.Sum(section => Runs(section.From, section.To).Count) > _shared.Parts;
         for (var i = 0; i < sections.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var (from, to, setup, _, side) = sections[i];
+            var (from, to, setup, _, side, anew) = sections[i];
+            if (anew) _shared.Footnotes.Restart();
             var (width, height) = Paper(setup);
             var references = Edges(main, sections, i, width);
             var runs = Runs(from, to);
@@ -154,7 +157,7 @@ internal sealed class DocxPress
                 var (start, end, columns) = runs[j];
                 var room = columns is null ? width : ColumnWidth(columns, start, width);
                 _shared.NoteWidth = room;
-                void Settings() => WriteSection(main, setup, side, j == 0 ? references : [], j == 0 && i == 0 && HasFirst(setup), j > 0, columns, room);
+                void Settings() => WriteSection(main, setup, side, j == 0 ? references : [], j == 0 && anew && HasFirst(setup), j > 0, columns, room, j == 0 && i > 0 && anew);
                 var final = i + 1 == sections.Count && j + 1 == runs.Count;
                 // The room between what stands in columns and the rest belongs to the rest, so that all columns start and end at one height.
                 var before = j > 0 && columns is null ? _document.Gap + Room(_document.Body[start - 1]).After + Room(First(start, end)).Before : 0;
@@ -188,18 +191,21 @@ internal sealed class DocxPress
     private List<Section> Sections()
     {
         var sections = new List<Section>();
-        var (setup, where, from) = (_document.Page ?? new(), nameof(Document.Page), 0);
+        var (setup, where, from, anew) = (_document.Page ?? new(), nameof(Document.Page), 0, true);
+        var first = setup.FirstNumber;
         PageSide? side = null;
         for (var i = 0; i < _document.Body.Count; i++)
         {
-            if (_document.Body[i] is not PageBreak next || next.Page is null && next.Side is null) continue;
-            Press.CheckSide(next, i);
-            sections.Add(new(from, i, setup, where, side));
+            if (_document.Body[i] is not PageBreak next || next.Page is null && next.Side is null && !next.StartsAnew) continue;
+            Press.CheckSide(next, next.Page ?? setup with { FirstNumber = first }, i);
+            sections.Add(new(from, i, setup, where, side, anew));
+            (anew, first) = (next.StartsAnew, next.Page is null ? first : next.Page.FirstNumber);
             (from, side) = (i + 1, next.Side);
             if (next.Page is { } page) (setup, where) = (page, $"{nameof(Document.Body)}[{i}].{nameof(PageBreak.Page)}");
             else if (setup.FirstNumber is not null) setup = setup with { FirstNumber = null }; // the pages are counted on
+            if (anew) setup = setup with { FirstNumber = first ?? 1 };
         }
-        sections.Add(new(from, _document.Body.Count, setup, where, side));
+        sections.Add(new(from, _document.Body.Count, setup, where, side, anew));
         return sections;
     }
 
@@ -260,17 +266,17 @@ internal sealed class DocxPress
     /// <summary>Writes the headers and footers of a section and tells the names of their files.</summary>
     private List<(string Element, string Kind, string Id)> Edges(Part main, List<Section> sections, int index, double width)
     {
-        var (_, _, setup, where, _) = sections[index];
+        var (_, _, setup, where, _, anew) = sections[index];
         var found = new List<(string, string, string)>();
-        // The first page of the document has its own when either of the two is set, and then the file has to name both.
-        var first = index == 0 && HasFirst(setup);
+        // The first page of a document has its own when either of the two is set, and then the file has to name both.
+        var first = anew && HasFirst(setup);
         if (setup.Watermark is { Over: true, Text.Length: > 0 })
         {
             _path.Add(new(where));
             _shared.Notes.Add(DocxChangeKind.Watermark, "The watermark lies under the text, where Word puts all watermarks.");
             _path.Clear();
         }
-        foreach (var (block, name) in new[] { (setup.Background, nameof(PageSetup.Background)), (index == 0 ? setup.FirstBackground : null, nameof(PageSetup.FirstBackground)) })
+        foreach (var (block, name) in new[] { (setup.Background, nameof(PageSetup.Background)), (anew ? setup.FirstBackground : null, nameof(PageSetup.FirstBackground)) })
         {
             if (block is null or Column { Blocks.Count: 0 }) continue;
             _path.Add(new($"{where}.{name}"));
@@ -325,7 +331,8 @@ internal sealed class DocxPress
     /// <param name="goesOn">Whether it starts on the page on which the section before ends.</param>
     /// <param name="columns">The columns, if it has them.</param>
     /// <param name="each">How wide each of them is.</param>
-    private void WriteSection(Part part, PageSetup setup, PageSide? side, List<(string Element, string Kind, string Id)> references, bool first, bool goesOn, MultiColumn? columns, double each)
+    /// <param name="anew">Whether notes are counted from 1 again.</param>
+    private void WriteSection(Part part, PageSetup setup, PageSide? side, List<(string Element, string Kind, string Id)> references, bool first, bool goesOn, MultiColumn? columns, double each, bool anew)
     {
         if (setup.Width > Lengths.Most || setup.Height > Lengths.Most) _shared.Notes.Add(DocxChangeKind.Size, "The paper is larger than 22 inches, the most that Word can have.");
         if (_mirrored && !setup.Mirrored && setup.Margins.Left != setup.Margins.Right)
@@ -336,6 +343,12 @@ internal sealed class DocxPress
             part.Start(element);
             part.With("type", kind);
             part.Xml.WriteAttributeString("r", "id", Names.Relation, id);
+            part.End();
+        }
+        if (anew && _shared.Footnotes.Any)
+        {
+            part.Start("footnotePr");
+            part.Value("numRestart", "eachSect");
             part.End();
         }
         part.Value("type", goesOn ? "continuous" : side switch { PageSide.Right => "oddPage", PageSide.Left => "evenPage", _ => "nextPage" });

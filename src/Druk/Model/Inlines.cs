@@ -48,7 +48,7 @@ public sealed record Link : Inline
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageNumber(TextStyle? Style = null) : Inline;
 
-/// <summary>How many pages there are in the whole document. Works in headers and footers.</summary>
+/// <summary>How many pages there are in the whole document, or in this part of it where a <see cref="PageBreak"/> <see cref="PageBreak.StartsAnew"/>. Works in headers and footers.</summary>
 /// <param name="Style">What differs from the paragraph.</param>
 public sealed record PageCount(TextStyle? Style = null) : Inline;
 

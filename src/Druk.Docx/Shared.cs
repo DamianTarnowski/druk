@@ -119,6 +119,12 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     /// <summary>Whether some pages have numbers other than in figures.</summary>
     public bool Lettered { get; set; }
 
+    /// <summary>How many documents there are in this one.</summary>
+    public int Parts { get; set; } = 1;
+
+    /// <summary>Whether one of them has several sections for Word, which can count the pages of a section and of the whole file, and of nothing else.</summary>
+    public bool Divided { get; set; }
+
     /// <summary>The number of the page on which this block starts in the PDF, as it is written, or nothing when there can be no PDF. Laid out for that only when somebody asks.</summary>
     public (string Number, NumberStyle Style)? PageOf(string id)
     {
@@ -159,7 +165,12 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     {
         if (_counted.TryGetValue(list, out var known)) return known;
         effort.Add(list.Items.Count);
-        return _counted[list] = Shaper.Chapters.Lists < Numbers.Most / 2 && Marks.Find([.. Enumerable.Range(0, list.Items.Count).Select(i => list.Marker?.Invoke(unchecked(list.Start + i)) ?? "–")], list.Start) is { Format: not "bullet" };
+        var marks = list.Items.Select((_, i) => list.Marker?.Invoke(unchecked(list.Start + i)) ?? "–").ToArray();
+        foreach (var mark in marks) effort.Add(mark.Length);
+        if (Marks.Find(marks, list.Start) is null or { Format: "bullet" }) return _counted[list] = false;
+        if (Shaper.Chapters.Lists < Numbers.Most / 2) return _counted[list] = true;
+        Notes.Add(DocxChangeKind.Numbering, "References to points of lists are plain text, because there are more lists than Word can surely number.");
+        return _counted[list] = false;
     }
 
     /// <summary>The name of the bookmark for a block. Word allows letters, digits and underlines, 40 at most, and a letter first.</summary>

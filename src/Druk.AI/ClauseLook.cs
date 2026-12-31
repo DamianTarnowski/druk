@@ -53,7 +53,7 @@ public sealed record ClauseLook(string Heading, params IReadOnlyList<ClauseLevel
         ArgumentNullException.ThrowIfNull(heading);
         var at = heading.IndexOf('{', StringComparison.Ordinal);
         var end = at < 0 ? -1 : heading.IndexOf('}', at);
-        if (end < 0 || heading[(at + 1)..end] is not { } inside || inside[0..Math.Min(1, inside.Length)] != "0" || Layout.Chapters.Place("1" + inside[1..]) is null || heading.AsSpan(end + 1).IndexOfAny('{', '}') >= 0)
+        if (end < 0 || heading[(at + 1)..end] is not { } inside || inside[0..Math.Min(1, inside.Length)] != "0" || Layout.Chapters.Place("1" + inside[1..]) is null || heading.AsSpan(0, at).Contains('}') || heading.AsSpan(end + 1).IndexOfAny('{', '}') >= 0)
             throw new ArgumentException($"There has to be one {{0}} in '{heading}', where the number belongs.");
         return heading;
     }

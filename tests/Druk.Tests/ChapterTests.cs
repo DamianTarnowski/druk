@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using static Druk.Tests.Printing;
 
 namespace Druk.Tests;
@@ -108,6 +109,7 @@ public class ChapterTests
         Assert.Equal("(a)", See(Of("x", NumberPath.Own), clauses));
         Assert.Equal("1.2(a)", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), Points(null, n => $"1.{n}", "a", new Column("b", Points("({0})", List.Letters, point)))));
         Assert.Equal("1 12", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), new List(point) { Marker = List.Numbers, Start = 12 }));
+        Assert.Equal("1 1)", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), Points(null, n => $"{n})", point))); // 1) is not a longer way to say 1
         Assert.Equal("ust. 1", See(Of("x"), new Heading(1, "Rent"), new Heading(1, "Annex") { Numbered = false }, Points("ust. {0}", List.Numbers, point)));
         Assert.Equal("1 ust. 1", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), new Heading(2, "Smaller") { Numbered = false }, Points("ust. {0}", List.Numbers, point)));
     }
@@ -125,7 +127,35 @@ public class ChapterTests
         Assert.Equal(PdfRejection.WrongLink, See(Of("y"), Points(null, List.Numbers, point)));
         Assert.Equal(PdfRejection.WrongLink, See(new(null!), point));
         Assert.Equal(PdfRejection.WrongNumber, See(Of("x"), Points("ust.", List.Numbers, point)));
+        var twice = new Paragraph(Of("x"));
+        Assert.Equal(PdfRejection.WrongLink, See(Of("x", NumberPath.Own), Points(null, List.Numbers, point), new Heading(1, "One"), twice, new Heading(1, "Two"), twice));
         Assert.Equal("1", Said(Document(Points(null, List.Numbers, point), new Heading(1, "Other"), new Paragraph("see ", Of("x", NumberPath.Own))) with { HeadingNumbers = ["{1}."] }, "see ")[4..]);
+    }
+
+    [Fact]
+    public void A_heading_that_went_holds_no_points()
+    {
+        TextStyle went = new() { Change = new(ChangeKind.Deleted) }, came = new() { Change = new(ChangeKind.Inserted) };
+        Document Of(TextStyle? middle, TextStyle? last) => Document(new Heading(1, "A"), Points("ust. {0}", List.Numbers, "a"), new Heading(1, "B") { Style = middle },
+            Points("ust. {0}", List.Numbers, new Paragraph("here") { Id = "x", Style = last }), new Heading(1, "C"), new Paragraph("see ", new NumberOf("x"))) with { HeadingNumbers = ["§ {1}"] };
+        Assert.Equal("see § 2 ust. 1", Said(Of(null, null), "see "));
+        Assert.Equal("see § 1 ust. 1", Said(Of(went, null), "see "));
+        Assert.Equal("see § 2 ust. 1", Said(Of(went, went), "see "));
+        Assert.Equal("see § 2 ust. 1", Said(Of(came, null), "see "));
+        Assert.Equal("see § 1 ust. 1", Said(Of(came, went), "see "));
+        // In Word the bookmark stands at the heading that stays.
+        var body = DocxTests.Part(DocxTests.Word(Of(went, null)), "word/document.xml");
+        XNamespace W = body.Name.Namespace;
+        Assert.Contains("A", body.Descendants(W + "bookmarkStart").Where(one => ((string?)one.Attribute(W + "name"))!.StartsWith("_Ref", StringComparison.Ordinal)).Select(one => one.Parent!.Value));
+        Assert.DoesNotContain("B", body.Descendants(W + "bookmarkStart").Where(one => ((string?)one.Attribute(W + "name"))!.StartsWith("_Ref", StringComparison.Ordinal)).Select(one => one.Parent!.Value));
+    }
+
+    [Fact]
+    public void Numbers_that_cannot_be_are_refused_every_time()
+    {
+        var document = Document(new Heading(1, "A"), new Heading(1, "B"), Points(null, List.Numbers, new Paragraph("here") { Id = "x" }), new Paragraph(new NumberOf("x"), new NumberOf("x"), new NumberOf("y"))) with { HeadingNumbers = ["{1:Z}"] };
+        Assert.Equal(PdfRejection.WrongNumber, document.Refuse());
+        Assert.Contains("here", document.ToMarkdown(), StringComparison.Ordinal);
     }
 
     [Fact]

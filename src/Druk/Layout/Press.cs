@@ -18,12 +18,16 @@ internal sealed class Press
     /// <param name="Number">The number of the first page, unless pages are counted on.</param>
     /// <param name="Side">The side it has to begin on.</param>
     /// <param name="Body">The blocks.</param>
-    private sealed record Section(PageSetup Setup, string Where, int? Number, PageSide? Side, Box Body);
+    /// <param name="Part">Which of the documents in this one it belongs to, from 0.</param>
+    private sealed record Section(PageSetup Setup, string Where, int? Number, PageSide? Side, Box Body, int Part);
 
     private sealed record Page(PageSetup Setup, int Number, Box? Header, Box? Footer, double Top, Box Body, Box? Notes, double Bottom)
     {
         /// <summary>The number as it is written.</summary>
         public string Label => Chapters.Write(Number, Setup.Numbers);
+
+        /// <summary>The document in this one that it belongs to, or -1 when it is only there to make the next one begin on the other side.</summary>
+        public int Part { get; init; }
 
         /// <summary>What lies under all of it, and where.</summary>
         public (Box Box, double Left, double Top)? Under { get; init; }
@@ -294,16 +298,27 @@ internal sealed class Press
         // same. Room once given to a header is not taken back, or two answers could take turns for ever. It is given to a page of one section: another section
         // that reaches that page in the next round has headers of its own.
         var room = new Dictionary<(int Page, int Section), (double Above, double Below)>();
-        var pages = Divide(sections, 1, room, ct);
-        if (!_counted || pages.Count == 1) return pages;
+        var counts = new int[sections[^1].Part + 1];
+        Array.Fill(counts, 1);
+        var pages = Divide(sections, counts, room, ct);
+        if (!_counted || Same()) return pages;
         room.Clear();
         for (var i = 0; i < 10; i++)
         {
-            var count = pages.Count;
-            pages = Divide(sections, count, room, ct);
-            if (pages.Count == count) return pages;
+            counts = Counted();
+            pages = Divide(sections, counts, room, ct);
+            if (Same()) return pages;
         }
         throw new RefusedException(PdfRejection.TooLarge, "The header or the footer grows with every page, because it says how many there are.");
+
+        bool Same() => Counted().AsSpan().SequenceEqual(counts);
+
+        int[] Counted()
+        {
+            var found = new int[counts.Length];
+            foreach (var page in pages) if (page.Part >= 0) found[page.Part]++;
+            return found;
+        }
     }
 
     private List<Section> Sections()
@@ -311,7 +326,7 @@ internal sealed class Press
         var sections = new List<Section>();
         var (setup, where) = (_document.Page ?? new(), nameof(Document.Page));
         string? id = null;
-        var starts = true;
+        var (starts, anew, part) = (true, false, 0);
         PageSide? side = null;
         for (var from = 0; ;)
         {
@@ -327,12 +342,13 @@ internal sealed class Press
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
             var body = _builder.Stack(_document.Body, nameof(Document.Body), from, to, width, _around, Check(_document.Gap, nameof(Document.Gap)));
             if (id is not null) body.Marks = new(id, width);
-            sections.Add(new(setup, where, starts ? setup.FirstNumber : null, side, body));
+            sections.Add(new(setup, where, anew ? setup.FirstNumber ?? 1 : starts ? setup.FirstNumber : null, side, body, part));
             if (to == _document.Body.Count) return sections;
             var next = (PageBreak)_document.Body[to];
             (id, side) = (next.Id, next.Side);
-            CheckSide(next, to);
-            starts = next.Page is not null;
+            CheckSide(next, next.Page ?? setup, to);
+            (starts, anew) = (next.Page is not null, next.StartsAnew);
+            if (anew) part++;
             if (next.Page is not null) (setup, where) = (next.Page, $"{nameof(Document.Body)}[{to}].{nameof(PageBreak.Page)}");
             from = to + 1;
         }
@@ -344,12 +360,12 @@ internal sealed class Press
         if (setup.FirstNumber is { } number) Check(number, nameof(PageSetup.FirstNumber), 1, 1_000_000);
     }
 
-    public static void CheckSide(PageBreak next, int at)
+    public static void CheckSide(PageBreak next, PageSetup setup, int at)
     {
         if (next.Side is not { } side) return;
         RefusedException? wrong = null;
         if (!Enum.IsDefined(side)) wrong = new(PdfRejection.WrongNumber, $"There is no side of a book called {side}.");
-        else if (next.Page?.FirstNumber is { } number && number % 2 == 0 == (side == PageSide.Right))
+        else if ((next.StartsAnew ? setup.FirstNumber ?? 1 : next.Page?.FirstNumber) is { } number && number % 2 == 0 == (side == PageSide.Right))
             wrong = new(PdfRejection.WrongNumber, $"The page has to be on the {(side == PageSide.Right ? "right, where numbers are odd" : "left, where numbers are even")}, but its first number is {number}.");
         if (wrong is null) return;
         wrong.In($"{nameof(Document.Body)}[{at}]");
@@ -359,7 +375,7 @@ internal sealed class Press
     /// <summary>Tells the reader how the pages are numbered, when that is not from 1 up.</summary>
     private static string Labels(List<Page> pages)
     {
-        if (!pages.Exists(page => page.Setup.Numbers != NumberStyle.Arabic || page.Setup.FirstNumber is not null)) return "";
+        if (!pages.Index().Any(page => page.Item.Setup.Numbers != NumberStyle.Arabic || page.Item.Setup.FirstNumber is not null || page.Item.Number != page.Index + 1)) return "";
         var text = new StringBuilder(" /PageLabels <</Nums [");
         for (var i = 0; i < pages.Count; i++)
         {
@@ -370,19 +386,20 @@ internal sealed class Press
         return text.Append("]>>").ToString();
     }
 
-    /// <summary>Divides the document into pages whose headers say that there are <paramref name="count"/> of them.</summary>
-    private List<Page> Divide(List<Section> sections, int count, Dictionary<(int Page, int Section), (double Above, double Below)> taken, CancellationToken ct)
+    /// <summary>Divides the document into pages whose headers say that there are <paramref name="counts"/> of them, in each of its parts.</summary>
+    private List<Page> Divide(List<Section> sections, int[] counts, Dictionary<(int Page, int Section), (double Above, double Below)> taken, CancellationToken ct)
     {
         var pages = new List<Page>();
         var titles = new string?[OnPage.Levels]; // of the sections that go on to the next page
         var past = new HashSet<int>(); // the headings on them
+        var start = 0; // of the document in this one that the page belongs to
         var seen = -1; // how many pages have been looked through for them, or -1 until somebody asks
-        foreach (var (section, (setup, where, from, side, body)) in sections.Index())
+        foreach (var (section, (setup, where, from, side, body, part)) in sections.Index())
         {
             if (side is not null && pages.Count > 0 && pages[^1] is var last && last.Number % 2 != 0 == (side == PageSide.Right))
             {
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
-                pages.Add(new(last.Setup, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom)); // nothing is on it
+                pages.Add(new(last.Setup, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom) { Part = part == last.Part ? part : -1 }); // nothing is on it
             }
             NoteBox[]? over = null; // what is left of the notes of the page before
             var number = from ?? (pages.Count == 0 ? 1 : pages[^1].Number + 1);
@@ -390,8 +407,14 @@ internal sealed class Press
             {
                 ct.ThrowIfCancellationRequested();
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
-                var first = pages.Count == 0;
+                var first = pages.Count == 0 || pages[^1].Part != part;
                 if (seen >= 0) GoOn();
+                if (first && pages.Count > 0)
+                {
+                    // No title goes on from one document to the next.
+                    Array.Clear(titles);
+                    start = pages.Count;
+                }
                 string?[] here = [.. titles, .. titles]; // of the sections that this page is about, as far as is known
                 for (double? before = null; ;)
                 {
@@ -418,7 +441,7 @@ internal sealed class Press
                             continue;
                         }
                     }
-                    pages.Add(new(setup, number++, header, footer, setup.Margins.Top + above, now, notes, setup.Margins.Bottom + below) { Under = under });
+                    pages.Add(new(setup, number++, header, footer, setup.Margins.Top + above, now, notes, setup.Margins.Bottom + below) { Under = under, Part = part });
                     (rest, over) = (left, more);
                     break;
 
@@ -445,7 +468,7 @@ internal sealed class Press
                     // Makes something that may say what page it is on. The answer tells as well whether it is the same on every page.
                     (T Made, bool Same) Make<T>(string name, Func<T> make)
                     {
-                        (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount, _shaper.SaidTitle) = (new(Chapters.Write(number, setup.Numbers), count, here), false, false, false);
+                        (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount, _shaper.SaidTitle) = (new(Chapters.Write(number, setup.Numbers), counts[part], here), false, false, false);
                         _builder.Way.Enter(where);
                         _builder.Way.Enter(name);
                         var made = make();
@@ -539,7 +562,7 @@ internal sealed class Press
         // Sees what the pages so far were about.
         void GoOn()
         {
-            for (seen = Math.Max(seen, 0); seen < pages.Count; seen++) pages[seen].Body.Visit(box => See(box, titles, null, past, true));
+            for (seen = Math.Max(seen, start); seen < pages.Count; seen++) pages[seen].Body.Visit(box => See(box, titles, null, past, true));
         }
 
         string?[] Titles(Box body)

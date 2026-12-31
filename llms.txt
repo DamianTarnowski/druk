@@ -41,6 +41,7 @@ using static Druk.Units; // Mm, Cm, Inches
 | other paper or header from here on | `new PageBreak(new PageSetup { … })` |
 | a watermark, something under the page | `PageSetup.Watermark`, `PageSetup.Background`, `FirstBackground` |
 | landscape | `PageSetup.A4.Turned()` |
+| many letters in one file, each with its own "page 1 of 2" | `new PageBreak { StartsAnew = true }` between them |
 | things that stay together | `KeepTogether`, `KeepWithNext`, `LinesBefore` on the later block |
 | a text cut to a number of lines | `Paragraph.MaxLines` |
 | vector graphics | `new Drawing(canvasWidth, canvasHeight, shapes)`, scaled to its `Width` or `Height`; y grows downwards. `Drawing.LoadSvg(bytes)` for files. In a line of text: `InlineDrawing` |
@@ -313,6 +314,23 @@ Block[] body =
 ];
 ```
 
+<!-- a letter to each of many, in one file -->
+```csharp
+IEnumerable<Block> Letter((string Name, decimal Amount) one) =>
+[
+    new Paragraph(one.Name),
+    new Heading(1, "Confirmation of the balance"),
+    new Paragraph($"By our books we owe you {one.Amount:N2} EUR.", new Footnote("On 31 December 2026.")),
+];
+var letters = new Document
+{
+    Font = Liberation.Sans,
+    Page = new() { FirstHeader = "The letterhead", Footer = new Paragraph("Page ", new PageNumber(), " of ", new PageCount()) },
+    // Every letter has its own first header, number of pages, headings and notes; the fonts and pictures are in the file once.
+    Body = [.. people.SelectMany((one, i) => i == 0 ? Letter(one) : [new PageBreak { StartsAnew = true }, .. Letter(one)])],
+};
+```
+
 <!-- a price list in two columns -->
 ```csharp
 var body = new MultiColumn(2, new Table(Width.Share(), new(Width.Auto, Align.Right))
@@ -502,7 +520,7 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `NumberOf : Inline`: NumberOf(string Id, TextStyle? Style = default); NumberPath Path; TextStyle? Style; string Id
 - `NumberPath`: FromHere; Whole; Own
 - `NumberStyle`: Arabic; LowerRoman; UpperRoman; LowerLetter; UpperLetter
-- `PageBreak : Block`: PageBreak(PageSetup? Page = default); PageSetup? Page; PageSide? Side
+- `PageBreak : Block`: PageBreak(PageSetup? Page = default); PageSetup? Page; PageSide? Side; bool StartsAnew
 - `PageCount : Inline`: PageCount(TextStyle? Style = default); TextStyle? Style
 - `PageNumber : Inline`: PageNumber(TextStyle? Style = default); TextStyle? Style
 - `PageOf : Inline`: PageOf(string Id, TextStyle? Style = default); TextStyle? Style; string Id

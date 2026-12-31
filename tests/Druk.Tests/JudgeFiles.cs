@@ -330,6 +330,9 @@ public class JudgeFiles
         Write("book", Document(new Heading(1, "Contents") { Bookmark = false }, new Contents { LevelGaps = [6] }, new PageBreak(), new Heading(1, "Preface"), "Few words.", new PageBreak(book with { FirstNumber = 1 }),
             new Heading(1, "Water"), new Paragraph("H", new Text("2", TextStyle.Subscript), "O in m", new Text("3", TextStyle.Superscript), ", see page ", new PageOf("end"), "."), new Heading(2, "Rain"), new Heading(1, "Air"), new PageBreak(), "More.",
             new PageBreak(book with { Numbers = NumberStyle.UpperLetter, FirstNumber = 1 }), new Heading(1, "Tables") { Id = "end" }) with { Page = book with { Numbers = NumberStyle.LowerRoman }, HeadingSpaces = [new(20, 6), new(10)] });
+        // Letters in one file. Each has one page and one note at most, because LibreOffice neither counts the pages of a section nor starts its notes anew.
+        Write("letters", Document([.. Enumerable.Range(1, 5).SelectMany(i => (Block[])[.. i == 1 ? [] : (Block[])[new PageBreak { StartsAnew = true }], new Heading(1, "Letter ", $"{i}"), "Few words.", new Heading(2, "End")])])
+            with { HeadingNumbers = ["{1}.", "{1}.{2}"], Page = new() { Width = 400, Height = 300, Margins = 40, FirstHeader = "The first page", Header = "Never", Footer = new Paragraph("Page ", new PageNumber()) } });
         // Every picture there is, with the name of its file as its description.
         var pictures = Given("DRUK_PICTURES", ".png", ".jpg").Select(path => (Name: Path.GetFileName(path), Picture: Picture.TryLoad(File.ReadAllBytes(path), out var loaded, out _) ? loaded : null)).Where(one => one.Picture is not null).ToArray();
         if (pictures.Length > 0) Write("pictures", Document([.. pictures.Select(one => (Block)new Image(one.Picture!) { Description = one.Name })]));

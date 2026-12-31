@@ -531,6 +531,29 @@ public partial class RecipeTests
     }
 
     [Fact]
+    public void Letters_to_many()
+    {
+        var people = new[] { ("Alpha Ltd", 1200m), ("Beta Ltd", 80.5m) };
+        // guide: a letter to each of many, in one file
+        IEnumerable<Block> Letter((string Name, decimal Amount) one) =>
+        [
+            new Paragraph(one.Name),
+            new Heading(1, "Confirmation of the balance"),
+            new Paragraph($"By our books we owe you {one.Amount:N2} EUR.", new Footnote("On 31 December 2026.")),
+        ];
+        var letters = new Document
+        {
+            Font = Liberation.Sans,
+            Page = new() { FirstHeader = "The letterhead", Footer = new Paragraph("Page ", new PageNumber(), " of ", new PageCount()) },
+            // Every letter has its own first header, number of pages, headings and notes; the fonts and pictures are in the file once.
+            Body = [.. people.SelectMany((one, i) => i == 0 ? Letter(one) : [new PageBreak { StartsAnew = true }, .. Letter(one)])],
+        };
+        // end
+        var file = letters.Read();
+        Assert.All([1, 2], page => Assert.Contains("Page 1 of 1", file.Lines(page)));
+    }
+
+    [Fact]
     public void A_bundle_of_files()
     {
         var files = new[] { "open.pdf", "plain.jpg", "locked-aes-128.pdf" }.Select(name => (Name: name, Bytes: PictureTests.File(name)));

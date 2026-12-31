@@ -124,7 +124,7 @@ internal sealed partial class AnswerReader
                 {
                     if (found.Index > from) words.Add(text with { Value = text.Value[from..found.Index] });
                     from = found.Index + found.Length;
-                    if (Clause(found.Groups[1].Value, text.Value[..found.Index], looks, path) is not { } id) continue;
+                    if (Clause(found.Groups[1].Value, text.Value.AsSpan(0, found.Index), looks, path) is not { } id) continue;
                     var number = new NumberOf(Mark(id), text.Style) { Path = looks.Path };
                     words.Add(isLink ? number : new Link("#" + Mark(id), number) { Style = new() });
                 }
@@ -135,7 +135,7 @@ internal sealed partial class AnswerReader
         return words;
     }
 
-    private string? Clause(string said, string before, ClauseLook looks, string path)
+    private string? Clause(string said, ReadOnlySpan<char> before, ClauseLook looks, string path)
     {
         var name = Fields.Cut(said);
         if (!_names.TryGetValue(Simple(said), out var one))
@@ -143,10 +143,18 @@ internal sealed partial class AnswerReader
         else if (one.Smaller) _findings.Wrong(path, $"The text refers to [[{name}]], a heading of a lower level, which has no number. Refer to a clause under it, or write its words.");
         else if (!one.Counts && (one.Section != _section || !IsClause(one)))
             _findings.Wrong(path, $"The text refers to [[{name}]], which stands under a heading without a number, so nobody could tell where to look. Say in words where it is, such as the name of the annex, without the reference.");
-        else if (looks.Levels.Select(level => level.Reference).Prepend(looks.Heading).Select(words => words?[..words.IndexOf('{', StringComparison.Ordinal)].Trim() ?? "").FirstOrDefault(word => word.Length > 0 && Ends(before.AsSpan().TrimEnd(), word)) is { } twice)
+        else if (Twice(before.TrimEnd()) is { } twice)
             _findings.Wrong(path, $"The program writes the words of a reference as well, so '{twice} [[{name}]]' would have '{twice}' twice. Write only [[{name}]].");
         else return one.Id;
         return null;
+
+        // A bracket before a reference belongs to the text.
+        string? Twice(ReadOnlySpan<char> before)
+        {
+            foreach (var words in looks.Levels.Select(level => level.Reference).Prepend(looks.Heading))
+                if (words?[..words.IndexOf('{', StringComparison.Ordinal)].Trim() is { } word && word.AsSpan().Trim("([").Length > 0 && Ends(before, word)) return word;
+            return null;
+        }
 
         static bool Ends(ReadOnlySpan<char> text, string word) => text.EndsWith(word, StringComparison.OrdinalIgnoreCase) && (text.Length == word.Length || !char.IsLetter(word[0]) || !char.IsLetter(text[^(word.Length + 1)]));
     }

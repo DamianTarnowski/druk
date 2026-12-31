@@ -99,6 +99,25 @@ public class ClauseTests
     }
 
     [Fact]
+    public void Signs_around_a_name_are_seen()
+    {
+        foreach (var said in new[] { "[[`light`]]", "[[*light*]]", "x [[**light**]] y", "[as in [[*light*]]](https://example.com)" })
+            Assert.Contains("without Markdown", Problem(Paragraph(said)), StringComparison.Ordinal);
+        // A bracket is no word that would be there twice.
+        var look = Look with { Clauses = new("Article {0}", new ClauseLevel(List.Numbers, "({0})"), new ClauseLevel(List.Letters, "[{0}]")) };
+        Assert.Contains(Close("Pay at once (Article 1 (1)), or later [Article 1 (1)]."), Lines(Whole(string.Join(", ", Paragraph("Pay at once ([[light]]), or later [ [[light]]]."), Heading("a"), Clauses("1 light: x[^n]"))), look).ConvertAll(Close));
+    }
+
+    [Fact]
+    public void Very_many_references_in_one_text_take_little()
+    {
+        var text = string.Concat(Enumerable.Repeat("[[light]] ", 100_000));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        _ = DocumentJson.Read(Whole(string.Join(", ", Heading("a"), Clauses("1 light: x[^n]"), Paragraph(text))), Look);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 2_000_000_000); // 200 GB when each of them looks at all that is before it
+    }
+
+    [Fact]
     public void A_clause_that_is_put_in_moves_the_numbers()
     {
         var before = Read(Contract);
@@ -113,7 +132,7 @@ public class ClauseTests
     public void Ways_of_counting_that_make_no_sense_are_not_taken()
     {
         var level = new ClauseLevel(List.Numbers);
-        foreach (var heading in new[] { "§", "§ {1}", "{0", "{}", "{0}{0}", "{0} {1}", "{0:x}", "{00}" }) Assert.Throws<ArgumentException>(() => new ClauseLook(heading, level));
+        foreach (var heading in new[] { "§", "§ {1}", "{0", "{}", "{0}{0}", "{0} {1}", "{0:x}", "{00}", "} {0}", "a} {0}" }) Assert.Throws<ArgumentException>(() => new ClauseLook(heading, level));
         Assert.Throws<ArgumentNullException>(() => new ClauseLook(null!, level));
         Assert.Throws<ArgumentNullException>(() => new ClauseLook("{0}", (IReadOnlyList<ClauseLevel>)null!));
         Assert.Throws<ArgumentNullException>(() => new ClauseLook("{0}", level, null!));

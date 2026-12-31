@@ -188,6 +188,9 @@ public class DocxStructureTests
     [InlineData("x{0}y{0}", "%", false, "x2y2|")]
     [InlineData("§ {0}.", null, true, "§ 2|§ 2")]
     [InlineData("{0})", null, true, "2)|2)")]
+    [InlineData("{0}. ", "ust. %", true, "ust. 2|2")]
+    [InlineData("{0}:", "ust. %", false, "ust. 2|")] // Word would say 'ust. 2:'
+    [InlineData("{0} –", "ust. %", false, "ust. 2|")]
     public void What_Word_finds_is_what_stood_there(string marker, string? reference, bool counts, string expected)
     {
         var list = new List("a", new Paragraph("b") { Id = "x" }) { Marker = n => marker.Replace("{0}", $"{n}", StringComparison.Ordinal), Reference = reference?.Replace("%", "{0}", StringComparison.Ordinal) };
@@ -207,10 +210,23 @@ public class DocxStructureTests
         var many = Document([.. Enumerable.Repeat(new List("a") { Marker = List.Numbers }, 3000), new List("a", point) { Marker = List.Numbers }, new Paragraph("see ", new NumberOf("x"))]);
         var last = Part(DocxTests.Word(many), "document")!.Descendants(W + "p").Last(one => Said(one).Length > 0);
         Assert.Equal(("see 2", 0), (Said(last), Fields(last).Length));
-        // In a header the number is a word.
+        // Lists that may not be printed count as well, and bullets do not.
+        many = Document([.. Enumerable.Range(0, 1200).Select(_ => new FirstThatFits(new List("a") { Marker = List.Numbers })), new List("a", point) { Marker = List.Numbers }, new Paragraph("see ", new NumberOf("x"))]);
+        var plain = DocxTests.Word(many);
+        Assert.Empty(Fields(Part(plain, "document")!));
+        Assert.Contains(plain.Changes, change => change.Kind == DocxChangeKind.Numbering && change.Message.Contains("more lists", StringComparison.Ordinal));
+        many = Document([.. Enumerable.Repeat(new List("a"), 1500), new List("a", point) { Marker = List.Numbers }, new Paragraph("see ", new NumberOf("x"))]);
+        Assert.Single(Fields(Part(DocxTests.Word(many), "document")!));
+        // In a header it is a field as well, and what it points to has its bookmark even when no other text does.
         var done = DocxTests.Word(Document(new List("a", point) { Marker = List.Numbers }, new Paragraph("see ", new NumberOf("x"))) with { Page = new() { Header = new Paragraph("top ", new NumberOf("x")) } });
         Assert.Single(Part(done, "document")!.Descendants(W + "bookmarkStart"), one => Value(one, "name")!.StartsWith("_Ref", StringComparison.Ordinal));
-        Assert.Equal("top 2", Said(Part(done, "header1")!));
+        Assert.Equal(("top 2", 1), (Said(Part(done, "header1")!), Fields(Part(done, "header1")!).Length));
+        done = DocxTests.Word(Document(new List("a", point) { Marker = List.Numbers }) with { Page = new() { Footer = new Paragraph("see ", new NumberOf("x")) } });
+        Assert.Equal(Part(done, "document")!.Descendants(W + "bookmarkStart").Select(one => Value(one, "name")!).Where(name => name.StartsWith("_Ref", StringComparison.Ordinal)).Select(name => $"REF {name} \\n \\h"), Fields(Part(done, "footer1")!));
+        // A marker as long as a book is looked at once.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        _ = Document(new List(point, "b") { Marker = _ => new string('1', 200_000) }, new Paragraph(new NumberOf("x"))).ToDocx();
+        Assert.InRange(clock.Elapsed, TimeSpan.Zero, Printing.Patience(3));
     }
 
     [Fact]

@@ -450,7 +450,9 @@ internal sealed partial class Flow
                     Field("PAGE", number.Style);
                     break;
                 case PageCount count:
-                    Field(shared.Lettered ? "NUMPAGES \\* Arabic" : "NUMPAGES", count.Style); // or else some programs write it as the number of the page
+                    var pages = shared.Parts > 1 ? "SECTIONPAGES" : "NUMPAGES";
+                    if (shared.Divided) _notes.Add(DocxChangeKind.PageCount, "Word counts the pages up to the next change of paper or columns, and not those of the whole letter or whatever starts anew.");
+                    Field(shared.Lettered ? pages + " \\* Arabic" : pages, count.Style); // or else some programs write it as the number of the page
                     break;
                 case PageOf place:
                     if (string.IsNullOrEmpty(place.Id)) throw Shaper.LeadsNowhere("#");
@@ -507,7 +509,7 @@ internal sealed partial class Flow
                     var (all, its) = (before + number + after, shared.Shaper.Chapters.MarkOf(spot).TrimEnd('.', ' ').Replace(' ', '\u00A0'));
                     var at = all.LastIndexOf(its, Math.Min(all.Length, before.Length + its.Length) - 1, StringComparison.Ordinal);
                     if (at >= 0 && at + its.Length >= before.Length + number.Length) (before, number, after) = (all[..at], its, all[(at + its.Length)..]);
-                    else if (its.StartsWith(number, StringComparison.Ordinal)) _notes.Add(DocxChangeKind.Numbering, "When Word renews a reference to a point, it writes the bracket behind the number as well, as in 'lit. a)'.");
+                    else if (its.StartsWith(number, StringComparison.Ordinal) && its.AsSpan(number.Length) is ")" or "]") _notes.Add(DocxChangeKind.Numbering, "When Word renews a reference to a point, it writes the bracket behind the number as well, as in 'lit. a)'.");
                     else
                     {
                         bookmark = null;

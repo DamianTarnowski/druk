@@ -382,6 +382,7 @@ enum Druk.NumberStyle
 sealed class Druk.PageBreak : Block, IEquatable<Block>
   PageSetup? Page { get; init; }
   PageSide? Side { get; init; }
+  bool StartsAnew { get; init; }
   new(PageSetup? Page = default)
 
 sealed class Druk.PageCount : Inline, IEquatable<Inline>
@@ -1007,6 +1008,7 @@ enum Druk.DocxChangeKind
   Columns = 21
   Margins = 22
   Comment = 23
+  PageCount = 24
 
 static class Druk.DocxExport
   static DocxResult ToDocx(this Document document, DocxOptions? options = default, CancellationToken ct = default)

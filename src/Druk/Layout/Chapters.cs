@@ -19,6 +19,7 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     private readonly Dictionary<string, string> _named = new(StringComparer.Ordinal);
     private readonly int[] _counts = new int[6], _before = new int[6]; // in this version, and in the one before it
     private int _notesNow, _notesBefore;
+    private RefusedException? _refused;
     private bool _known;
     private Dictionary<Footnote, int>? _places; // of the notes
     private readonly List<(Footnote Note, string Mark, TextChange? Change)> _notes = [];
@@ -97,9 +98,18 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
 
     private void Find()
     {
+        if (_refused is not null) throw new RefusedException(_refused.Reason, _refused.Message);
         if (_known) return;
         _known = true;
-        foreach (var block in document.Body) Collect(block, 0, document.Style?.Change);
+        try
+        {
+            foreach (var block in document.Body) Collect(block, 0, document.Style?.Change);
+        }
+        catch (RefusedException refused)
+        {
+            _refused = refused; // there are some of the headings now, and nobody should count with them
+            throw;
+        }
     }
 
     private void Collect(Block? block, int depth, TextChange? around)
@@ -114,6 +124,10 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
                 if (number is null) break;
                 _first.TryAdd(heading, number);
                 if (heading.Id is { } id) _named.TryAdd(id, number);
+                break;
+            case PageBreak { StartsAnew: true }:
+                Array.Clear(_counts);
+                Array.Clear(_before);
                 break;
             case not FirstThatFits: // nobody knows beforehand which of its variants will be printed
                 foreach (var (inside, change) in Changed(block, around)) Collect(inside, depth + 1, change);
@@ -146,7 +160,8 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     {
         if (block is null || depth > Builder.Deepest) return;
         effort.Add(1);
-        if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, paragraph.Style?.Change ?? around);
+        if (block is PageBreak { StartsAnew: true }) (_notesNow, _notesBefore) = (0, 0);
+        else if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, paragraph.Style?.Change ?? around);
         else if (block is Heading heading) FindNotes(heading.Content, 0, heading.Style?.Change ?? around);
         else if (block is FirstThatFits choice)
         {

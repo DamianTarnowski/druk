@@ -28,8 +28,8 @@ internal sealed partial class Chapters
     public readonly record struct Cited(Spot? Spot, string Before, string Number, string After);
 
     private readonly Dictionary<string, Spot> _points = new(StringComparer.Ordinal); // by the Id of a block
-    private readonly Dictionary<NumberOf, (Spot? From, bool IsSure)> _from = new(ReferenceEqualityComparer.Instance); // where the references stand
-    private Spot? _section;
+    private readonly Dictionary<NumberOf, (Spot? From, bool IsSure, bool Under)> _from = new(ReferenceEqualityComparer.Instance); // where the references stand, and whether some place of theirs is under a numbered heading
+    private Spot? _section, _sectionBefore; // the second one for what went, which stood under headings that may have gone as well
     private int _at; // of the headings
     private int _lists;
     private bool _sought;
@@ -58,14 +58,14 @@ internal sealed partial class Chapters
         Seek();
         if (!_points.TryGetValue(asked.Id, out var point)) return false;
         var path = Way(point);
-        var (from, isSure) = _from.GetValueOrDefault(asked);
+        var (from, isSure, isUnder) = _from.GetValueOrDefault(asked);
         var start = asked.Path == NumberPath.Own ? path.Count - 1 : 0;
-        if (asked.Path == NumberPath.FromHere && isSure)
+        if (asked.Path == NumberPath.FromHere)
         {
             // What both stand in goes without saying, as long as something is left to say.
-            var here = Way(from);
+            var here = isSure ? Way(from) : [];
             while (start < path.Count - 1 && start < here.Count && ReferenceEquals(path[start], here[start])) start++;
-            if (start == 0 && here is [{ Heading: not null }, ..] && path[0].Heading is null)
+            if (isUnder && path[0].Heading is null)
                 throw new RefusedException(PdfRejection.WrongLink, $"The text refers to the point '{asked.Id}', which stands under no numbered heading, and the text does. Whoever reads its number would look for it under the same heading. Give {nameof(NumberOf)} another {nameof(NumberOf.Path)} and say where the point is.");
         }
         var pieces = new List<Cited>();
@@ -74,7 +74,7 @@ internal sealed partial class Chapters
             var one = path[i].Heading is { } number ? new Cited(path[i], "", Whole(number.TrimEnd('.', ' ')), "") : Point(path[i], asked.Id, i == path.Count - 1);
             // Where points are counted as 2.1 and 2.2, the number of the section is there already.
             var (so, now) = (Join(pieces), one.Before + one.Number + one.After);
-            if (so.Length > 0 && now.Length > so.Length && now.StartsWith(so, StringComparison.Ordinal) && !char.IsLetterOrDigit(now[so.Length])) pieces.Clear();
+            if (so.Length > 0 && now.Length > so.Length && now.StartsWith(so, StringComparison.Ordinal) && !char.IsLetterOrDigit(now[so.Length]) && HasNumber(now.AsSpan(so.Length))) pieces.Clear();
             if (pieces.Count > 0 && now is not ['.' or '(' or '-' or '/', ..]) one = one with { Before = " " + one.Before };
             pieces.Add(one);
         }
@@ -104,6 +104,12 @@ internal sealed partial class Chapters
         return new(spot, Whole(words[..hole]), Whole(mark[from..to]), Whole(words[(hole + Hole.Length)..]));
     }
 
+    private static bool HasNumber(ReadOnlySpan<char> text)
+    {
+        foreach (var ch in text) if (char.IsLetterOrDigit(ch)) return true;
+        return false;
+    }
+
     /// <summary>What stands before a point.</summary>
     public string MarkOf(Spot spot)
     {
@@ -121,7 +127,16 @@ internal sealed partial class Chapters
         _sought = true;
         Find();
         foreach (var block in document.Body) Seek(block, 0, document.Style?.Change, null, true);
+        // What stands in a header is under no heading, and says all of it.
+        (_section, _sectionBefore) = (null, null);
+        var seen = new HashSet<Block>(ReferenceEqualityComparer.Instance);
+        foreach (var setup in document.Body.OfType<PageBreak>().Select(turn => turn.Page).Prepend(document.Page).OfType<PageSetup>())
+            foreach (var edge in new[] { setup.Header, setup.FirstHeader, setup.EvenHeader, setup.Footer, setup.FirstFooter, setup.EvenFooter })
+                if (edge is not null && seen.Add(edge)) Seek(edge, 0, null, null, false);
     }
+
+    /// <summary>The section that a text or a point stands in.</summary>
+    private Spot? Section(TextChange? change) => change?.Kind == ChangeKind.Deleted ? _sectionBefore : _section;
 
     /// <summary>Walks through the document in the same order as <see cref="Collect"/>.</summary>
     /// <param name="block">Where to look.</param>
@@ -137,24 +152,33 @@ internal sealed partial class Chapters
         switch (block)
         {
             case Paragraph paragraph:
-                Seek(paragraph.Content, 0, point ?? _section);
+                Seek(paragraph.Content, 0, point ?? Section(Builder.ChangeOf(paragraph) ?? around));
                 break;
             case Heading heading:
+                var its = Builder.ChangeOf(heading) ?? around;
                 if (counts)
                 {
-                    if (_entries[_at++].Number is { } number) _section = new(null, number, _at) { Level = heading.Level };
-                    else if (_section?.Level >= heading.Level) _section = null; // an annex without a number is no part of the last section
+                    var next = _entries[_at++].Number is { } number ? new Spot(null, number, _at) { Level = heading.Level } : null;
+                    if (its?.Kind != ChangeKind.Deleted) _section = Next(_section);
+                    if (its?.Kind != ChangeKind.Inserted) _sectionBefore = Next(_sectionBefore);
+
+                    Spot? Next(Spot? last) => next ?? (last?.Level >= heading.Level ? null : last); // an annex without a number is no part of the last section
                 }
-                Seek(heading.Content, 0, point ?? _section);
+                Seek(heading.Content, 0, point ?? Section(its));
+                break;
+            case PageBreak { StartsAnew: true }:
+                (_section, _sectionBefore) = (null, null);
                 break;
             case FirstThatFits choice:
                 foreach (var variant in choice.Variants) Seek(variant, depth + 1, around, point, false);
                 break;
-            case List list when counts:
-                _lists++;
+            case List list:
+                if (IsNumbered(list)) _lists++;
+                if (!counts) goto default;
                 around = Builder.ChangeOf(list) ?? around;
-                var (numbers, within) = (all ? null : Builder.Count(list, around), point ?? _section);
-                for (var i = 0; i < list.Items.Count; i++) Seek(list.Items[i], depth + 1, around, new(within, null, i, list, unchecked(list.Start + (numbers?[i] ?? i))), true);
+                var numbers = all ? null : Builder.Count(list, around);
+                for (var i = 0; i < list.Items.Count; i++)
+                    Seek(list.Items[i], depth + 1, around, new(point ?? Section(Builder.ChangeOf(list.Items[i]) ?? around), null, i, list, unchecked(list.Start + (numbers?[i] ?? i))), true);
                 break;
             default:
                 foreach (var (inside, change) in Changed(block, around)) Seek(inside, depth + 1, change, point, counts);
@@ -166,7 +190,12 @@ internal sealed partial class Chapters
     {
         effort.Add(content.Count);
         foreach (var inline in content)
-            if (inline is NumberOf asked) _from[asked] = (from, !_from.TryGetValue(asked, out var other) || other.IsSure && ReferenceEquals(other.From, from)); // one that stands in several places says all of it
+            if (inline is NumberOf asked) 
+            {
+                // One that stands in several places says all of it.
+                var isUnder = from is not null && Way(from)[0].Heading is not null;
+                _from[asked] = _from.TryGetValue(asked, out var other) ? (from, other.IsSure && ReferenceEquals(other.From, from), isUnder || other.Under) : (from, true, isUnder);
+            }
             else if (depth < Shaper.Deepest && inline is Link link) Seek(link.Content, depth + 1, from);
             else if (depth < Shaper.Deepest && inline is Footnote note) Seek(note.Content, depth + 1, from);
     }
@@ -184,7 +213,16 @@ internal sealed partial class Chapters
     /// <summary>The same for a piece of a reference.</summary>
     public int? Bookmark(Spot spot) => spot.List is { } list ? Bookmark(list, spot.Place) : Bookmark(spot.Place);
 
-    /// <summary>How many lists the body has.</summary>
+    /// <summary>Whether its points have numbers or letters.</summary>
+    private bool IsNumbered(List list)
+    {
+        if (list.Items.Count == 0) return false;
+        var mark = list.Marker?.Invoke(list.Start) ?? "";
+        effort.Add(mark.Length);
+        return HasNumber(mark);
+    }
+
+    /// <summary>How many lists with numbers the document has, also those that may not be printed.</summary>
     public int Lists
     {
         get

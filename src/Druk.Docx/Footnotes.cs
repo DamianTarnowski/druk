@@ -22,6 +22,9 @@ internal sealed class Footnotes(Shared shared, Func<Part> open)
     private Flow? _flow;
     private int _counted;
 
+    /// <summary>Counts from 1 again.</summary>
+    public void Restart() => _counted = 0;
+
     public bool Any => _part is not null;
 
     /// <summary>A note that stands somewhere in the text, and whether this is the first time. Then it is written as well.</summary>

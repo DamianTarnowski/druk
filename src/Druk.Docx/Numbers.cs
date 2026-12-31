@@ -22,6 +22,8 @@ internal readonly record struct Marks(string Format, string Before, string After
             if (Write(format, start) is not { } first) continue;
             for (var at = marks[0].IndexOf(first, StringComparison.Ordinal); at >= 0; at = marks[0].IndexOf(first, at + 1, StringComparison.Ordinal))
             {
+                if (at > Longest) break;
+                if (marks[0].Length - at - first.Length > Longest) continue;
                 var (before, after) = (marks[0][..at], marks[0][(at + first.Length)..]);
                 // A number inside a longer one, or a letter inside a word, is there by chance.
                 if (before.Length > 0 && char.IsLetterOrDigit(before[^1]) || after.Length > 0 && char.IsLetterOrDigit(after[0]) || !Fits(before) || !Fits(after)) continue;
@@ -88,7 +90,8 @@ internal sealed class Numbers(int taken)
         var shape = new Shape(marks, Math.Min(depth, Levels - 1), left, hanging, look, under);
         var bullets = marks.Format == "bullet";
         if (bullets && _bullets.TryGetValue(shape, out var number)) return number;
-        if (_lists.Count == Most) return null;
+        // Bullets of a thousand kinds leave room for as many lists with numbers, so that whoever refers to one of those knows beforehand that Word will count it.
+        if (_lists.Count == Most || bullets && _bullets.Count == Most / 2) return null;
         _lists.Add((shape, bullets ? 1 : start));
         number = _lists.Count + taken;
         if (bullets) _bullets[shape] = number;
@@ -114,7 +117,7 @@ internal sealed class Numbers(int taken)
                 part.Value("start", level == shape.Level ? start : 1);
                 part.Value("numFmt", shape.Marks.Format);
                 // A no-break space, because a text that refers to the point takes it over: no line may end between "§" and its number.
-                part.Value("lvlText", shape.Marks.Format == "bullet" ? shape.Marks.After : $"{shape.Marks.Before}%{level + 1}{shape.Marks.After}".Replace(' ', '\u00A0'));
+                part.Value("lvlText", shape.Marks.Format == "bullet" ? shape.Marks.After : $"{shape.Marks.Before}%{level + 1}{shape.Marks.After.TrimEnd(' ')}".Replace(' ', '\u00A0'));
                 part.Value("lvlJc", "left");
                 part.Start("pPr");
                 part.Start("ind");

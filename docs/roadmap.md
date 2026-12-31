@@ -8,7 +8,7 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 | Text: line breaks for a whole paragraph, justification, fallback fonts, kerning, ligatures and other features, words divided in 12 languages, rules for Polish, Czech and Slovak | done |
 | Emoji in colours (`COLR` 0 and 1) | done, but for colours around a point, which no emoji of Noto or Twemoji has |
 | Layout: rows, frames, lists, columns of text, tables with groups and sums, headers and footers, watermarks, keeping things together, variants | done |
-| Books and contracts: contents, references to headings and clauses, numbered headings, notes, running titles, page numbers of every kind, left and right pages | done |
+| Books and contracts: contents, references to headings and clauses, numbered headings, notes, running titles, page numbers of every kind, left and right pages, many letters in one file | done |
 | Pictures: JPEG as it is, PNG, raw pixels, colour profiles | done |
 | Drawings: shapes, gradients, SVG, QR codes, Code 128, GS1-128, EAN; also in a line of text | done; no pictures, masks, patterns and markers in SVG |
 | PDF 1.7, PDF/A-2 and 3 in the levels a, b and u, PDF/UA-1, bookmarks, links, metadata, AES-256 | done |

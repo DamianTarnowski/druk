@@ -258,9 +258,11 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         var made = Blanked(said, path);
         // Marks such as * and _ have divided it, so it is no blank, and nobody would ever fill it in.
         if (text.Contains("{{", StringComparison.Ordinal) && Missing().IsMatch(Letters(made))) _findings.Wrong(path, "Write the name of what is missing in plain words between {{ and }}, without Markdown.");
-        return Referred(Boxed(Numbered(made, path)));
+        made = Numbered(made, path);
+        if (look.Clauses is not null && text.Contains("[[", StringComparison.Ordinal) && Reference().IsMatch(Letters(made))) _findings.Wrong(path, "Write the id of a clause between [[ and ]] as it is, without Markdown.");
+        return Referred(Boxed(made));
 
-        string Letters(IReadOnlyList<Inline> words) => string.Concat(words.Select(one => one is Link link ? Letters(link.Content) : one is Text { Value: var value } letters && !IsCode(letters) ? value : ""));
+        string Letters(IReadOnlyList<Inline> words) => string.Concat(words.Select(one => one is Link link ? Letters(link.Content) : one is Text { Value: var value } letters ? IsCode(letters) ? "`" : value : ""));
     }
 
     private bool IsCode(Text text) => text.Style is { } style && (style.Font is not null || style.Colour == look.Code.Colour && look.Code.Colour is not null);

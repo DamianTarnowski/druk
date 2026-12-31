@@ -4,6 +4,7 @@
 
 - **References to clauses.** `NumberOf` says the number of a point of a list as well: give the point an `Id` and the list a `Reference` such as `"ust. {0}"` or `"({0})"`, and a text says "§ 3 ust. 2 pkt 1", or only "ust. 2" in the same section (`NumberOf.Path`). It is right after every change, a comparison shows it as changed when the clause has moved, and in Word it is a field. A reference that would mislead, such as one to a point under a heading without a number, is refused.
 - `Druk.AI`: contracts with numbered clauses. With `DocumentLook.Clauses`, for Polish or English contracts or your own way of counting, a model gives clauses names and writes `[[payment]]`; Druk counts them and writes what they are called. `DocumentJson.SchemaFor` and `EditSchemaFor` give the model the schemas for that.
+- **Many letters in one file.** After `new PageBreak { StartsAnew = true }` comes a document of its own: its pages are counted from 1, `PageCount` says how many it has, its first page has the first header and footer, and headings and notes start anew. In Word files as well.
 - In Word files, no line ends between "§" and the number of a heading or a point any more.
 
 ## 0.2.0-preview.4 (2026-12-31)

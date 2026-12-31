@@ -395,6 +395,13 @@ public sealed record PageBreak(PageSetup? Page = null) : Block
     /// it stays empty, without a header and a footer, and is counted all the same.
     /// </summary>
     public PageSide? Side { get; init; }
+
+    /// <summary>
+    /// Whether what follows is a document of its own, as in a print of many letters in one file: its pages are counted from 1 or from <see cref="PageSetup.FirstNumber"/>,
+    /// <see cref="PageCount"/> says how many it has, its first page has the first header and footer again, and headings and notes are counted anew.
+    /// A list of contents and the bookmarks are still those of the whole file.
+    /// </summary>
+    public bool StartsAnew { get; init; }
 }
 
 /// <summary>One of the two pages that lie side by side in an open book.</summary>
