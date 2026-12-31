@@ -175,7 +175,7 @@ internal sealed partial class InvoiceSheet
         List<Block> small = words.Sum(one => one.Length + 3) <= 110 && !words.Exists(one => one.Contains('\n')) ? words.Count == 0 ? [] : [new Paragraph(string.Join(" · ", words)) { Style = Quiet }] : [.. words.Select(one => new Paragraph(one) { Style = Quiet })];
         if (Look.ShowCodes) small.Add(Linked(Done.InvoiceLink(Look.Environment)!, Fine, Say("Sprawdź fakturę w KSeF", "Look this invoice up in KSeF") + ": "));
         small.Add(Origin());
-        body.Add(new Column([new Rule(new(0.5, Thin)) { SpaceAfter = 3, KeepWithNext = true }, .. small]) { Gap = 3, KeepTogether = true });
+        body.Add(new Column([new Rule(new(0.5, Thin)) { SpaceAfter = 3, KeepWithNext = true }, .. small]) { Gap = 3, LinesBefore = Look.ShowCodes && Certificate is not null ? 0 : 2, KeepTogether = true }); // alone on a page it looks forgotten, but the two codes are worth more on the first
     }
 
     private const double CodeWidth = 124;
