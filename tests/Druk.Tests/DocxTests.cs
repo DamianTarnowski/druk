@@ -190,6 +190,7 @@ public class DocxTests
         // More names than anybody needs.
         done = Word(Document([.. Enumerable.Range(0, 1010).Select(i => Named("x", $"n{i}"))]));
         Assert.Equal(1000, Part(done, "word/styles.xml").Elements(W + "style").Count(style => Value(style, "styleId")!.StartsWith("Own", StringComparison.Ordinal)));
+        foreach (var most in new[] { 98, 99, 100 }) Validate(Word(Document(new Paragraph("a") { StyleName = new string('a', most) + "\U0001F600 b" })).Bytes, "a long name");
     }
 
     [Fact]
@@ -199,10 +200,14 @@ public class DocxTests
         XElement Cell(Block content) => Body(Word(Document(new Frame(content) { Border = line }))).Element(W + "tbl")!.Element(W + "tr")!.Element(W + "tc")!;
         string?[] Lines(Block content) => [.. Cell(content).Elements(W + "p").Select(one => Value(one.Element(W + "pPr")!.Element(W + "spacing"), "line"))];
         // Word leaves out an empty paragraph between a table and the end of a cell, with its height and its lines.
-        Assert.Equal(["20"], Lines(new Row("a", "b")));
-        Assert.Equal(["20", "20"], Lines(new Column(new Row("a", "b"), new Rule(line))));
-        Assert.Equal(["380", "20"], Lines(new Column(new Row("a", "b"), new Spacer(20))));
-        Assert.Equal(["20", "20"], Lines(new Column(new Row("a", "b"), new Spacer(4), new Rule(line))));
+        Assert.Equal(["1"], Lines(new Row("a", "b")));
+        Assert.Equal(["1", "1"], Lines(new Column(new Row("a", "b"), new Rule(line))));
+        Assert.Equal(["399", "1"], Lines(new Column(new Row("a", "b"), new Spacer(20))));
+        Assert.Equal(["1", "1"], Lines(new Column(new Row("a", "b"), new Spacer(4), new Rule(line))));
+        Assert.Equal(["1", "400"], Lines(new Column(new Row("a", "b"), new Rule(line), new Spacer(20))));
+        // What came before a table is nothing to its cells.
+        var cells = Body(Word(Document(new Column(new Row("a", "b"), new Rule(line), new Row(new Spacer(20), new Spacer(30)))))).Elements(W + "tbl").Last().Descendants(W + "spacing");
+        Assert.Equal(["400", "600"], cells.Select(one => Value(one, "line")));
         Assert.Single(Cell(new Column(new Row("a", "b"), new Paragraph("c"))).Elements(W + "p"));
 
         // Word adds the room at the edges and the line to the height it is told.
@@ -216,6 +221,31 @@ public class DocxTests
         var heights = Body(Word(Document(row with { Align = VerticalAlign.Stretch }))).Descendants(W + "trHeight").Select(one => int.Parse(Value(one)!)).ToArray();
         Assert.Equal((2, heights[0]), (heights.Length, heights[1]));
         Assert.InRange(heights[0], 500, 1200);
+        var table = new Table(100, 100) { Rows = [new("a\na\na", new Cell(new Frame("b") { Border = line }) { Vertical = VerticalAlign.Stretch })] };
+        Assert.InRange(int.Parse(Value(Body(Word(Document(table))).Descendants(W + "trHeight").Single())!), 500, 1000);
+    }
+
+    [Fact]
+    public void Room_above_and_below_joined_cells_is_the_same_as_on_paper()
+    {
+        static Cell Low(string text, double bottom, int rows = 1) => new(text) { Rows = rows, Padding = new(0, 0, 0, bottom) };
+        (string?[] Margins, string? After) Table(double joined, double first, double second)
+        {
+            var body = Body(Word(Document(new Table(100, 100) { Padding = 1, Rows = [new(Low("A", joined, 2), Low("B", first)), new(Low("C", second))] })));
+            return ([.. body.Descendants(W + "tcMar").Select(one => Value(one.Element(W + "bottom"), "w"))], Value(body.Descendants(W + "tc").First().Descendants(W + "spacing").SingleOrDefault(), "after"));
+        }
+        // The largest in a row counts for all of it. The joined cell never says more than its last row does, because its background would end below the table.
+        var (margins, after) = Table(20, 2, 20);
+        Assert.Equal(["40", "40", "400", "400"], margins);
+        Assert.Null(after);
+        (margins, after) = Table(60, 20, 2);
+        Assert.Equal(["40", "400", "40", "40"], margins);
+        Assert.Equal("1160", after);
+
+        var empty = Body(Word(Document(new Table(100, 100) { Padding = 0, Rows = [new("a", new Cell(null) { Padding = new(0, 30, 0, 30) })] })));
+        Assert.Equal("1200", Value(empty.Descendants(W + "tc").Last().Descendants(W + "spacing").Single(), "line"));
+        var all = Body(Word(Document(new Table(100, 100) { Rows = [new(new Cell("a") { Rows = 2 }, new Cell("b") { Rows = 2 }), new()] })));
+        Assert.All(all.Descendants(W + "tr").Last().Descendants(W + "spacing"), one => Assert.Equal("1", Value(one, "line")));
     }
 
     [Fact]
@@ -237,6 +267,7 @@ public class DocxTests
         Assert.StartsWith("Page 88 of one", Header("Page ", new PageNumber(), " of ", new Text(Long, TextStyle.Strong)).Said.Replace("Page 1 ", "Page 88 "));
         Assert.Equal(1, Header(new Link("https://example.com", Long)).Changes); // nothing in it can be left out
         Assert.EndsWith("…", Header(string.Concat(Enumerable.Repeat("W\U0001D400", 200))).Said);
+        for (var i = 0; i < 12; i++) Assert.DoesNotContain(" …", Header([new string('i', i), .. Enumerable.Repeat(new Text("word  "), 60)]).Said);
     }
 
     [Fact]
@@ -246,10 +277,10 @@ public class DocxTests
         var table = new Table(100, 100) { Padding = 4, Header = [new("H", "I") { Padding = new(4, 8) }], Rows = [new("a", new Cell("b") { Padding = 0, Rows = 2 }), new("c")] };
         var cells = Part(Word(Document(table)), "word/document.xml").Descendants(w + "tc").Select(cell => string.Join(' ', cell.Descendants(w + "tcMar").Elements().Select(side => $"{side.Name.LocalName}={side.Attribute(w + "w")!.Value}")));
         // Word gives all cells of a row the largest room above and below, so they say the smallest there, and what is more stands in the cell.
-        const string Tall = "top=160 bottom=160", Low = "top=0 bottom=0", Nothing = "top=0 left=0 bottom=0 right=0", Side = "left=0 right=0";
-        Assert.Equal([Tall, Tall, Low, Nothing, "", Side], cells);
+        const string Tall = "top=160 bottom=160", High = "top=0", Joined = "top=0 left=0 bottom=0 right=0", Low = "bottom=0", Goes = "left=0 bottom=0 right=0";
+        Assert.Equal([Tall, Tall, High, Joined, Low, Goes], cells);
         var spacing = Part(Word(Document(table)), "word/document.xml").Descendants(w + "tc").ElementAt(2).Descendants(w + "spacing").Single();
-        Assert.Equal(("80", "80"), (spacing.Attribute(w + "before")?.Value, spacing.Attribute(w + "after")?.Value));
+        Assert.Equal(("80", null), (spacing.Attribute(w + "before")?.Value, spacing.Attribute(w + "after")?.Value));
     }
 
     [Fact]
@@ -260,6 +291,9 @@ public class DocxTests
         Assert.Equal([null, null], Sides("a", new(new Paragraph("Page 1"), Width.Share())));
         Assert.Equal([null, "center"], Sides("a", new(new Paragraph("Page 1") { Align = Align.Centre }, Width.Auto)));
         Assert.Equal([null, null], Sides("a", new(new Paragraph(string.Join(' ', Enumerable.Repeat("long", 100))), Width.Auto))); // more than one line
+        Assert.Equal([null, null], Sides("a", new(new Paragraph("a longer line\nshort"), Width.Auto)));
+        Assert.Equal([null, null], Sides("a", new(new Paragraph("OK"), Width.Auto.AtLeast(200))));
+        Assert.Equal([null, null], Sides(new("a", Width.Auto), new(new Paragraph("OK"), Width.Auto))); // both are wider than their text
     }
 
     [Fact]

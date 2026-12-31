@@ -83,7 +83,7 @@ internal sealed class Styles
     {
         // Word takes a comma for the end of a name, and has no names with the others.
         name = string.Join(' ', Words.InAttribute(name).Split([' ', ',', ';', '{', '}', '\\'], StringSplitOptions.RemoveEmptyEntries));
-        if (name.Length > Longest) name = name[..Longest].TrimEnd('\uD800', ' ');
+        if (name.Length > Longest) name = name[..(char.IsHighSurrogate(name[Longest - 1]) ? Longest - 1 : Longest)].TrimEnd(' ');
         if (name.Length == 0) return null;
         if (_own.TryGetValue(name, out var known)) return known;
         if (_own.Count == MostOwn) return null;

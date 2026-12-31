@@ -64,6 +64,18 @@ internal sealed partial class Flow
         };
         var taken = new Taken[grid.Length];
         var columns = header ? [] : table.Columns.Select(column => column.Style is null ? place : place.With(column.Style)).ToArray();
+        // Word gives every cell of a row the largest room above and below that one of them asks for. So all say the smallest, and what is more stands inside.
+        // The room above counts where a cell starts, and the one below where it ends.
+        var leasts = new double[rows.Count];
+        var lowests = new double[rows.Count];
+        leasts.AsSpan().Fill(double.PositiveInfinity);
+        lowests.AsSpan().Fill(double.PositiveInfinity);
+        for (var row = 0; row < rows.Count; row++)
+            foreach (var one in places[row])
+            {
+                var (sides, last) = (builder.Padding(rows[row], one.Cell), row + one.Cell.Rows - 1);
+                (leasts[row], lowests[last]) = (Math.Min(leasts[row], sides.Top), Math.Min(lowests[last], sides.Bottom));
+            }
         var group = 0; // the row after the last one that a cell reaches into from here
         var reached = 0; // the same for the rows above
         for (var row = 0; row < rows.Count; row++)
@@ -79,22 +91,17 @@ internal sealed partial class Flow
             var top = Edge(rows[row].LineAbove ?? (row == 0 ? above : null));
             var bottom = Edge(end ? below : rows[row + 1].LineAbove);
             OpenRow(header, whole: true, 0);
-            // Word gives every cell of a row the largest room above and below that one of them asks for. So all say the smallest, and what is more stands inside.
-            double least = double.PositiveInfinity, lowest = double.PositiveInfinity;
-            foreach (var one in places[row])
-            {
-                var sides = builder.Padding(rows[row], one.Cell);
-                (least, lowest) = (Math.Min(least, sides.Top), Math.Min(lowest, sides.Bottom));
-            }
-            if (places[row].Count == 0) (least, lowest) = (table.Padding.Top, table.Padding.Bottom);
+            var least = double.IsFinite(leasts[row]) ? leasts[row] : 0;
+            var high = places[row].Any(one => one.Cell is { Vertical: VerticalAlign.Stretch, Rows: 1, Content: Druk.Frame }) ? Height(row) : 0;
             var at = 0;
             for (var column = 0; column < grid.Length;)
             {
                 if (taken[column] is { Rows: > 0 } higher)
                 {
                     taken[column] = higher with { Rows = higher.Rows - 1 };
-                    Open(higher.Cell, "continue", new(null, null, higher.Rows == 1 ? bottom : null, null, null), higher.Fill, higher.Padding with { Top = least, Bottom = lowest });
-                    Cell(null, look.Cell(1, keep), keep);
+                    Open(higher.Cell, "continue", new(null, null, higher.Rows == 1 ? bottom : null, null, null), higher.Fill, higher.Padding with { Top = least, Bottom = Below(row, row + higher.Rows - 1) });
+                    // Nobody sees this paragraph, and with the height of a line it could make the row higher.
+                    Fill(0, next: keep);
                     part.End();
                     column += higher.Cell.Columns;
                     continue;
@@ -104,11 +111,12 @@ internal sealed partial class Flow
                 _path.Add(new(name, row, nameof(TableRow.Cells), index));
                 var own = cell.Background is { } mine ? _notes.Solid(mine) : fill;
                 var padding = builder.Padding(rows[row], cell);
-                Open(cell, cell.Rows > 1 ? "restart" : null, new(top, null, cell.Rows == 1 ? bottom : null, null, null), own, padding with { Top = least, Bottom = lowest });
+                Open(cell, cell.Rows > 1 ? "restart" : null, new(top, null, cell.Rows == 1 ? bottom : null, null, null), own, padding with { Top = least, Bottom = Below(row, row + cell.Rows - 1) });
                 var around = header || table.Columns[column].Style is null ? look : columns[column].With(rows[row].Style);
                 var inside = around.With(cell.Style, cell.Align ?? table.Columns[column].Align).Cell(Sum(column, cell.Columns) / 20.0 - padding.Across, keep);
                 if (builder.Behind(zone, rows[row], row, here) is { } tail) inside = LineUp(inside, table.Columns[column].LineUpAt!.Value, tail);
-                Cell(cell.Content, inside with { Style = shared.Style(style, inside.Around.Style, 0) }, keep, padding.Top - least, padding.Bottom - lowest);
+                var content = cell is { Vertical: VerticalAlign.Stretch, Rows: 1, Content: Druk.Frame frame } && high - padding.Down is var room && frame.MinHeight < room ? frame with { MinHeight = room } : cell.Content;
+                Cell(content, inside with { Style = shared.Style(style, inside.Around.Style, 0) }, keep, padding.Top - least, padding.Bottom - lowests[row + cell.Rows - 1]);
                 part.End();
                 _path.RemoveAt(_path.Count - 1);
                 if (cell.Rows > 1) taken[column] = new(cell, cell.Rows - 1, own, padding);
@@ -117,6 +125,23 @@ internal sealed partial class Flow
                 void Open(Cell cell, string? merged, Box borders, int? fill, Sides padding) => OpenCell(Sum(column, cell.Columns), cell.Columns, merged, borders, fill, table.Padding, padding, cell.Vertical);
             }
             part.End();
+        }
+
+        // Word paints the background of a cell that goes on below as far down as the room in its first row says, so it says no more there than in its last row.
+        double Below(int row, int last) => Math.Min(double.IsFinite(lowests[row]) ? lowests[row] : 0, lowests[last]);
+
+        // How high a row is on paper, going by the cells that are all in it.
+        double Height(int row)
+        {
+            double height = 0;
+            foreach (var one in places[row])
+            {
+                if (one.Cell is not { Rows: 1, Content: { } content }) continue;
+                var padding = builder.Padding(rows[row], one.Cell);
+                var around = header || table.Columns[one.Column].Style is null ? place.With(rows[row].Style) : columns[one.Column].With(rows[row].Style);
+                height = Math.Max(height, padding.Down + this.Height(content, around.With(one.Cell.Style, one.Cell.Align ?? table.Columns[one.Column].Align).Cell(Sum(one.Column, one.Cell.Columns) / 20.0 - padding.Across, false)));
+            }
+            return height;
         }
 
         int Sum(int from, int count)
@@ -165,9 +190,9 @@ internal sealed partial class Flow
             OpenCell(grid[i], 1, null, null, null, NoSides, NoSides with { Right = room }, row.Align);
             var (content, cell) = (row.Items[i]?.Content, place.Cell(widths[i] - room, next));
             if (content is Frame frame && frame.MinHeight < high) content = frame with { MinHeight = high };
-            // A last part as wide as its text ends at the right edge. In Word the part is a little wider, or a number in it has fewer digits than there is room for.
+            // A last part as wide as its one line of text ends at the right edge. In Word the part is a little wider, or a number in it has fewer digits than there is room for.
             if (i > 0 && i == count - 1 && row.Items[i] is { Width.Kind: WidthKind.Auto } && content is Paragraph { Align: null } line && place.Around.Align == Align.Left && !line.Content.Any(one => one is Leader)
-                && _builder.Measure(line, place.Around).Most <= widths[i] + 0.01) cell = cell.With(null, Align.Right);
+                && widths[i] - _builder.Measure(line, place.Around).Most is var more && more > -0.05 && more < Loose(widths[i]) + 0.05 && Lines(line.Content, place.Around.With(line.Style).Style, widths[i] + 0.05, line.FirstLineIndent) is (_, { Count: 1 })) cell = cell.With(null, Align.Right);
             Cell(content, cell, next);
             part.End();
             _path.RemoveAt(_path.Count - 1);
@@ -176,12 +201,12 @@ internal sealed partial class Flow
         CloseTable(after);
     }
 
-    /// <summary>How high a row is on paper, or nothing when it has no room there.</summary>
-    private double Height(Row row, Place place)
+    /// <summary>How high a block is on paper, or nothing when it has no room there.</summary>
+    private double Height(Block block, Place place)
     {
         try
         {
-            return shared.Trial().Build(row, place.Width, place.Around).Height;
+            return shared.Trial().Build(block, place.Width, place.Around).Height;
         }
         catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
         {
@@ -229,8 +254,10 @@ internal sealed partial class Flow
         var part = Math.Min(1, (left + taken) / wanted);
         return [.. widths.Select((width, i) => asked[i].Kind switch { WidthKind.Auto => width + part * More(i), WidthKind.Share when shares > 0 => width * (1 - taken / shares), _ => width })];
 
-        double More(int i) => Math.Clamp((asked[i].Ceiling ?? double.PositiveInfinity) - widths[i], 0, 1 + widths[i] / 200);
+        double More(int i) => Math.Clamp((asked[i].Ceiling ?? double.PositiveInfinity) - widths[i], 0, Loose(widths[i]));
     }
+
+    private static double Loose(double width) => 1 + width / 200;
 
     /// <summary>Puts a paragraph before a table when there has to be one: for room, or because Word joins two tables that touch.</summary>
     private void BeforeTable(Place place, double before)
@@ -298,7 +325,7 @@ internal sealed partial class Flow
     private void CloseTable(double after)
     {
         part.End();
-        (_last, _lastBox) = (Written.Table, null);
+        (_last, _lastBox, _hollow) = (Written.Table, null, false);
         _room += after;
         Forget();
     }
@@ -350,13 +377,14 @@ internal sealed partial class Flow
     /// <summary>Writes what stands in a cell, which is a small body of its own.</summary>
     private void Cell(Block? content, Place place, bool next, double above = 0, double below = 0)
     {
-        var around = (_last, _room, _asked, _lastBox);
-        (_last, _room, _asked, _lastBox) = (Written.Nothing, 0, false, null);
+        var around = (_last, _room, _asked, _lastBox, _hollow);
+        (_last, _room, _asked, _lastBox, _hollow) = (Written.Nothing, 0, false, null, false);
         _tables++;
         if (content is not null) Block(content, place, above, below, next, false);
+        else if (above + below > 0) (_room, _asked) = (above + below, true);
         Finish(place, next);
         _tables--;
-        (_last, _room, _asked, _lastBox) = around;
+        (_last, _room, _asked, _lastBox, _hollow) = around;
     }
 
     private void Twentieths(string name, int value)

@@ -99,6 +99,9 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private double _room;  // what the next paragraph has to leave above itself
     private bool _asked;   // whether that room has to be there even when no paragraph comes
     private Box? _lastBox;
+    /// <summary>The height of a paragraph that is there only because Word needs one: the least a line can have, so that it takes no room from the others.</summary>
+    private const double Hair = 0.05;
+
     private bool _hollow; // the last thing is a paragraph with nothing but a line, straight after a table
     private bool _newPage;
     private Action? _section; // writes the settings of the section into its last paragraph
@@ -133,7 +136,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         }
         Stack(body, nameof(Document.Body), from, to, place, before, after, gap, next: false, last: true);
         if (settings is null) Finish(place, false);
-        else if (_section is not null) Fill(_asked ? _room : 1, last: true); // nobody has taken it
+        else if (_section is not null) Fill(_asked ? _room : 0, last: true); // nobody has taken it
     }
 
     /// <summary>Writes a header or a footer, with the room between it and the text.</summary>
@@ -141,9 +144,9 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     {
         shared.Shaper.Page = new("88", 88, new string[2 * OnPage.Levels]);
         (_watermark, _behind) = (watermark, under);
-        if ((watermark is not null || under is not null) && (block is null || StartsWithTable(block))) Fill(1);
+        if ((watermark is not null || under is not null) && (block is null || StartsWithTable(block))) Fill(0);
         if (block is not null) Block(block, place, footer == true ? gap : 0, footer == true ? 0 : gap, false, false);
-        if (_last == Written.Nothing && !_asked) Fill(1);
+        if (_last == Written.Nothing && !_asked) Fill(0);
         Finish(place, false);
         shared.Shaper.Page = null;
     }
@@ -152,11 +155,11 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private void Finish(Place place, bool next)
     {
         // An empty paragraph between a table and the end of a cell is not there for Word, neither its height nor its lines. Before another one it is.
-        if (_tables > 0 && (_hollow || _last == Written.Table && _room > 1))
+        if (_tables > 0 && _hollow) Fill(_room);
+        else if (_tables > 0 && _last == Written.Table && _room > Hair)
         {
-            if (!_hollow) Fill(_room - 1);
-            _room = 1;
-            Fill(1);
+            Fill(_room - Hair);
+            Fill(0);
         }
         else if (_asked || _newPage || _names.Count > 0 || _last == Written.Table) Fill(_room);
         else if (_last == Written.Nothing) Paragraph(place, new() { Next = next }, [], place.Around.Style);
@@ -164,13 +167,13 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     }
 
     /// <summary>An empty paragraph of this height and no more, for places where Word needs one and the document has none.</summary>
-    private void Fill(double height, bool last = false)
+    private void Fill(double height, bool last = false, bool next = false)
     {
-        height = Math.Max(1, height);
+        height = Math.Max(Hair, height);
         if (height >= _room) (_room, _asked) = (0, false); // it is the room itself
         var (room, asked, mark) = (_room, _asked, _mark);
         (_room, _mark) = (0, null);
-        Open(shared.Styles.Normal, new() { Exact = height, Last = last }, default);
+        Open(shared.Styles.Normal, new() { Exact = height, Last = last, Next = next }, default);
         Close();
         (_room, _asked, _mark) = (room, asked, mark);
     }
@@ -285,7 +288,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             var (block, following) = (blocks[at], Following(at + 1));
             if (block is PageBreak page && footer is null && _depth == 0)
             {
-                if (_newPage) Fill(1); // a page with nothing on it
+                if (_newPage) Fill(0); // a page with nothing on it
                 (_newPage, _room, _asked, above) = (true, 0, false, 0);
                 if (page.Id is { } id) Name(id);
             }
@@ -389,9 +392,17 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             foreach (var inline in content)
             {
                 if (length <= 0) break;
-                if (inline is Text { Value: { } said } text && said.Length >= length) start.Add(text with { Value = said[..(char.IsHighSurrogate(said[length - 1]) ? length - 1 : length)].TrimEnd() });
+                if (inline is Text { Value: { } said } text && said.Length >= length) start.Add(text with { Value = said[..(char.IsHighSurrogate(said[length - 1]) ? length - 1 : length)] });
                 else if (inline is not null) start.Add(inline);
                 length -= Length(inline);
+            }
+            // No room before the ellipsis, also when it is the end of the text before.
+            while (start.Count > 0 && start[^1] is Text last)
+            {
+                start.RemoveAt(start.Count - 1);
+                if (last.Value?.TrimEnd() is not { Length: > 0 } seen) continue;
+                start.Add(last with { Value = seen });
+                break;
             }
             start.Add(new Text("…", (start.LastOrDefault() as Text)?.Style));
             return [.. start];
@@ -479,8 +490,8 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 i == 0 ? () => Turn("begin", $"TOC \\o \"{first}-{Math.Min(9L, (long)first + contents.Levels - 1)}\" \\h \\z \\u") : null);
         }
         // The field ends in a paragraph of its own, as in Word, or the last line would lose its style when the list is made anew.
-        look.Exact = 1;
-        (look.Before, look.After) = (0, Math.Max(0, look.After - 1));
+        look.Exact = Hair;
+        look.Before = 0;
         Open(shared.Styles.Normal, look, place);
         Turn("end", null);
         Close();

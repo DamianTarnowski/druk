@@ -22,7 +22,11 @@ Word files, after a look at 187 of them in Word itself:
 - A frame with a `MinHeight` was higher by its padding.
 - `MaxLines` cuts text in headers and footers as it does in the PDF. In the body all of it stays.
 - A last part of a row that is as wide as its text, such as the number of the page, reaches the right edge.
+- Lines and the paragraphs that Word needs after a table took a point each, which could push the end of a page onto the next one. Now they take nothing.
+- Joined cells, empty cells and frames in cells (`VerticalAlign.Stretch`) are as high as in the PDF.
 - Headings that are not to be listed have styles of their own, `Unlisted Heading 1` to `6`, instead of the one of the title of a list of contents.
+
+In `Druk.Signing` the token of `SignAsync` is called `ct`, as everywhere else. Only calls that name it have to change.
 
 The guide for those who come from QuestPDF said that `LineHeight` is the same there. It is not, and the guide says now how to convert it.
 

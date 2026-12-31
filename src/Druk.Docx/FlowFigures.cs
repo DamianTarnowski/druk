@@ -53,7 +53,7 @@ internal sealed partial class Flow
             else
             {
                 var box = new Box(Edge(line, padding.Top), Edge(bar, padding.Left), Edge(line, padding.Bottom), Edge(line, padding.Right), fill);
-                if (box == _lastBox) Fill(1);
+                if (box == _lastBox) Fill(0);
                 // Without a line above or below there is nothing to keep the room on that side, so it stands outside.
                 Block(content, inside with { Box = box }, before + (box.Top is null ? padding.Top : 0), after + (box.Bottom is null ? padding.Bottom : 0), next, last);
             }
@@ -83,11 +83,11 @@ internal sealed partial class Flow
         var thickness = Check(rule.Line.Width, "The thickness of a line");
         look.Before = Drop(place, look.Before);
         var shift = Shift(rule.Align ?? place.Around.Align, place.Width - length);
-        look.Exact = 1;
+        look.Exact = Hair;
         Box? box = null;
         if (thickness > Border.Thickest) (box, look.Exact) = (new(null, null, null, null, _notes.Solid(rule.Line.Colour)), thickness); // so thick that it is a line of text in this colour
         else if (Border.Of(rule.Line, _notes) is { } line) box = new(null, null, line, null, null);
-        if (box is not null && box == _lastBox) Fill(1);
+        if (box is not null && box == _lastBox) Fill(0);
         var hollow = _last == Written.Table;
         Open(shared.Styles.Normal, look, place.Inside(shift, place.Width - length - shift) with { Box = box });
         _hollow = hollow;
