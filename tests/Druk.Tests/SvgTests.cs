@@ -25,6 +25,7 @@ public class SvgTests
     [InlineData("<text x='5' y='50' fill='none' stroke='red'>a</text>", "<text>: stroke without a fill")]
     [InlineData("<text x='5' y='50' fill-opacity='0' stroke='red'>a</text>", "<text>: stroke without a fill")]
     [InlineData("<text x='5' y='50' stroke='red' stroke-dasharray='1'>a</text>", "<text>: stroke with dashes")]
+    [InlineData("<text x='5' y='50'>a<tspan systemLanguage='pl'>b</tspan></text>", "<tspan>: systemLanguage")]
     [InlineData("<text x='5' y='50' text-decoration='underline'>a<tspan fill='red'>b</tspan></text>", "<tspan>: text-decoration of another colour")]
     [InlineData("<text x='5' y='50' text-decoration='underline'>a<tspan fill='red' text-decoration='line-through'>b</tspan></text>", "<tspan>: text-decoration of another colour")]
     [InlineData("<text x='5' y='50' fill='currentColor' text-decoration='underline'>a<tspan color='red'>b</tspan></text>", "<tspan>: text-decoration of another colour")]

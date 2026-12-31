@@ -460,6 +460,24 @@ def sketched(file):
             yield inline.find("{*}docPr").get("descr"), int(inline.find("{*}extent").get("cx")) / 12700, paper.convert("RGB"), package.read(links[outlines.get(embed)]).decode("utf-8")
 
 
+def source_drawn(path, **what):
+    """An SVG file as resvg draws it, with words in the font of the documents that the drawings stand in. resvg leaves out words in a font it was not given."""
+    import io
+
+    import resvg_py
+    from PIL import Image
+
+    fonts = [str(font) for font in sorted((Path(__file__).resolve().parent.parent / "src" / "Druk.Fonts.Liberation" / "Fonts").glob("LiberationSans-*.ttf"))]
+    try:
+        said = path.read_text("utf-8")
+        what["svg_string"] = re.sub(r"(font-family\s*:)[^;\"'}]*", r"\1Liberation Sans", re.sub(r"(font-family\s*=\s*)(\"[^\"]*\"|'[^']*')", r'\1"Liberation Sans"', said))
+    except UnicodeDecodeError:
+        what["svg_path"] = str(path)
+    drawn = resvg_py.svg_to_bytes(**what, dpi=96, background="white", skip_system_fonts=True, font_files=fonts, font_family="Liberation Sans", sans_serif_family="Liberation Sans")
+    with Image.open(io.BytesIO(bytes(drawn))) as image:
+        return np.asarray(image.convert("RGB")).astype(float)
+
+
 def sketches(job):
     """Drawings in a Word file. The SVG has to look like the one it came from, and the pixels like the SVG, both drawn by resvg."""
     import io
@@ -487,7 +505,7 @@ def sketches(job):
         compared = {"the pixels and the SVG": (found, drawn(svg_string=pulled))}
         if name and len(name) < 200 and name not in known and (source / name).is_file():  # a formula is described by its source, which may be too long for a name
             # Larger, as with PDF files above, so that edges count for less.
-            compared["the SVG and the file"] = (drawn(svg_string=svg, width=2 * wide, height=2 * high), drawn(svg_path=str(source / name), width=2 * wide, height=2 * high))
+            compared["the SVG and the file"] = (drawn(svg_string=svg, width=2 * wide, height=2 * high), source_drawn(source / name, width=2 * wide, height=2 * high))
         for who, (one, other) in compared.items():
             if one.shape != other.shape:
                 problems.append(f"in Word: {file.stem}: {name}: {who}: {one.shape} and {other.shape}")
@@ -520,10 +538,7 @@ def excused(source):
 
 def drawing(job):
     """Pages of one file, drawn by PDFium and by Poppler, against what resvg makes of the SVG files they came from."""
-    import io
-
     import pypdfium2
-    import resvg_py
     from PIL import Image
 
     file, source = job
@@ -531,17 +546,13 @@ def drawing(job):
     pdf = pypdfium2.PdfDocument(file)
     names = file.with_suffix(".txt").read_text("utf-8").split("\n")
     known = excused(source)
-    # Words are set in the font of the document.
-    fonts = [str(font) for font in sorted((Path(__file__).resolve().parent.parent / "src" / "Druk.Fonts.Liberation" / "Fonts").glob("LiberationSans-*.ttf"))]
-    letters = {"font_files": fonts, "font_family": "Liberation Sans", "sans_serif_family": "Liberation Sans"}
     for number, (page, name) in enumerate(zip(pdf, names, strict=True), 1):
         if name in known:
             continue
         wide, high = page.get_size()
-        words = Path(name).name.startswith("words-")
-        zoom = 3 if words else max(1, round(800 / max(wide / 0.75, high / 0.75)))
-        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(source / name), zoom=zoom, dpi=96, background="white", skip_system_fonts=True, **letters)))) as image:
-            wanted = np.asarray(image.convert("RGB")).astype(float)
+        words = b"<text" in (source / name).read_bytes()
+        zoom = max(3, round(900 / max(wide, high))) if words else max(1, round(800 / max(wide / 0.75, high / 0.75)))
+        wanted = source_drawn(source / name, zoom=zoom)
         with tempfile.TemporaryDirectory() as folder:
             run("pdftoppm", "-r", 96 * zoom, "-png", "-singlefile", "-f", number, "-l", number, file, Path(folder) / "page")
             with Image.open(Path(folder) / "page.png") as image:

@@ -360,7 +360,8 @@ internal sealed class SvgReader
                         first = true;
                         break;
                     case "tspan" or "a":
-                        if (Look(child, "display") != "none") Inside(child, Apply(look, child, port), rise, own);
+                        if (child["systemLanguage"] is not null) _gaps.Add($"{child}: systemLanguage");
+                        if (Look(child, "display") != "none" && child["requiredExtensions"] is null or "") Inside(child, Apply(look, child, port), rise, own);
                         first = true;
                         break;
                     case "title" or "desc" or "metadata" or "script" or "animate" or "animateTransform" or "animateMotion" or "animateColor" or "set":
