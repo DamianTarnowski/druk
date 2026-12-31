@@ -49,7 +49,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
             json = JsonDocument.ParseValue(ref reader);
             var rest = Encoding.UTF8.GetString(bytes.AsSpan((int)reader.BytesConsumed)).Trim(" \t\r\n`".ToCharArray());
             if (rest.Contains('{') && rest.Contains("\"blocks\"", StringComparison.Ordinal)) _findings.Wrong("$", "There are several JSON objects in the answer, and only one can be printed. Put everything into one.");
-            else if (rest.Length > 0 || answer.AsSpan(0, start).ContainsAnyExcept(" \t\r\n`jsonJSON")) _findings.Notice("$", "The words around the JSON are left out.");
+            else if (rest.Length > 0 || answer.AsSpan(0, start).ContainsAnyExcept(" \t\r\n\uFEFF`jsonJSON")) _findings.Notice("$", "The words around the JSON are left out.");
         }
         catch (JsonException wrong)
         {
@@ -74,9 +74,12 @@ internal sealed partial class AnswerReader(DocumentLook look)
     {
         var first = answer.IndexOf('{');
         if (first < 0 || answer.AsSpan(0, first).Trim().IsEmpty) return first;
-        var fence = answer.IndexOf("```json", StringComparison.OrdinalIgnoreCase);
-        return fence >= 0 && answer.IndexOf('{', fence) is >= 0 and var fenced ? fenced : first;
+        // One inside the object stands in a text, where no line ends.
+        return Fence().Match(answer) is { Success: true } fence && answer.IndexOf('{', fence.Index) is >= 0 and var fenced ? fenced : first;
     }
+
+    [GeneratedRegex(@"^[ \t]*```json", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Fence();
 
     private DocumentJsonResult Make(JsonElement root)
     {
@@ -138,7 +141,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
     {
         try
         {
-            return string.Equals(type.GetString(), kind, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(type.GetString()?.Trim(), kind, StringComparison.OrdinalIgnoreCase);
         }
         catch (InvalidOperationException)
         {
@@ -156,7 +159,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
     /// <summary>An id without the marks that belong only into the text.</summary>
     private static string Bare(string id)
     {
-        var bare = id.Trim();
+        var bare = string.Join(' ', id.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (bare.StartsWith('[') && bare.EndsWith(']')) bare = bare[1..^1];
         return bare.TrimStart('^').Trim();
     }
@@ -192,9 +195,10 @@ internal sealed partial class AnswerReader(DocumentLook look)
     private IReadOnlyList<Inline> Words(string text, string path)
     {
         _text = path;
+        text = text.ReplaceLineEndings("\n").Trim();
         if (text.Length > 5 && Beginning().Match(text) is { Success: true } wrong)
-            _findings.Wrong(path, wrong.Groups[1].Success ? "There is a heading in the text. Make it a block of the type heading." : wrong.Groups[2].Success ? "There is a list in the text. Make it a block of the type list." : wrong.Groups[3].Success ? "There is a table in the text. Make it a block of the type table." : "There are lines of code in the text. Make them a block of the type code, without the fences.");
-        var said = Markdown.ReadInline(text.ReplaceLineEndings("\n").Trim().Replace("\n", "  \n", StringComparison.Ordinal), _words, out var losses);
+            _findings.Wrong(path, wrong.Groups[1].Success ? "There is a heading in the text. Make it a block of the type heading." : wrong.Groups[2].Success ? ListInside : wrong.Groups[3].Success ? "There is a table in the text. Make it a block of the type table." : "There are lines of code in the text. Make them a block of the type code, without the fences.");
+        var said = Markdown.ReadInline(text.Replace("\\\n", "\n", StringComparison.Ordinal).Replace("\n", "  \n", StringComparison.Ordinal), _words, out var losses);
         foreach (var loss in losses) _findings.Wrong(path, loss.Replace(", and to headings of the same text", "", StringComparison.Ordinal));
         return Referred(Boxed(said));
     }
@@ -298,6 +302,12 @@ internal sealed partial class AnswerReader(DocumentLook look)
     [GeneratedRegex(@"^[ ]{0,3}(?:(#{1,6}[ ])|((?:[-*+]|[0-9]{1,3}[.)])[ ][^\n]*\n[ ]*(?:[-*+]|[0-9]{1,3}[.)])[ ])|(\|[^\n]*\|[ ]*\n[ ]*\|[ ]*:?-)|```)", RegexOptions.Multiline)]
     private static partial Regex Beginning();
 
+    private const string ListInside = "There is a list in the text. Make it a block of the type list.";
+
+    /// <summary>Two points with an empty line between them. Numbers may stand before the paragraphs of a contract, so they do not count.</summary>
+    [GeneratedRegex(@"^[ ]{0,3}[-*+][ ][^\n]*\n[ \t]*\n\s*[-*+][ ]", RegexOptions.Multiline)]
+    private static partial Regex Points();
+
     /// <summary>The title, with what belongs to it.</summary>
     private void Begin(string title, Fields fields)
     {
@@ -379,7 +389,13 @@ internal sealed partial class AnswerReader(DocumentLook look)
     /// <summary>A text whose empty lines divide it into paragraphs.</summary>
     private Block Paragraphs(string text, string path)
     {
-        var parts = EmptyLine().Split(text.ReplaceLineEndings("\n").Trim());
+        text = text.ReplaceLineEndings("\n").Trim();
+        if (Points().IsMatch(text))
+        {
+            _findings.Wrong(path, ListInside);
+            return new Paragraph();
+        }
+        var parts = EmptyLine().Split(text);
         if (parts.Length == 1) return new Paragraph(Words(parts[0], path));
         return new Column([.. parts.Select(part => (Block)new Paragraph(Words(part, path)))]) { Gap = _size * 0.75 };
     }
@@ -431,7 +447,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
 
     private static readonly Func<int, string> Dot = _ => "•", Dash = _ => "–";
 
-    private sealed record Kept(string Header, string Kind, string Unit, Align Align, bool Sum, bool Apart = false);
+    private sealed record Kept(string Path, string Header, string Kind, string Unit, Align Align, bool Sum, bool Apart = false);
 
     private Block? Table(Fields? fields, string where)
     {
@@ -447,13 +463,13 @@ internal sealed partial class AnswerReader(DocumentLook look)
             }
             if (column.ValueKind == JsonValueKind.String)
             {
-                columns.Add(new(Fields.Said(column, path, _findings), "text", "", Align.Left, false));
+                columns.Add(new(path, Fields.Said(column, path, _findings), "text", "", Align.Left, false));
                 continue;
             }
             if (Fields.Of(column, path, _findings, ["header", "type", "unit", "align", "sum"]) is not { } one) return null;
             var kind = one.Choice("type", "text", "text", "number", "amount", "date");
             var align = one.Choice("align", "auto", "auto", "left", "center", "centre", "right") switch { "left" => Align.Left, "center" or "centre" => Align.Centre, "right" => Align.Right, _ => kind is "number" or "amount" ? Align.Right : Align.Left };
-            columns.Add(new(one.Line("header"), kind, one.Line("unit"), align, one.Is("sum")));
+            columns.Add(new(path + ".header", one.Line("header"), kind, one.Line("unit"), align, one.Is("sum")));
             if (columns[^1].Sum && kind is "text" or "date") _findings.Wrong(path + ".sum", $"A column of the type {kind} cannot be summed. Make it a number or an amount, or set sum to false.");
         }
         if (columns.Count == 0) return null;
@@ -461,7 +477,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         var (rows, sums) = (new List<TableRow>(), new decimal[columns.Count]);
         var written = new List<(Cell[] Cells, decimal?[] Numbers)>();
         var last = Array.Empty<decimal?>();
-        var lastWords = "";
+        string lastWords = "", lastPath = "";
         foreach (var (row, path) in fields.List("rows"))
         {
             if (_findings.Full) return null;
@@ -492,7 +508,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
                 at++;
             }
             written.Add((cells, numbers));
-            last = numbers;
+            (last, lastPath) = (numbers, path);
         }
         for (var i = 0; i < columns.Count; i++)
         {
@@ -507,8 +523,8 @@ internal sealed partial class AnswerReader(DocumentLook look)
         if (columns.Exists(column => column.Sum))
         {
             // Models like to add the sums themselves as well, and then they would be there twice, the second time doubled.
-            if (rows.Count > 2 && (Total().IsMatch(lastWords) || lastWords.Trim().Equals(label.Trim(), StringComparison.OrdinalIgnoreCase)) && columns.Index().All(one => !one.Item.Sum || last[one.Index] is { } said && sums[one.Index] == 2 * said))
-                _findings.Wrong(string.Create(CultureInfo.InvariantCulture, $"{fields.Path}.rows[{rows.Count - 1}]"), "The last row is the sum of the others. Leave it out: the program adds a row with the sums itself.");
+            if ((rows.Count > 1 && Total().IsMatch(lastWords) || rows.Count > 2 && lastWords.Trim().Equals(label.Trim(), StringComparison.OrdinalIgnoreCase)) && columns.Index().All(one => !one.Item.Sum || last[one.Index] is { } said && sums[one.Index] == 2 * said))
+                _findings.Wrong(lastPath, "The last row is the sum of the others. Leave it out: the program adds a row with the sums itself.");
             var words = columns.FindIndex(column => !column.Sum);
             if (words < 0 && label.Trim().Length > 0) _findings.Notice(fields.Path + ".total_label", "Every column has a sum, so there is no place for these words, and they are left out.");
             var cells = new Cell[columns.Count];
@@ -518,7 +534,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         }
         else if (label.Trim().Length > 0) _findings.Wrong(fields.Path + ".total_label", "There are words for a row of sums, and no column has sum set to true. Set it where the numbers are to be added up, or leave the words empty.");
 
-        var headers = columns.Select((column, i) => new Cell(new Paragraph([.. Words(column.Header, string.Create(CultureInfo.InvariantCulture, $"{fields.Path}.columns[{i}].header")), .. Unit(column)]))).ToArray();
+        var headers = columns.Select(column => new Cell(new Paragraph([.. Words(column.Header, column.Path), .. Unit(column)]))).ToArray();
         for (var i = 0; i < columns.Count; i++) if (columns[i].Kind == "text" && rows.TrueForAll(row => row.Cells[i].Content is null)) columns[i] = columns[i] with { Align = Align.Left }; // to be filled in by hand
         const double Side = 5;
         // A table that fits on a page is not divided, and of a longer one more than a row stands below its header.
@@ -602,7 +618,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
         if (longer.Count == 0) return widths;
         var (parts, floors) = (new double[count], new double[count]);
         var most = longer.Max(i => usual[i]);
-        foreach (var i in longer) (parts[i], floors[i]) = (Math.Max(usual[i] / most, 0.2), word[i]);
+        foreach (var i in longer) (parts[i], floors[i]) = (most > 0 ? Math.Max(usual[i] / most, 0.2) : 1, word[i]);
         var average = longer.Average(i => parts[i]);
         foreach (var i in empty) (parts[i], floors[i]) = (average, Math.Max(Least, word[i]));
         var free = rest - texts.Where(i => parts[i] == 0).Sum(i => whole[i]);
@@ -647,7 +663,9 @@ internal sealed partial class AnswerReader(DocumentLook look)
     {
         try
         {
-            sum += number;
+            var next = sum + number;
+            if (next - sum != number) throw new OverflowException(); // the last places would be lost
+            sum = next;
         }
         catch (OverflowException)
         {
@@ -655,9 +673,17 @@ internal sealed partial class AnswerReader(DocumentLook look)
         }
     }
 
+    /// <summary>Whether a unit stands in some words by itself, and not as a letter of another word.</summary>
+    private static bool Says(string words, string unit)
+    {
+        for (var at = 0; (at = words.IndexOf(unit, at, StringComparison.OrdinalIgnoreCase)) >= 0; at++)
+            if ((at == 0 || !char.IsLetterOrDigit(words[at - 1]) || !char.IsLetterOrDigit(unit[0])) && (at + unit.Length == words.Length || !char.IsLetterOrDigit(words[at + unit.Length]) || !char.IsLetterOrDigit(unit[^1]))) return true;
+        return false;
+    }
+
     private static List<Inline> Unit(Kept column)
     {
-        var there = column.Unit.Length == 0 || column.Unit is "%" or "‰" || column.Header.Contains(column.Unit, StringComparison.OrdinalIgnoreCase);
+        var there = column.Unit.Length == 0 || column.Unit is "%" or "‰" && column.Kind is "number" or "amount" || Says(column.Header, column.Unit);
         return there ? [] : [new Text($" ({column.Unit})", new() { Bold = false })];
     }
 
@@ -752,16 +778,25 @@ internal sealed partial class AnswerReader(DocumentLook look)
                 return null;
             }
             if (Fields.Of(one, path, _findings, ["name", "values"]) is not { } own) continue;
-            var values = own.List("values").Select(value => Known(value.Value, value.Path)).ToArray();
+            var values = own.List("values").Select(value => Known(value.Value, value.Path, unit)).ToArray();
             if (values.Length != names.Length) _findings.Wrong(path + ".values", $"There are {values.Length} values and {names.Length} names. Give one value for every name, and null for one that is not known.");
             series.Add((own.Line("name"), values));
         }
         // One series of bars or parts has its name nowhere in the chart.
-        if (title.Trim().Length == 0 && series.Count == 1) title = series[0].Name;
-        if (names.Length > 1000) _findings.Wrong(fields.Path + ".names", "A chart shows at most 1000 names.");
+        var titlePath = fields.Path + ".title";
+        if (title.Trim().Length == 0 && series.Count == 1) (title, titlePath) = (series[0].Name, fields.Path + ".series[0].name");
+        if (names.Length > 1000)
+        {
+            _findings.Wrong(fields.Path + ".names", "A chart shows at most 1000 names.");
+            return null;
+        }
         if (kind == "shares" && series.Count > 1) _findings.Wrong(fields.Path + ".series", "A chart of shares divides one whole, so it takes one series.");
         if (series.Count == 0 || names.Length == 0 || series.Exists(one => one.Values.Length != names.Length) || kind == "shares" && series.Count > 1) return null;
-        if (series.TrueForAll(one => Array.TrueForAll(one.Values, double.IsNaN))) _findings.Wrong(fields.Path + ".series", "The chart has no number at all. Leave it out.");
+        if (series.TrueForAll(one => Array.TrueForAll(one.Values, value => double.IsNaN(value) || kind == "shares" && value == 0)))
+        {
+            _findings.Wrong(fields.Path + ".series", kind == "shares" ? "There is nothing to share out: no value is above zero. Leave the chart out." : "The chart has no number at all. Leave it out.");
+            return null;
+        }
 
         var colours = new Druk.Charts.Look { Small = new() { Size = _size * 0.78, Colour = Colour.Grey(95) }, Value = new() { Size = _size * 0.8, Bold = true } };
         colours = colours with { Colours = [look.Accent, .. colours.Colours.Where(colour => Far(colour, look.Accent)).Take(7)] };
@@ -786,9 +821,9 @@ internal sealed partial class AnswerReader(DocumentLook look)
             }, fields.Path);
         }
         if (title.Trim().Length == 0 && unit.Length == 0) return block;
-        _places.Add(where + ".Blocks[0]", fields.Path + ".title");
-        var words = Words(title, fields.Path + ".title");
-        return title.Trim().Length == 0 ? block : Titled(unit is "" or "%" || title.Contains(unit, StringComparison.OrdinalIgnoreCase) ? words : [.. words, new Text($" ({unit})", new() { Bold = false })], block);
+        _places.Add(where + ".Blocks[0]", titlePath);
+        var words = Words(title, titlePath);
+        return title.Trim().Length == 0 ? block : Titled(unit is "" or "%" || Says(title, unit) ? words : [.. words, new Text($" ({unit})", new() { Bold = false })], block);
 
         static bool Far(Colour one, Colour other) => Math.Abs(one.Red - other.Red) + Math.Abs(one.Green - other.Green) + Math.Abs(one.Blue - other.Blue) > 90;
     }
@@ -814,16 +849,17 @@ internal sealed partial class AnswerReader(DocumentLook look)
     }
 
     /// <summary>A number of a chart, or none.</summary>
-    private double Known(JsonElement value, string path)
+    private double Known(JsonElement value, string path, string unit)
     {
         if (value.ValueKind == JsonValueKind.Null) return double.NaN;
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number)) return number;
+        const double Most = 1e15;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && Math.Abs(number) <= Most) return number;
         if (value.ValueKind == JsonValueKind.String && Fields.Said(value, path, _findings) is var text)
         {
             if (string.IsNullOrWhiteSpace(text)) return double.NaN;
-            if (Values.Number(text) is { } said) return (double)said;
+            if (Values.Number(text, unit) is { } said && Math.Abs(said) <= (decimal)Most) return (double)said;
         }
-        _findings.Wrong(path, "There has to be a number, or null when it is not known.");
+        _findings.Wrong(path, "There has to be a number of at most fifteen digits, or null when it is not known.");
         return double.NaN;
     }
 

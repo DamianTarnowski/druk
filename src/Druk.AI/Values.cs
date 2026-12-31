@@ -23,7 +23,7 @@ internal static partial class Values
     public static decimal? Number(string text, string unit = "")
     {
         var said = text.Trim();
-        if (unit.Length > 0 && said.EndsWith(unit, StringComparison.OrdinalIgnoreCase)) said = said[..^unit.Length].TrimEnd();
+        if (unit.Length > 0 && !char.IsAsciiDigit(unit[0]) && unit[0] is not ('+' or '-' or '.' or ',') && said.EndsWith(unit, StringComparison.OrdinalIgnoreCase)) said = said[..^unit.Length].TrimEnd();
         said = said.Replace('\u2212', '-').Replace('\u00A0', ' ').Replace('\u202F', ' ');
         if (Spaced().IsMatch(said)) said = said.Replace(" ", "").Replace(',', '.');
         else if (Grouped().IsMatch(said)) said = said.Replace(",", "");

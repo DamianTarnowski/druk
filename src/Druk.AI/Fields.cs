@@ -85,8 +85,9 @@ internal sealed class Fields
     /// <summary>A text that has to say something.</summary>
     public string Needed(string name)
     {
+        var before = _findings.Problems.Count;
         var text = Text(name);
-        if (string.IsNullOrWhiteSpace(text) && (!Has(name) || _values[name].ValueKind == JsonValueKind.String)) _findings.Wrong($"{Path}.{name}", "This is empty, and it has to say something.");
+        if (_findings.Problems.Count == before && string.IsNullOrWhiteSpace(text) && (!Has(name) || _values[name].ValueKind == JsonValueKind.String)) _findings.Wrong($"{Path}.{name}", "This is empty, and it has to say something.");
         return text;
     }
 
@@ -135,8 +136,11 @@ internal sealed class Fields
     /// <summary>A whole number in a range.</summary>
     public int Whole(string name, int usual, int least, int most)
     {
-        if (!Has(name) || Text(name) is not { Length: > 0 } text) return usual;
-        if (int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number >= least && number <= most) return number;
+        if (!Has(name)) return usual;
+        var value = _values[name];
+        var text = value.ValueKind is JsonValueKind.Number or JsonValueKind.String ? Text(name).Trim() : "?";
+        if (text.Length == 0) return usual;
+        if (decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number) && number >= least && number <= most && number == decimal.Truncate(number)) return (int)number;
         _findings.Wrong($"{Path}.{name}", $"There has to be a whole number from {least} to {most}.");
         return usual;
     }
@@ -146,13 +150,14 @@ internal sealed class Fields
     {
         if (!Has(name)) return [];
         var (value, path) = (_values[name], $"{Path}.{name}");
+        if (value.ValueKind == JsonValueKind.String && value.ValueEquals("")) return []; // what does not apply is empty
         return value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().Select((one, index) => (one, FormattableString.Invariant($"{path}[{index}]"))) : [(value, path)];
     }
 
     /// <summary>A list that may not be empty.</summary>
     public IEnumerable<(JsonElement Value, string Path)> Some(string name)
     {
-        if (!Has(name) || _values[name] is { ValueKind: JsonValueKind.Array } list && list.GetArrayLength() == 0) _findings.Wrong($"{Path}.{name}", "The list is empty. Put something in it, or leave the whole block out.");
+        if (!List(name).Any()) _findings.Wrong($"{Path}.{name}", "The list is empty. Put something in it, or leave the whole block out.");
         return List(name);
     }
 }

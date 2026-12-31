@@ -121,11 +121,31 @@ public class AnswerTests
         // The same row written by the model would be there twice.
         var twice = Problems(Table($"{Column("text")}, {Column("number", "", true)}", """["a", "1"], ["b", "2"], ["Total", "3"]""", "Total"));
         Assert.Equal("$.blocks[0].rows[2]", Assert.Single(twice).Path);
+        Assert.Equal("$.blocks[0].rows[1]", Assert.Single(Problems(Table($"{Column("text")}, {Column("number", "", true)}", """["Licence", "1"], ["Total", "1"]""", "Total"))).Path);
+        Read(Table($"{Column("text")}, {Column("number", "", true)}", """["Total area", "1"]""", "Total"));
         Read(Table($"{Column("text")}, {Column("number", "", true)}", """["a", "1"], ["b", "2"], ["c", "3"]""", "Total"));
         Assert.Contains(Problems(Table(Column("text"), "[\"a\"]", "Total")), problem => problem.Path == "$.blocks[0].total_label");
         Assert.Contains(Problems(Table(Column("text", "", true), "[\"a\"]")), problem => problem.Path == "$.blocks[0].columns[0].sum");
         var large = $"[\"{new string('9', 28)}\"]";
         Assert.Contains("too large", Problems(Table(Column("number", "", true), string.Join(',', Enumerable.Repeat(large, 9))))[0].Message);
+        Assert.Contains("too large", Problems(Table(Column("number", "", true), $"{large}, [\"0.01\"]"))[0].Message);
+    }
+
+    [Theory]
+    [InlineData("number", "W", "Power", "5", "Power (W)", "5")]
+    [InlineData("number", "W", "Power in W", "5", "Power in W", "5")]
+    [InlineData("amount", "EUR", "Europe", "5", "Europe (EUR)", "5.00")]
+    [InlineData("amount", "zł", "Kwota [zł]", "5", "Kwota [zł]", "5.00")]
+    [InlineData("number", "%", "Growth", "5", "Growth", "5%")]
+    [InlineData("text", "%", "Growth", "five", "Growth (%)", "five")]
+    [InlineData("number", "1000 EUR", "Price", "21000", "Price (1000 EUR)", "21,000")]
+    public void A_unit_is_never_lost(string kind, string unit, string header, string said, string head, string cell)
+    {
+        var lines = Text(Table(Column(kind, unit).Replace("\"H\"", $"\"{header}\""), $"[\"{said}\"]")).Replace("\u00A0", " ").Split('\n');
+        Assert.Contains(head, lines);
+        Assert.Contains(cell, lines);
+        // A number that ends like its unit is not cut.
+        if (unit.Length > 5) Assert.Contains("only one way", Problems(Table(Column(kind, unit), "[\"21000 EUR\"]"))[0].Message);
     }
 
     [Theory]
@@ -152,6 +172,16 @@ public class AnswerTests
     [InlineData("""{ "type": "chart", "kind": "bars", "title": "", "description": "", "unit": "", "names": ["a", "b"], "series": [{ "name": "s", "values": [1] }] }""", "$.blocks[0].series[0].values", "1 values and 2 names")]
     [InlineData("""{ "type": "chart", "kind": "shares", "title": "", "description": "", "unit": "", "names": ["a", "b"], "series": [{ "name": "s", "values": [1, -1] }] }""", "$.blocks[0].series[0].values[1]", "below zero")]
     [InlineData("""{ "type": "chart", "kind": "bars", "title": "", "description": "", "unit": "", "names": ["a"], "series": [{ "name": "s", "values": [1e999] }] }""", "$.blocks[0].series[0].values[0]", "number")]
+    [InlineData("""{ "type": "chart", "kind": "bars", "title": "", "description": "", "unit": "", "names": ["a"], "series": [{ "name": "s", "values": [1e25] }] }""", "$.blocks[0].series[0].values[0]", "fifteen digits")]
+    [InlineData("""{ "type": "chart", "kind": "bars", "title": "", "description": "", "unit": "", "names": ["a"], "series": [{ "name": "see [^x]", "values": [1] }] }""", "$.blocks[0].series[0].name", "[^x]")]
+    [InlineData("""{ "type": "chart", "kind": "shares", "title": "", "description": "", "unit": "", "names": ["a", "b"], "series": [{ "name": "s", "values": [0, 0] }] }""", "$.blocks[0].series", "nothing to share out")]
+    [InlineData("""{ "type": "chart", "kind": "bars", "title": "", "description": "", "unit": "", "names": "", "series": [{ "name": "s", "values": [1] }] }""", "$.blocks[0].names", "empty")]
+    [InlineData("""{ "type": "heading", "level": true, "text": "a" }""", "$.blocks[0].level", "from 1 to 5")]
+    [InlineData("""{ "type": "heading", "level": 1.5, "text": "a" }""", "$.blocks[0].level", "from 1 to 5")]
+    [InlineData("""{ "type": "paragraph", "text": "| a | b |\r\n|---|---|\r\n| 1 | 2 |" }""", "$.blocks[0].text", "type table")]
+    [InlineData("""{ "type": "paragraph", "text": "Take:\n\n- a\n\n- b" }""", "$.blocks[0].text", "type list")]
+    [InlineData("""{ "type": "table", "title": "", "columns": ["see [^x]"], "rows": [["a"]], "total_label": "" }""", "$.blocks[0].columns[0]", "[^x]")]
+    [InlineData("""{ "type": "qr", "content": "", "text": "" }""", "$.blocks[0].content", "empty")]
     [InlineData("""{ "type": "sources", "title": "", "items": [{ "id": "a", "title": "x", "url": "example", "details": "" }] }""", "$.blocks[0].items[0].url", "https://")]
     [InlineData("""{ "type": "sources", "title": "", "items": [{ "id": "a", "title": "x", "url": "", "details": "" }, { "id": "A", "title": "y", "url": "", "details": "" }] }""", "$.blocks[0].items[1].id", "stands in $.blocks[0].items[0] as well")]
     public void A_mistake_is_told_with_its_place(string block, string path, string words)
@@ -184,6 +214,14 @@ public class AnswerTests
             "```json\n" + plain + "\n```", "```\n" + plain + "```", "\uFEFF" + plain, plain[..^1] + ", }", plain.Replace("bullets", "Bullets"), plain.Replace("\"level\": 1", "\"level\": \"1\""),
             plain.Replace(", \"level\": 1", ""), plain.Replace("\"subtitle\": \"\", ", ""), plain.Replace("\"subtitle\": \"\"", "\"subtitle\": null"), plain.Replace("[{ \"text\": \"a\", \"level\": 1 }]", "[\"a\"]"),
         }) Assert.Equal(expected, Read(other).Document.Print().Bytes);
+        var code = Whole("""{ "type": "code", "text": "```json\n{}\n```" }""");
+        Assert.Equal(Read(code).Document.Print().Bytes, Read("Sure!\n" + code).Document.Print().Bytes);
+        var level = Whole("""{ "type": "heading", "level": 1.0, "text": "a" }""");
+        Assert.Equal(Read(level.Replace("1.0", "1")).Document.Print().Bytes, Read(level).Document.Print().Bytes);
+        var sources = Whole("""{ "type": "paragraph", "text": "a [^s 1]" }, { "type": "sources", "title": "", "items": [{ "id": "s 1", "title": "x", "url": "", "details": "" }] }""");
+        Assert.Equal(Read(sources).Document.Print().Bytes, Read(sources.Replace("\"sources\"", "\" Sources \"").Replace("\"s 1\"", "\"s\\n1\"")).Document.Print().Bytes);
+        var clauses = Whole("""{ "type": "paragraph", "text": "1. First.\n\n2. Second." }"""); // as in a contract
+        Assert.Contains("2. Second.", Text(clauses));
         var wrapped = Read("Here is the {document}:\n```json\n" + plain + "\n```\nI hope it helps.");
         Assert.Equal(expected, wrapped.Document.Print().Bytes);
         Assert.Equal("$", Assert.Single(wrapped.Notices).Path);

@@ -50,7 +50,7 @@ internal sealed partial class Places
 
         bool Fits(Step[] steps)
         {
-            for (var i = 0; i < steps.Length; i++) if (steps[i].Name != asked[i].Name || steps[i].Index >= 0 && steps[i].Index != asked[i].Index) return false;
+            for (var i = 0; i < steps.Length; i++) if (steps[i].Name != asked[i].Name || steps[i].Index >= 0 && steps[i].Index != asked[i].Index || steps[i].Index == Star && asked[i].Index < 0) return false;
             return true;
         }
     }
