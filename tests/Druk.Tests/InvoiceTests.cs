@@ -277,6 +277,8 @@ public class InvoiceTests
         Assert.Null(Fine(Plain with { Currency = "PLN" }).PaymentCode);
         Assert.Null(Fine(Plain with { Paid = 23.8m }).PaymentCode);
         Assert.Null(Fine(Plain with { Kind = InvoiceKind.CreditNote }).PaymentCode);
+        Assert.Contains("\nEUR6.20\n", Fine(Plain with { Kind = InvoiceKind.CreditNote, Paid = 30 }).PaymentCode); // here it is the buyer who still pays
+        Assert.Null(Fine(Plain with { Paid = 30 }).PaymentCode);
         var wide = Fine(Plain with { Seller = Plain.Seller with { Name = string.Concat(Enumerable.Repeat("𝄞", 80)) }, Payment = new InvoicePayment.Transfer("DE89370400440532013000") { Reference = new string('ż', 130) } }).PaymentCode!;
         Assert.True(Encoding.UTF8.GetByteCount(wide) is > 327 and <= 331 && wide.EndsWith("\n" + new string('ż', 130), StringComparison.Ordinal), wide);
     }
@@ -324,6 +326,8 @@ public class InvoiceTests
             Assert.Null(TransferCode.InZlotys("Jan", "PL61109010140000071219812874", amount, "x"));
             Assert.Null(TransferCode.InEuros("Jan", "PL61109010140000071219812874", amount, "x"));
         }
+        Assert.EndsWith("|Kraków|stół|||", TransferCode.InZlotys("Krako\u0301w", "PL61109010140000071219812874", 1, "sto\u0301ł")); // accents typed apart from their letters
+        Assert.NotNull(TransferCode.InEuros("Jan", "GI75 NWBK 0000 0000 7099 453", 1, "x", "NWBKGIGI"));
         Assert.Null(TransferCode.InZlotys("Jan", "PL62109010140000071219812874", 1, "x")); // wrong check digits
         Assert.Null(TransferCode.InZlotys("Jan", "PL61109010140000071219812874", 1, "x", "123"));
         Assert.Null(TransferCode.InZlotys("Jan", "PL61109010140000071219812874", 1, "a|b"));

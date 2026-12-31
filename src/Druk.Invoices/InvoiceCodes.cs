@@ -54,7 +54,7 @@ internal static class InvoiceCodes
         text.IndexOf('@') is > 0 and var at && text.Length <= 254 && !text.Any(char.IsWhiteSpace) && text[(at + 1)..] is var domain && !domain.Contains('@') && domain.Contains('.') && domain.Split('.').All(part => part.Length > 0);
 
     private static readonly FrozenSet<string> Economic = Of("AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK");
-    private static readonly FrozenSet<string> Beyond = Of("AD AL CH GB MC MD ME MK RS SM VA");
+    private static readonly FrozenSet<string> Beyond = Of("AD AL CH GB GI MC MD ME MK RS SM VA");
 
     /// <summary>Whether SEPA transfers go to an account, by its country.</summary>
     public static bool IsSepa(string iban) => IsEconomic(iban) || Beyond.Contains(iban[..2]);

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Druk.Typography;
 
 namespace Druk;
 
@@ -65,7 +66,8 @@ public static class TransferCode
     /// <summary>The code for what is to pay of an invoice, or nothing when no transfer is to be made.</summary>
     internal static string? Of(Invoice invoice, decimal toPay)
     {
-        if (invoice.Kind == InvoiceKind.CreditNote || invoice.Payment is not InvoicePayment.Transfer transfer) return null;
+        if (invoice.Payment is not InvoicePayment.Transfer transfer) return null;
+        if (invoice.Kind == InvoiceKind.CreditNote) toPay = -toPay; // what is above zero there goes to the buyer
         var seller = invoice.Seller;
         var (name, reference) = (Words.Clean(transfer.Holder) ?? seller.Name, Words.Clean(transfer.Reference) ?? invoice.Number);
         // Only a Polish company has a NIP: ten digits after PL, or alone when it says that it is one.
@@ -96,7 +98,7 @@ public static class TransferCode
     private static string? Line(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Words.Forbidden(text) < 0 ? Words.Clean(text)?.Replace('\n', ' ') : null;
+        return Words.Forbidden(text) < 0 ? Words.Clean(Accents.Compose(text))?.Replace('\n', ' ') : null;
     }
 
     private static string Start(string text, int most, int bytes)
