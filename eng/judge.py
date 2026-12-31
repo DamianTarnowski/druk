@@ -46,7 +46,7 @@ from pathlib import Path
 
 import numpy as np
 
-WORKERS = min(8, os.cpu_count() or 1)
+WORKERS = min(8, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
 
 
 def run(*command):

@@ -4,21 +4,29 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 
 | Part | State |
 |---|---|
-| TrueType fonts: reading, checking, kerning from `GPOS` and `kern`, cutting down to what is used | done |
-| Text: line breaks for a whole paragraph, justification, fallback fonts, rules for Polish, Czech and Slovak | done |
-| Layout: columns, rows, frames, lists, tables, headers and footers, watermarks, keeping things together | done |
-| Pictures: JPEG as it is, PNG, raw pixels, colour profiles; QR codes of every size | done |
-| PDF 1.7, PDF/A-2b, PDF/A-2u, bookmarks, links, metadata | done |
-| PDF/A-3 with attached files, invoices with their data as XML (Factur-X, ZUGFeRD 2) | done |
+| Fonts: TrueType, OpenType with PostScript outlines, variable ones; reading, checking, cutting down to what is used | done |
+| Text: line breaks for a whole paragraph, justification, fallback fonts, kerning, ligatures and other features, words divided in 12 languages, rules for Polish, Czech and Slovak | done |
+| Emoji in colours (`COLR` 0 and 1) | done, but for colours around a point, which no emoji of Noto or Twemoji has |
+| Layout: rows, frames, lists, columns of text, tables with groups and sums, headers and footers, watermarks, keeping things together, variants | done |
+| Books: contents, references, numbered headings, notes, running titles, page numbers of every kind, left and right pages | done |
+| Pictures: JPEG as it is, PNG, raw pixels, colour profiles | done |
+| Drawings: shapes, gradients, SVG, QR codes, Code 128, GS1-128, EAN; also in a line of text | done; no text, pictures, masks, patterns and markers in SVG |
+| PDF 1.7, PDF/A-2 and 3 in the levels a, b and u, PDF/UA-1, bookmarks, links, metadata, AES-256 | done |
+| Attached files, invoices with their data as XML (Factur-X, ZUGFeRD 2) | done |
 | Own compression, so that files are the same everywhere | done |
+| Charts, Markdown, Word files, SVG and live preview, a command with an MCP server | done, each a package of its own |
+| Signatures: PAdES B-B and B-T | done; B-LT, B-LTA and checking are not |
+| Whole pages of existing files: joining, splitting, stamps, letterheads | done; PDF/A and tags are lost on the way |
 | Package on NuGet | previews |
-| Use in real programs | under way |
+| Use in real programs | the first print with it |
 
 ## Order
 
 1. First users: letters and invoices of real programs move over, and what they miss comes first.
-2. Tagged PDF (PDF/UA), so that a screen reader knows a heading from a table. Much of what it needs is in the model; what an image or a merged cell means is not.
-3. Text cut to a number of lines, hyphenation, fonts with PostScript outlines, digital signatures.
+2. A look at the files of `Druk.Docx` in Word itself. So far LibreOffice and Microsoft's validator have seen them.
+3. Scripts that run from right to left and those whose letters join. Until then such text is refused.
+4. Data for long-term validation in signatures (B-LT), and a try with a qualified certificate.
+5. Formulas, `.ttc` files, SVG with text.
 
 ## Who checks the files
 
@@ -26,20 +34,25 @@ Tests compare Druk with what we think is right. `eng/judge.py` shows its output 
 
 | Judge | What it looked at | Result |
 |---|---|---|
-| veraPDF 1.30 | 181 files as PDF/A-2b, 9 as 2u, 8 as 3b, 6 as 3u | all pass |
-| qpdf 11.9, Poppler | structure and drawing of 389 files | no error and no warning |
-| Poppler | text of 4 documents, taken out again, in prose with every space | the text that went in |
-| Poppler | 41 attached files in 2 documents, taken out again | the bytes that went in |
-| Mustang 2.27 | an invoice as Factur-X with the EN 16931 profile: the file, the XML and what the file says about it | valid |
-| HarfBuzz | kerning of pairs of Latin, Cyrillic and Greek letters in 20 fonts | the same |
-| fontTools | outlines and widths in the cut-down fonts, 20 fonts | the same |
-| zxing-cpp | 160 QR codes: versions 1 to 40, four levels each, as modules and from a page drawn by PDFium | all read |
-| PDFium | 176 pictures: PngSuite and JPEG files of every kind | at most 3 of 255 per channel from what Pillow shows |
-| Little CMS | the sRGB profile we put into PDF/A | agrees with its own |
+@@JUDGE@@
 
 For the other profiles of Factur-X we compared what the file says about its attachment with what Mustang writes itself: the same words in all six. We did not check whole invoices in them.
 
-What goes in broken is tested as well: 1500 random documents, 1500 damaged fonts and over a thousand damaged pictures in every run of the tests, fonts made to ask for endless work, a document in which every property and every entry of a list is null in turn, 1500 documents full of empty room whose last page must not be empty, and tables whose long words must not get in the way of what can be printed with short ones. All end in a file or a refusal. In the random documents that print, no letter is missing or doubled, nothing lies on anything else and nothing leaves the page.
+What the judges say about one part or another, with its weak sides:
+
+- **Fonts with PostScript outlines.** The size of every letter in 40 fonts is within 2% of the em of what PDFium draws, which is up to 1.5% off itself. 105 letters of Source Sans 3 take 4.5 KB in a file as `.otf` and 5.7 KB as `.ttf`. Shared pieces of outlines are written out where they are used: packed, that is 11 to 21% smaller than keeping them (7 fonts). Hints are left out.
+- **Variable fonts.** The instancer of fontTools makes the same outlines and widths, 14 fonts at 56 places and almost 100,000 glyphs, but for one point that is one unit apart. HarfBuzz gives the same kerning in 12 of them at 48 places.
+- **Features.** HarfBuzz agrees on 54,182 ligatures, figures and small capitals and on all pairs with kerning in 25 fonts.
+- **Emoji.** 5,244 sequences of Unicode with Noto and 5,121 with Twemoji are one glyph for HarfBuzz, look the same for Skia (0.07% of the picture is off in the median, and under 1% in 99 of 100) and read back the same in PDFium. Of Google's font for testing `COLR`, all 61 glyphs that Druk draws agree; the other 138 are refused with a reason. The first emoji of a program costs 14 ms to load the font, every different one some 0.25 ms and 4 KB in the file.
+- **SVG.** resvg, PDFium and Poppler drew 802 files, 19 of them passed over with a reason: PDFium or Poppler agrees with resvg closely, the other within 0.5% of the picture. A logo on 200 pages adds 14 KB and about 0.35 ms.
+- **Pages as SVG.** Pages drawn by resvg agree with what PDFium draws from the PDF. The judge finds one missing letter, but not a line of text moved by 1 pt. An invoice takes 1.1 ms and 95 KB (23 KB packed), the report of 201 pages 210 ms and 27.8 MB (3.5 MB packed).
+- **Markdown.** cmark-gfm turns 20,000 random texts into the same HTML in 99 of 100 cases; the rest are peculiarities of its own.
+- **Word files.** LibreOffice shows the same text and numbers as the PDF. Microsoft's Open XML validator finds nothing wrong in the samples and in 1500 random documents. An invoice of 30 lines takes some 4 ms and 9 KB, a file with charts about 100 ms, nearly all of it for pixels. LibreOffice moves pictures turned by 90 degrees some 7 points aside, and text that only just fits a column of fixed width may wrap.
+- **Signatures.** pdfsig, OpenSSL, pyHanko and the DSS of the European Commission agree on all files, and the first three refuse a changed byte. A signature adds 3.5 KB to an invoice and takes 0.1 ms without RSA. In accessible files pyHanko rejects an earlier signature when a place for another is added later, and DSS warns when a kept place is filled. No qualified certificate has been tried.
+- **Pages of other files.** Of 2,114 public test files 2,077 open; the other 37 are damaged, locked or not PDF. qpdf finds nothing wrong in the output that was not wrong in the source, and the output is the same on macOS ARM64 and Linux x64. Joining 100 files of one page takes 23 ms, a stamp on 1203 pages 86 ms. Weak: fields and notes that do not say how they look, and the order of those that become part of the page.
+- **The MCP server.** The official inspector lists the tools and calls them without a complaint. A report of two pages takes about 0.3 s with the start of the program.
+
+What goes in broken is tested as well: 1500 random documents, 1500 damaged fonts and over a thousand damaged pictures in every run of the tests, damaged SVG files, signed files and PDF files of others, fonts made to ask for endless work, a document in which every property and every entry of a list is null in turn, 1500 documents full of empty room whose last page must not be empty, and tables whose long words must not get in the way of what can be printed with short ones. All end in a file or a refusal. In the random documents that print, no letter is missing or doubled, nothing lies on anything else and nothing leaves the page.
 
 Names of servers in links with letters outside ASCII were compared with `IdnMapping` of .NET on Windows, one character after another from U+0080 to U+2FFFF: the same address in all 136,092 cases in which both give one. Druk refuses some 4,000 characters that `IdnMapping` turns into others, such as ligatures and letters in circles.
 

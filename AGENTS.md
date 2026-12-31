@@ -21,8 +21,11 @@ The judges need Linux with qpdf, veraPDF, Poppler, Mustang and LibreOffice, some
 
 1. Unpack [PngSuite](http://www.schaik.com/pngsuite/) into a folder and run `python eng/make_pictures.py folder` to add JPEG files to it.
 2. For the drawings, run `python eng/make_drawings.py folder/own` and put more SVG files next to them, for example the folders `masking`, `painting`, `paint-servers`, `shapes` and `structure` of the [resvg tests](https://github.com/linebender/resvg) (Apache-2.0 or MIT). Files that need not agree stand in `known.txt` in the folder or in one below it, each with a tab and the reason.
-3. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>`, `DRUK_PICTURES=<pictures>` and `DRUK_DRAWINGS=<drawings>`. Set `DRUK_DRAWINGS` for the judge as well.
+3. Run the tests with `DRUK_JUDGE=<folder for the output>`, `DRUK_FONTS=<fonts>`, `DRUK_PICTURES=<pictures>`, `DRUK_DRAWINGS=<drawings>` and `DRUK_EMOJI=<emoji-test.txt of Unicode>`. Set `DRUK_DRAWINGS` and `DRUK_EMOJI` for the judge as well.
 4. `python eng/judge.py <folder with the output> <pictures>`. Anything that is missing counts as a mistake. With `--part` in front it judges whatever there is.
+5. For `Druk.Pages`, `python eng/judge_pages.py`, with `DRUK_PDFS=<folder of PDF files of others>`; for `Druk.Markdown`, the tests with `DRUK_MARKDOWN=<folder>`. What each needs is at its top.
+
+`eng/make_variable.py`, `eng/make_colour.py` and `eng/make_emoji.py` make the small fonts of the tests and the font in `Druk.Fonts.Emoji`. On a machine that is busy with other things, `DRUK_PATIENCE=10` gives tests that must be quick ten times as long.
 
 Samples: `dotnet run --project samples/Druk.Samples -c Release -f net11.0 -- <folder>`. Look at them after every change in the layout; no test notices that a page is ugly.
 
