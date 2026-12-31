@@ -701,7 +701,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         var widths = new double[wanted.Length];
         double[] least = new double[wanted.Length], must = new double[wanted.Length];
-        double floors = 0, musts = 0, leasts = 0, mosts = 0, shares = 0, shareFloors = 0, shareLeasts = 0, rest = room;
+        double floors = 0, musts = 0, leasts = 0, mosts = 0, shares = 0, shareFloors = 0, one = 0, rest = room;
         for (var i = 0; i < widths.Length; i++)
         {
             var floor = Check(wanted[i].Floor, "The least width");
@@ -734,8 +734,10 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 if (wanted[i].Kind != WidthKind.Share) continue;
                 var contents = measure(i);
                 must[i] = wanted[i].Below(contents).Must;
-                shareLeasts = Math.Max(shareLeasts, wanted[i].Of(contents).Least / wanted[i].Value * shares);
+                one = Math.Max(one, wanted[i].Of(contents).Least / wanted[i].Value);
             }
+            var shareLeasts = one * shares;
+            foreach (var width in wanted) if (width is { Kind: WidthKind.Share, Ceiling: not null }) shareLeasts -= Math.Max(0, one * width.Value - width.Nearest(one * width.Value)); // what it may not take
             var shareMusts = ForShares(wanted, must);
             if (musts + shareMusts > rest + 0.01) // something will be refused in its place, where it can be said what
             {

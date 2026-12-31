@@ -350,29 +350,33 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     /// <summary>The same for a text of which no more than this many lines are printed.</summary>
     public Need Widths(double firstIndent, int most)
     {
-        var need = Widths(firstIndent);
+        var end = 0; // of the lines that may be printed, if none of them is broken
+        for (var lines = 0; end < glyphs.Length && (glyphs[end].Kind != GlyphKind.NewLine || ++lines < most); end++) { }
+        var printed = glyphs.AsSpan(0, end);
+        var need = Widths(firstIndent, printed);
         double dots = 0, first = firstIndent;
         foreach (var (dot, count) in ellipses!) dots = Math.Max(dots, dot.Advance * count);
-        int lines = 1, seen = 0;
-        foreach (ref readonly var glyph in glyphs.AsSpan())
+        var seen = 0;
+        foreach (ref readonly var glyph in printed)
         {
-            if (glyph.Kind == GlyphKind.NewLine) lines++;
             if (glyph.Kind is GlyphKind.Visible or GlyphKind.Leader && seen == 0) seen = 1;
             else if (seen == 1 && glyph.Kind is GlyphKind.Space or GlyphKind.MayBreak or GlyphKind.SoftHyphen or GlyphKind.NewLine) seen = 2;
             if (seen < 2) first += glyph.Advance + glyph.Kern;
         }
-        var whole = need.Most + (lines > most ? dots : 0); // with lines that are left out for certain
+        var whole = need.Most + (end < glyphs.Length ? dots : 0); // with lines that are left out for certain
         // One line may end anywhere, and the first word with the ellipsis is enough to show what it is about.
         return new(Math.Min(whole, need.Must + dots), most == 1 ? Math.Min(need.Least, first + dots) : need.Least, whole);
     }
 
     /// <summary>The widest letter, the widest thing that cannot be broken, and the width with no breaks but forced ones.</summary>
-    public Need Widths(double firstIndent)
+    public Need Widths(double firstIndent) => Widths(firstIndent, glyphs);
+
+    private Need Widths(double firstIndent, ReadOnlySpan<Glyph> glyphs)
     {
         var must = firstIndent;
         var starts = true; // nothing is seen on the line yet, and what stands before the first letter stays with it
         double least = 0, most = 0, word = 0, wordSeen = 0, line = firstIndent, seen = 0; // seen: without what stands between the last glyph and the next
-        foreach (ref readonly var glyph in glyphs.AsSpan())
+        foreach (ref readonly var glyph in glyphs)
         {
             switch (glyph.Kind)
             {

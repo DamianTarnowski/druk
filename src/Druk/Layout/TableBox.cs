@@ -127,9 +127,11 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
         // Whether the page may end inside the row, although it could end above it: when nothing that starts in the row suffers.
         bool Fits()
         {
+            var starts = false; // whether anything does; under cells from above there may be nothing but them
             for (var i = 0; i < _cells.Length; i++)
             {
                 if (_cells[i].Row != row) continue;
+                starts = true;
                 var space = room - top - _cells[i].Padding.Down;
                 if (space < 0) return false;
                 if (_cells[i].Content is not { } content) continue;
@@ -137,7 +139,7 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
                 else if (_cells[i].Needs > room && content.Split(space, false) is { } cut) halves[i] = (cut.First, cut.Rest);
                 else return false;
             }
-            return true;
+            return starts || room > top;
         }
 
         bool Try(Func<PlacedCell, bool> which, double bottom)

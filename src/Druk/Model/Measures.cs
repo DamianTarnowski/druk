@@ -134,13 +134,13 @@ public readonly record struct Width
     public static Width Points(double points) => new(WidthKind.Points, points);
 
     /// <summary>The same, but never narrower than this many points: <c>Width.Auto.AtLeast(50)</c>.</summary>
-    public Width AtLeast(double points) => Kind == WidthKind.Points ? Points(Math.Max(Value, points)) : new(Kind, Value, points, Ceiling);
+    public Width AtLeast(double points) => new(Kind, Kind == WidthKind.Points ? Math.Max(Value, points) : Value, points, Ceiling);
 
     /// <summary>
     /// The same, but never wider than this many points: <c>Width.Auto.AtMost(200)</c> is as wide as a name asks for, and a long one gets more lines instead of the
     /// room of its neighbours. When it is less than what <see cref="AtLeast"/> says, that counts.
     /// </summary>
-    public Width AtMost(double points) => Kind == WidthKind.Points ? Points(Math.Min(Value, points)) : new(Kind, Value, Floor, points);
+    public Width AtMost(double points) => Kind == WidthKind.Points ? new(Kind, Math.Max(Floor, Math.Min(Value, points)), Floor) : new(Kind, Value, Floor, points);
 
     /// <summary>Exactly this many points.</summary>
     public static implicit operator Width(double points) => Points(points);

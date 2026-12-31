@@ -6,6 +6,50 @@ namespace Druk.Tests;
 /// <summary>What stays together, what is chosen because it fits, and where everything stands.</summary>
 public class FitTests
 {
+    private static double[] Lefts(Row row, params string[] texts)
+    {
+        var places = (Document(row) with { Page = new() { Width = 420, Height = 400, Margins = 10 }, Gap = 0 }).Read().Text(1).ToDictionary(piece => piece.Text, piece => piece.X - 10);
+        return [.. texts.Select(text => places[text])];
+    }
+
+    [Fact]
+    public void Shares_that_may_not_be_wide_leave_the_room_to_the_others()
+    {
+        // The first share asks for a word, and in proportion the second would have ten times as much, if it might.
+        var words = string.Join(' ', Enumerable.Repeat("word", 20));
+        var row = new Row(new RowItem(words, Width.Auto), new RowItem("abcd", Width.Share(1).AtMost(40)), new RowItem("efgh", Width.Share(10).AtMost(50))) { Gap = 0 };
+        var lefts = Lefts(row, "abcd", "efgh");
+        Assert.Equal(350, lefts[1], 0.1); // the second has its 50, the first is as wide as its word, and the text has all the rest
+        Assert.InRange(lefts[0], 320, 335);
+    }
+
+    [Fact]
+    public void Lines_that_are_left_out_for_certain_ask_for_no_room()
+    {
+        var row = (string text) => new Row(new RowItem(new Paragraph(text) { MaxLines = 1 }, Width.Auto), new RowItem("x", Width.Share())) { Gap = 0 };
+        Assert.InRange(Lefts(row("ab\nand a second line that is a good deal longer"), "x")[0], 15, 40);
+        Assert.InRange(Lefts(row("\nabcdefghijklmnopqrstuvwxyz"), "x")[0], 5, 20);
+        foreach (var most in new[] { 0, -1 }) Assert.IsType<PdfResult.Rejected>(Document(new Row(new RowItem(new Paragraph("a") { MaxLines = most }, Width.Auto))).ToPdf());
+        Assert.IsType<PdfResult.Done>(Document(new Row(new RowItem(new Paragraph("") { MaxLines = 1 }, Width.Auto), "b")).ToPdf());
+    }
+
+    [Fact]
+    public void The_least_width_counts_more_than_the_most_in_any_order()
+    {
+        Assert.Equal(200, Width.Points(100).AtLeast(200).AtMost(50).Value);
+        Assert.Equal(200, Width.Points(100).AtMost(50).AtLeast(200).Value);
+        Assert.Equal(80, Width.Points(100).AtMost(80).Value);
+        foreach (var wrong in new[] { double.NaN, double.PositiveInfinity, -1 })
+            Assert.IsType<PdfResult.Rejected>(Document(new Row(new RowItem("a", Width.Share()), new RowItem(new Row(new RowItem("b", Width.Auto.AtMost(wrong))), Width.Auto))).ToPdf());
+    }
+
+    [Fact]
+    public void A_stretched_frame_keeps_its_name()
+    {
+        var done = Assert.IsType<PdfResult.Done>(Document(new Row(new Frame("a") { Id = "card", Border = new(1, Colour.Black) }, new Spacer(90)) { Align = VerticalAlign.Stretch }).ToPdf());
+        Assert.Equal(90, done.Areas["card"][0].Height, 0.01);
+    }
+
     private static readonly Column Signature = new("Yours", new Spacer(10), "Jo") { KeepTogether = true, LinesBefore = 2 };
 
     /// <summary>The lines of the last page, if there are more pages than one.</summary>
