@@ -99,6 +99,25 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>Documents with their own text attached as Markdown: the samples, and 200 random ones in which nothing is drawn, so that every word is on the page and in the text.</summary>
+    [Fact]
+    public void Texts()
+    {
+        var folder = In("texts");
+        foreach (var (name, document) in FileTests.Samples())
+            if (FileTests.Standards(document).Contains(PdfStandard.PdfA2a)) File.WriteAllBytes(Path.Combine(folder, $"sample-{name}-PdfA3a.pdf"), document.WithMarkdown().Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var answer = AnswerTests.Any(new(seed + 5000)).AsObject();
+            var blocks = answer["blocks"]!.AsArray();
+            foreach (var block in blocks.Where(block => (string?)block!["type"] is "chart" or "qr").ToArray()) blocks.Remove(block);
+            if (blocks.Count == 0) blocks.Add(new System.Text.Json.Nodes.JsonObject { ["type"] = "paragraph", ["text"] = "Nothing" });
+            var document = Druk.Samples.Answers.Make(answer.ToJsonString());
+            File.WriteAllBytes(Path.Combine(folder, $"random-{seed:000}-PdfA3a.pdf"), document.WithMarkdown().Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+        }
+        Done(folder);
+    }
+
     /// <summary>
     /// Invoices of Druk.Invoices: pages with data and what their QR codes say, data alone in the folders of their profiles, and in the folder "wrong" data that nobody may take for an invoice.
     /// </summary>

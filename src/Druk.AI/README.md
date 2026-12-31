@@ -31,8 +31,8 @@ What goes back to the model after a mistake looks like this:
 
 ```
 The document cannot be printed yet. Mend what is listed here, keep the rest as it is, and answer with the whole JSON again.
-- $.blocks[3].rows[1]: ...
-- $.blocks[5].text: ...
+- $.blocks[3].rows[1]: The row has 3 cells, and the table has 4 columns. Give every column one cell, and an empty string where there is nothing.
+- $.blocks[5].text: The text refers to [^s2], and there is no source and no note with this id. Add one, or take the reference out.
 ```
 
 If your provider has structured outputs, give it `DocumentJson.Schema` there instead of in the prompt. The schema keeps to what the strict modes of OpenAI, Anthropic and Google have in common: everything is required, nothing else is allowed, nothing refers to itself.
@@ -48,6 +48,18 @@ Headings, paragraphs with simple Markdown, lists, tables with columns of text, n
 - The result is an ordinary `Document`. Change it with `with`, put blocks of your own around, print it as PDF/A or save it with [Druk.Docx](https://www.nuget.org/packages/Druk.Docx).
 
 A schema cannot tell whether what the model wrote is true. Check numbers that matter against your own data.
+
+## A document as text
+
+`document.ToMarkdown()` writes any document of Druk as Markdown: for a model that has to read it, for a search to index, or to compare what was printed with what was asked for. Headings keep their numbers, tables stay tables, charts become tables of their numbers, and pictures are their descriptions. Headers, footers and the numbers of pages are left out.
+
+`document.WithMarkdown()` attaches that text to the PDF as another form of the same content, so that programs need not guess where a column begins. It needs PDF/A-3 or no standard at all:
+
+```csharp
+var result = document.WithMarkdown().ToPdf(new() { Standard = PdfStandard.PdfA3a });
+```
+
+What [Druk.Markdown](https://www.nuget.org/packages/Druk.Markdown) read comes out as Markdown that it reads the same. Give `ToMarkdown` the same `MarkdownLook`, and it knows code and formulas again.
 
 ## Saying that an AI wrote it
 

@@ -13,7 +13,7 @@
     pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one; it also reads what files say about the
                 part an AI had in them, and so does ExifTool where EXIFTOOL says where it is
     HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
-    cmark-gfm   random Markdown, which it turns into the same HTML
+    cmark-gfm   random Markdown, which it turns into the same HTML; the Markdown that Druk makes of documents, in which it finds the words that Poppler finds in the PDF
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium, and those for transfers on invoices
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
@@ -45,6 +45,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from importlib.util import find_spec
 from multiprocessing import get_context
@@ -160,6 +161,37 @@ def answers(schema):
     if read < 1000:
         problems.append(f"only {read} answers")
     return [f"answers: {one}" for one in problems]
+
+
+def spoken(file):
+    """The Markdown attached to a document, as cmark-gfm understands it, against the words that Poppler finds in the document in the order of its structure."""
+    import html
+
+    import cmarkgfm
+    import pikepdf
+    from cmarkgfm.cmark import Options
+
+    with pikepdf.open(file) as pdf:
+        relation = str(pdf.attachments["document.md"].obj.get("/AFRelationship"))
+        said = pdf.attachments["document.md"].get_file().read_bytes().decode("utf-8")
+    page = cmarkgfm.github_flavored_markdown_to_html(said, options=Options.CMARK_OPT_FOOTNOTES | Options.CMARK_OPT_UNSAFE)
+    page = re.sub(r'<sup class="footnote-ref">.*?</sup>|<a [^>]*class="footnote-backref".*?</a>|<!--.*?-->', " ", page, flags=re.S)
+    code, found = run("pdfinfo", "-struct-text", file)
+    found = "\n".join(re.findall(r'^ *"(.*)"$', found, re.M))
+    # Numbers of points are only counted in Markdown, and Poppler loses a space now and then.
+    a, b = ("".join(re.findall(r"[^\W\d_]", value)) for value in (html.unescape(re.sub("<[^>]*>", "", page)), found))
+    problems = [] if relation == "/Alternative" and not code else [f"spoken: {file.name}: {code}, attached as {relation}"]
+    if file.stem.startswith("sample"):
+        # What is drawn is told in other words, and three samples are little else.
+        if file.stem.split("-")[1] in ("charts", "formulas", "graphics", "answer"):
+            return problems
+        a, b = (Counter(re.findall(r"[^\W\d_]{3,}", value)) for value in (html.unescape(re.sub("<[^>]*>", " ", page)), found))
+        if (lost := sum((b - a).values())) * 100 > sum(b.values()):
+            problems.append(f"spoken: {file.name}: {lost} of {sum(b.values())} words are not in the text, such as {list(b - a)[:8]}")
+    elif a != b and ('class="footnotes"' not in page or sorted(a) != sorted(b)):  # notes stand at the end there
+        at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        problems.append(f"spoken: {file.name}: from letter {at} of {len(a)}: {a[max(0, at - 10):at + 30]!r} is {b[max(0, at - 10):at + 30]!r} in the document")
+    return problems
 
 
 def invoice(file):
@@ -928,7 +960,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "origin", "answers", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1163,6 +1195,9 @@ def main():
         schemas = sorted((folder / "answers").glob("schema.json"))
         if not partial or find_spec("jsonschema"):
             jobs.append(("schema for models, with 1000 answers", threads.map(answers, schemas), len(schemas)))
+        if not partial or find_spec("cmarkgfm"):
+            written = sorted((folder / "texts").glob("*.pdf"))
+            jobs.append(("documents with their text", processes.map(spoken, written, chunksize=8), len(written)))
         if os.environ.get("MUSTANG"):
             printed = [file for file in holders if file.stem.startswith("electronic")] + sorted((folder / "invoices").glob("*.pdf"))
             jobs.append(("electronic invoices", threads.map(invoice, printed), len(printed)))

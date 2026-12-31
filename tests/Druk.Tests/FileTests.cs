@@ -34,6 +34,9 @@ public class FileTests
         yield return ("inspection", Inspection.Make());
         yield return ("proposal", Proposal.Make());
         yield return ("formulas", Druk.Samples.Formulas.Make());
+        yield return ("answer-report", Answers.Make(Answers.Report));
+        yield return ("answer-offer", Answers.Make(Answers.Offer));
+        yield return ("answer-comparison", Answers.Make(Answers.Comparison));
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>
@@ -51,6 +54,7 @@ public class FileTests
             foreach (var standard in Standards(document))
                 sums.Append(name).Append('-').Append(standard).Append(' ').Append(Convert.ToHexStringLower(SHA256.HashData(document.Print(new() { Standard = standard }).Bytes))).Append('\n');
         foreach (var (name, document) in Samples()) sums.Append(name).Append("-docx ").Append(Convert.ToHexStringLower(SHA256.HashData(Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes))).Append('\n');
+        sums.Append("texts ").Append(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(Samples().Select(sample => sample.Document.ToMarkdown())))))).Append('\n');
         sums.Append("pages ").Append(Convert.ToHexStringLower(SHA256.HashData(PagesTests.Stamped()))).Append('\n');
         if (Environment.GetEnvironmentVariable("DRUK_GOLDEN") is { Length: > 0 } path) File.WriteAllText(path, sums.ToString());
         else Assert.Equal(Encoding.UTF8.GetString(PictureTests.File("golden.txt")).ReplaceLineEndings("\n"), sums.ToString());

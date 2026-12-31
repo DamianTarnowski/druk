@@ -153,7 +153,7 @@ public class AnswerTests
     [InlineData("""{ "type": "chart", "kind": "shares", "title": "", "description": "", "unit": "", "names": ["a", "b"], "series": [{ "name": "s", "values": [1, -1] }] }""", "$.blocks[0].series[0].values[1]", "below zero")]
     [InlineData("""{ "type": "chart", "kind": "bars", "title": "", "description": "", "unit": "", "names": ["a"], "series": [{ "name": "s", "values": [1e999] }] }""", "$.blocks[0].series[0].values[0]", "number")]
     [InlineData("""{ "type": "sources", "title": "", "items": [{ "id": "a", "title": "x", "url": "example", "details": "" }] }""", "$.blocks[0].items[0].url", "https://")]
-    [InlineData("""{ "type": "sources", "title": "", "items": [{ "id": "a", "title": "x", "url": "", "details": "" }, { "id": "A", "title": "y", "url": "", "details": "" }] }""", "$.blocks[0].items[1].id", "already")]
+    [InlineData("""{ "type": "sources", "title": "", "items": [{ "id": "a", "title": "x", "url": "", "details": "" }, { "id": "A", "title": "y", "url": "", "details": "" }] }""", "$.blocks[0].items[1].id", "stands in $.blocks[0].items[0] as well")]
     public void A_mistake_is_told_with_its_place(string block, string path, string words)
     {
         var problems = Problems(Whole(block));
@@ -290,6 +290,7 @@ public class AnswerTests
         }
         var twice = Problems(Whole("""{ "type": "paragraph", "text": "a[^s1]" },""" + Right[^1], """[{ "id": "s1", "text": "a" }]"""));
         Assert.Equal("$.blocks[1].items[0].id", Assert.Single(twice).Path);
+        Assert.Contains("'s1' stands in $.notes[0] as well", twice[0].Message);
     }
 
     /// <summary>How many lines the highest cell of every column has, below a header with these names.</summary>
@@ -370,6 +371,25 @@ public class AnswerTests
         var marks = 0;
         var notes = new Dictionary<Footnote, int>(ReferenceEqualityComparer.Instance);
         Assert.Equal(printed, string.Concat(content.Select(one => one switch { Text text => text.Value, Footnote note => (notes.TryGetValue(note, out var known) ? known : notes[note] = ++marks).ToString(CultureInfo.InvariantCulture), _ => Layout.Builder.Plain([one]) })));
+    }
+
+    [Fact]
+    public void No_page_stays_empty()
+    {
+        const string Break = """{ "type": "page_break" }""", Text = """{ "type": "paragraph", "text": "a" }""";
+        foreach (var (blocks, pages) in new[] { ($"{Break}, {Text}", 1), ($"{Text}, {Break}", 1), ($"{Break}, {Break}, {Text}, {Break}, {Break}, {Break}, {Text}, {Break}, {Break}", 2), (Break, 1) }) Assert.Equal(pages, Read(Whole(blocks)).Document.Print().Pages);
+    }
+
+    [Fact]
+    public void Boxes_to_tick_are_drawn()
+    {
+        var document = Read(Whole("""{ "type": "paragraph", "text": "**☐ one** ☑ two ☒" }, { "type": "facts", "items": [{ "name": "☐", "text": "x" }] }""")).Document;
+        var content = ((Paragraph)document.Body[1]).Content;
+        Assert.Equal(["☐", "☑", "☒"], content.OfType<InlineDrawing>().Select(one => one.Drawing.Description));
+        document.Print(new() { Accessible = true });
+        Assert.Contains("☐ **one** ☑ two ☒", document.ToMarkdown());
+        var emoji = Assert.IsType<DocumentJsonResult.Done>(DocumentJson.Read(Whole("""{ "type": "paragraph", "text": "☑" }"""), Look with { Fallback = [Noto.Emoji] })).Document;
+        Assert.Equal(Noto.Emoji.Regular.Has(new('☑')) ? 0 : 1, ((Paragraph)emoji.Body[1]).Content.Count(one => one is InlineDrawing));
     }
 
     [Fact]

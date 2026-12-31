@@ -28,6 +28,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
     private string? _note; // the path of the note that is being read
     private int _cells, _charts;
     private MarkdownLook? _words;
+    private InlineDrawing?[]? _boxes;
 
     private Colour Pale => new(Mix(look.Accent.Red), Mix(look.Accent.Green), Mix(look.Accent.Blue));
 
@@ -92,7 +93,8 @@ internal sealed partial class AnswerReader(DocumentLook look)
         // Texts refer to what comes later, so the names come first.
         foreach (var (note, path) in fields.List("notes"))
             if (Fields.Of(note, path, _findings, ["id", "text"]) is { } one && Id(one) is { } id)
-                if (!_notes.TryAdd(id, (path + ".text", one.Needed("text")))) _findings.Wrong(path + ".id", $"Another note has the id '{Fields.Cut(id)}' already.");
+                if (!_notes.TryAdd(id, (path + ".text", one.Needed("text")))) _findings.Wrong(path + ".id", Twice(id, _notes[id].Path[..^5]));
+        var places = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // of the sources
         foreach (var (block, path) in blocks)
             if (block.ValueKind == JsonValueKind.Object && Property(block, "type") is { ValueKind: JsonValueKind.String } type && Is(type, "sources") && Property(block, "items") is { } items && items.ValueKind == JsonValueKind.Array)
                 foreach (var (item, at) in items.EnumerateArray().Select((item, at) => (item, at)))
@@ -100,7 +102,9 @@ internal sealed partial class AnswerReader(DocumentLook look)
                     if (Property(item, "id") is not { } said) continue; // told when the block is made
                     var place = string.Create(CultureInfo.InvariantCulture, $"{path}.items[{at}].id");
                     if (Bare(Fields.Said(said, place, new())) is not { Length: > 0 } id) continue;
-                    if (_notes.ContainsKey(id) || !_sources.TryAdd(id, _sources.Count + 1)) _findings.Wrong(place, $"Another source or note has the id '{Fields.Cut(id)}' already.");
+                    if (_notes.TryGetValue(id, out var note)) _findings.Wrong(place, Twice(id, note.Path[..^5]));
+                    else if (!_sources.TryAdd(id, _sources.Count + 1)) _findings.Wrong(place, Twice(id, places[id]));
+                    else places[id] = place[..^3];
                 }
 
         Begin(title, fields);
@@ -109,11 +113,14 @@ internal sealed partial class AnswerReader(DocumentLook look)
             if (_findings.Full) break;
             Add(block, path);
         }
+        if (_body[^1] is PageBreak) _body.RemoveAt(_body.Count - 1);
         foreach (var (id, (path, _)) in _notes)
             if (!_used.Contains(id)) _findings.Wrong(path[..^5], $"No text refers to this note, so nobody would see it. Write [^{Fields.Cut(id)}] in the text it belongs to, or leave it out.");
         if (_findings.Problems.Count > 0) return new DocumentJsonResult.Rejected([.. _findings.Problems.Select((problem, at) => (problem, at)).OrderBy(one => one.at).Select(one => one.problem)]);
         return new DocumentJsonResult.Done(Whole(title, fields), _findings.Notices) { Places = _places };
     }
+
+    private static string Twice(string id, string other) => $"The id '{Fields.Cut(id)}' stands in {other} as well. If both say the same, leave one of the two out. Otherwise give this one another id.";
 
     private static JsonElement? Property(JsonElement element, string name)
     {
@@ -189,7 +196,60 @@ internal sealed partial class AnswerReader(DocumentLook look)
             _findings.Wrong(path, wrong.Groups[1].Success ? "There is a heading in the text. Make it a block of the type heading." : wrong.Groups[2].Success ? "There is a list in the text. Make it a block of the type list." : wrong.Groups[3].Success ? "There is a table in the text. Make it a block of the type table." : "There are lines of code in the text. Make them a block of the type code, without the fences.");
         var said = Markdown.ReadInline(text.ReplaceLineEndings("\n").Trim().Replace("\n", "  \n", StringComparison.Ordinal), _words, out var losses);
         foreach (var loss in losses) _findings.Wrong(path, loss.Replace(", and to headings of the same text", "", StringComparison.Ordinal));
-        return Referred(said);
+        return Referred(Boxed(said));
+    }
+
+    /// <summary>Boxes to tick, which models put into contracts and forms. Few typefaces have them, so they are drawn when this one has not.</summary>
+    private IReadOnlyList<Inline> Boxed(IReadOnlyList<Inline> said)
+    {
+        const string Boxes = "☐☑☒";
+        if (!said.Any(one => one is Text text && text.Value.AsSpan().ContainsAny(Boxes))) return said;
+        _boxes ??= [.. Boxes.Select(box => look.Fallback.Prepend(look.Font).Any(family => Has(family, box)) ? null : Box(box))];
+        var words = new List<Inline>();
+        foreach (var one in said)
+        {
+            if (one is not Text { Style.Font: null } and not Text { Style: null })
+            {
+                words.Add(one);
+                continue;
+            }
+            var text = (Text)one;
+            var from = 0;
+            for (var i = 0; i < text.Value.Length; i++)
+            {
+                if (Boxes.IndexOf(text.Value[i], StringComparison.Ordinal) is var which && (which < 0 || _boxes[which] is null)) continue;
+                if (i > from) words.Add(text with { Value = text.Value[from..i] });
+                words.Add(_boxes[which]!);
+                from = i + 1;
+            }
+            if (from < text.Value.Length) words.Add(from == 0 ? text : text with { Value = text.Value[from..] });
+        }
+        return words;
+
+        static bool Has(FontFamily family, char box)
+        {
+            try
+            {
+                return family.Regular.Has(new(box));
+            }
+            catch (DamagedFontException)
+            {
+                return false;
+            }
+        }
+
+        static InlineDrawing Box(char box)
+        {
+            var pen = new Line(0.8, Colour.Black);
+            Shape square = new Shape.Rectangle(0.9, 0.4, 7.2, 7.2) { Stroke = pen };
+            Shape[] inside = box switch
+            {
+                '☑' => [new Shape.Polyline(new(2.6, 4.2), new(4.1, 5.8), new(6.6, 2.2)) { Stroke = pen with { Width = 1 } }],
+                '☒' => [new Shape.Line(2.6, 2.1, 6.4, 5.9) { Stroke = pen }, new Shape.Line(6.4, 2.1, 2.6, 5.9) { Stroke = pen }],
+                _ => [],
+            };
+            return new(new Drawing(9, 8, [square, .. inside]) { Description = box.ToString() }, 0.6) { TextSize = 10 };
+        }
     }
 
     /// <summary>
@@ -291,6 +351,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
             "sources" => Sources(Own("title", "items"), where),
             _ => null,
         };
+        if (block is PageBreak && (_body.Count == 1 || _body[^1] is PageBreak)) return; // the page would have only the title on it, or nothing
         if (block is not null) _body.Add(block is Druk.Table or Frame or FirstThatFits || kind is "table" or "chart" ? block with { SpaceAfter = _size * 0.3 } : block);
         else if (Array.IndexOf(Kinds, kind) >= 0)
         {

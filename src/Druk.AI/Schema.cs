@@ -213,7 +213,7 @@ internal static class Schema
                   },
                   {
                     "type": "object",
-                    "description": "What follows begins on a new page. Pages end by themselves, so this is seldom needed.",
+                    "description": "What follows begins on a new page. Only before something that must begin on a page of its own, such as an annex. You do not see how long the text is, and the program divides it into pages by itself, so do not use this to reach a number of pages.",
                     "properties": { "type": { "type": "string", "enum": ["page_break"] } },
                     "required": ["type"],
                     "additionalProperties": false
@@ -247,7 +247,7 @@ internal static class Schema
             },
             "notes": {
               "type": "array",
-              "description": "Notes at the foot of the page on which [^id] stands in a text. Every one of them has to be referred to. Empty when there are none.",
+              "description": "Notes at the foot of the page on which [^id] stands in a text. Every one of them has to be referred to. What stands in a block of the type sources does not belong here as well. Empty when there are none.",
               "items": {
                 "type": "object",
                 "properties": {
