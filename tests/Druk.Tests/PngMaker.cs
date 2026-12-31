@@ -94,6 +94,24 @@ internal static class PngMaker
         return (file.ToArray(), rgba);
     }
 
+    /// <summary>Colours that go softly into one another and into nothing. However a program makes it larger, it looks nearly the same.</summary>
+    public static byte[] Soft(int size)
+    {
+        using var file = new MemoryStream();
+        file.Write([137, 80, 78, 71, 13, 10, 26, 10]);
+        Chunk(file, "IHDR", [0, 0, 0, (byte)size, 0, 0, 0, (byte)size, 8, 6, 0, 0, 0]);
+        using var packed = new MemoryStream();
+        using (var pack = new ZLibStream(packed, CompressionLevel.Fastest, leaveOpen: true))
+            for (var y = 0; y < size; y++)
+            {
+                pack.WriteByte(0);
+                for (var x = 0; x < size; x++) pack.Write([(byte)(255 * x / size), (byte)(255 * y / size), 90, (byte)(255 - 127 * (x + y) / size)]);
+            }
+        Chunk(file, "IDAT", packed.ToArray());
+        Chunk(file, "IEND", []);
+        return file.ToArray();
+    }
+
     private static void Chunk(Stream file, string kind, byte[] body)
     {
         Span<byte> number = stackalloc byte[4];

@@ -344,7 +344,7 @@ public class JudgeFiles
         var folder = In("svg");
         foreach (var (name, document) in FileTests.Samples()) Write(name, document, ..);
         Write("blocks", Druk.Samples.Invoice.Make(), .., blocks: true);
-        var picture = Picture.Load(PngMaker.Make(6, 8, false, 24, 24, false, new(8)).File);
+        var picture = Picture.Load(PngMaker.Soft(64));
         for (int seed = 0, written = 0; written < 400; seed++)
         {
             var (document, _) = RefusalTests.Any(seed, picture);
