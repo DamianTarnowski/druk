@@ -1,5 +1,7 @@
 # Druk
 
+[![Tests](https://github.com/DamianTarnowski/druk/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DamianTarnowski/druk/actions/workflows/tests.yml)
+
 [![NuGet](https://img.shields.io/nuget/vpre/Druk)](https://www.nuget.org/packages/Druk) [![Downloads](https://img.shields.io/nuget/dt/Druk)](https://www.nuget.org/packages/Druk) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/druk/blob/main/LICENSE)
 
 Invoices, letters and reports as PDF and PDF/A, for .NET 10 and 11. *Druk* is Polish for "print".

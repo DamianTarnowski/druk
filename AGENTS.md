@@ -13,7 +13,7 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 
 ## Tests
 
-`dotnet run --project tests/Druk.Tests -c Release -f net11.0`, and the same with `net10.0`.
+`dotnet run --project tests/Druk.Tests -c Release -f net11.0`, and the same with `net10.0`. GitHub runs both on Windows, Linux and macOS after every push, and checks the packages (`.github/workflows/tests.yml`). It has none of the fonts and files below and none of the judges, so before a release they are run by hand.
 
 After a change that is meant to alter the files: `DRUK_GOLDEN=<full path of golden.txt>` writes the new sums. After one that is meant to alter what others can use: `DRUK_LLMS=<full path of llms.txt>` writes the list of types there anew, and `DRUK_API=<full path of api.txt>` writes the new list. A line that is gone from it breaks somebody's program, so it goes into the changelog.
 
