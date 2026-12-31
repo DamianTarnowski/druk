@@ -51,6 +51,7 @@ using static Druk.Units; // Mm, Cm, Inches
 | what changed between two versions | `newer.ChangesSince(older)`: a `Document` with both and a list of `Changes` |
 | a remark on some text | `TextStyle.Comment`; a colour behind the letters is `TextStyle.Highlight` |
 | in the middle of a height | `new Row(new RowItem(new Spacer(300), Width.Points(1)), block) { Align = VerticalAlign.Middle }` |
+| many PDF files as one, with contents, stamps and bookmarks | `Bundle` in `Druk.Pages`; `PdfPages` for joining alone |
 
 Not there: HTML, forms, text from right to left, absolute places in the flow of the text (only `Background` and `Drawing` have them), and measuring text beforehand; ask the result instead (`Done.Pages`, `Done.Places`, `Done.Areas`, `Done.Shortened`).
 
@@ -394,6 +395,36 @@ if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Do
 foreach (var page in drawn.Pages) File.WriteAllBytes($"page-{page.Number}.png", page.Png);
 
 if (document.ToThumbnail(300) is ImageResult.Done { Pages: [var first] }) File.WriteAllBytes("small.png", first.Png); // the first page alone, quickly
+```
+
+<!-- many PDF files as one bundle -->
+```csharp
+var bundle = new Bundle // package Druk.Pages, using Druk.Pages
+{
+    Font = Liberation.Sans,
+    Title = "Enclosures to the claim",
+    Enclosures = [.. files.Select(file => new Enclosure(file.Name, file.Bytes))], // bytes of PDF files, or PdfPages that are open already
+    Words = new() { Stamp = page => $"Exhibit {page.Enclosure}, page {page.Number} of {page.Count}", Name = "Exhibit" }, // the numbers come from Druk
+    MaxBytes = 10_000_000, // several files when one would be larger; leave it out for one
+};
+if (bundle.ToPdf() is BundleResult.Rejected { Unopened.Count: > 0 } some) // damaged, or locked with a password
+{
+    foreach (var one in some.Unopened) log($"{one.Enclosure.Name}: {one.Reason}"); // whether to go on without them is yours to say
+    bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(some.Unopened.Select(one => one.Enclosure))] };
+}
+switch (bundle.ToPdf())
+{
+    case BundleResult.Done done:
+        foreach (var (i, part) in done.Parts.Index())
+        {
+            File.WriteAllBytes($"enclosures-{i + 1}.pdf", part.Bytes);
+            if (part.TooLarge) log($"Page {part.FirstPage} alone is larger than a file may be.");
+        }
+        break;
+    case BundleResult.Rejected no:
+        log($"{no.Reason}: {no.Message}");
+        break;
+}
 ```
 
 ## All types

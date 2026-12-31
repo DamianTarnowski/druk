@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Whole pages of PDF files for Druk: join, split, reorder and turn them, put a stamp or page numbers on them, or print on somebody's letterhead. Opens damaged and encrypted files too. No native code.</Description>
+    <Description>Whole pages of PDF files for Druk: join, split, reorder and turn them, put a stamp or page numbers on them, print on somebody's letterhead, or make one bundle of many files with contents, stamps and bookmarks, in parts of a given size. Opens damaged and encrypted files too. No native code.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageIcon>icon.png</PackageIcon>
-    <PackageTags>pdf;merge;join;split;stamp;letterhead;pages;nativeaot</PackageTags>
+    <PackageTags>pdf;merge;join;split;stamp;bundle;letterhead;pages;nativeaot</PackageTags>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Druk/Druk.csproj" />

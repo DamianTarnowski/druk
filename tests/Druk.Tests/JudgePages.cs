@@ -2,13 +2,15 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using Druk.Fonts;
 using Druk.Pages;
 
 namespace Druk.Tests;
 
 /// <summary>
 /// Opens the PDF files of other people in the folder DRUK_PDFS and writes them anew for eng/judge_pages.py: as they are, with an empty page drawn over each page,
-/// and each page drawn on an empty one. All three have to look like the file they came from.
+/// and each page drawn on an empty one. All three have to look like the file they came from. And puts them together in bundles of twelve, every second of them in parts.
 /// </summary>
 public class JudgePages
 {
@@ -57,5 +59,41 @@ public class JudgePages
         });
         File.WriteAllLines(Path.Combine(folder, "said.txt"), said.Order(StringComparer.Ordinal));
         Assert.DoesNotContain(said, line => line.Contains("EXCEPTION", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Bundles()
+    {
+        var (folder, given) = (Environment.GetEnvironmentVariable("DRUK_JUDGE") ?? "", Environment.GetEnvironmentVariable("DRUK_PDFS") ?? "");
+        Assert.SkipWhen(folder.Length == 0 || given.Length == 0, "DRUK_JUDGE or DRUK_PDFS is not set.");
+        folder = Directory.CreateDirectory(Path.Combine(folder, "bundles")).FullName;
+        var files = Directory.EnumerateFiles(given, "*.pdf").Order(StringComparer.Ordinal).Chunk(12).Index().ToArray();
+        var refused = new ConcurrentBag<string>();
+        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = 6 }, some =>
+        {
+            var (number, paths) = some;
+            var bundle = new Bundle
+            {
+                Font = Liberation.Sans,
+                Title = $"Bundle {number + 1}",
+                Enclosures = [.. paths.Select(path => new Enclosure(Path.GetFileNameWithoutExtension(path), File.ReadAllBytes(path)) { Password = File.Exists(path + ".password") ? File.ReadAllText(path + ".password") : null })],
+                MaxBytes = number % 2 == 0 ? null : Math.Max(100_000, paths.Sum(path => new FileInfo(path).Length) / 3),
+                StampAtFoot = number % 4 >= 2,
+            };
+            var result = bundle.ToPdf();
+            if (result is BundleResult.Rejected { Unopened: { Count: > 0 } unopened })
+            {
+                bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(unopened.Select(one => one.Enclosure))] };
+                result = bundle.ToPdf();
+            }
+            if (result is not BundleResult.Done done)
+            {
+                refused.Add($"{number + 1}: {result}");
+                return;
+            }
+            foreach (var (i, part) in done.Parts.Index()) File.WriteAllBytes(Path.Combine(folder, $"{number + 1}-{i + 1}.pdf"), part.Bytes);
+            File.WriteAllText(Path.Combine(folder, $"{number + 1}.json"), JsonSerializer.Serialize(new { Limit = bundle.MaxBytes, bundle.StampAtFoot, Parts = done.Parts.Select(part => new { part.Pages, part.FirstPage, part.LastPage, part.TooLarge }), done.Entries }));
+        });
+        File.WriteAllLines(Path.Combine(folder, "refused.txt"), refused.Order(StringComparer.Ordinal));
     }
 }

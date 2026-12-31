@@ -1,6 +1,6 @@
 # Druk.Pages
 
-Whole pages of PDF files for [Druk](https://www.nuget.org/packages/Druk): join files, take them apart, put pages in another order, turn them, draw one on another. It opens files that other programs made, damaged and encrypted ones too. Plain C#, no native code.
+Whole pages of PDF files for [Druk](https://www.nuget.org/packages/Druk): join files, take them apart, put pages in another order, turn them, draw one on another, or make a bundle of them with contents, numbers and bookmarks. It opens files that other programs made, damaged and encrypted ones too. Plain C#, no native code.
 
 ```
 dotnet add package Druk.Pages --prerelease
@@ -45,6 +45,54 @@ var printed = Pages(letter).With(under: letterhead);
 ```
 
 The first page of the letterhead goes under the first page of the letter, the second under the second, and the last one serves for all that remain. A scan or a page with a white background hides what lies under it.
+
+## A bundle: contents, stamps, bookmarks, parts
+
+Several files that are handed in as one, such as the enclosures to a claim:
+
+```csharp
+var bundle = new Bundle
+{
+    Font = Liberation.Sans,
+    Title = "Enclosures to the claim",
+    Enclosures =
+    [
+        new("Contract of 3 May 2026", File.ReadAllBytes("contract.pdf")),
+        new("Photographs of the road", File.ReadAllBytes("scan.pdf")) { Password = "secret" },
+        new("Invoice", invoice[..2]), // pages that are open already
+    ],
+    MaxBytes = 10_000_000, // leave it out for one file, however large
+};
+switch (bundle.ToPdf())
+{
+    case BundleResult.Done done:
+        foreach (var (i, part) in done.Parts.Index()) File.WriteAllBytes($"enclosures-{i + 1}.pdf", part.Bytes);
+        break;
+    case BundleResult.Rejected no:
+        Console.Error.WriteLine($"{no.Reason}: {no.Message}");
+        break;
+}
+```
+
+It begins with a list of all enclosures and their pages, each a link. Every page has a small label in its upper right corner, "Enclosure 3, page 2 of 5" and the number of the page in the bundle, fitted to the size of the page and the way it is turned. Every enclosure has a bookmark with the old ones of its file below it, and the reader shows the numbers that stand on the paper. The contents are counted too, so page 14 of a bundle in one file is the fourteenth in any program.
+
+You say the words, the library the numbers:
+
+```csharp
+Words = new() { Name = "Załącznik", Pages = "Strony", Stamp = page => $"Załącznik nr {page.Enclosure}, str. {page.Number} z {page.Count}" },
+```
+
+`Stamp` takes any block of Druk for a look of your own, `StampAtFoot` moves the stamp down, and `Contents` changes the list or replaces it: `Contents = contents => contents.ToDocument() with { Page = … }`. In a document of your own `new Link(entry.Address, entry.Name)` leads to an enclosure.
+
+With `MaxBytes` there are as many files as it takes. A new one starts with an enclosure, and only an enclosure that is too large alone is divided between its pages. Each file opens on its own and has the whole list, which says in which part everything is; links work for what is in the same file. The numbers go on from one part to the next. A single page that is too large does not stop the rest: it gets a part of its own with `TooLarge` set.
+
+A file that does not open, because it is damaged or has a password, is a `Rejected` with all such files in `Unopened`, each with its reason, and you decide. To go on without them:
+
+```csharp
+bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(no.Unopened.Select(one => one.Enclosure))] };
+```
+
+`Done.Lost` says for each enclosure what did not come along; most often that is a signature, so send signed files as they are too. The label covers what is under it. A bundle is plain PDF, not PDF/A.
 
 ## What stays and what does not
 

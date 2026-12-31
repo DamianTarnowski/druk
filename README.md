@@ -72,7 +72,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | [`Druk.Markdown`](https://www.nuget.org/packages/Druk.Markdown) | Markdown, such as the answer of a language model, as blocks of a document |
 | [`Druk.Docx`](https://www.nuget.org/packages/Druk.Docx) | the same document as a Word file to go on editing: styles, numbering, notes, tables, headers and footers of Word |
 | [`Druk.Signing`](https://www.nuget.org/packages/Druk.Signing) | electronic signatures, PAdES B-B and B-T. PDF/A and PDF/UA stay valid |
-| [`Druk.Pages`](https://www.nuget.org/packages/Druk.Pages) | whole pages of PDF files that already exist: joining, splitting, stamps, letterheads |
+| [`Druk.Pages`](https://www.nuget.org/packages/Druk.Pages) | whole pages of PDF files that already exist: joining, splitting, stamps, letterheads, bundles with contents and bookmarks |
 | [`Druk.Preview`](https://www.nuget.org/packages/Druk.Preview) | pages as SVG for browsers and thumbnails, and a live preview while you write a template |
 | [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF, Word and PNG files from Markdown with charts and formulas, and an MCP server that does it for language models and shows them the pages |
 | `Druk.Fonts.Liberation`, `Druk.Fonts.Emoji`, `Druk.Hyphenation` | fonts as wide as Arial, Times New Roman and Courier New; emoji; where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian |

@@ -13,6 +13,9 @@ internal sealed class Work(long steps, CancellationToken ct)
 
     public long Left => _left;
 
+    /// <summary>How many packed streams were found damaged, so that only a part of them, or nothing sensible, could be read.</summary>
+    public int Mistakes { get; set; }
+
     public void Add(long steps)
     {
         ct.ThrowIfCancellationRequested();

@@ -133,8 +133,8 @@ public sealed class PdfPages : IReadOnlyList<PdfPage>
 /// <summary>A page of a PDF file, perhaps turned or with others on it.</summary>
 public sealed class PdfPage
 {
-    /// <summary>A page over or under another one, and how that one was turned when it came there.</summary>
-    internal readonly record struct Layer(PdfPage Page, int Turn);
+    /// <summary>A page over or under another one, how that one was turned when it came there, and how much larger the first is drawn than it is.</summary>
+    internal readonly record struct Layer(PdfPage Page, int Turn, double Scale = 1);
 
     internal PdfPage(Source source, int index) : this(source, index, source.Pages[index].Turn, [], []) { }
 
@@ -163,6 +163,15 @@ public sealed class PdfPage
     /// <summary>How many pages lie in one another here.</summary>
     internal int Depth { get; }
 
+    /// <summary>Adds the files it comes from, with those of the pages that lie on it.</summary>
+    internal void Files(HashSet<Source> files, HashSet<PdfPage> met)
+    {
+        if (!met.Add(this)) return;
+        files.Add(Source);
+        foreach (var layer in Under) layer.Page.Files(files, met);
+        foreach (var layer in Over) layer.Page.Files(files, met);
+    }
+
     /// <summary>Its size as one sees it.</summary>
     public PageSize Size { get; }
 
@@ -188,4 +197,7 @@ public sealed class PdfPage
         if (Math.Max(over?.Depth ?? 0, under?.Depth ?? 0) > 100) throw new ArgumentException("Over a hundred pages lie in one another.");
         return new(Source, Index, Turn, under is null ? Under : [new(under, Turn), .. Under], over is null ? Over : [.. Over, new(over, Turn)]);
     }
+
+    /// <summary>The page with another one over it that is drawn larger or smaller than it is.</summary>
+    internal PdfPage Stamped(PdfPage over, double scale) => new(Source, Index, Turn, Under, [.. Over, new(over, Turn, scale)]);
 }

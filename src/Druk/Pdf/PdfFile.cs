@@ -21,6 +21,9 @@ internal sealed class PdfFile(string? password = null)
 
     public bool IsProtected => password is not null;
 
+    /// <summary>How long the file is so far, without the last few objects, which wait to be packed.</summary>
+    public int Length => _output.Length;
+
     public int Reserve()
     {
         _entries.Add(default);

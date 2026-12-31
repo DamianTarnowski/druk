@@ -8,6 +8,7 @@ For contracts, letters and everything that goes back and forth:
 - `TextStyle.Comment` puts a remark on some text: a note in the PDF, a comment in Word. `TextStyle.Highlight` is a colour behind the letters.
 - `Blank` is a place that is still to be filled in. `Document.Blanks()` lists the ones that are left, `Document.Fill(…)` fills them in, and in a Word file they are fields to type into.
 - `PdfOptions.Final` refuses a document that still has changes, comments or blanks, and says where they are.
+- `Bundle` in `Druk.Pages` makes one file of many: a list of contents with links, a stamp on every page that says which enclosure it is, which page of how many and which page of the whole, bookmarks for the enclosures with the old ones below them, and page numbers in the reader that are those on the paper. With `MaxBytes` it makes several files that are no larger than that, each with the whole list. Files that do not open are all named at once.
 
 With language models (`Druk.AI`):
 
@@ -18,6 +19,7 @@ With language models (`Druk.AI`):
 
 Besides:
 
+- A page taken from a file whose drawing is damaged keeps all fonts and pictures of its page. Before, some that other programs still find could stay behind.
 - `SECURITY.md` says for every package what counts as a security bug, and what does not.
 - `Druk.Tool` has what the MCP Registry asks for: its name in the README, the address of the feed and a description that is short enough.
 - The tests run on GitHub, on Windows, Linux and macOS, with .NET 10 and 11.

@@ -170,6 +170,8 @@ internal sealed partial class Binder
         {
             case "GoTo":
                 return Lead(action["D"]);
+            case "URI" when part.Source == _plan?.Contents && part.Source.Resolve(action["URI"], _work).AsText is { } own && Encoding.Latin1.GetString(own) is var enclosure && enclosure.StartsWith(BundlePlan.Address, StringComparison.Ordinal):
+                return _plan.Targets.TryGetValue(enclosure, out var first) ? $" /Dest [{_numbers[first]} 0 R /Fit]" : null;
             case "URI" when part.Source.Resolve(action["URI"], _work).AsText is { } address:
                 var to = new ByteWriter(address.Length + 40).Text(" /A <</S /URI /URI ");
                 Text(to, address);
@@ -247,8 +249,11 @@ internal sealed partial class Binder
 
     // Bookmarks
 
-    private sealed record Mark(Part Part, Entries About, string Lead, List<Mark> Kids)
+    private sealed record Mark(Part? Part, Entries About, string Lead, List<Mark> Kids)
     {
+        /// <summary>What it says when it comes from no file.</summary>
+        public string Title { get; init; } = "";
+
         public bool IsOpen { get; init; }
 
         /// <summary>How many can be seen below it when it is open.</summary>
@@ -259,8 +264,9 @@ internal sealed partial class Binder
     private int Outlines()
     {
         var all = new List<Mark>();
-        foreach (var part in _parts.Where(part => part.Places.Count > 0).OrderBy(part => part.Places.Values.Min(places => places[0])))
-            if (Dictionary(part, part.Source.Root["Outlines"]) is { } top) all.AddRange(Marks(part, top, [], 0));
+        if (_plan is not null) all.AddRange(_plan.Marks.Select(Planned));
+        else foreach (var part in _parts.Where(part => part.Places.Count > 0).OrderBy(part => part.Places.Values.Min(places => places[0])))
+            if (Dictionary(part, part.Source.Root["Outlines"]) is { } top) all.AddRange(Marks(part, top, [], 0, 0, _pages.Length));
         if (all.Count == 0) return 0;
         var root = _out.Reserve();
         var (first, last) = Put(all, root);
@@ -268,19 +274,31 @@ internal sealed partial class Binder
         return root;
     }
 
-    private List<Mark> Marks(Part part, Entries above, HashSet<int> met, int depth)
+    /// <summary>A bookmark of a bundle, and below it the bookmarks that the files of its pages had, as far as they lead to these very pages.</summary>
+    private Mark Planned(BundlePlan.Mark mark)
+    {
+        var kids = new List<Mark>();
+        foreach (var source in _pages[mark.Start..mark.End].Select(page => page.Source).Distinct())
+            if (source != _plan!.Contents && Dictionary(_partOf[source], source.Root["Outlines"]) is { } top) kids.AddRange(Marks(_partOf[source], top, [], 0, mark.Start, mark.End));
+        return new(null, new(), $" /Dest [{_numbers[mark.Start]} 0 R /Fit]", kids) { Title = mark.Title };
+    }
+
+    /// <summary>The bookmarks below another one that lead to pages from start to end.</summary>
+    private List<Mark> Marks(Part part, Entries above, HashSet<int> met, int depth, int start, int end)
     {
         var marks = new List<Mark>();
         for (var place = above["First"]; Dictionary(part, place) is { } about; place = about["Next"])
         {
             if (place.Kind != Kind.Reference || !met.Add(place.Target)) break;
-            var kids = depth < 60 ? Marks(part, about, met, depth + 1) : [];
+            var kids = depth < 60 ? Marks(part, about, met, depth + 1, start, end) : [];
             var target = about.Has("Dest") ? about["Dest"] : Dictionary(part, about["A"]) is { } action && action["S"].Is("GoTo") ? action["D"] : default;
             var lead = "";
             if (Destination(part, target) is var (page, rest))
             {
-                if (part.Places.TryGetValue(page, out var places)) lead = $" /Dest [{_numbers[places[0]]} 0 R{rest}]";
-                else part.Lost.Add(PagesLoss.Bookmarks);
+                var places = part.Places.GetValueOrDefault(page) ?? [];
+                var at = places.BinarySearch(start) is var found && found < 0 ? ~found : found;
+                if (at < places.Count && places[at] < end) lead = $" /Dest [{_numbers[places[at]]} 0 R{rest}]";
+                else if (_plan is null || !_plan.All.Contains((part.Source, page))) part.Lost.Add(PagesLoss.Bookmarks);
             }
             if (lead.Length > 0 || kids.Count > 0) marks.Add(new(part, about, lead, kids) { IsOpen = part.Source.Resolve(about["Count"], _work).AsInteger > 0 });
         }
@@ -300,6 +318,11 @@ internal sealed partial class Binder
             {
                 var (first, last) = Put(mark.Kids, numbers[i]);
                 to.Text($" /First {first} 0 R /Last {last} 0 R /Count {(mark.IsOpen ? mark.Seen : -mark.Seen)}");
+            }
+            if (mark.Part is null)
+            {
+                _out.Set(numbers[i], to.Text(" /Title ").Text(PdfFile.TextString(mark.Title)).Text(">>").ToArray());
+                continue;
             }
             Write(to.Text(" /Title "), mark.Part, mark.Part.Source.Resolve(mark.About["Title"], _work) is { Kind: Kind.Text } title ? title : Value.Of(Array.Empty<byte>()));
             foreach (var key in (ReadOnlySpan<string>)["C", "F"]) if (mark.About.Has(key)) Entry(to, mark.Part, (key, mark.About[key]));

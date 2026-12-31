@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Druk.Charts;
 using Druk.Docx;
 using Druk.Fonts;
+using Druk.Pages;
 using static Druk.Units;
 using Part = Druk.Charts.Part;
 
@@ -498,6 +499,44 @@ public partial class RecipeTests
             }
             // end
         }
+    }
+
+    [Fact]
+    public void A_bundle_of_files()
+    {
+        var files = new[] { "open.pdf", "plain.jpg", "locked-aes-128.pdf" }.Select(name => (Name: name, Bytes: PictureTests.File(name)));
+        var said = new List<string>();
+        var log = said.Add;
+        // guide: many PDF files as one bundle
+        var bundle = new Bundle // package Druk.Pages, using Druk.Pages
+        {
+            Font = Liberation.Sans,
+            Title = "Enclosures to the claim",
+            Enclosures = [.. files.Select(file => new Enclosure(file.Name, file.Bytes))], // bytes of PDF files, or PdfPages that are open already
+            Words = new() { Stamp = page => $"Exhibit {page.Enclosure}, page {page.Number} of {page.Count}", Name = "Exhibit" }, // the numbers come from Druk
+            MaxBytes = 10_000_000, // several files when one would be larger; leave it out for one
+        };
+        if (bundle.ToPdf() is BundleResult.Rejected { Unopened.Count: > 0 } some) // damaged, or locked with a password
+        {
+            foreach (var one in some.Unopened) log($"{one.Enclosure.Name}: {one.Reason}"); // whether to go on without them is yours to say
+            bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(some.Unopened.Select(one => one.Enclosure))] };
+        }
+        switch (bundle.ToPdf())
+        {
+            case BundleResult.Done done:
+                foreach (var (i, part) in done.Parts.Index())
+                {
+                    File.WriteAllBytes($"enclosures-{i + 1}.pdf", part.Bytes);
+                    if (part.TooLarge) log($"Page {part.FirstPage} alone is larger than a file may be.");
+                }
+                break;
+            case BundleResult.Rejected no:
+                log($"{no.Reason}: {no.Message}");
+                break;
+        }
+        // end
+        Assert.Equal(["plain.jpg: NotPdf", "locked-aes-128.pdf: NeedsPassword"], said);
+        Assert.Single(bundle.Enclosures);
     }
 
     [Fact]

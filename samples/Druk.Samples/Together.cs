@@ -21,6 +21,32 @@ public static class Together
         return numbered.ToPdf(new() { Title = "Invoice with its enclosures" });
     }
 
+    /// <summary>
+    /// What a lawyer hands in with a claim: papers of all sorts with one list of contents, a stamp on every page, and a bookmark for each. When the court takes only
+    /// files of a certain size, there are several.
+    /// </summary>
+    public static BundleResult Enclosures(long? most = null) => new Bundle
+    {
+        Font = Liberation.Sans,
+        Title = "Załączniki do pozwu",
+        Language = "pl-PL",
+        Words = new()
+        {
+            Stamp = page => $"Załącznik nr {page.Enclosure}, str. {page.Number} z {page.Count}",
+            Contents = "Spis załączników", Number = "Nr", Name = "Załącznik", Pages = "Strony", Part = "Część",
+            PartOf = (part, parts) => $"Część {part} z {parts}",
+        },
+        MaxBytes = most,
+        Enclosures =
+        [
+            new("Regulamin warsztatu, trzecie wydanie, z cennikiem części zamiennych", Pages(Handbook.Make())),
+            new("Faktura FV/2026/12/0147", Pages(Invoice.Make(60))),
+            new("Odwołanie z 28 grudnia 2026 r.", Pages(Letter.Make())),
+            new("Protokół oględzin turbiny", Pages(Inspection.Make())),
+            new("Wyciąg z rachunku, skan leżący na boku", Pages(Statement.Make()).Turned(90)),
+        ],
+    }.ToPdf();
+
     /// <summary>The paper would come from a file of the company; here it is made on the spot.</summary>
     private static PdfPages Paper()
     {
