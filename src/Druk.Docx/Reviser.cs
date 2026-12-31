@@ -1,0 +1,929 @@
+using System.Globalization;
+using System.Text;
+using System.Xml.Linq;
+using Druk.Versions;
+
+namespace Druk.Docx;
+
+/// <summary>
+/// Puts edits into somebody else's Word file as changes that Word shows (ISO/IEC 29500-1, 17.13). Only paragraphs that change are written anew. Whoever refuses all the changes has
+/// the words from before, and whoever takes them has those of the edits; every paragraph is read once more to see that this is so.
+/// </summary>
+internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, WordReviseOptions options, CancellationToken ct)
+{
+    /// <summary>Words that go and others that come in their place, by where they stand in the paragraph.</summary>
+    private sealed class Hunk(int from, int to, string text, List<int> edits)
+    {
+        public int From { get; } = from;
+
+        public int To { get; } = to;
+
+        public string Text { get; } = text;
+
+        /// <summary>Whose they are.</summary>
+        public List<int> Edits { get; } = edits;
+
+        /// <summary>The marks for them.</summary>
+        public List<XElement> Made { get; } = [];
+    }
+
+    /// <summary>A run, or what is left of one, all of which has the same fate.</summary>
+    private readonly record struct Atom(XElement Run, int From, int To, Bit Kind, int Field, int Hunk);
+
+    /// <summary>What is to happen to one paragraph.</summary>
+    private sealed class Plan
+    {
+        public int Whole { get; set; } = -1;
+
+        public int Gone { get; set; } = -1;
+
+        public List<(int Edit, int From, int To, string Text)> Parts { get; } = [];
+
+        public List<(int Edit, int From, int To)> Remarks { get; } = [];
+
+        public List<int> Before { get; } = [];
+
+        public List<int> After { get; } = [];
+    }
+
+    private const int LongestText = 1_000_000;
+
+    private readonly XNamespace _w = file.Document.Root.Name.Namespace;
+    private readonly Comparer _comparer = new();
+    private readonly SortedDictionary<int, Plan> _plans = [];
+    private readonly List<WordProblem> _problems = [], _notices = [];
+    private readonly List<(int Id, string Text)> _said = [];
+    private readonly HashSet<int> _ids = [];
+    private readonly List<XElement> _lists = []; // that are new
+    private OpenPart? _numbering;
+    private int _next, _hints;
+
+    /// <param name="only">Whether nobody wants the file, only what is wrong.</param>
+    public WordReviseResult Revise(bool only = false)
+    {
+        if (file.Lock is { } closed && edits.Count > 0 && !(!file.IsSigned && file.Guard == "comments" && edits.All(edit => edit is WordEdit.Remark)))
+            return new WordReviseResult.Rejected(Fixed<WordProblem>.Of([new(WordProblemKind.Protected, -1, closed)]));
+        for (var i = 0; i < edits.Count; i++) Prepare(i);
+        if (_problems.Count > 0) return Rejected();
+
+        foreach (var part in file.Spots.Select(spot => spot.Part).Distinct())
+            foreach (var one in part.Root.Descendants())
+                if (int.TryParse((string?)one.Attribute(_w + "id"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var id)) _ids.Add(id);
+        var comments = file.Related(file.MainPath, "comments").Select(path => file.Part(path)).FirstOrDefault();
+        if (comments is not null) foreach (var one in comments.Root.Elements()) if (int.TryParse((string?)one.Attribute(_w + "id"), out var id)) _ids.Add(id);
+
+        var changed = new Dictionary<OpenPart, List<(int, int, string)>>();
+        foreach (var (number, plan) in _plans)
+        {
+            ct.ThrowIfCancellationRequested();
+            var spot = file.Spots[number - 1];
+            if (Write(number, plan, spot) is not { } text) continue;
+            var (from, to) = spot.Part.Place(spot.Element);
+            if (!changed.TryGetValue(spot.Part, out var places)) changed[spot.Part] = places = [];
+            places.Add((from, to, text));
+        }
+        if (_problems.Count > 0) return Rejected();
+        if (only) return new WordReviseResult.Done([], []);
+        var made = changed.ToDictionary(one => one.Key.Path, one => one.Key.With(one.Value), StringComparer.OrdinalIgnoreCase);
+        if (_said.Count > 0) Say(comments, made);
+        if (_lists.Count > 0) made[_numbering!.Path] = Count(_numbering);
+        _notices.Sort((one, other) => one.Edit.CompareTo(other.Edit));
+        return new WordReviseResult.Done(file.Zip.With(made, ct), Fixed<WordProblem>.Of(_notices));
+
+        WordReviseResult.Rejected Rejected() => new(Fixed<WordProblem>.Of([.. _problems.OrderBy(one => one.Edit)]));
+    }
+
+    private void Wrong(WordProblemKind kind, int edit, string message) => _problems.Add(new(kind, edit, message));
+
+    private void Note(WordProblemKind kind, int edit, string message)
+    {
+        if (!_notices.Exists(one => one.Kind == kind && one.Edit == edit && one.Message == message)) _notices.Add(new(kind, edit, message));
+    }
+
+    // What each edit wants, and whether that can be.
+
+    private void Prepare(int i)
+    {
+        var edit = edits[i];
+        var number = edit switch
+        {
+            WordEdit.Replace one => one.Paragraph,
+            WordEdit.Delete one => one.Paragraph,
+            WordEdit.Insert one => one.Paragraph,
+            WordEdit.Remark one => one.Paragraph,
+            _ => 0,
+        };
+        if (!Known(number)) return;
+        var paragraph = file.Paragraphs[number - 1];
+        var says = edit is WordEdit.Remark remark ? remark.Text : edit.Comment;
+        if (says is not null)
+        {
+            if (string.IsNullOrWhiteSpace(says)) Wrong(WordProblemKind.Text, i, "The comment is empty.");
+            else if (IsText(says) && paragraph.Place != WordPlace.Body) Wrong(WordProblemKind.Locked, i, $"Paragraph {number} stands in a note, a header, a footer or a box, and only the text itself can have comments.");
+        }
+        if (paragraph.Lock is { } reason && edit is not WordEdit.Remark)
+        {
+            Wrong(WordProblemKind.Locked, i, $"Paragraph {number} cannot be changed. {reason}");
+            return;
+        }
+        if (!_plans.TryGetValue(number, out var plan)) _plans[number] = plan = new();
+        switch (edit)
+        {
+            case WordEdit.Replace one:
+                if (!IsText(one.Text)) return;
+                if (plan.Gone >= 0 || plan.Whole >= 0 || one.Old is null && plan.Parts.Count > 0)
+                {
+                    Wrong(WordProblemKind.Clash, i, $"Another edit changes the whole of paragraph {number}, or this one does and another one a part of it.");
+                    return;
+                }
+                if (one.Old is null)
+                {
+                    if (HasLabel(one.Text, paragraph.Label) && !HasLabel(paragraph.Text, paragraph.Label)) return;
+                    plan.Whole = i;
+                    return;
+                }
+                if (Find(one.Old) is not { } place) return;
+                if (plan.Parts.Exists(part => part.From < place.To && place.From < part.To)) Wrong(WordProblemKind.Clash, i, $"Two edits change the same words of paragraph {number}.");
+                else plan.Parts.Add((i, place.From, place.To, one.Text));
+                return;
+            case WordEdit.Delete:
+                if (plan.Gone >= 0 || plan.Whole >= 0 || plan.Parts.Count > 0) Wrong(WordProblemKind.Clash, i, $"Another edit changes paragraph {number}, which this one takes out.");
+                else plan.Gone = i;
+                return;
+            case WordEdit.Insert one:
+                if (one.Like is { } like && !Known(like) || !IsText(one.Text) || HasLabel(one.Text, file.Paragraphs[(one.Like ?? number) - 1].Label)) return;
+                if (one.Before && file.Spots[number - 1].Element.Descendants().Any(its => its.Name == _w + "footnoteRef" || its.Name == _w + "endnoteRef"))
+                    Wrong(WordProblemKind.Locked, i, $"Paragraph {number} begins with the number of a note, so nothing can stand before it. Put the text in behind it.");
+                else if (file.Spots[number - 1].Element.Ancestors(_w + "sdt").Any(control => control.Element(_w + "sdtPr")?.Element(_w + "text") is not null))
+                    Wrong(WordProblemKind.Locked, i, $"Paragraph {number} stands in a control that takes only one paragraph.");
+                else if (one.Restarts && file.Counting.ListOf(file.Spots[(one.Like ?? number) - 1].Element) is null)
+                    Wrong(WordProblemKind.List, i, $"Paragraph {one.Like ?? number} has no number, so no list can begin with one that is like it.");
+                else (one.Before ? plan.Before : plan.After).Add(i);
+                return;
+            case WordEdit.Remark one:
+                if (one.Quote is null) plan.Remarks.Add((i, 0, paragraph.Text.Length));
+                else if (Find(one.Quote) is { } quoted) plan.Remarks.Add((i, quoted.From, quoted.To));
+                return;
+        }
+
+        bool Known(int number)
+        {
+            if (number >= 1 && number <= file.Paragraphs.Count) return true;
+            Wrong(WordProblemKind.NoParagraph, i, $"There is no paragraph {number}. The file has {file.Paragraphs.Count}, counted from 1.");
+            return false;
+        }
+
+        bool IsText(string text)
+        {
+            if (text.Length > LongestText) Wrong(WordProblemKind.Text, i, $"The text is longer than {LongestText:N0} characters.");
+            else if (!Words.IsPlain(text)) Wrong(WordProblemKind.Text, i, "The text holds characters that no file can have, such as those that steer old printers.");
+            else return true;
+            return false;
+        }
+
+        // Whoever sees "§ 3" before a paragraph likes to write it there once more.
+        bool HasLabel(string text, string? label)
+        {
+            if (edit.IsExact || label is null || !label.Any(char.IsLetterOrDigit)) return false;
+            var (start, shape) = (text.TrimStart(), Shape(label));
+            var end = start.IndexOfAny([' ', '\t', '\u00A0'], Math.Min(label.TrimEnd().Count(one => one is ' ' or '\u00A0') is var spaces and > 0 ? Skip(start, spaces) : 0, start.Length));
+            if (end <= 0 || Shape(start[..end]) != shape) return false;
+            if (ReferenceEquals(text, paragraph.Text)) return true;
+            Wrong(WordProblemKind.Text, i, $"Word writes '{label}' or the next number before this paragraph by itself, so the text must not begin with '{start[..end]}'.");
+            return true;
+        }
+
+        static int Skip(string text, int spaces)
+        {
+            var at = 0;
+            for (; at < text.Length && spaces > 0; at++) if (text[at] is ' ' or '\u00A0') spaces--;
+            return at;
+        }
+
+        // All numbers look the same, and so do all single letters.
+        static string Shape(string label)
+        {
+            var made = new StringBuilder();
+            foreach (var one in label.Trim().Replace('\u00A0', ' '))
+                if (char.IsAsciiDigit(one)) _ = made.Length > 0 && made[^1] == '0' ? made : made.Append('0');
+                else made.Append(one);
+            return made.Length == 2 && char.IsAsciiLetter(made[0]) && !char.IsLetterOrDigit(made[1]) ? "a" + made[1] : made.ToString();
+        }
+
+        (int From, int To)? Find(string words)
+        {
+            if (words.Length == 0)
+            {
+                Wrong(WordProblemKind.Text, i, "The words to look for are empty. Leave them out to mean the whole paragraph.");
+                return null;
+            }
+            words = words.ReplaceLineEndings("\n");
+            var (text, sought) = (paragraph.Text, words);
+            var at = text.IndexOf(sought, StringComparison.Ordinal);
+            if (at < 0)
+            {
+                // Nobody sees which space, dash or quotation mark it is, and models write the plain ones.
+                (text, sought) = (Fold(text), Fold(words));
+                at = text.IndexOf(sought, StringComparison.Ordinal);
+            }
+            if (at < 0)
+            {
+                var other = _hints++ < 50 ? file.Paragraphs.Where(one => one.Text.Contains(words, StringComparison.Ordinal)).Select(one => one.Number).Take(3).ToArray() : [];
+                Wrong(WordProblemKind.NotFound, i, $"Paragraph {number} does not say '{Short(words)}'. " + (other.Length > 0 ? $"That stands in paragraph {string.Join(" and ", other)}." : $"It says: '{Short(paragraph.Text)}'."));
+                return null;
+            }
+            if (text.IndexOf(sought, at + 1, StringComparison.Ordinal) >= 0)
+            {
+                Wrong(WordProblemKind.FoundTwice, i, $"Paragraph {number} says '{Short(words)}' more than once. Give more of the words around it.");
+                return null;
+            }
+            return (at, at + sought.Length);
+        }
+
+        static string Fold(string text) => string.Create(text.Length, text, (to, from) =>
+        {
+            for (var at = 0; at < from.Length; at++)
+                to[at] = from[at] switch
+                {
+                    '\u00A0' or '\u202F' or '\u2009' or '\t' => ' ',
+                    '\u201C' or '\u201D' or '\u201E' or '\u00AB' or '\u00BB' => '"',
+                    '\u2018' or '\u2019' or '\u201A' => '\'',
+                    '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2014' or '\u2212' => '-',
+                    var one => one,
+                };
+        });
+    }
+
+    private static string Short(string text) => text.Length <= 300 ? text : text[..(char.IsHighSurrogate(text[298]) ? 298 : 299)] + "…";
+
+    // One paragraph with all that comes before and behind it.
+
+    private string? Write(int number, Plan plan, WordFile.Spot spot)
+    {
+        var (element, around) = (new XElement(spot.Element), spot.Element.Parent!);
+        var follows = IsFollowed(spot.Element);
+        var (isWhole, stays, touched) = (plan.Gone >= 0, false, false);
+        List<int> before = [.. plan.Before], after = [.. plan.After];
+        var phrase = new Phrase(element, spot.Open);
+        var hunks = new List<Hunk>();
+        if (isWhole)
+        {
+            if (phrase.HasFormula)
+            {
+                Wrong(WordProblemKind.Locked, plan.Gone, $"There is a formula in paragraph {number}, and that cannot be taken out as a change.");
+                return null;
+            }
+            // Where a paragraph has to stay, the last one that comes behind it takes its place.
+            var last = !follows && after.Count > 0 ? (WordEdit.Insert)edits[after[^1]] : null;
+            if (last is not null)
+            {
+                if (last.Like is { } like && like != number) last = null;
+                else after.RemoveAt(after.Count - 1);
+                before.AddRange(after);
+                if (last is null) Note(WordProblemKind.Empty, plan.Gone, $"An empty paragraph stays in the place of paragraph {number}.");
+                after.Clear();
+            }
+            stays = !follows || spot.Element.Element(_w + "pPr")?.Element(_w + "sectPr") is not null;
+            if (phrase.Text.Length > 0 || last is not null) hunks.Add(new(0, phrase.Text.Length, last is null ? "" : Clean(last.Text), last is null ? [plan.Gone] : [plan.Gone, plan.After[^1]]));
+            if (stays && plan.After.Count == 0) Note(WordProblemKind.Empty, plan.Gone, $"An empty paragraph stays in the place of paragraph {number}, because " + (follows ? "a new section begins behind it." : "it is the last one there."));
+            touched = !stays || hunks.Count > 0 || phrase.Pieces.Exists(piece => piece.Kind is Bit.Thing or Bit.Code);
+        }
+        else
+        {
+            if (plan.Whole >= 0) Differ(plan.Whole, 0, phrase.Text.Length, ((WordEdit.Replace)edits[plan.Whole]).Text);
+            foreach (var (edit, from, to, text) in plan.Parts) Differ(edit, from, to, text);
+            hunks = Joined(hunks, phrase, number);
+        }
+        if (IsLocked(phrase, hunks, isWhole, number)) return null;
+        var remarks = plan.Remarks.ConvertAll(one => (one.Edit, one.From, one.To, ((WordEdit.Remark)edits[one.Edit]).Text));
+        foreach (var edit in hunks.SelectMany(hunk => hunk.Edits).Concat(plan.Whole >= 0 ? [plan.Whole] : plan.Parts.Select(part => part.Edit)).Append(plan.Gone).Distinct())
+            if (edit >= 0 && edits[edit].Comment is { } comment)
+            {
+                var its = hunks.FindAll(hunk => hunk.Edits.Contains(edit));
+                remarks.Add(its.Count > 0 ? (edit, its[0].From, its[^1].To, comment) : (edit, 0, phrase.Text.Length, comment));
+            }
+        var expected = isWhole && hunks.Count == 0 ? "" : Result(phrase.Text, hunks);
+        var was = phrase.Before;
+        if (hunks.Count > 0 || remarks.Count > 0 || touched)
+        {
+            Change(element, spot, hunks, isWhole, remarks);
+            if (isWhole && !stays) Mark(element, "del");
+            var now = new Phrase(element, spot.Open);
+            if (now.Text != expected || now.Before != was)
+            {
+                Wrong(WordProblemKind.Locked, hunks.Count > 0 ? hunks[0].Edits[0] : remarks.Count > 0 ? remarks[0].Edit : plan.Gone, $"Paragraph {number} is written in a way that cannot be changed safely.");
+                return null;
+            }
+            touched = true;
+        }
+        (int Like, int Number, int Level)? list = null; // that has begun with one of the new paragraphs
+        var front = before.Select(edit => New(edit, number, "ins", null, ref list)).ToList();
+        list = null;
+        var back = new List<XElement>();
+        for (var i = 0; i < after.Count; i++)
+        {
+            // Where no paragraph follows, the end that comes is that of the one before, or refusing it would leave an empty one behind.
+            var isLast = !follows && i == after.Count - 1;
+            back.Add(New(after[i], number, isLast ? null : "ins", isLast ? spot.Element : null, ref list));
+        }
+        if (!follows && back.Count > 0)
+        {
+            var its = spot.Element.Element(_w + "pPr");
+            if (its?.Element(_w + "sectPr") is not null || its?.Element(_w + "pPrChange") is not null || its?.Element(_w + "rPr")?.Elements().Any(IsMark) == true)
+            {
+                Wrong(WordProblemKind.Locked, after[0], $"Nothing can be put in behind paragraph {number}, because its end is marked as changed or ends a section. Put the text in before it.");
+                return null;
+            }
+            Mark(element, "ins");
+            touched = true;
+        }
+        if (!touched && front.Count == 0 && back.Count == 0) return null;
+        var (at, end) = spot.Part.Place(spot.Element);
+        var made = new StringBuilder();
+        foreach (var one in front) made.Append(OpenPart.Write(one, around));
+        if (touched) made.Append(OpenPart.Write(element, around));
+        else made.Append(spot.Part.Text, at, end - at);
+        foreach (var one in back) made.Append(OpenPart.Write(one, around));
+        return made.ToString();
+
+        void Differ(int edit, int from, int to, string text)
+        {
+            text = Clean(text);
+            var old = phrase.Text[from..to];
+            if (old == text)
+            {
+                Note(WordProblemKind.Same, edit, $"Paragraph {number} says that already.");
+                return;
+            }
+            var runs = _comparer.Texts(old, text);
+            if (runs.TrueForAll(run => run.Same)) runs = _comparer.Texts(old, text, verbatim: true); // only the spaces differ, so they are what it is about
+            for (var i = 0; i < runs.Count; i++)
+            {
+                if (runs[i].Same) continue;
+                var first = i;
+                while (i + 1 < runs.Count && !runs[i + 1].Same) i++;
+                hunks.Add(new(from + runs[first].Old, from + runs[i].OldEnd, text[runs[first].New..runs[i].NewEnd], [edit]));
+            }
+        }
+    }
+
+    private static string Clean(string text) => text.ReplaceLineEndings("\n");
+
+    private static string Result(string text, List<Hunk> hunks)
+    {
+        var (made, at) = (new StringBuilder(), 0);
+        foreach (var hunk in hunks)
+        {
+            made.Append(text, at, hunk.From - at).Append(hunk.Text);
+            at = hunk.To;
+        }
+        return made.Append(text, at, text.Length - at).ToString();
+    }
+
+    /// <summary>In their order. What touches a field takes all of it, since Word would write its text anew, and what stands side by side is one.</summary>
+    private List<Hunk> Joined(List<Hunk> hunks, Phrase phrase, int number)
+    {
+        hunks.Sort((one, other) => (one.From, one.To).CompareTo((other.From, other.To)));
+        foreach (var field in phrase.Fields)
+        {
+            if (!field.IsWhole || field.From == field.To) continue;
+            var its = hunks.FindAll(hunk => hunk.From < field.To && hunk.To > field.From || hunk.From == hunk.To && field.From < hunk.From && hunk.From < field.To);
+            if (its.Count == 0) continue;
+            var (from, to) = (Math.Min(field.From, its[0].From), Math.Max(field.To, its.Max(hunk => hunk.To)));
+            var (text, at) = (new StringBuilder(), from);
+            foreach (var hunk in its)
+            {
+                text.Append(phrase.Text, at, hunk.From - at).Append(hunk.Text);
+                at = hunk.To;
+            }
+            text.Append(phrase.Text, at, to - at);
+            if (text.Length > 0) Note(WordProblemKind.Field, its[0].Edits[0], $"'{Short(phrase.Text[field.From..field.To])}' in paragraph {number} was written by Word itself, for example as a reference or a date. What stands there now is plain text.");
+            hunks[hunks.IndexOf(its[0])] = new(from, to, text.ToString(), [.. its.SelectMany(hunk => hunk.Edits).Distinct()]);
+            hunks.RemoveAll(its.Contains);
+        }
+        for (var i = 1; i < hunks.Count; i++)
+        {
+            var (one, other) = (hunks[i - 1], hunks[i]);
+            if (one.To < other.From) continue;
+            hunks[i - 1] = new(one.From, other.To, one.Text + other.Text, [.. one.Edits.Concat(other.Edits).Distinct()]);
+            hunks.RemoveAt(i--);
+        }
+        return hunks;
+    }
+
+    private bool IsLocked(Phrase phrase, List<Hunk> hunks, bool isWhole, int number)
+    {
+        if (hunks.Count == 0) return false;
+        Piece? last = null; // the text before
+        foreach (var piece in phrase.Pieces)
+        {
+            var isText = piece.Kind == Bit.Text && piece.From < piece.To;
+            var before = last;
+            if (isText) last = piece;
+            if (piece.Lock is not { } reason) continue;
+            var hunk = isWhole ? hunks[0] : null;
+            if (!isWhole)
+            {
+                // The first one that does not end before it.
+                var (low, high) = (0, hunks.Count);
+                while (low < high) if (hunks[(low + high) / 2] is var middle && (middle.From == middle.To ? middle.To < piece.From : middle.To <= piece.From)) low = (low + high) / 2 + 1; else high = (low + high) / 2;
+                if (low < hunks.Count && hunks[low] is var its && (its.From < its.To ? its.From < piece.To && its.To > piece.From
+                    : isText && its.From < piece.To && (its.From > piece.From || before is { Lock: not null } one && one.To == piece.From))) hunk = its;
+            }
+            if (hunk is null) continue;
+            Wrong(WordProblemKind.Locked, hunk.Edits[0], $"'{Short(phrase.Text[piece.From..piece.To])}' in paragraph {number} cannot be changed. {reason}");
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether another paragraph stands directly behind it, with which it becomes one when its end goes.</summary>
+    private bool IsFollowed(XElement paragraph)
+    {
+        foreach (var next in paragraph.ElementsAfterSelf())
+            if (next.Name == _w + "p") return true;
+            else if (next.Name.Namespace != _w || next.Name.LocalName is "tbl" or "sdt" or "sectPr" or "customXml" or "altChunk") return false;
+        return false;
+    }
+
+    // The marks in one paragraph.
+
+    private void Change(XElement paragraph, WordFile.Spot spot, List<Hunk> hunks, bool isWhole, List<(int Edit, int From, int To, string Text)> remarks)
+    {
+        var phrase = new Phrase(paragraph, spot.Open);
+        // A field that is one element cannot be marked as deleted, but it can be written as several, which can.
+        var gone = phrase.Fields.ConvertAll(field => isWhole || hunks.Exists(hunk => Takes(hunk, field)));
+        var changed = false;
+        for (var i = 0; i < phrase.Fields.Count; i++)
+            if (gone[i] && phrase.Fields[i].Element is { } simple)
+            {
+                Unfold(simple);
+                changed = true;
+            }
+        if (changed) phrase = new(paragraph, spot.Open);
+
+        var atoms = Split(phrase, hunks, gone, isWhole, remarks);
+        var end = 0;
+        for (var i = 0; i < atoms.Count; i = end)
+        {
+            end = i + 1;
+            if (atoms[i].Hunk < 0) continue;
+            while (end < atoms.Count && atoms[end].Hunk == atoms[i].Hunk && atoms[end - 1].Run.NextNode == atoms[end].Run) end++;
+            var mark = Signed("del");
+            atoms[i].Run.AddBeforeSelf(mark);
+            for (var at = i; at < end; at++)
+            {
+                var run = atoms[at].Run;
+                run.Remove();
+                foreach (var text in run.Elements(_w + "t")) text.Name = _w + "delText";
+                foreach (var text in run.Elements(_w + "instrText")) text.Name = _w + "delInstrText";
+                mark.Add(run);
+            }
+            if (atoms[i].Hunk < hunks.Count) hunks[atoms[i].Hunk].Made.Add(mark);
+        }
+        var texts = atoms.FindAll(atom => atom.Kind == Bit.Text);
+        var firsts = new Dictionary<int, XElement>(); // the first words that go
+        foreach (var atom in texts) if (atom.Hunk >= 0) firsts.TryAdd(atom.Hunk, atom.Run);
+        for (var (i, at) = (0, 0); i < hunks.Count; i++)
+        {
+            while (at < texts.Count && texts[at].From < hunks[i].From) at++; // the first one behind it
+            if (hunks[i].Text.Length > 0) Put(paragraph, hunks[i], atoms, at > 0 ? texts[at - 1] : null, at < texts.Count ? texts[at] : null, firsts.GetValueOrDefault(i));
+        }
+        foreach (var (edit, from, to, text) in remarks)
+        {
+            var its = atoms.Where(atom => atom.From < to && atom.To > from || isWhole).Select(atom => atom.Run).Concat(hunks.Where(hunk => hunk.From >= from && hunk.To <= to).SelectMany(hunk => hunk.Made)).ToHashSet();
+            Speak(paragraph, its, text);
+        }
+    }
+
+    private static bool Takes(Hunk hunk, Field field) => field.From == field.To ? hunk.From < field.From && field.To < hunk.To
+        : hunk.From <= field.From && hunk.To >= field.To && (field.IsWhole || hunk.Text.Length == 0 || hunk.From < field.From || hunk.To > field.To);
+
+    /// <summary>Cuts the runs so that every one of them either goes or stays, and begins or ends where something is put in.</summary>
+    private List<Atom> Split(Phrase phrase, List<Hunk> hunks, List<bool> gone, bool isWhole, List<(int Edit, int From, int To, string Text)> remarks)
+    {
+        var cuts = new SortedSet<int>(hunks.SelectMany(hunk => (int[])[hunk.From, hunk.To]).Concat(remarks.SelectMany(remark => (int[])[remark.From, remark.To])));
+        var atoms = new List<Atom>();
+        var (pieces, end, hunk) = (phrase.Pieces, 0, 0);
+        for (var i = 0; i < pieces.Count; i = end)
+        {
+            end = i + 1;
+            while (end < pieces.Count && pieces[end].Run == pieces[i].Run) end++;
+            var parts = new List<(Piece Piece, int From, int To, int Hunk)>();
+            for (var at = i; at < end; at++)
+            {
+                var piece = pieces[at];
+                var from = piece.From;
+                if (piece.To > piece.From + 1)
+                    foreach (var cut in cuts.GetViewBetween(piece.From + 1, piece.To - 1))
+                    {
+                        parts.Add((piece, from, cut, Fate(piece, from, cut)));
+                        from = cut;
+                    }
+                parts.Add((piece, from, piece.To, Fate(piece, from, piece.To)));
+            }
+            var groups = new List<List<(Piece Piece, int From, int To, int Hunk)>> { new() { parts[0] } };
+            for (var at = 1; at < parts.Count; at++)
+                if (parts[at].Hunk != parts[at - 1].Hunk || cuts.Contains(parts[at].From)) groups.Add([parts[at]]);
+                else groups[^1].Add(parts[at]);
+            var run = pieces[i].Run;
+            if (groups.Count == 1)
+            {
+                atoms.Add(Of(run, groups[0]));
+                continue;
+            }
+            var look = run.Element(_w + "rPr");
+            var made = new List<XElement>();
+            foreach (var group in groups)
+            {
+                var part = new XElement(run.Name, run.Attributes());
+                if (look is not null) part.Add(made.Count == 0 ? new XElement(look) : Fresh(new(look)));
+                foreach (var (piece, from, to, _) in group)
+                    part.Add(from == piece.From && to == piece.To ? new XElement(piece.Node) : new XElement(piece.Node.Name, new XAttribute(XNamespace.Xml + "space", "preserve"), phrase.Text[from..to]));
+                made.Add(part);
+                atoms.Add(Of(part, group));
+            }
+            run.ReplaceWith(made);
+        }
+        return atoms;
+
+        static Atom Of(XElement run, List<(Piece Piece, int From, int To, int Hunk)> group) =>
+            new(run, group[0].From, group[^1].To, group.Exists(one => one.Piece.Kind == Bit.Text && one.From < one.To) ? Bit.Text : group[0].Piece.Kind, group[0].Piece.Field, group[0].Hunk);
+
+        int Fate(Piece piece, int from, int to)
+        {
+            if (piece.Kind == Bit.Mark) return -1;
+            while (hunk < hunks.Count - 1 && hunks[hunk].To < from) hunk++;
+            for (var at = hunk; at < hunks.Count && hunks[at].From <= to; at++)
+            {
+                var its = hunks[at];
+                if (isWhole || piece.Field >= 0 && gone[piece.Field] && Takes(its, phrase.Fields[piece.Field])) return at;
+                if (piece.Kind == Bit.Code || its.From == its.To) continue;
+                if (from < to ? its.From <= from && to <= its.To : piece.Kind == Bit.Thing && its.From < from && to < its.To)
+                {
+                    if (piece.Kind == Bit.Thing) Note(WordProblemKind.Thing, its.Edits[0], piece.Node.Name.LocalName is "footnoteReference" or "endnoteReference" ? "The mark of a note went with the words around it, and the note with it." : "A picture or something else that is no text went with the words around it.");
+                    return at;
+                }
+            }
+            return isWhole ? hunks.Count : -1; // a paragraph without text may still hold a picture
+        }
+    }
+
+    /// <summary>Puts new words in.</summary>
+    /// <param name="paragraph">The paragraph.</param>
+    /// <param name="hunk">The words, and those that go.</param>
+    /// <param name="atoms">All runs.</param>
+    /// <param name="before">The text before that place.</param>
+    /// <param name="next">The text behind it.</param>
+    /// <param name="gone">The first words that go.</param>
+    private void Put(XElement paragraph, Hunk hunk, List<Atom> atoms, Atom? before, Atom? next, XElement? gone)
+    {
+        XElement? look = null;
+        XElement at;
+        var behind = true;
+        if (hunk.Made.Count > 0)
+        {
+            var first = gone ?? hunk.Made[0].Elements().First();
+            look = first.Element(_w + "rPr");
+            var home = first.Parent!.Parent;
+            at = hunk.Made.FindLast(mark => mark.Parent == home)!;
+            while (at.Parent is { } parent && IsMark(parent)) at = Halve(at, ref behind);
+            // What somebody has put into a control is not its hint any more.
+            foreach (var control in at.Ancestors(_w + "sdt")) control.Element(_w + "sdtPr")?.Element(_w + "showingPlcHdr")?.Remove();
+        }
+        else
+        {
+            if (before is null && next is null)
+            {
+                look = paragraph.Element(_w + "pPr")?.Element(_w + "rPr");
+                hunk.Made.Add(Inserted(hunk.Text, look));
+                paragraph.Add(hunk.Made[0]);
+                return;
+            }
+            behind = before is not null && (next is null || !Prefers(before.Value, next.Value));
+            var (mine, other) = behind ? (before!.Value, next) : (next!.Value, before);
+            look = mine.Run.Element(_w + "rPr");
+            if (other is null && mine.Run.Ancestors(_w + "hyperlink").Any()) look = null;
+            // Behind all of a field, or before all of it.
+            if (mine.Field >= 0 && other?.Field != mine.Field) mine = behind ? atoms.FindLast(atom => atom.Field == mine.Field) : atoms.Find(atom => atom.Field == mine.Field);
+            at = mine.Run;
+            while (at.Parent is { } parent && parent != paragraph)
+                if (IsMark(parent)) at = Halve(at, ref behind);
+                else if (other is { } its && its.Run.Ancestors().Contains(parent)) break;
+                else at = parent;
+        }
+        var made = Inserted(hunk.Text, look);
+        if (behind) at.AddAfterSelf(made);
+        else at.AddBeforeSelf(made);
+        hunk.Made.Add(made);
+
+        // New words look like those before them, unless they belong to those behind them.
+        bool Prefers(Atom before, Atom next)
+        {
+            var (its, other) = (Depth(before.Run), Depth(next.Run));
+            if (its != other) return its > other;
+            if (before.Field != next.Field) return before.Field >= 0 && next.Field < 0;
+            if (before.Run.Element(_w + "rPr")?.Element(_w + "vertAlign") is not null && next.Run.Element(_w + "rPr")?.Element(_w + "vertAlign") is null) return true;
+            return hunk.Text.EndsWith(' ') && !hunk.Text.StartsWith(' ');
+        }
+
+        int Depth(XElement run) => run.Ancestors().TakeWhile(one => one != paragraph).Count(one => !IsMark(one));
+    }
+
+    private bool IsMark(XElement one) => one.Name.Namespace == _w && one.Name.LocalName is "ins" or "del" or "moveTo" or "moveFrom";
+
+    /// <summary>Goes out of what somebody else has put in: that is cut in two here, so that each has marks of their own.</summary>
+    private XElement Halve(XElement at, ref bool behind)
+    {
+        var parent = at.Parent!;
+        List<XNode> rest = behind ? [.. at.NodesAfterSelf()] : [at, .. at.NodesAfterSelf()];
+        if (rest.Count == 0) return parent;
+        if (!behind && !at.NodesBeforeSelf().Any()) return parent;
+        foreach (var one in rest) one.Remove();
+        var other = new XElement(parent.Name, parent.Attributes(), rest);
+        other.SetAttributeValue(_w + "id", Next());
+        parent.AddAfterSelf(other);
+        behind = true;
+        return parent;
+    }
+
+    private void Unfold(XElement simple)
+    {
+        var look = simple.Elements(_w + "r").FirstOrDefault()?.Element(_w + "rPr");
+        var begin = new XElement(_w + "fldChar", new XAttribute(_w + "fldCharType", "begin"));
+        foreach (var name in (string[])["fldLock", "dirty"]) if (simple.Attribute(_w + name) is { } said) begin.Add(new XAttribute(said));
+        if (simple.Element(_w + "fldData") is { } data) begin.Add(new XElement(data));
+        simple.AddBeforeSelf(Run(begin), Run(new XElement(_w + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), (string?)simple.Attribute(_w + "instr") ?? "")), Run(new XElement(_w + "fldChar", new XAttribute(_w + "fldCharType", "separate"))));
+        simple.AddAfterSelf(Run(new XElement(_w + "fldChar", new XAttribute(_w + "fldCharType", "end"))));
+        List<XNode> inside = [.. simple.Nodes().Where(node => node is not XElement { Name.LocalName: "fldData" })];
+        foreach (var node in inside) node.Remove();
+        simple.ReplaceWith(inside);
+
+        XElement Run(XElement node) => new(_w + "r", look is null ? null : Plain(look), node);
+    }
+
+    // What is written.
+
+    private int Next()
+    {
+        while (!_ids.Add(_next)) _next++;
+        return _next;
+    }
+
+    private XElement Signed(string name)
+    {
+        var mark = new XElement(_w + name, new XAttribute(_w + "id", Next()), new XAttribute(_w + "author", options.Author));
+        if (options.Time is { } time) mark.Add(new XAttribute(_w + "date", time.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
+        return mark;
+    }
+
+    private XElement Inserted(string text, XElement? look)
+    {
+        var mark = Signed("ins");
+        mark.Add(Spoken(text, look));
+        return mark;
+    }
+
+    private XElement Spoken(string text, XElement? look)
+    {
+        var run = new XElement(_w + "r", look is null ? null : Plain(look));
+        for (int from = 0, at = 0; at <= text.Length; at++)
+        {
+            var name = at == text.Length ? "" : text[at] switch { '\t' => "tab", '\n' => "br", '\u2011' => "noBreakHyphen", '\u00AD' => "softHyphen", _ => null };
+            if (name is null) continue;
+            if (at > from) run.Add(new XElement(_w + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text[from..at]));
+            if (name.Length > 0) run.Add(new XElement(_w + name));
+            from = at + 1;
+        }
+        return run;
+    }
+
+    /// <summary>A look without what says that it has changed.</summary>
+    private XElement Plain(XElement look)
+    {
+        look = new(look);
+        look.Elements().Where(one => one.Name.Namespace == _w && one.Name.LocalName is "rPrChange" or "ins" or "del" or "moveFrom" or "moveTo").Remove();
+        return look;
+    }
+
+    /// <summary>The same with other numbers for its changes, because every number is there once.</summary>
+    private XElement Fresh(XElement look)
+    {
+        foreach (var change in look.Elements(_w + "rPrChange")) change.SetAttributeValue(_w + "id", Next());
+        return look;
+    }
+
+    /// <summary>Says that the end of the paragraph has come or gone.</summary>
+    private void Mark(XElement paragraph, string name)
+    {
+        var look = paragraph.Element(_w + "pPr");
+        if (look is null) paragraph.AddFirst(look = new(_w + "pPr"));
+        var end = look.Element(_w + "rPr");
+        if (end is null)
+        {
+            end = new(_w + "rPr");
+            if (look.Elements().FirstOrDefault(one => one.Name == _w + "sectPr" || one.Name == _w + "pPrChange") is { } last) last.AddBeforeSelf(end);
+            else look.Add(end);
+        }
+        if (end.Element(_w + name) is not null) return;
+        // That it came stands before that it went.
+        if (name == "del" && end.Element(_w + "ins") is { } came) came.AddAfterSelf(Signed(name));
+        else end.AddFirst(Signed(name));
+    }
+
+    /// <summary>A new paragraph.</summary>
+    /// <param name="index">The edit that asks for it.</param>
+    /// <param name="number">The paragraph it stands next to.</param>
+    /// <param name="mark">The mark on its end, if there is one.</param>
+    /// <param name="instead">The paragraph whose look comes back when the changes are refused, if that is not its own.</param>
+    /// <param name="list">The list that has begun with one of those before it.</param>
+    private XElement New(int index, int number, string? mark, XElement? instead, ref (int Like, int Number, int Level)? list)
+    {
+        var edit = (WordEdit.Insert)edits[index];
+        var like = edit.Like ?? number;
+        var model = file.Spots[like - 1].Element;
+        var made = new XElement(_w + "p");
+        var look = Look(model);
+        if (edit.Restarts) list = (like, Begin(model, out var level), level);
+        if (list is { } one && one.Like == like)
+        {
+            look ??= new(_w + "pPr");
+            look.Elements(_w + "numPr").Remove();
+            var order = look.Elements().LastOrDefault(part => part.Name.Namespace == _w && part.Name.LocalName is "pStyle" or "keepNext" or "keepLines" or "pageBreakBefore" or "framePr" or "widowControl");
+            var numbers = new XElement(_w + "numPr", Value("ilvl", one.Level), Value("numId", one.Number));
+            if (order is null) look.AddFirst(numbers);
+            else order.AddAfterSelf(numbers);
+        }
+        if (look is not null) made.Add(look);
+        if (mark is not null) Mark(made, mark);
+        if (instead is not null)
+        {
+            var old = instead.Element(_w + "pPr") is { } its ? new XElement(its) : null;
+            old?.Elements(_w + "pPrChange").Remove();
+            var isSame = XNode.DeepEquals(Bare(look), Bare(old));
+            if (look is null) made.AddFirst(look = new(_w + "pPr"));
+            look.Elements(_w + "rPr").Remove();
+            if (old?.Element(_w + "rPr") is { } end) look.Add(new XElement(end));
+            if (!isSame)
+            {
+                var change = Signed("pPrChange");
+                change.Add(Bare(old));
+                look.Add(change);
+            }
+        }
+        var said = Inserted(Clean(edit.Text), Usual(model));
+        if (edit.Text.Length > 0) made.Add(said);
+        if (edit.Comment is { } comment) Speak(made, edit.Text.Length > 0 ? [said] : [], comment);
+        return made;
+
+        XElement? Look(XElement paragraph)
+        {
+            if (paragraph.Element(_w + "pPr") is not { } its) return null;
+            its = new(its);
+            its.Elements().Where(one => one.Name.Namespace == _w && (one.Name.LocalName is "sectPr" or "pPrChange" or "pageBreakBefore" || one.Name.LocalName == "framePr" && one.Attribute(_w + "dropCap") is not null)).Remove();
+            if (its.Element(_w + "rPr") is { } end) end.ReplaceWith(Plain(end));
+            return its;
+        }
+
+        XElement Bare(XElement? look)
+        {
+            look = look is null ? new(_w + "pPr") : new(look);
+            look.Elements(_w + "rPr").Remove();
+            return look;
+        }
+    }
+
+    private XElement Value(string name, int value) => new(_w + name, new XAttribute(_w + "val", value));
+
+    /// <summary>A list like that of a paragraph, which counts from the beginning.</summary>
+    private int Begin(XElement model, out int level)
+    {
+        (var number, level, var start) = file.Counting.ListOf(model)!.Value;
+        _numbering ??= file.Numbering()!;
+        var all = _numbering.Root.Elements(_w + "num").Concat(_lists).ToList();
+        int Id(XElement one) => int.TryParse((string?)one.Attribute(_w + "numId"), out var id) ? id : 0;
+        var made = new XElement(all.First(one => Id(one) == number));
+        var next = 1;
+        for (var taken = all.Select(Id).ToHashSet(); taken.Contains(next); next++) { }
+        made.Attributes().Where(one => one.Name != _w + "numId" && !one.IsNamespaceDeclaration).Remove();
+        made.SetAttributeValue(_w + "numId", next);
+        var at = $"{level}";
+        var other = made.Elements(_w + "lvlOverride").FirstOrDefault(one => (string?)one.Attribute(_w + "ilvl") == at);
+        if (other is null) made.Add(other = new(_w + "lvlOverride", new XAttribute(_w + "ilvl", at)));
+        other.Elements(_w + "startOverride").Remove();
+        other.AddFirst(Value("startOverride", start));
+        _lists.Add(made);
+        return next;
+    }
+
+    /// <summary>The part with the lists and the new ones behind the others, where Word looks for them.</summary>
+    private byte[] Count(OpenPart part)
+    {
+        var last = part.Root.Elements(_w + "num").Last();
+        var name = $"</{(last.GetPrefixOfNamespace(_w) is { Length: > 0 } prefix ? prefix + ":" : "")}num>";
+        var at = part.Text.LastIndexOf(name, StringComparison.Ordinal);
+        if (at >= 0 && part.Text.IndexOf("<!--", at, StringComparison.Ordinal) < 0) return part.With([(at + name.Length, at + name.Length, string.Concat(_lists.Select(one => OpenPart.Write(one, part.Root))))]);
+        last.AddAfterSelf(_lists);
+        return Whole(part.Root);
+    }
+
+    /// <summary>How most of a paragraph looks, so that a new one is not bold all over because the other begins with a bold word.</summary>
+    private XElement? Usual(XElement model)
+    {
+        var looks = new Dictionary<string, (int Length, XElement? Look)>(StringComparer.Ordinal);
+        var phrase = new Phrase(model, []);
+        foreach (var piece in phrase.Pieces)
+        {
+            if (piece.Kind != Bit.Text || piece.Field >= 0 || piece.Run.Ancestors(_w + "hyperlink").Any()) continue;
+            var look = piece.Run.Element(_w + "rPr") is { } its ? Plain(its) : null;
+            var key = look?.ToString(SaveOptions.DisableFormatting) ?? "";
+            looks[key] = (looks.GetValueOrDefault(key).Length + piece.To - piece.From, look);
+        }
+        if (looks.Count == 0) return model.Element(_w + "pPr")?.Element(_w + "rPr");
+        return looks.OrderByDescending(one => one.Value.Length).ThenBy(one => one.Key, StringComparer.Ordinal).First().Value.Look;
+    }
+
+    // Comments.
+
+    private void Speak(XElement paragraph, HashSet<XElement> about, string text)
+    {
+        var id = Next();
+        _said.Add((id, text));
+        XElement Edge(string name) => new(_w + name, new XAttribute(_w + "id", id));
+        var mark = new XElement(_w + "r", Edge("commentReference"));
+        XElement? first = null, last = null;
+        if (about.Count > 0)
+            foreach (var one in paragraph.Descendants())
+                if (about.Contains(one)) (first, last) = (first ?? one, one);
+        if (first is null || last is null)
+        {
+            paragraph.Add(Edge("commentRangeStart"), Edge("commentRangeEnd"), mark);
+            return;
+        }
+        Outside(first).AddBeforeSelf(Edge("commentRangeStart"));
+        Outside(last).AddAfterSelf(Edge("commentRangeEnd"), mark);
+
+        XElement Outside(XElement one)
+        {
+            while (one.Parent is { } parent && IsMark(parent)) one = parent;
+            return one;
+        }
+    }
+
+    private void Say(OpenPart? there, Dictionary<string, byte[]> made)
+    {
+        const string Type = "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
+        var root = there?.Root ?? new XElement(_w + "comments", new XAttribute(XNamespace.Xmlns + "w", _w.NamespaceName));
+        var all = new List<XElement>();
+        var initials = options.Initials ?? string.Concat(options.Author.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(3).Select(one => one[0]).Where(char.IsLetterOrDigit));
+        foreach (var (id, text) in _said)
+        {
+            var comment = Signed("comment");
+            comment.SetAttributeValue(_w + "id", id);
+            if (initials.Length > 0) comment.Add(new XAttribute(_w + "initials", initials));
+            foreach (var line in Clean(text).Split('\n'))
+            {
+                var paragraph = new XElement(_w + "p");
+                if (!comment.HasElements) paragraph.Add(new XElement(_w + "r", new XElement(_w + "annotationRef")));
+                paragraph.Add(Spoken(line, null));
+                comment.Add(paragraph);
+            }
+            all.Add(comment);
+        }
+        if (there is not null)
+        {
+            made[there.Path] = Add(there, all);
+            return;
+        }
+        foreach (var one in all) root.Add(one);
+        var folder = file.MainPath[..(file.MainPath.LastIndexOf('/') + 1)];
+        var name = "comments.xml";
+        for (var i = 1; file.Zip.Find(folder + name) is not null; i++) name = $"comments{i}.xml";
+        made[folder + name] = Whole(root);
+
+        // Whoever opens the file finds it through the list of what the text refers to, and hears of what kind it is.
+        const string Links = "http://schemas.openxmlformats.org/package/2006/relationships";
+        var links = file.Relations(file.MainPath);
+        var known = links?.Root.Elements().Select(one => (string?)one.Attribute("Id")).ToHashSet() ?? [];
+        var number = 1;
+        while (known.Contains($"rId{number}")) number++;
+        var link = new XElement(XName.Get("Relationship", Links), new XAttribute("Id", $"rId{number}"), new XAttribute("Type", file.Kinds + "comments"), new XAttribute("Target", name));
+        made[WordFile.RelationsOf(file.MainPath)] = links is null ? Whole(new(XName.Get("Relationships", Links), link)) : Add(links, [link]);
+        var types = file.Types;
+        made[types.Path] = Add(types, [new(types.Root.Name.Namespace + "Override", new XAttribute("PartName", "/" + folder + name), new XAttribute("ContentType", Type))]);
+    }
+
+    /// <summary>A file with more elements at its end.</summary>
+    private static byte[] Add(OpenPart part, List<XElement> more)
+    {
+        var end = part.Text.LastIndexOf("</", StringComparison.Ordinal);
+        var name = end < 0 ? "" : part.Text[(end + 2)..].TrimEnd().TrimEnd('>').TrimEnd();
+        if (name[(name.IndexOf(':') + 1)..] == part.Root.Name.LocalName) return part.With([(end, end, string.Concat(more.Select(one => OpenPart.Write(one, part.Root))))]);
+        // It is empty, or something stands behind it.
+        var root = new XElement(part.Root);
+        root.Add(more);
+        return Whole(root);
+    }
+
+    private static byte[] Whole(XElement root) => Encoding.UTF8.GetBytes("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n" + root.ToString(SaveOptions.DisableFormatting));
+}

@@ -1,0 +1,266 @@
+using System.Text;
+using System.Xml.Linq;
+
+namespace Druk.Docx;
+
+/// <summary>What a piece of a run is.</summary>
+internal enum Bit
+{
+    /// <summary>Text that is seen.</summary>
+    Text,
+
+    /// <summary>A picture, the mark of a note or anything else that is no text and that people see.</summary>
+    Thing,
+
+    /// <summary>Something that nobody sees, and that stays when the text around it goes.</summary>
+    Mark,
+
+    /// <summary>A part of a field that is not its result.</summary>
+    Code,
+}
+
+/// <summary>A piece of a run.</summary>
+/// <param name="Run">The run.</param>
+/// <param name="Node">The element in it.</param>
+/// <param name="From">Where it begins in the text of the paragraph.</param>
+/// <param name="To">Where it ends there.</param>
+/// <param name="Kind">What it is.</param>
+/// <param name="Field">Which field of the paragraph it belongs to, or -1.</param>
+/// <param name="Lock">Why it cannot be changed, if it cannot.</param>
+internal readonly record struct Piece(XElement Run, XElement Node, int From, int To, Bit Kind, int Field, string? Lock);
+
+/// <summary>A field, such as a reference or a date: Word writes its text anew whenever it likes.</summary>
+/// <param name="Simple">The element, for a field that is one.</param>
+internal sealed class Field(XElement? Simple)
+{
+    public XElement? Element { get; } = Simple;
+
+    public StringBuilder Code { get; } = new();
+
+    public int From { get; set; }
+
+    public int To { get; set; }
+
+    /// <summary>Whether its text is changed only together with it. What a link shows and what somebody has typed into a form stays as it is written.</summary>
+    public bool IsWhole => Code.ToString().AsSpan().Trim() is var code && !code.StartsWith("HYPERLINK", StringComparison.OrdinalIgnoreCase) && !code.StartsWith("FORMTEXT", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>The text of one paragraph and what every piece of it was made from.</summary>
+internal sealed class Phrase
+{
+    private readonly StringBuilder _text = new(), _before = new();
+    private readonly XNamespace _w;
+    private readonly List<(Field Field, bool Result)> _open = [];
+    private int _within;
+    private string? _lock;
+    private (string? Author, DateTime? Time)? _came, _went;
+
+    /// <param name="paragraph">The paragraph.</param>
+    /// <param name="open">For the fields that began in a paragraph before it, whether their result has begun.</param>
+    public Phrase(XElement paragraph, IReadOnlyList<bool> open)
+    {
+        _w = paragraph.Name.Namespace;
+        foreach (var result in open) _open.Add((new(null), result));
+        _within = open.Count;
+        IsInField = open.Count > 0;
+        Read(paragraph, 0);
+        for (var i = 0; i < Fields.Count; i++) if (_open.Exists(one => one.Field == Fields[i])) IsInField = true;
+        Open = _open.Count == 0 ? [] : [.. _open.Select(one => one.Result)];
+        (Text, Before) = (_text.ToString(), _before.ToString());
+    }
+
+    public string Text { get; }
+
+    public string Before { get; }
+
+    public List<Piece> Pieces { get; } = [];
+
+    public List<Field> Fields { get; } = [];
+
+    /// <summary>Whether it is a part of a field that goes over several paragraphs, such as a table of contents.</summary>
+    public bool IsInField { get; }
+
+    /// <summary>For the fields that go on after it, whether their result has begun.</summary>
+    public IReadOnlyList<bool> Open { get; }
+
+    /// <summary>What came and went in it.</summary>
+    public List<(ChangeKind Kind, StringBuilder Text, string? Author, DateTime? Time)> Changes { get; } = [];
+
+    /// <summary>Where comments begin and end.</summary>
+    public List<(string Id, int At, bool Begins)> Comments { get; } = [];
+
+    /// <summary>Whether it has a formula that is no text of Word.</summary>
+    public bool HasFormula { get; private set; }
+
+    private bool IsSeen => _open.TrueForAll(one => one.Result);
+
+    private void Read(XElement parent, int depth)
+    {
+        foreach (var one in parent.Elements())
+        {
+            if (one.Name.Namespace != _w)
+            {
+                if (one.Name.LocalName is "oMath" or "oMathPara") HasFormula = true;
+                continue;
+            }
+            switch (one.Name.LocalName)
+            {
+                case "r":
+                    Run(one);
+                    break;
+                case "ins" or "moveTo":
+                    var came = _came;
+                    _came = Signed(one);
+                    Read(one, depth + 1);
+                    _came = came;
+                    break;
+                case "del" or "moveFrom":
+                    var went = _went;
+                    _went = Signed(one);
+                    Read(one, depth + 1);
+                    _went = went;
+                    break;
+                case "fldSimple":
+                    var simple = new Field(one) { From = _text.Length };
+                    simple.Code.Append((string?)one.Attribute(_w + "instr"));
+                    if (_open.Count == 0) Fields.Add(simple);
+                    _open.Add((simple, true));
+                    Read(one, depth + 1);
+                    _open.Remove((simple, true));
+                    simple.To = _text.Length;
+                    break;
+                case "sdt":
+                    var before = _lock;
+                    _lock ??= LockOf(one);
+                    if (one.Element(_w + "sdtContent") is { } content) Read(content, depth + 1);
+                    _lock = before;
+                    break;
+                case "hyperlink" or "smartTag" or "customXml" or "dir" or "bdo":
+                    Read(one, depth + 1);
+                    break;
+                case "commentRangeStart" or "commentRangeEnd" when (string?)one.Attribute(_w + "id") is { } id:
+                    Comments.Add((id, _text.Length, one.Name.LocalName == "commentRangeStart"));
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Why nobody may write into a content control, if nobody may.</summary>
+    public static string? LockOf(XElement control)
+    {
+        var w = control.Name.Namespace;
+        if (control.Element(w + "sdtPr") is not { } says) return null;
+        if ((string?)says.Element(w + "lock")?.Attribute(w + "val") is "contentLocked" or "sdtContentLocked") return "It is locked by whoever made the file.";
+        if (says.Element(w + "dataBinding") is not null) return "Word takes this text from the data of the file, and would write the old one again.";
+        return says.Elements().Any(one => one.Name.LocalName is "dropDownList" or "comboBox" or "date" or "checkbox" or "picture" or "citation") ? "It is a field to choose from, such as a date or a list." : null;
+    }
+
+    private (string?, DateTime?) Signed(XElement change) => ((string?)change.Attribute(_w + "author"), WordFile.Time((string?)change.Attribute(_w + "date")));
+
+    private void Run(XElement run)
+    {
+        foreach (var node in run.Elements())
+        {
+            if (node.Name.Namespace != _w)
+            {
+                Add(run, node, Bit.Thing); // such as a drawing with another one for older programs
+                continue;
+            }
+            switch (node.Name.LocalName)
+            {
+                case "rPr":
+                    break;
+                case "t" or "delText":
+                    Say(run, node, Written(node));
+                    break;
+                case "tab" or "ptab":
+                    Say(run, node, "\t");
+                    break;
+                case "br" when (string?)node.Attribute(_w + "type") is null or "textWrapping":
+                case "cr":
+                    Say(run, node, "\n");
+                    break;
+                case "noBreakHyphen":
+                    Say(run, node, "\u2011");
+                    break;
+                case "softHyphen":
+                    Say(run, node, "\u00AD");
+                    break;
+                case "fldChar":
+                    switch ((string?)node.Attribute(_w + "fldCharType"))
+                    {
+                        case "begin":
+                            var field = new Field(null) { From = _text.Length };
+                            if (_open.Count == 0) Fields.Add(field);
+                            _open.Add((field, false));
+                            Add(run, node, Bit.Code);
+                            break;
+                        case "separate":
+                            if (_open.Count > 0) _open[^1] = (_open[^1].Field, true);
+                            Add(run, node, Bit.Code);
+                            break;
+                        default:
+                            Add(run, node, Bit.Code);
+                            if (_open.Count == 0) break;
+                            _open[^1].Field.To = _text.Length;
+                            _open.RemoveAt(_open.Count - 1);
+                            break;
+                    }
+                    break;
+                case "instrText" or "delInstrText":
+                    if (_open.Count > 0) _open[^1].Field.Code.Append(node.Value);
+                    Add(run, node, Bit.Code);
+                    break;
+                case "lastRenderedPageBreak" or "commentReference" or "annotationRef" or "footnoteRef" or "endnoteRef" or "separator" or "continuationSeparator":
+                    Add(run, node, Bit.Mark);
+                    break;
+                default:
+                    Add(run, node, Bit.Thing);
+                    break;
+            }
+        }
+    }
+
+    // Word leaves out spaces at the ends unless it is told to keep them, and takes the end of a line for a space.
+    private static string Written(XElement node)
+    {
+        var text = node.Value;
+        if ((string?)node.Attribute(XNamespace.Xml + "space") != "preserve") text = text.Trim(' ', '\t', '\r', '\n');
+        return text.AsSpan().ContainsAny('\t', '\r', '\n') ? text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ') : text;
+    }
+
+    private void Say(XElement run, XElement node, string text)
+    {
+        if (!IsSeen)
+        {
+            Add(run, node, Bit.Code);
+            return;
+        }
+        if (_went is null)
+        {
+            Pieces.Add(new(run, node, _text.Length, _text.Length + text.Length, Bit.Text, FieldNow, _lock));
+            _text.Append(text);
+        }
+        if (_came is null) _before.Append(text);
+        if (_went is { } went) Tell(ChangeKind.Deleted, text, went);
+        else if (_came is { } came) Tell(ChangeKind.Inserted, text, came);
+    }
+
+    // What stands side by side, by the same hand and at the same time, is one change.
+    private void Tell(ChangeKind kind, string text, (string? Author, DateTime? Time) who)
+    {
+        var from = kind == ChangeKind.Inserted ? _text.Length - text.Length : _text.Length;
+        if (Changes.Count == 0 || from != _end || (Changes[^1].Kind, Changes[^1].Author, Changes[^1].Time) != (kind, who.Author, who.Time)) Changes.Add((kind, new(), who.Author, who.Time));
+        Changes[^1].Text.Append(text);
+        _end = _text.Length;
+    }
+
+    private int _end = -1; // of the last change
+
+    private int FieldNow => _open.Count > _within ? Fields.Count - 1 : -1;
+
+    private void Add(XElement run, XElement node, Bit kind)
+    {
+        if (_went is null) Pieces.Add(new(run, node, _text.Length, _text.Length, kind, FieldNow, _lock));
+    }
+}

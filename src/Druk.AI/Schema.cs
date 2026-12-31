@@ -346,6 +346,89 @@ internal static class Schema
         """;
 
     /// <summary>The same for changes to a document that is there already.</summary>
+    /// <summary>The schema of changes to a Word file, by the same rules.</summary>
+    public const string Word = """
+        {
+          "type": "object",
+          "description": "Changes to a Word file. You were given its text with a number before every paragraph. All numbers here mean those, whatever else changes. People see every change in Word and accept or refuse it.",
+          "properties": {
+            "edits": {
+              "type": "array",
+              "description": "The changes and comments. Empty when there is nothing to change or to say.",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "description": "Puts some words of a paragraph into other ones. The best choice whenever a sentence, a name, a date or a number changes.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["words"] },
+                      "paragraph": { "type": "integer", "description": "The number of the paragraph." },
+                      "old": { "type": "string", "description": "The words as they stand there, letter by letter, and so many of them that they stand in the paragraph only once." },
+                      "new": { "type": "string", "description": "What comes in their place. Empty to take them out." },
+                      "comment": { "type": "string", "description": "A comment next to the change for those who read it, such as why it is needed. Empty for none." }
+                    },
+                    "required": ["type", "paragraph", "old", "new", "comment"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "Gives a paragraph a new text. Only the words that differ are shown as changed. Also for writing into an empty cell of a table.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["text"] },
+                      "paragraph": { "type": "integer" },
+                      "text": { "type": "string", "description": "The whole text, without the number that Word writes before it." },
+                      "comment": { "type": "string" }
+                    },
+                    "required": ["type", "paragraph", "text", "comment"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "Takes a whole paragraph out.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["delete"] },
+                      "paragraph": { "type": "integer" },
+                      "comment": { "type": "string" }
+                    },
+                    "required": ["type", "paragraph", "comment"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "Puts one new paragraph in. For several, give several of these with the same number: they stand in the order of this list.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["insert"] },
+                      "paragraph": { "type": "integer", "description": "The number of the paragraph it stands next to." },
+                      "place": { "type": "string", "enum": ["after", "before"] },
+                      "like": { "type": "integer", "description": "The number of a paragraph that looks and is numbered as the new one shall be, for example another clause of the same level. 0 for the one it stands next to." },
+                      "restart": { "type": "boolean", "description": "true when the new paragraph begins a list of its own that counts from the start, such as the first point of a new section. The new ones behind it with the same like go on with it. Otherwise false, and it goes on with the list of the paragraph it is like." },
+                      "text": { "type": "string", "description": "Only the text, without the number that Word writes before it and without any marks for headings." },
+                      "comment": { "type": "string" }
+                    },
+                    "required": ["type", "paragraph", "place", "like", "restart", "text", "comment"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "Only a comment, and nothing changes: a question, a risk, an answer to somebody's comment.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["comment"] },
+                      "paragraph": { "type": "integer" },
+                      "quote": { "type": "string", "description": "The words it is about, letter by letter. Empty for the whole paragraph." },
+                      "text": { "type": "string" }
+                    },
+                    "required": ["type", "paragraph", "quote", "text"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": ["edits"],
+          "additionalProperties": false
+        }
+        """;
+
     public const string Edits = """
         {
           "type": "object",

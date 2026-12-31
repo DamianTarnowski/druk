@@ -480,6 +480,40 @@ internal sealed class Comparer
         return _notes[after] = made;
     }
 
+    /// <summary>For texts that are not in a document of Druk.</summary>
+    public Comparer() : this(new() { Font = null!, Body = [] }, new() { Font = null!, Body = [] }, null, null)
+    {
+    }
+
+    /// <summary>What two texts have in common and what not, by their characters.</summary>
+    public List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Texts(string before, string after, bool verbatim = false)
+    {
+        var (old, now) = (Atoms(before, verbatim, out var olds), Atoms(after, verbatim, out var news));
+        return Tidy(old, now, Runs(old, now)).ConvertAll(run => (run.Same, olds[run.Old], olds[run.OldEnd], news[run.New], news[run.NewEnd]));
+
+        // Every token, and where it begins; at the end also where the last one ends.
+        static List<Atom> Atoms(string text, bool verbatim, out List<int> starts)
+        {
+            var (atoms, source) = (new List<Atom>(), new Text(""));
+            starts = [0];
+            for (var from = 0; from < text.Length; from = starts[^1])
+            {
+                starts.Add(Tokens.End(text, from));
+                var said = text[from..starts[^1]];
+                atoms.Add(new(verbatim ? said : Tokens.Plain(said), source, said, null));
+            }
+            return atoms;
+        }
+    }
+
+    /// <summary>Which of the old texts goes with which of the new, in the order they are shown in. One without a counterpart has -1 on the other side.</summary>
+    public List<(int Old, int New)> Texts(IReadOnlyList<(string Kind, string Text)> before, IReadOnlyList<(string Kind, string Text)> after)
+    {
+        return Match(Read(before, _before), Read(after, _after));
+
+        static Print[] Read(IReadOnlyList<(string Kind, string Text)> texts, Prints prints) => [.. texts.Select(text => prints.Of(new Paragraph(text.Text)) with { Kind = text.Kind })];
+    }
+
     /// <summary>What two texts have in common, as long as it can be: words count for more than what stands between them.</summary>
     private List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Runs(List<Atom> old, List<Atom> now)
     {

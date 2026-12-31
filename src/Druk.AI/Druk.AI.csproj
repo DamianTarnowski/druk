@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../Druk/Druk.csproj" />
     <ProjectReference Include="../Druk.Charts/Druk.Charts.csproj" />
+    <ProjectReference Include="../Druk.Docx/Druk.Docx.csproj" />
     <ProjectReference Include="../Druk.Markdown/Druk.Markdown.csproj" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />

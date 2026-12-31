@@ -1,0 +1,138 @@
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace Druk.Docx;
+
+/// <summary>
+/// An XML file of a Word file that somebody else has made: the text as it stands there, the elements in it, and where in the text every paragraph is. Only paragraphs that
+/// change are written anew, and all around them stays letter by letter.
+/// </summary>
+internal sealed class OpenPart
+{
+    private const int Longest = 100_000_000, Deepest = 400;
+
+    private readonly byte[] _mark; // of the byte order, if there is one
+    private readonly Encoding _encoding;
+    private readonly Dictionary<XElement, (int From, int To)> _places = [];
+
+    /// <param name="path">Its name in the archive.</param>
+    /// <param name="bytes">What is in it.</param>
+    /// <param name="paragraphs">Whether anybody asks for <see cref="Place"/>.</param>
+    public OpenPart(string path, byte[] bytes, bool paragraphs = false)
+    {
+        Path = path;
+        // Word files are in UTF-8 or UTF-16 and in nothing else (ISO/IEC 29500-2).
+        (_encoding, _mark) = bytes switch
+        {
+            [0xEF, 0xBB, 0xBF, ..] => (new UTF8Encoding(false, true), bytes[..3]),
+            [0xFF, 0xFE, ..] => (new UnicodeEncoding(false, false, true), bytes[..2]),
+            [0xFE, 0xFF, ..] => (new UnicodeEncoding(true, false, true), bytes[..2]),
+            [(byte)'<', 0, ..] => (new UnicodeEncoding(false, false, true), []),
+            [0, (byte)'<', ..] => (new UnicodeEncoding(true, false, true), []),
+            _ => ((Encoding)new UTF8Encoding(false, true), (byte[])[]),
+        };
+        try
+        {
+            Text = _encoding.GetString(bytes.AsSpan(_mark.Length));
+            var places = Walk(paragraphs);
+            using var reader = Reader();
+            Root = XElement.Load(reader, LoadOptions.PreserveWhitespace);
+            if (places is null) return;
+            var at = 0;
+            foreach (var paragraph in Root.Descendants().Where(one => one.Name.LocalName == "p")) _places[paragraph] = places[at++];
+        }
+        catch (Exception problem) when (problem is XmlException or DecoderFallbackException)
+        {
+            throw new UnreadableException(WordRejection.Damaged, $"'{path}' in the file is damaged: {problem.Message}");
+        }
+    }
+
+    public string Path { get; }
+
+    /// <summary>All of it, without the mark of the byte order.</summary>
+    public string Text { get; }
+
+    public XElement Root { get; }
+
+    private XmlReader Reader() => XmlReader.Create(new StringReader(Text), new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = Longest });
+
+    /// <summary>Where a paragraph stands in <see cref="Text"/>.</summary>
+    public (int From, int To) Place(XElement paragraph) => _places[paragraph];
+
+    /// <summary>Goes through it once before anything is made of it, because what stands in one another very deeply would be too much for whoever walks through it.</summary>
+    private List<(int From, int To)>? Walk(bool paragraphs)
+    {
+        using var reader = Reader();
+        var lines = (IXmlLineInfo)reader;
+        var (starts, places, open) = (paragraphs ? Lines() : null, paragraphs ? new List<(int From, int To)>() : null, new Stack<int>());
+        while (reader.Read())
+        {
+            if (reader.Depth > Deepest) throw new UnreadableException(WordRejection.Damaged, $"In '{Path}' over {Deepest} elements stand in one another.");
+            if (places is null || reader.NodeType is not (XmlNodeType.Element or XmlNodeType.EndElement) || reader.LocalName != "p") continue;
+            var name = starts![lines.LineNumber - 1] + lines.LinePosition - 1;
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                if (name < 1 || Text[name - 1] != '<') throw Lost();
+                if (!reader.IsEmptyElement) open.Push(places.Count);
+                places.Add((name - 1, reader.IsEmptyElement ? End(name) : 0));
+            }
+            else
+            {
+                if (name < 2 || Text[name - 1] != '/' || Text[name - 2] != '<') throw Lost();
+                var place = open.Pop();
+                places[place] = (places[place].From, End(name));
+            }
+        }
+        return places;
+
+        UnreadableException Lost() => new(WordRejection.Damaged, $"'{Path}' in the file is written in a way that cannot be followed.");
+
+        // Behind the bracket that ends a tag. In the value of an attribute there may be others.
+        int End(int at)
+        {
+            for (var quote = '\0'; ; at++)
+                if (quote != 0) quote = Text[at] == quote ? '\0' : quote;
+                else if (Text[at] is '"' or '\'') quote = Text[at];
+                else if (Text[at] == '>') return at + 1;
+        }
+
+        List<int> Lines()
+        {
+            List<int> starts = [0];
+            for (var i = 0; i < Text.Length; i++)
+                if (Text[i] == '\n' || Text[i] == '\r' && (i + 1 == Text.Length || Text[i + 1] != '\n')) starts.Add(i + 1);
+            return starts;
+        }
+    }
+
+    /// <summary>The whole file with other text in some places.</summary>
+    /// <param name="others">The places, in any order, none in another one, and what comes there. At a place without a length it is put in.</param>
+    public byte[] With(IEnumerable<(int From, int To, string Text)> others)
+    {
+        var made = new StringBuilder(Text.Length + 1024);
+        var at = 0;
+        foreach (var (from, to, text) in others.OrderBy(one => one.From).ThenBy(one => one.To))
+        {
+            made.Append(Text, at, from - at).Append(text);
+            at = to;
+        }
+        made.Append(Text, at, Text.Length - at);
+        return [.. _mark, .. _encoding.GetBytes(made.ToString())];
+    }
+
+    /// <summary>An element as it is written at this place, where the names of the vocabularies are known already.</summary>
+    public static string Write(XElement element, XElement around)
+    {
+        // What stands around it says which vocabularies there are, so it is written inside of an element that says the same.
+        var frame = new XElement("x");
+        foreach (var name in around.AncestorsAndSelf().Reverse().SelectMany(one => one.Attributes()).Where(one => one.IsNamespaceDeclaration)) frame.SetAttributeValue(name.Name, name.Value);
+        if (frame.Attribute("xmlns") is not null) frame.Name = XName.Get("x", frame.Attribute("xmlns")!.Value);
+        frame.Add(element);
+        var made = new StringBuilder();
+        using (var writer = XmlWriter.Create(made, new() { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize, NewLineChars = "\n", NamespaceHandling = NamespaceHandling.OmitDuplicates, CheckCharacters = true }))
+            frame.WriteTo(writer);
+        var text = made.ToString();
+        return text[(text.IndexOf('>') + 1)..text.LastIndexOf("</", StringComparison.Ordinal)];
+    }
+}

@@ -20,6 +20,16 @@ internal static class Words
     /// <summary>Whether the character is one for XML and one that can be seen. Ends of lines and tabs are not.</summary>
     public static bool IsAllowed(Rune rune) => !Rune.IsControl(rune) && (rune.Utf16SequenceLength == 2 || XmlConvert.IsXmlChar((char)rune.Value));
 
+    /// <summary>Whether all of a text can stand in a file as it is. Ends of lines and tabs can.</summary>
+    public static bool IsPlain(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+            if (text[i] is '\n' or '\r' or '\t') continue;
+            else if (!Rune.TryGetRuneAt(text, i, out var rune) || !IsAllowed(rune)) return false;
+            else i += rune.Utf16SequenceLength - 1;
+        return true;
+    }
+
     /// <summary>A language as Word writes them (BCP 47), or null when it is not one. Word wants to know the country as well.</summary>
     public static string? Language(string language)
     {

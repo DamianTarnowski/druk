@@ -1,0 +1,182 @@
+using System.Globalization;
+using System.Text;
+using System.Xml.Linq;
+
+namespace Druk.Docx;
+
+/// <summary>
+/// The styles and numbers of a Word file, as far as somebody needs them who reads its text: which paragraphs are headings, and what Word writes before a paragraph by itself, such
+/// as "§ 3" or "2)" (ISO/IEC 29500-1, 17.9). That stands nowhere in the text, and a contract speaks of nothing else.
+/// </summary>
+internal sealed class Counting
+{
+    private const int Levels = 9, Longest = 200;
+
+    private sealed record Level(int Start, string Format, string Text, int? Restart, bool Plain, string? Style);
+
+    private sealed class Counts
+    {
+        public int?[] Now { get; } = new int?[Levels];
+    }
+
+    private sealed record Kind(Level?[] Levels, Counts Counts);
+
+    private sealed record Number(Kind Kind, Level?[] Own, int?[] Starts);
+
+    private sealed record Style(string? Under, int? Number, int? Level, int? Outline, bool? Hides);
+
+    private readonly Dictionary<string, Style> _styles = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, Number> _numbers = [];
+    private readonly HashSet<(int Number, int Level)> _begun = [];
+    private readonly string? _usual;
+
+    public Counting(XElement? styles, XElement? numbers)
+    {
+        if (styles is not null)
+        {
+            var w = styles.Name.Namespace;
+            foreach (var style in styles.Elements(w + "style"))
+            {
+                if ((string?)style.Attribute(w + "styleId") is not { } id) continue;
+                var look = style.Element(w + "pPr");
+                var number = look?.Element(w + "numPr");
+                _styles.TryAdd(id, new((string?)style.Element(w + "basedOn")?.Attribute(w + "val"), Whole(number?.Element(w + "numId")), Whole(number?.Element(w + "ilvl")), Whole(look?.Element(w + "outlineLvl")), Hides(style.Element(w + "rPr"))));
+                if ((string?)style.Attribute(w + "type") == "paragraph" && IsOn((string?)style.Attribute(w + "default"))) _usual ??= id;
+            }
+        }
+        if (numbers is null) return;
+        var n = numbers.Name.Namespace;
+        var kinds = new Dictionary<int, (Kind Kind, string? Link)>();
+        foreach (var kind in numbers.Elements(n + "abstractNum"))
+            if (Whole(kind.Attribute(n + "abstractNumId")) is { } id)
+                kinds.TryAdd(id, (new(Read(kind), new()), (string?)kind.Element(n + "numStyleLink")?.Attribute(n + "val")));
+        var made = new Dictionary<int, XElement>();
+        foreach (var number in numbers.Elements(n + "num")) if (Whole(number.Attribute(n + "numId")) is { } id) made.TryAdd(id, number);
+        foreach (var (id, number) in made)
+        {
+            var kind = Of(number, 0);
+            if (kind is null) continue;
+            var (own, starts) = (new Level?[Levels], new int?[Levels]);
+            foreach (var other in number.Elements(n + "lvlOverride"))
+            {
+                if (Whole(other.Attribute(n + "ilvl")) is not (>= 0 and < Levels and var level)) continue;
+                starts[level] = Whole(other.Element(n + "startOverride"));
+                if (other.Element(n + "lvl") is { } its) own[level] = Counting.Read(its, n);
+            }
+            _numbers[id] = new(kind, own, starts);
+        }
+
+        // Some kinds of lists only name a style, whose list they are.
+        Kind? Of(XElement number, int depth)
+        {
+            if (Whole(number.Element(n + "abstractNumId")) is not { } id || !kinds.TryGetValue(id, out var found)) return null;
+            return found.Link is { } link && depth < 5 && _styles.GetValueOrDefault(link)?.Number is { } other && made.TryGetValue(other, out var its) ? Of(its, depth + 1) ?? found.Kind : found.Kind;
+        }
+
+        Level?[] Read(XElement kind)
+        {
+            var levels = new Level?[Levels];
+            foreach (var level in kind.Elements(n + "lvl")) if (Whole(level.Attribute(n + "ilvl")) is >= 0 and < Levels and var at) levels[at] ??= Counting.Read(level, n);
+            return levels;
+        }
+    }
+
+    private static Level Read(XElement level, XNamespace n) => new(Whole(level.Element(n + "start")) ?? 0, (string?)level.Element(n + "numFmt")?.Attribute(n + "val") ?? "decimal",
+        (string?)level.Element(n + "lvlText")?.Attribute(n + "val") ?? "", Whole(level.Element(n + "lvlRestart")), level.Element(n + "isLgl") is { } plain && IsOn((string?)plain.Attribute(n + "val") ?? "1"),
+        (string?)level.Element(n + "pStyle")?.Attribute(n + "val"));
+
+    private static bool? Hides(XElement? look) => look?.Element(look.Name.Namespace + "vanish") is { } said ? IsOn((string?)said.Attribute(said.Name.Namespace + "val") ?? "1") : null;
+
+    /// <summary>Whether Word hides the text of a run, by what is said of it itself or by a style.</summary>
+    public bool IsHidden(XElement run, XElement? paragraph)
+    {
+        var w = run.Name.Namespace;
+        return Hides(run.Element(w + "rPr")) ?? In((string?)run.Element(w + "rPr")?.Element(w + "rStyle")?.Attribute(w + "val")) ?? In((string?)paragraph?.Element(w + "pStyle")?.Attribute(w + "val") ?? _usual) ?? false;
+
+        bool? In(string? id)
+        {
+            for (var depth = 0; id is not null && depth < 50 && _styles.TryGetValue(id, out var style); depth++, id = style.Under) if (style.Hides is { } hides) return hides;
+            return null;
+        }
+    }
+
+    private static bool IsOn(string? value) => value is "1" or "true" or "on";
+
+    private static int? Whole(XElement? element) => element is null ? null : Whole(element.Attribute(element.Name.Namespace + "val"));
+
+    private static int? Whole(XAttribute? value) => int.TryParse(value?.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ? number : null;
+
+    /// <summary>What a paragraph is, by what it says itself and by its style: the level of a heading or 0, and what stands before it. Every paragraph is asked for once and in its order.</summary>
+    /// <param name="paragraph">The paragraph.</param>
+    /// <param name="isSeen">Whether Word shows it. One that it does not show has no number, and the next one does not feel it.</param>
+    public (int Heading, string? Label) Next(XElement paragraph, bool isSeen)
+    {
+        var (heading, number, level) = Of(paragraph);
+        return (heading, isSeen && number is { } its ? Count(its, _numbers[its], level) : null);
+    }
+
+    private (int Heading, int? Number, int Level) Of(XElement paragraph)
+    {
+        var w = paragraph.Name.Namespace;
+        var look = paragraph.Element(w + "pPr");
+        int? outline = Whole(look?.Element(w + "outlineLvl")), number = Whole(look?.Element(w + "numPr")?.Element(w + "numId")), level = Whole(look?.Element(w + "numPr")?.Element(w + "ilvl"));
+        var id = (string?)look?.Element(w + "pStyle")?.Attribute(w + "val");
+        if (id is null || !_styles.ContainsKey(id)) id = _usual;
+        var own = id;
+        for (var depth = 0; id is not null && depth < 50 && _styles.TryGetValue(id, out var style); depth++, id = style.Under)
+        {
+            outline ??= style.Outline;
+            number ??= style.Number; // which list it is and which level may come from two styles
+            level ??= style.Level;
+        }
+        var heading = outline is >= 0 and < Levels ? outline.Value + 1 : 0;
+        if (number is not (> 0 and var its) || !_numbers.TryGetValue(its, out var list)) return (heading, null, 0);
+        // A level may name the style that belongs to it.
+        if (level is null && own is not null && Array.FindIndex(list.Kind.Levels, one => one?.Style == own) is >= 0 and var named) level = named;
+        return (heading, its, Math.Clamp(level ?? 0, 0, Levels - 1));
+    }
+
+    /// <summary>The list a paragraph belongs to, if it does, with its level there and the number with which that begins.</summary>
+    public (int Number, int Level, int Start)? ListOf(XElement paragraph) => Of(paragraph) is (_, { } number, var level) && _numbers[number] is var list && (list.Own[level] ?? list.Kind.Levels[level]) is { } its && its.Format != "bullet" ? (number, level, its.Start) : null;
+
+    private string? Count(int number, Number list, int level)
+    {
+        if (Of(level) is not { } its) return null;
+        var now = list.Kind.Counts.Now;
+        // A list that starts with a number of its own does so once, and goes on afterwards.
+        for (var i = 0; i <= level; i++) if (list.Starts[i] is { } start && _begun.Add((number, i))) now[i] = i == level ? start - 1 : start;
+        now[level] = now[level] is { } last ? last == int.MaxValue ? last : last + 1 : its.Start;
+        for (var i = 0; i < level; i++) now[i] ??= Of(i)?.Start ?? 1;
+        for (var i = level + 1; i < Levels; i++) if (Of(i) is not { Restart: { } after } || after != 0 && level < after) now[i] = null;
+        if (its.Format == "bullet") return its.Text.Length == 0 ? null : its.Text.EnumerateRunes().All(rune => rune.Value is >= 0xE000 and <= 0xF8FF) ? "•" : its.Text;
+        var text = new StringBuilder();
+        for (var i = 0; i < its.Text.Length && text.Length < Longest; i++)
+            if (its.Text[i] == '%' && i + 1 < its.Text.Length && its.Text[i + 1] is >= '1' and <= '9' and var digit)
+            {
+                i++;
+                var other = digit - '1';
+                if (other <= level) text.Append(Write(now[other] ?? 0, Of(other)?.Format is { } format && (!its.Plain || format == "decimalZero") ? format : "decimal"));
+            }
+            else text.Append(its.Text[i]);
+        return text.ToString().Trim() is { Length: > 0 } label ? label : null;
+
+        Level? Of(int at) => list.Own[at] ?? list.Kind.Levels[at];
+    }
+
+    /// <summary>A number as Word writes it. Kinds of numbers that Druk does not know, most of them of Asian languages, are written with digits.</summary>
+    private static string Write(int number, string format) => format switch
+    {
+        "none" => "",
+        "decimalZero" => number is >= 0 and < 10 ? $"0{number}" : Digits(number),
+        "lowerLetter" => Letters(number, 'a'),
+        "upperLetter" => Letters(number, 'A'),
+        "lowerRoman" => Marks.Write("lowerRoman", number) ?? Digits(number),
+        "upperRoman" => Marks.Write("upperRoman", number) ?? Digits(number),
+        _ => Digits(number),
+    };
+
+    private static string Digits(int number) => number.ToString(CultureInfo.InvariantCulture);
+
+    // After z comes aa, and then bb.
+    private static string Letters(int number, char first) => number is < 1 or > 780 ? Digits(number) : new((char)(first + (number - 1) % 26), (number - 1) / 26 + 1);
+}
