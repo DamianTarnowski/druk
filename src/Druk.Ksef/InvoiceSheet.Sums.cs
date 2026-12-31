@@ -52,6 +52,12 @@ internal sealed partial class InvoiceSheet
             HeaderStyle = new() { Bold = true }, HeaderLine = new(0.5, Thin), Style = new() { Size = 8 }, Padding = new(4, 2.5), Rows = rows,
         };
 
+        if (_notes.Count > 0)
+        {
+            var notes = new Paragraph(string.Join(" · ", _notes.Select(note => $"{note.Code.Replace(' ', Nbsp)}{Nbsp}– {note.Meaning}"))) { Style = Fine };
+            left = rows.Count == 0 ? notes : new Column(left, notes) { Gap = 5 };
+        }
+
         var sums = new List<TableRow>();
         void Tell(string label, string? value)
         {
@@ -124,7 +130,7 @@ internal sealed partial class InvoiceSheet
     /// <summary>Small sections in two columns, each where there is more room, and large ones across the page. A row moves to the next page as a whole, so it is never high.</summary>
     private void Side(List<Block> body, IReadOnlyList<Part> parts)
     {
-        const int Most = 22, Stacked = 16;
+        const int Most = 22, Stacked = 26;
         Column Set(Part part) => new([Section(part.Title), .. part.Lines, .. part.Facts.Count > 0 ? new Block[] { Facts(part.Facts) } : []]) { Gap = 3 };
         List<Block> left = [], right = [];
         int lefts = 0, rights = 0;
@@ -189,7 +195,7 @@ internal sealed partial class InvoiceSheet
             }
         if (In(pay, "Skonto") is { } early) Fact(facts, Say("Skonto", "Early payment discount"), string.Join(" – ", new[] { Take(early, "WysokoscSkonta"), Take(early, "WarunkiSkonta") }.OfType<string>()));
         if (Take(pay, "LinkDoPlatnosci") is { } link) Fact(facts, Say("Link do płatności", "Link for payment"), Linked(link));
-        Fact(facts, Say("Identyfikator płatności KSeF", "KSeF payment ID"), Take(pay, "IPKSeF"));
+        Fact(facts, Say("ID płatności KSeF", "KSeF payment ID"), Take(pay, "IPKSeF"));
         return new(title, facts, []);
     }
 

@@ -12,6 +12,9 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
 {
     protected const char Nbsp = '\u00A0';
     protected static readonly Colour Grey = Colour.Grey(95), Pale = Colour.Grey(246), Thin = Colour.Grey(210);
+    /// <summary>What stands before a value of 9 points. The line is as much higher as it takes for both to stand on one line.</summary>
+    private static readonly TextStyle Label = new() { Size = 8, Colour = Grey, LineHeight = 1.37 };
+
     protected static readonly TextStyle Quiet = new() { Size = 8, Colour = Grey }, Fine = new() { Size = 7, Colour = Grey };
 
     private readonly bool[] _shown = new bool[done.Count];
@@ -47,7 +50,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         Author = Author,
         Language = look.Language == KsefLanguage.English ? "en" : "pl",
         Style = new() { Size = 9 },
-        Gap = 13,
+        Gap = 12,
         Body = Blocks(),
         Attachments = look.AttachXml ? [new(FileName, "text/xml", done.Xml) { Role = AttachmentRole.Source, Description = $"{Title} {Number}" }] : [],
         Page = Page,
@@ -55,7 +58,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
 
     protected PageSetup Page => new()
     {
-        Margins = Units.Mm(16),
+        Margins = new(Units.Mm(16), Units.Mm(14), Units.Mm(16), Units.Mm(12)),
         Footer = new Row(
             new Paragraph(Author is null ? $"{Title} {Number}" : $"{Title} {Number} · {Author}") { Style = Fine, MaxLines = 1 },
             new RowItem(new Paragraph(Say("Strona", "Page") + " ", new PageNumber(), "/", new PageCount()) { Align = Align.Right, Style = Fine }, 80)) { Gap = 12 },
@@ -276,7 +279,7 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         if (!string.IsNullOrEmpty(value)) Fact(facts, label, (Block)new Paragraph(value));
     }
 
-    protected void Fact(List<TableRow> facts, string label, Block value) => facts.Add(new(new Cell(new Paragraph(new Text(label, look.Language == KsefLanguage.PolishAndEnglish ? null : new() { Unbroken = true })) { Style = Quiet }), new Cell(value)));
+    protected void Fact(List<TableRow> facts, string label, Block value) => facts.Add(new(new Cell(new Paragraph(new Text(label, look.Language == KsefLanguage.PolishAndEnglish ? null : new() { Unbroken = true })) { Style = Label }), new Cell(value)));
 
     /// <summary>Labels and what they stand for, in two columns.</summary>
     protected Table Facts(List<TableRow> facts, double labels = 0) => new(labels > 0 ? labels : look.Language == KsefLanguage.PolishAndEnglish ? Width.Share(0.65) : Width.Auto, Width.Share()) { Rows = facts, Padding = new(0, 0, 8, 2.5) };

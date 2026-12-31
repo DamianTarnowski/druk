@@ -122,16 +122,24 @@ internal sealed partial class InvoiceSheet
 
     private static string? Joined(params string?[] parts) => string.Join(", ", parts.OfType<string>());
 
-    /// <summary>What the seller wrote that belongs to no line on the page.</summary>
-    private void More(List<Block> body, Described notes)
+    /// <summary>What the seller wrote that belongs to no line on the page. A few short things stand among the other small sections, and long ones across the page.</summary>
+    private Part More(Described notes, out Column? wide)
     {
-        var rest = notes.Rest.Concat(notes.OfLines.SelectMany(one => one.Value.Select(text => ((string?)one.Key, "", text)))).ToArray();
-        if (rest.Length == 0) return;
-        body.Add(new Column(Section(Say("Dodatkowe informacje", "Additional information")), new Table(Width.Share(0.6), Width.Share())
+        var rest = notes.Rest.Select(one => (Key: (one.Line is null ? "" : $"{Say("Pozycja", "Line")} {one.Line}: ") + one.Key, one.Value))
+            .Concat(notes.OfLines.SelectMany(one => one.Value.Select(text => (Key: $"{Say("Pozycja", "Line")} {one.Key}", Value: text)))).ToArray();
+        var title = Say("Dodatkowe informacje", "Additional information");
+        wide = null;
+        if (rest.Length <= 6 && rest.All(one => one.Key.Length <= 28 && one.Value.Length <= 45))
         {
-            Padding = new(4, 2.5), RowLine = new(0.5, Thin), TopLine = new(0.5, Thin),
-            Rows = [.. rest.Select(one => new TableRow(new Cell(new Paragraph((one.Item1 is null ? "" : $"{Say("Pozycja", "Line")} {one.Item1}: ") + one.Item2) { Style = Quiet }), one.Item3))],
-        }) { Gap = 4 });
+            var facts = new List<TableRow>();
+            foreach (var (key, value) in rest) Fact(facts, key, new Paragraph(value));
+            return new(title, facts, []);
+        }
+        wide = new(Section(title), new Table(Width.Share(0.6), Width.Share())
+        {
+            Padding = new(4, 2.5), RowLine = new(0.5, Thin), TopLine = new(0.5, Thin), Rows = [.. rest.Select(one => new TableRow(new Cell(new Paragraph(one.Key) { Style = Quiet }), one.Value))],
+        }) { Gap = 4 };
+        return new(title, [], []);
     }
 
     /// <summary>
@@ -152,20 +160,22 @@ internal sealed partial class InvoiceSheet
             { Id = "ksef-codes", Gap = 20, KeepTogether = true });
 
         var foot = In(Root, "Stopka");
-        var small = new List<Block>();
+        var words = new List<string>();
         foreach (var one in All(foot, "Rejestry"))
         {
             var said = new List<string>();
             if (Take(one, "PelnaNazwa") is { } name) said.Add(name);
             foreach (var kind in new[] { "KRS", "REGON", "BDO" })
                 if (Take(one, kind) is { } number) said.Add($"{kind}{Nbsp}{number}");
-            if (said.Count > 0) small.Add(new Paragraph(string.Join(" · ", said)) { Style = Quiet });
+            if (said.Count > 0) words.Add(string.Join(" · ", said));
         }
         foreach (var part in All(foot, "Informacje"))
-            if (TakeText(part, "StopkaFaktury") is { } text) small.Add(new Paragraph(text) { Style = Quiet });
+            if (TakeText(part, "StopkaFaktury") is { } text) words.Add(text);
+        // What is short stands on one line.
+        List<Block> small = words.Sum(one => one.Length + 3) <= 110 && !words.Exists(one => one.Contains('\n')) ? words.Count == 0 ? [] : [new Paragraph(string.Join(" · ", words)) { Style = Quiet }] : [.. words.Select(one => new Paragraph(one) { Style = Quiet })];
         if (Look.ShowCodes) small.Add(Linked(Done.InvoiceLink(Look.Environment)!, Fine, Say("Sprawdź fakturę w KSeF", "Look this invoice up in KSeF") + ": "));
         small.Add(Origin());
-        body.Add(new Column([new Rule(new(0.5, Thin)) { SpaceAfter = 3, KeepWithNext = true }, .. small]) { Gap = 3, LinesBefore = Look.ShowCodes && Certificate is not null ? 0 : 2, KeepTogether = true });
+        body.Add(new Column([new Rule(new(0.5, Thin)) { SpaceAfter = 3, KeepWithNext = true }, .. small]) { Gap = 3, KeepTogether = true });
     }
 
     private const double CodeWidth = 124;

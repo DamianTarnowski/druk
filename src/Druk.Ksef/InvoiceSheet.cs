@@ -44,10 +44,9 @@ internal sealed partial class InvoiceSheet(KsefResult.Done done, KsefLook look) 
         Advances(body, fa);
 
         body.Add(Sums(fa));
-        if (_notes.Count > 0) body.Add(new Paragraph(string.Join(" · ", _notes.Select(note => $"{note.Code.Replace(' ', Nbsp)}{Nbsp}– {note.Meaning}"))) { Style = Fine });
-
-        Side(body, [Payment(fa), Remarks(fa), .. Conditions(fa)]);
-        More(body, notes);
+        var more = More(notes, out var wide);
+        Side(body, [Payment(fa), Remarks(fa), more, .. Conditions(fa)]);
+        if (wide is not null) body.Add(wide);
         End(body);
         Annex(body);
     }
