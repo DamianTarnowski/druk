@@ -1,0 +1,378 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Druk.Charts;
+using Druk.Docx;
+using Druk.Fonts;
+using static Druk.Units;
+using Part = Druk.Charts.Part;
+
+namespace Druk.Tests;
+
+/// <summary>What <c>llms.txt</c> shows to language models: recipes, word for word as they stand here between "guide:" and "end", and all types of Druk and Druk.Charts.</summary>
+public partial class RecipeTests
+{
+    private sealed record Item(string Name, int Quantity, decimal Price)
+    {
+        public decimal Amount => Quantity * Price;
+    }
+
+    private static readonly Item[] items = [.. Enumerable.Range(1, 45).Select(i => new Item($"Road sign no. {i}", i % 7 + 1, 12.5m * i))];
+
+    private static readonly string[] args = ["out.pdf"];
+
+    private static PdfResult.Done Print(Document document, PdfOptions? options = null) => Assert.IsType<PdfResult.Done>(document.ToPdf(options));
+
+    [Fact]
+    public void The_guide_shows_these_recipes_and_all_types()
+    {
+        var guide = Read("llms.txt");
+        var tested = GuideTests.Tested().Matches(Read("RecipeTests.cs")).ToDictionary(match => match.Groups["name"].Value, match => GuideTests.Shifted(match.Groups["code"].Value));
+        var shown = GuideTests.Shown().Matches(guide);
+        Assert.Equal(Regex.Count(guide, "^```csharp$", RegexOptions.Multiline), shown.Count);
+        Assert.Equal(tested.Keys.Order(), shown.Select(block => block.Groups["name"].Value).Order());
+        foreach (Match block in shown) Assert.Equal(tested[block.Groups["name"].Value], block.Groups["code"].Value);
+        var types = Types(Read("api.txt"));
+        // After a change that is meant: DRUK_LLMS=<full path of llms.txt>.
+        if (Environment.GetEnvironmentVariable("DRUK_LLMS") is { Length: > 0 } path) System.IO.File.WriteAllText(path, guide[..(guide.IndexOf(Start, StringComparison.Ordinal) + Start.Length)] + types);
+        else Assert.Equal(types, guide[(guide.IndexOf(Start, StringComparison.Ordinal) + Start.Length)..]);
+    }
+
+    private const string Start = "<!-- made by a test from here on -->\n";
+
+    private static string Read(string name) => Encoding.UTF8.GetString(PictureTests.File(name)).ReplaceLineEndings("\n").TrimStart('\uFEFF');
+
+    /// <summary>One line for every type, shorter than the list that guards the API: without what a reader of C# takes for granted.</summary>
+    private static string Types(string api)
+    {
+        var text = new StringBuilder();
+        foreach (var package in api.Split("# ").Where(part => part.StartsWith("Druk\n", StringComparison.Ordinal) || part.StartsWith("Druk.Charts\n", StringComparison.Ordinal)))
+        {
+            var name = package[..package.IndexOf('\n')];
+            text.Append($"\n### {name}\n\n");
+            foreach (var type in package[name.Length..].Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
+            {
+                var lines = type.Trim('\n').Split('\n');
+                var head = Equality().Replace(Kind().Replace(lines[0], ""), "").Replace($"{name}.", "", StringComparison.Ordinal);
+                var own = head.Split(' ')[0].Split('.')[^1];
+                var made = lines.Skip(1).Select(line => line.Trim()).Where(line => line.StartsWith("new(", StringComparison.Ordinal) && line != "new()").Select(line => own + line[3..]);
+                var rest = lines.Skip(1).Select(line => line.Trim()).Where(line => !line.StartsWith("new(", StringComparison.Ordinal) && !line.StartsWith("protected new(", StringComparison.Ordinal) && !line.EndsWith("ToString()", StringComparison.Ordinal))
+                    .Select(line => lines[0].StartsWith("enum", StringComparison.Ordinal) ? line.Split(' ')[0] : Lists().Replace(line.Replace(" { get; init; }", "", StringComparison.Ordinal), "$1[]"));
+                text.Append("- `").Append(head).Append("`: ").AppendJoin("; ", made.Concat(rest).Select(member => From().Replace(Lists().Replace(member, "$1[]"), "made from $1"))).Append('\n');
+            }
+        }
+        return text.ToString();
+    }
+
+    [GeneratedRegex(@"^(sealed |abstract |static )*(class|struct|enum) ")]
+    private static partial Regex Kind();
+
+    [GeneratedRegex(@", IEquatable<[^>]*>|(?<= : )IEquatable<[^>]*>, ")]
+    private static partial Regex Equality();
+
+    [GeneratedRegex(@"IReadOnlyList<([^<>]*(?:<[^<>]*>)?[^<>]*)>")]
+    private static partial Regex Lists();
+
+    [GeneratedRegex(@"^static \S+ op_Implicit\((.*?)( \w+)?\)$")]
+    private static partial Regex From();
+
+    [Fact]
+    public void A_program_says_why_there_is_no_file()
+    {
+        Assert.Equal(0, Program([Path.Combine(Path.GetTempPath(), $"druk-{Environment.ProcessId}-recipe.pdf")]));
+        System.IO.File.Delete(Path.Combine(Path.GetTempPath(), $"druk-{Environment.ProcessId}-recipe.pdf"));
+
+        static int Program(string[] args)
+        {
+            // guide: a whole program
+            var document = new Document
+            {
+                Font = Liberation.Sans,
+                Fallback = [Noto.Emoji],
+                Title = "Report",
+                Language = "en-GB",
+                Style = new() { Size = 10.5 },
+                Gap = 8,
+                Page = new() { Margins = Mm(20), Footer = new Paragraph(new PageNumber(), " / ", new PageCount()) { Align = Align.Centre } },
+                Body =
+                [
+                    new Heading(1, "Report"),
+                    "A plain string is a paragraph.",
+                    new Paragraph("Some words are ", new Text("bold", TextStyle.Strong), ", some ", new Text("red", new() { Colour = Colour.Hex("#C0392B") }), ", and some are a ", new Link("https://example.com", "link"), "."),
+                    new List("first", "second") { Marker = _ => "•" },
+                    new List("one", "two") { Marker = List.Numbers },
+                ],
+            };
+            switch (document.ToPdf(new() { Standard = PdfStandard.PdfA2b }))
+            {
+                case PdfResult.Done pdf:
+                    File.WriteAllBytes(args[0], pdf.Bytes);
+                    return 0;
+                case PdfResult.Rejected no:
+                    Console.Error.WriteLine($"{no.Reason} at {no.Where}: {no.Message}");
+                    return 1;
+                default:
+                    return 1; // never happens, but the compiler does not know it
+            }
+            // end
+        }
+    }
+
+    [Fact]
+    public void An_invoice()
+    {
+        // guide: an invoice with sums on every page
+        static string Money(decimal amount) => amount.ToString("N2", System.Globalization.CultureInfo.InvariantCulture);
+
+        var line = new Line(0.5, Colour.Grey(200));
+        var invoice = new Document
+        {
+            Font = Liberation.Sans,
+            Title = "Invoice 2026/147",
+            Language = "en-GB",
+            Gap = 12,
+            Page = new() { Margins = Mm(18), Footer = new Paragraph("Page ", new PageNumber(), " of ", new PageCount()) { Align = Align.Right } },
+            Body =
+            [
+                new Heading(1, "Invoice 2026/147"),
+                new Row(
+                    new Column(new Paragraph(new Text("Seller", TextStyle.Strong)), "Signpost Ltd\n12 Mill Lane, York"),
+                    new Column(new Paragraph(new Text("Buyer", TextStyle.Strong)), "Upper Springs Council\n1 Church Square")) { Gap = 20 },
+                new Table(Width.Share(), new(Width.Auto, Align.Right), new(Width.Auto) { LineUpAt = '.' }, new(Width.Auto) { LineUpAt = '.' })
+                {
+                    Header = [new("Item", "Quantity", new Cell("Price") { Align = Align.Right }, new Cell("Amount") { Align = Align.Right })], // comes back on every page
+                    Rows = [.. items.Select(item => new TableRow(item.Name, $"{item.Quantity}", Money(item.Price), Money(item.Amount)))],
+                    // Called for the part of the table on each page. SoFar is the range of all rows up to here, Rows that of this page.
+                    Footer = part => [new(new Cell(part.IsLast ? "Total" : "Carried forward") { Columns = 3 }, Money(items[part.SoFar].Sum(item => item.Amount)))],
+                    RowLine = line,
+                    HeaderLine = new(1, Colour.Black),
+                    HeaderBackground = Colour.Grey(240),
+                },
+                new Row(new RowItem("Please pay within 14 days to 12 3456 7890.", Width.Share()), new RowItem(new QrCode("https://example.com/pay/147") { Size = 80 }, Width.Auto)) { KeepTogether = true },
+            ],
+        };
+        // end
+        var text = invoice.Read();
+        Assert.Equal(2, text.Pages.Count);
+        Assert.Contains("Carried forward", string.Concat(text.Lines(1)));
+        Assert.Contains("Total", string.Concat(text.Lines(2)));
+        Print(invoice, new() { Standard = PdfStandard.PdfA2b });
+    }
+
+    [Fact]
+    public void A_letter()
+    {
+        // guide: a letter
+        var letter = new Document
+        {
+            Font = Liberation.Serif,
+            Title = "Offer",
+            Language = "en-GB",
+            Style = new() { Size = 11, LineHeight = 1.25 },
+            Gap = 9,
+            Page = new()
+            {
+                Margins = new(Mm(25), Mm(20), Mm(22), Mm(18)), // left, top, right, bottom
+                FirstHeader = new Column(new Row(new Paragraph(new Text("Signpost Ltd", new() { Size = 16, Bold = true })), new Paragraph("12 Mill Lane, York") { Align = Align.Right }) { Align = VerticalAlign.Bottom }, new Rule(new(1, Colour.Black))),
+                Header = new Paragraph("Page ", new PageNumber()) { Align = Align.Right, Style = new() { Size = 9 } }, // on all pages but the first
+            },
+            Body =
+            [
+                new Row("Upper Springs Council\n1 Church Square", new Paragraph("28 December 2026") { Align = Align.Right }),
+                new Paragraph(new Text("New road signs", TextStyle.Strong)) { SpaceBefore = 12 },
+                .. Enumerable.Repeat("We are pleased to offer you new signs for all the roads of the parish, with posts, fittings and delivery, at the prices of last year. ", 6)
+                    .Select(text => new Paragraph(text + text + text) { Align = Align.Justify }),
+                // LinesBefore: at least two lines of the text above stand on the same page as the signature.
+                new Column("Yours faithfully,", new Spacer(40), "Alex Example\nSales") { KeepTogether = true, LinesBefore = 2 },
+            ],
+        };
+        // end
+        Print(letter);
+    }
+
+    [Fact]
+    public void A_report()
+    {
+        // guide: a report with a cover, contents and charts
+        var small = new TextStyle { Size = 9, Colour = Colour.Grey(90) };
+        var report = new Document
+        {
+            Font = Liberation.Sans,
+            Title = "Annual report",
+            Language = "en-GB",
+            Gap = 8,
+            HeadingNumbers = ["{1}.", "{1}.{2}"], // do not write numbers into the headings yourself
+            HeadingSpaces = [new(18, 4), new(10, 2)],
+            Page = new()
+            {
+                Margins = Mm(22),
+                Header = new Paragraph(new RunningTitle(1), new Leader(' '), "Annual report") { Style = small }, // the chapter on the left, the title on the right
+                Footer = new Paragraph(new PageNumber(), " / ", new PageCount()) { Align = Align.Centre, Style = small },
+                FirstHeader = new Column(), // nothing on the cover
+                FirstFooter = new Column(),
+                FirstBackground = new Drawing(210, 297, new Shape.Rectangle(0, 0, 210, 297) { Fill = Colour.Hex("#1B4B80") }), // covers the whole paper of the first page
+            },
+            Body =
+            [
+                new Spacer(220),
+                new Paragraph(new Text("Annual report", new() { Size = 34, Bold = true, Colour = Colour.White })),
+                new PageBreak(),
+                new Heading(1, "Contents") { Numbered = false, Bookmark = false }, // without a bookmark it is not in the list itself
+                new Contents { Levels = 2 },
+                new PageBreak(),
+                new Heading(1, "Sales") { Id = "sales" },
+                new Paragraph("Sales grew by a fifth", new Footnote("Without the shop in York."), ". For costs see section ", new NumberOf("costs"), " on page ", new PageOf("costs"), "."),
+                new Heading(2, "By quarter"),
+                new Chart(["Q1", "Q2", "Q3", "Q4"], new Bars("2025", [120, 135, 128, 160]), new Bars("2026", [150, 149, 171, 190])) { Height = 180, Labels = Labels.All, Description = "Sales by quarter in two years; 2026 is higher in all of them" },
+                new Heading(1, "Costs") { Id = "costs" },
+                new Shares(new Part("Wages", 520), new Part("Materials", 310), new Part("Rent", 95)) { Description = "Wages are more than half of the costs", OnlyPercent = true },
+            ],
+        };
+        var accessible = report.ToPdf(new() { Accessible = true }); // PDF/UA: needs a title, a language and a description for every picture, drawing and chart
+        // end
+        Assert.Equal(3, Assert.IsType<PdfResult.Done>(accessible).Pages);
+    }
+
+    [Fact]
+    public void A_certificate()
+    {
+        // guide: a certificate with a border and a seal
+        var gold = Colour.Hex("#B8860B");
+        Block Signature(string name) => new Column(new Rule(new(0.7, Colour.Black)), new Paragraph(name) { Align = Align.Centre }) { Gap = 4 };
+        var certificate = new Document
+        {
+            Font = Liberation.Serif,
+            Title = "Certificate",
+            Language = "en-GB",
+            Gap = 14,
+            Page = PageSetup.A4.Turned() with // on its side: 297 x 210 mm
+            {
+                Margins = Mm(28),
+                // A drawing on a canvas of 297 x 210 covers the paper, so its units are millimetres here.
+                Background = new Drawing(297, 210,
+                    new Shape.Rectangle(8, 8, 281, 194) { Stroke = new Pen(1.2, gold) },
+                    new Shape.Rectangle(11, 11, 275, 188) { Stroke = new Pen(0.4, gold) }),
+            },
+            Body =
+            [
+                new Paragraph(new Text("Certificate", new() { Size = 40, Colour = gold })) { Align = Align.Centre, SpaceBefore = 10 },
+                new Paragraph("This is to say that") { Align = Align.Centre },
+                new Paragraph(new Text("Robin Example", new() { Size = 30, Italic = true })) { Align = Align.Centre },
+                new Paragraph("has finished the course in road signs.") { Align = Align.Centre },
+                new Drawing(100, 100,
+                    new Shape.Ellipse(50, 50, 46) { Fill = gold },
+                    new Shape.Ellipse(50, 50, 38) { Stroke = new Pen(1.5, Colour.White) },
+                    new Shape.Polyline((32, 51), (45, 64), (69, 37)) { Stroke = new Pen(7, Colour.White) { Cap = LineCap.Round, Join = LineJoin.Round } }) { Width = 80, Align = Align.Centre, Description = "Seal" },
+                new Row(Signature("Alex Example, head"), Signature("Sam Sample, teacher")) { Gap = 160, SpaceBefore = 40 },
+            ],
+        };
+        // end
+        Assert.Equal(1, Print(certificate).Pages);
+    }
+
+    [Fact]
+    public void Labels_on_a_sheet()
+    {
+        var addresses = Enumerable.Range(1, 21).Select(i => (Name: $"Robin Example {i}", Street: $"{i} Mill Lane, York", Code: $"PL{i:000000}")).ToArray();
+        // guide: a sheet of labels with barcodes
+        double width = Mm(63.5), height = Mm(38.1);
+        Block Label((string Name, string Street, string Code) one) => new Frame(new Column(
+            new Paragraph(new Text(one.Name, TextStyle.Strong)) { MaxLines = 1 },
+            new Paragraph(one.Street) { MaxLines = 2 },
+            new Barcode(one.Code) { Height = 30, ModuleWidth = 0.9 }) { Gap = 3 }) { Padding = Mm(3), MinHeight = height };
+        var labels = new Document
+        {
+            Font = Liberation.Sans,
+            Style = new() { Size = 9 },
+            Page = new() { Margins = new(Mm(9.7), Mm(15), Mm(9.7), Mm(15)) }, // a hair less than the sheet leaves, so that the last row fits
+            Body = [new Table(width, width, width) { Padding = 0, Rows = [.. addresses.Chunk(3).Select(row => new TableRow([.. row.Select(one => new Cell(Label(one)))]))] }], // a last row of fewer than three needs empty cells
+        };
+        // end
+        Assert.Equal(1, Print(labels).Pages);
+    }
+
+    [Fact]
+    public void A_contract()
+    {
+        // guide: a contract as PDF and as a Word file
+        Block Party(string name) => new Column(new Rule(new(0.7, Colour.Black)), new Paragraph(name) { Align = Align.Centre });
+        var contract = new Document
+        {
+            Font = Liberation.Serif,
+            Title = "Contract",
+            Language = "en-GB",
+            Gap = 7,
+            HeadingNumbers = ["{1}."],
+            Page = new() { Watermark = new("DRAFT"), Header = new Paragraph(new RunningTitle(1)) { Align = Align.Right }, Footer = new Paragraph(new PageNumber()) { Align = Align.Centre } },
+            Body =
+            [
+                new Paragraph(new Text("Contract of sale", new() { Size = 18, Bold = true })) { Align = Align.Centre },
+                new Heading(1, "Goods"),
+                new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters })) { Marker = number => $"1.{number}" },
+                new Heading(1, "Payment"),
+                new List("The buyer pays within 14 days.") { Marker = number => $"2.{number}" },
+                new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
+            ],
+        };
+        var word = contract.ToDocx(); // package Druk.Docx, using Druk.Docx
+        if (word is DocxResult.Done file) File.WriteAllBytes(args[0] + ".docx", file.Bytes);
+        // end
+        Assert.IsType<DocxResult.Done>(word);
+        Assert.Equal(1, Print(contract).Pages);
+    }
+
+    [Fact]
+    public void A_protocol()
+    {
+        var checks = Enumerable.Range(1, 8).Select(i => (Name: $"Check {i}", Passed: i % 3 != 0)).ToArray();
+        // guide: icons, cards and tables with colours
+        var tick = new Drawing(10, 10, new Shape.Polyline((1, 5.5), (4, 8.5), (9, 2)) { Stroke = new Pen(1.8, Colour.Hex("#1E8449")) { Cap = LineCap.Round } }) { Height = 9, Description = "passed" };
+        var cross = new Drawing(10, 10, Shape.Path.Parse("M2 2 L8 8 M8 2 L2 8") with { Stroke = new Pen(1.8, Colour.Hex("#C0392B")) { Cap = LineCap.Round } }) { Height = 9, Description = "failed" };
+        Block Card(string title, string value) => new Frame(new Column(new Paragraph(title) { Style = new() { Size = 8 } }, new Paragraph(new Text(value, new() { Size = 16, Bold = true })))) { Padding = 10, CornerRadius = 6, Background = Colour.Grey(242) };
+        Block Photo(string caption) => new Column(new Drawing(160, 90, new Shape.Rectangle(0, 0, 160, 90) { Fill = Colour.Grey(200) }), new Paragraph(caption) { Align = Align.Centre }) { Gap = 3 }; // for a file: new Image(Picture.Load(File.ReadAllBytes("a.jpg")))
+        Block[] body =
+        [
+            new Row(Card("Checked", $"{checks.Length}"), Card("Failed", $"{checks.Count(check => !check.Passed)}")) { Gap = 10, Align = VerticalAlign.Stretch }, // equally high
+            new Table(Width.Share(), new(Width.Auto, Align.Centre))
+            {
+                Header = [new("Check", "Result")],
+                Rows = [.. checks.Select(check => new TableRow(check.Name, new Paragraph(new InlineDrawing(check.Passed ? tick : cross))) { Background = check.Passed ? null : Colour.Hex("#FDEDEC") })],
+                Outline = new(0.5, Colour.Grey(180)),
+                ColumnLine = new(0.5, Colour.Grey(180)),
+            },
+            new Row(Photo("Front"), Photo("Back")) { Gap = 12 },
+        ];
+        // end
+        Print(Printing.Document(body), new() { Accessible = false });
+    }
+
+    [Fact]
+    public void A_price_list()
+    {
+        var groups = Enumerable.Range(1, 6).Select(i => (Name: $"Group {i}", Items: Enumerable.Range(1, 14).Select(n => (Name: $"Thing {i}.{n}", Old: $"{n * 10}.00", New: $"{n * 9}.00")).ToArray())).ToArray();
+        // guide: a price list in two columns
+        var body = new MultiColumn(2, new Table(Width.Share(), new(Width.Auto, Align.Right))
+        {
+            Padding = new(4, 2),
+            Rows =
+            [
+                .. groups.SelectMany(group => (TableRow[])
+                [
+                    // A row with a GroupLevel is the heading of the rows below it, and comes back where they go on in another column or on another page.
+                    new(new Cell(group.Name) { Columns = 2 }) { GroupLevel = 1, Style = TextStyle.Strong, Background = Colour.Grey(235), Padding = new(4, 5) },
+                    .. group.Items.Select(item => new TableRow(item.Name, new Paragraph(new Text(item.Old, new() { Strike = true, Colour = Colour.Grey(130) }), "  ", item.New))),
+                ]),
+            ],
+        }) { ColumnGap = 20, Line = new(0.5, Colour.Grey(200)) };
+        // end
+        Print(Printing.Document(body));
+    }
+
+    /// <summary>A disk for the recipes: only what a program writes on purpose is really written.</summary>
+    private static class File
+    {
+        public static void WriteAllBytes(string path, byte[] bytes)
+        {
+            if (Path.IsPathRooted(path)) System.IO.File.WriteAllBytes(path, bytes);
+        }
+    }
+}

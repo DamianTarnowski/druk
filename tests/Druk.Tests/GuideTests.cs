@@ -31,16 +31,16 @@ public partial class GuideTests
         }
     }
 
-    [GeneratedRegex(@"^ *// guide: (?<name>[a-z ]+)\n(?<code>.*?)^ *// end\n", RegexOptions.Multiline | RegexOptions.Singleline)]
-    private static partial Regex Tested();
+    [GeneratedRegex(@"^ *// guide: (?<name>[a-zA-Z, ]+)\n(?<code>.*?)^ *// end\n", RegexOptions.Multiline | RegexOptions.Singleline)]
+    internal static partial Regex Tested();
 
-    [GeneratedRegex(@"^<!-- (?<name>[a-z: ]+) -->\n```csharp\n(?<code>.*?)^```$", RegexOptions.Multiline | RegexOptions.Singleline)]
-    private static partial Regex Shown();
+    [GeneratedRegex(@"^<!-- (?<name>[a-zA-Z:, ]+) -->\n```csharp\n(?<code>.*?)^```$", RegexOptions.Multiline | RegexOptions.Singleline)]
+    internal static partial Regex Shown();
 
     private static string Read(string name) => Encoding.UTF8.GetString(PictureTests.File(name)).ReplaceLineEndings("\n").TrimStart('\uFEFF');
 
     /// <summary>Code moved to the left edge.</summary>
-    private static string Shifted(string code)
+    internal static string Shifted(string code)
     {
         var lines = code.Split('\n');
         var indent = lines.Where(line => line.Length > 0).Min(line => line.Length - line.TrimStart().Length);

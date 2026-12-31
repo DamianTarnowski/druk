@@ -77,6 +77,8 @@ All of them are plain C# and depend on nothing but `Druk`. The libraries work wi
 
 Coming from another library? [From QuestPDF](https://github.com/DamianTarnowski/druk/blob/main/docs/from-questpdf.md) and [from MigraDoc](https://github.com/DamianTarnowski/druk/blob/main/docs/from-migradoc.md) show how the same things are written here, and what is missing.
 
+Writing with an AI? [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too, tells a language model in 9000 tokens how to think of Druk, with tested recipes and all types. With it models write programs that compile and pages that look right, instead of guessing.
+
 ## Examples
 
 An invoice that carries its own data for the program of the buyer:

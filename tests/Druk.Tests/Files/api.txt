@@ -653,7 +653,7 @@ sealed class Druk.TableRow
   bool KeepWithNext { get; init; }
   bool KeepWithPrevious { get; init; }
   int GroupLevel { get; init; }
-  new(params IReadOnlyList<Cell> cells)
+  new(params IReadOnlyList<Cell?> cells)
 
 sealed class Druk.Text : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }

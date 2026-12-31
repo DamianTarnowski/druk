@@ -54,6 +54,9 @@ public class TableTests
     }
 
     [Fact]
+    public void Null_is_an_empty_cell() => Assert.Equal(["a", "b"], Document(new Table(50, 50) { Rows = [new("a", null), new(null, "b")] }).Read().Lines(1));
+
+    [Fact]
     public void A_cell_with_padding_of_its_own_is_divided_like_any_other() => Assert.Equal(["b a1 a2", "a3 a4", "a5"], Pages(3,
         new Table(100, 100) { Padding = None, Rows = [new(new Cell(Lines("a", 5)) { Padding = new Sides(0, LineHeight / 2) }, "b")] }));
 

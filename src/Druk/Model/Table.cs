@@ -101,10 +101,10 @@ public sealed record TableColumn(Width Width, Align Align = Align.Left)
 public sealed record TableRow
 {
     /// <summary>Makes a row.</summary>
-    /// <param name="cells">Strings, blocks or <see cref="Cell"/>, from the left. Together they fill all the columns that cells from above do not reach into.</param>
-    public TableRow(params IReadOnlyList<Cell> cells)
+    /// <param name="cells">Strings, blocks or <see cref="Cell"/>, from the left; null is an empty one. Together they fill all the columns that cells from above do not reach into.</param>
+    public TableRow(params IReadOnlyList<Cell?> cells)
     {
-        Cells = Fixed<Cell>.Of(cells);
+        Cells = Fixed<Cell>.Of(cells!);
     }
 
     /// <summary>The cells, from the left.</summary>

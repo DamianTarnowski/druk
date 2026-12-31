@@ -1,0 +1,410 @@
+# Druk
+
+> A library for .NET 10 and 11 that lays out documents and writes them as PDF, PDF/A and PDF/UA, and with `Druk.Docx` as Word files. This page is for language models that write C# with it. The code below is compiled and run by the tests of Druk, and the list of types is made from the library itself, so what stands here exists and what is missing here does not.
+
+Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Preview`. Namespaces: `Druk` for the core, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
+
+Every file starts with these lines, and with `using Druk.Charts;` or `using Druk.Docx;` when they are needed:
+
+```
+using Druk;
+using Druk.Fonts;
+using static Druk.Units; // Mm, Cm, Inches
+```
+
+## How to think of it
+
+1. A document is a tree of immutable records: `Document` has a `Body` of blocks, and blocks contain blocks or, in paragraphs and headings, inlines. There are no containers, builders or callbacks, and no order of calls. What a block looks like are its properties, set with `{ … }` and changed with `with`.
+2. Units are points (1/72 inch). `Units.Mm(20)`, `Units.Cm(2)` and `Units.Inches(1)` give points. `Sides` is `(all)`, `(horizontal, vertical)` or `(left, top, right, bottom)`, and a plain number works as one.
+3. A string works as a block, as an inline and as a cell. `new Paragraph("a ", new Text("b", TextStyle.Strong))` mixes looks in a line; `\n` in a text breaks the line.
+4. Room between the blocks of the body is `Document.Gap`; `Column`, `Row`, `List` and `MultiColumn` have their own `Gap`. `SpaceBefore` and `SpaceAfter` add to it.
+5. `TextStyle` says only what differs from the text around it. Styles go down from `Document.Style` through frames, columns, tables, rows and cells to a `Text`. The `Style` of a paragraph is an object, so write `Style = new() { Size = 9 }`; there is no `FontSize` or `Bold` on a paragraph.
+6. The typeface is a `FontFamily`: `Liberation.Sans`, or `new FontFamily(Font.Load(bytes)) { Bold = Font.Load(…) }`. Fonts of the system are never used, and there are no names of fonts as strings. Set `Fallback = [Noto.Emoji]` where text may have emoji.
+7. `ToPdf` does not throw for what a document says. It returns `PdfResult.Done` or `PdfResult.Rejected`: a character that no font has, a table whose cells do not add up, a link to nowhere. Always handle both, and show `Reason`, `Where` and `Message`. `PdfOptions.Replacement` prints a sign such as `new Rune('?')` for missing characters instead.
+8. The same document gives the same bytes. Druk never looks at the clock, so give a date yourself.
+
+## Where things are
+
+| You want | Take |
+|---|---|
+| things side by side | `Row`. A plain part takes an equal share; `new RowItem(block, Width.Auto)` is as wide as its contents, `Width.Points(80)`, `Width.Share(2)` |
+| the right edge of a line | `new Paragraph("left", new Leader(' '), "right")`, or `Align = Align.Right` |
+| padding, background, border, rounded corners | `Frame` around a block |
+| a card as high as the one beside it | `Row { Align = VerticalAlign.Stretch }` with frames in it |
+| a line | `new Rule(new Line(0.5, colour))` |
+| empty room | `SpaceBefore`, `SpaceAfter` or `new Spacer(20)` |
+| a table | `new Table(columns)` with `Header`, `Rows` and `Footer`. Columns are widths or `new TableColumn(width, align)`. Each row has to fill all columns: use `new Cell("…") { Columns = 2 }` to join and `""` for an empty cell |
+| lines of a table | `RowLine`, `ColumnLine`, `Outline`, `HeaderLine`, `TopLine`, `BottomLine`, `TableRow.LineAbove`. None unless set |
+| other header on the first page | `PageSetup.FirstHeader`, `FirstFooter`; `new Column()` for nothing |
+| page numbers | `new PageNumber()` and `new PageCount()` in a paragraph of a header or a footer |
+| other paper or header from here on | `new PageBreak(new PageSetup { … })` |
+| a watermark, something under the page | `PageSetup.Watermark`, `PageSetup.Background`, `FirstBackground` |
+| landscape | `PageSetup.A4.Turned()` |
+| things that stay together | `KeepTogether`, `KeepWithNext`, `LinesBefore` on the later block |
+| a text cut to a number of lines | `Paragraph.MaxLines` |
+| vector graphics | `new Drawing(canvasWidth, canvasHeight, shapes)`, scaled to its `Width` or `Height`; y grows downwards. `Drawing.LoadSvg(bytes)` for files. In a line of text: `InlineDrawing` |
+| a picture | `new Image(Picture.Load(bytes)) { Width = 200, Description = "…" }` |
+| codes | `new QrCode("…") { Size = 90 }`, `new Barcode("…", BarcodeKind.Ean13)` |
+| in the middle of a height | `new Row(new RowItem(new Spacer(300), Width.Points(1)), block) { Align = VerticalAlign.Middle }` |
+
+Not there: HTML, forms, text from right to left, absolute places in the flow of the text (only `Background` and `Drawing` have them), and measuring text beforehand; ask the result instead (`Done.Pages`, `Done.Places`, `Done.Areas`, `Done.Shortened`).
+
+Mistakes that are often made: `PdfResult.Refused` (it is `Rejected`), `Code128` as a type (it is a `Barcode`), `Align` where a `VerticalAlign` is wanted (`Row.Align`, `Cell.Vertical`), `PageSetup.Size` or `Margin` (`Width`, `Height`, `Margins`), `PdfStandard.PdfUa1` (`PdfOptions.Accessible`), `Document.Watermark` (it belongs to the page), a number typed into a heading that `HeadingNumbers` counts as well, `Fill` or `Stroke` given to a `Drawing` instead of its shapes. In C#, `..` spreads a list only between `[` and `]`, not in `new TableRow[] { … }`.
+
+## Recipes
+
+<!-- a whole program -->
+```csharp
+var document = new Document
+{
+    Font = Liberation.Sans,
+    Fallback = [Noto.Emoji],
+    Title = "Report",
+    Language = "en-GB",
+    Style = new() { Size = 10.5 },
+    Gap = 8,
+    Page = new() { Margins = Mm(20), Footer = new Paragraph(new PageNumber(), " / ", new PageCount()) { Align = Align.Centre } },
+    Body =
+    [
+        new Heading(1, "Report"),
+        "A plain string is a paragraph.",
+        new Paragraph("Some words are ", new Text("bold", TextStyle.Strong), ", some ", new Text("red", new() { Colour = Colour.Hex("#C0392B") }), ", and some are a ", new Link("https://example.com", "link"), "."),
+        new List("first", "second") { Marker = _ => "•" },
+        new List("one", "two") { Marker = List.Numbers },
+    ],
+};
+switch (document.ToPdf(new() { Standard = PdfStandard.PdfA2b }))
+{
+    case PdfResult.Done pdf:
+        File.WriteAllBytes(args[0], pdf.Bytes);
+        return 0;
+    case PdfResult.Rejected no:
+        Console.Error.WriteLine($"{no.Reason} at {no.Where}: {no.Message}");
+        return 1;
+    default:
+        return 1; // never happens, but the compiler does not know it
+}
+```
+
+<!-- an invoice with sums on every page -->
+```csharp
+static string Money(decimal amount) => amount.ToString("N2", System.Globalization.CultureInfo.InvariantCulture);
+
+var line = new Line(0.5, Colour.Grey(200));
+var invoice = new Document
+{
+    Font = Liberation.Sans,
+    Title = "Invoice 2026/147",
+    Language = "en-GB",
+    Gap = 12,
+    Page = new() { Margins = Mm(18), Footer = new Paragraph("Page ", new PageNumber(), " of ", new PageCount()) { Align = Align.Right } },
+    Body =
+    [
+        new Heading(1, "Invoice 2026/147"),
+        new Row(
+            new Column(new Paragraph(new Text("Seller", TextStyle.Strong)), "Signpost Ltd\n12 Mill Lane, York"),
+            new Column(new Paragraph(new Text("Buyer", TextStyle.Strong)), "Upper Springs Council\n1 Church Square")) { Gap = 20 },
+        new Table(Width.Share(), new(Width.Auto, Align.Right), new(Width.Auto) { LineUpAt = '.' }, new(Width.Auto) { LineUpAt = '.' })
+        {
+            Header = [new("Item", "Quantity", new Cell("Price") { Align = Align.Right }, new Cell("Amount") { Align = Align.Right })], // comes back on every page
+            Rows = [.. items.Select(item => new TableRow(item.Name, $"{item.Quantity}", Money(item.Price), Money(item.Amount)))],
+            // Called for the part of the table on each page. SoFar is the range of all rows up to here, Rows that of this page.
+            Footer = part => [new(new Cell(part.IsLast ? "Total" : "Carried forward") { Columns = 3 }, Money(items[part.SoFar].Sum(item => item.Amount)))],
+            RowLine = line,
+            HeaderLine = new(1, Colour.Black),
+            HeaderBackground = Colour.Grey(240),
+        },
+        new Row(new RowItem("Please pay within 14 days to 12 3456 7890.", Width.Share()), new RowItem(new QrCode("https://example.com/pay/147") { Size = 80 }, Width.Auto)) { KeepTogether = true },
+    ],
+};
+```
+
+<!-- a letter -->
+```csharp
+var letter = new Document
+{
+    Font = Liberation.Serif,
+    Title = "Offer",
+    Language = "en-GB",
+    Style = new() { Size = 11, LineHeight = 1.25 },
+    Gap = 9,
+    Page = new()
+    {
+        Margins = new(Mm(25), Mm(20), Mm(22), Mm(18)), // left, top, right, bottom
+        FirstHeader = new Column(new Row(new Paragraph(new Text("Signpost Ltd", new() { Size = 16, Bold = true })), new Paragraph("12 Mill Lane, York") { Align = Align.Right }) { Align = VerticalAlign.Bottom }, new Rule(new(1, Colour.Black))),
+        Header = new Paragraph("Page ", new PageNumber()) { Align = Align.Right, Style = new() { Size = 9 } }, // on all pages but the first
+    },
+    Body =
+    [
+        new Row("Upper Springs Council\n1 Church Square", new Paragraph("28 December 2026") { Align = Align.Right }),
+        new Paragraph(new Text("New road signs", TextStyle.Strong)) { SpaceBefore = 12 },
+        .. Enumerable.Repeat("We are pleased to offer you new signs for all the roads of the parish, with posts, fittings and delivery, at the prices of last year. ", 6)
+            .Select(text => new Paragraph(text + text + text) { Align = Align.Justify }),
+        // LinesBefore: at least two lines of the text above stand on the same page as the signature.
+        new Column("Yours faithfully,", new Spacer(40), "Alex Example\nSales") { KeepTogether = true, LinesBefore = 2 },
+    ],
+};
+```
+
+<!-- a report with a cover, contents and charts -->
+```csharp
+var small = new TextStyle { Size = 9, Colour = Colour.Grey(90) };
+var report = new Document
+{
+    Font = Liberation.Sans,
+    Title = "Annual report",
+    Language = "en-GB",
+    Gap = 8,
+    HeadingNumbers = ["{1}.", "{1}.{2}"], // do not write numbers into the headings yourself
+    HeadingSpaces = [new(18, 4), new(10, 2)],
+    Page = new()
+    {
+        Margins = Mm(22),
+        Header = new Paragraph(new RunningTitle(1), new Leader(' '), "Annual report") { Style = small }, // the chapter on the left, the title on the right
+        Footer = new Paragraph(new PageNumber(), " / ", new PageCount()) { Align = Align.Centre, Style = small },
+        FirstHeader = new Column(), // nothing on the cover
+        FirstFooter = new Column(),
+        FirstBackground = new Drawing(210, 297, new Shape.Rectangle(0, 0, 210, 297) { Fill = Colour.Hex("#1B4B80") }), // covers the whole paper of the first page
+    },
+    Body =
+    [
+        new Spacer(220),
+        new Paragraph(new Text("Annual report", new() { Size = 34, Bold = true, Colour = Colour.White })),
+        new PageBreak(),
+        new Heading(1, "Contents") { Numbered = false, Bookmark = false }, // without a bookmark it is not in the list itself
+        new Contents { Levels = 2 },
+        new PageBreak(),
+        new Heading(1, "Sales") { Id = "sales" },
+        new Paragraph("Sales grew by a fifth", new Footnote("Without the shop in York."), ". For costs see section ", new NumberOf("costs"), " on page ", new PageOf("costs"), "."),
+        new Heading(2, "By quarter"),
+        new Chart(["Q1", "Q2", "Q3", "Q4"], new Bars("2025", [120, 135, 128, 160]), new Bars("2026", [150, 149, 171, 190])) { Height = 180, Labels = Labels.All, Description = "Sales by quarter in two years; 2026 is higher in all of them" },
+        new Heading(1, "Costs") { Id = "costs" },
+        new Shares(new Part("Wages", 520), new Part("Materials", 310), new Part("Rent", 95)) { Description = "Wages are more than half of the costs", OnlyPercent = true },
+    ],
+};
+var accessible = report.ToPdf(new() { Accessible = true }); // PDF/UA: needs a title, a language and a description for every picture, drawing and chart
+```
+
+<!-- a certificate with a border and a seal -->
+```csharp
+var gold = Colour.Hex("#B8860B");
+Block Signature(string name) => new Column(new Rule(new(0.7, Colour.Black)), new Paragraph(name) { Align = Align.Centre }) { Gap = 4 };
+var certificate = new Document
+{
+    Font = Liberation.Serif,
+    Title = "Certificate",
+    Language = "en-GB",
+    Gap = 14,
+    Page = PageSetup.A4.Turned() with // on its side: 297 x 210 mm
+    {
+        Margins = Mm(28),
+        // A drawing on a canvas of 297 x 210 covers the paper, so its units are millimetres here.
+        Background = new Drawing(297, 210,
+            new Shape.Rectangle(8, 8, 281, 194) { Stroke = new Pen(1.2, gold) },
+            new Shape.Rectangle(11, 11, 275, 188) { Stroke = new Pen(0.4, gold) }),
+    },
+    Body =
+    [
+        new Paragraph(new Text("Certificate", new() { Size = 40, Colour = gold })) { Align = Align.Centre, SpaceBefore = 10 },
+        new Paragraph("This is to say that") { Align = Align.Centre },
+        new Paragraph(new Text("Robin Example", new() { Size = 30, Italic = true })) { Align = Align.Centre },
+        new Paragraph("has finished the course in road signs.") { Align = Align.Centre },
+        new Drawing(100, 100,
+            new Shape.Ellipse(50, 50, 46) { Fill = gold },
+            new Shape.Ellipse(50, 50, 38) { Stroke = new Pen(1.5, Colour.White) },
+            new Shape.Polyline((32, 51), (45, 64), (69, 37)) { Stroke = new Pen(7, Colour.White) { Cap = LineCap.Round, Join = LineJoin.Round } }) { Width = 80, Align = Align.Centre, Description = "Seal" },
+        new Row(Signature("Alex Example, head"), Signature("Sam Sample, teacher")) { Gap = 160, SpaceBefore = 40 },
+    ],
+};
+```
+
+<!-- a sheet of labels with barcodes -->
+```csharp
+double width = Mm(63.5), height = Mm(38.1);
+Block Label((string Name, string Street, string Code) one) => new Frame(new Column(
+    new Paragraph(new Text(one.Name, TextStyle.Strong)) { MaxLines = 1 },
+    new Paragraph(one.Street) { MaxLines = 2 },
+    new Barcode(one.Code) { Height = 30, ModuleWidth = 0.9 }) { Gap = 3 }) { Padding = Mm(3), MinHeight = height };
+var labels = new Document
+{
+    Font = Liberation.Sans,
+    Style = new() { Size = 9 },
+    Page = new() { Margins = new(Mm(9.7), Mm(15), Mm(9.7), Mm(15)) }, // a hair less than the sheet leaves, so that the last row fits
+    Body = [new Table(width, width, width) { Padding = 0, Rows = [.. addresses.Chunk(3).Select(row => new TableRow([.. row.Select(one => new Cell(Label(one)))]))] }], // a last row of fewer than three needs empty cells
+};
+```
+
+<!-- a contract as PDF and as a Word file -->
+```csharp
+Block Party(string name) => new Column(new Rule(new(0.7, Colour.Black)), new Paragraph(name) { Align = Align.Centre });
+var contract = new Document
+{
+    Font = Liberation.Serif,
+    Title = "Contract",
+    Language = "en-GB",
+    Gap = 7,
+    HeadingNumbers = ["{1}."],
+    Page = new() { Watermark = new("DRAFT"), Header = new Paragraph(new RunningTitle(1)) { Align = Align.Right }, Footer = new Paragraph(new PageNumber()) { Align = Align.Centre } },
+    Body =
+    [
+        new Paragraph(new Text("Contract of sale", new() { Size = 18, Bold = true })) { Align = Align.Centre },
+        new Heading(1, "Goods"),
+        new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters })) { Marker = number => $"1.{number}" },
+        new Heading(1, "Payment"),
+        new List("The buyer pays within 14 days.") { Marker = number => $"2.{number}" },
+        new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
+    ],
+};
+var word = contract.ToDocx(); // package Druk.Docx, using Druk.Docx
+if (word is DocxResult.Done file) File.WriteAllBytes(args[0] + ".docx", file.Bytes);
+```
+
+<!-- icons, cards and tables with colours -->
+```csharp
+var tick = new Drawing(10, 10, new Shape.Polyline((1, 5.5), (4, 8.5), (9, 2)) { Stroke = new Pen(1.8, Colour.Hex("#1E8449")) { Cap = LineCap.Round } }) { Height = 9, Description = "passed" };
+var cross = new Drawing(10, 10, Shape.Path.Parse("M2 2 L8 8 M8 2 L2 8") with { Stroke = new Pen(1.8, Colour.Hex("#C0392B")) { Cap = LineCap.Round } }) { Height = 9, Description = "failed" };
+Block Card(string title, string value) => new Frame(new Column(new Paragraph(title) { Style = new() { Size = 8 } }, new Paragraph(new Text(value, new() { Size = 16, Bold = true })))) { Padding = 10, CornerRadius = 6, Background = Colour.Grey(242) };
+Block Photo(string caption) => new Column(new Drawing(160, 90, new Shape.Rectangle(0, 0, 160, 90) { Fill = Colour.Grey(200) }), new Paragraph(caption) { Align = Align.Centre }) { Gap = 3 }; // for a file: new Image(Picture.Load(File.ReadAllBytes("a.jpg")))
+Block[] body =
+[
+    new Row(Card("Checked", $"{checks.Length}"), Card("Failed", $"{checks.Count(check => !check.Passed)}")) { Gap = 10, Align = VerticalAlign.Stretch }, // equally high
+    new Table(Width.Share(), new(Width.Auto, Align.Centre))
+    {
+        Header = [new("Check", "Result")],
+        Rows = [.. checks.Select(check => new TableRow(check.Name, new Paragraph(new InlineDrawing(check.Passed ? tick : cross))) { Background = check.Passed ? null : Colour.Hex("#FDEDEC") })],
+        Outline = new(0.5, Colour.Grey(180)),
+        ColumnLine = new(0.5, Colour.Grey(180)),
+    },
+    new Row(Photo("Front"), Photo("Back")) { Gap = 12 },
+];
+```
+
+<!-- a price list in two columns -->
+```csharp
+var body = new MultiColumn(2, new Table(Width.Share(), new(Width.Auto, Align.Right))
+{
+    Padding = new(4, 2),
+    Rows =
+    [
+        .. groups.SelectMany(group => (TableRow[])
+        [
+            // A row with a GroupLevel is the heading of the rows below it, and comes back where they go on in another column or on another page.
+            new(new Cell(group.Name) { Columns = 2 }) { GroupLevel = 1, Style = TextStyle.Strong, Background = Colour.Grey(235), Padding = new(4, 5) },
+            .. group.Items.Select(item => new TableRow(item.Name, new Paragraph(new Text(item.Old, new() { Strike = true, Colour = Colour.Grey(130) }), "  ", item.New))),
+        ]),
+    ],
+}) { ColumnGap = 20, Line = new(0.5, Colour.Grey(200)) };
+```
+
+## All types
+
+What can be set stands as `type name`. `?` means that it may be left out, and everything not marked `required` has a sensible value anyway. `T[]` stands for `IReadOnlyList<T>`, which takes `[a, b, .. more]`; `params` ones take their entries one after another as well. "Made from" means that such a value may stand where this type is wanted.
+
+<!-- made by a test from here on -->
+
+### Druk
+
+- `Align`: Left; Centre; Right; Justify
+- `Area`: Area(int Page, double Left, double Top, double Width, double Height); double Height; double Left; double Top; double Width; int Page
+- `Attachment`: Attachment(string fileName, string mediaType, ReadOnlySpan<byte> content); AttachmentRole Role; DateTimeOffset? Modified; ReadOnlySpan<byte> Content { get; }; static Attachment FacturX(ReadOnlySpan<byte> xml, FacturXProfile profile); string FileName { get; }; string MediaType { get; }; string? Description
+- `AttachmentRole`: Unspecified; Source; Data; Alternative; Supplement
+- `Barcode : Block`: Barcode(string Text, BarcodeKind Kind = Code128); Align? Align; BarcodeKind Kind; Colour Colour; Colour? Background; TextStyle? Style; bool ShowText; double Height; double ModuleWidth; int? QuietZone; string Text; string? Description
+- `BarcodeKind`: Code128; Gs1128; Ean13; Ean8
+- `Block`: bool KeepTogether; bool KeepWithNext; double SpaceAfter; double SpaceBefore; int LinesBefore; made from string; string? Id
+- `Canvas : Block`: Align? Align; double? Width; protected abstract Drawing Draw(CanvasSpace space); string? Description
+- `CanvasSpace`: Exception Refuse(string message); TextStyle Style { get; }; double CapHeight(TextStyle? style = default); double Depth(TextStyle? style = default); double Measure(string text, TextStyle? style = default); double Width { get; }; string? Language { get; }
+- `Cell`: Cell(Block? Content); Align? Align; Block? Content; Colour? Background; Sides? Padding; TextStyle? Style; VerticalAlign Vertical; int Columns; int Rows; made from Block; made from string?
+- `Colour`: Colour(byte Red, byte Green, byte Blue, double Opacity = 1); byte Blue; byte Green; byte Red; double Opacity; static Colour Black { get; }; static Colour Grey(byte shade); static Colour Hex(string text); static Colour White { get; }
+- `Column : Block`: Column(params Block[] blocks); Block[] Blocks { get; }; TextStyle? Style; double Gap
+- `Contents : Block`: TextStyle[] Styles; double[] LevelGaps; char Leader; double Gap; double Indent; int Levels
+- `Document`: DateTimeOffset? Created; Attachment[] Attachments; FontFamily[] Fallback; HeadingNumber[] HeadingNumbers; HeadingSpace[] HeadingSpaces; TextStyle[] Headings; PageSetup Page; PdfResult ToPdf(PdfOptions? options = default, CancellationToken ct = default); TextStyle NoteStyle; TextStyle Style; double Gap; required FontFamily Font; required Block[] Body; string? Author; string? Creator; string? Keywords; string? Language; string? Subject; string? Title
+- `Drawing : Block`: Drawing(double canvasWidth, double canvasHeight, params Shape[] shapes); Align? Align; Shape[] Shapes { get; }; double CanvasHeight { get; }; double CanvasWidth { get; }; double? Height; double? Width; static Drawing LoadSvg(ReadOnlySpan<byte> file); static bool TryLoadSvg(ReadOnlySpan<byte> file, out Drawing? drawing, out string? problem, ICollection<string>? leftOut = default); string? Description
+- `FacturXProfile`: Minimum; BasicWithoutLines; Basic; EN16931; Extended; XRechnung
+- `FirstThatFits : Block`: FirstThatFits(params Block[] variants); Block[] Variants { get; }; double? MaxHeight
+- `Font`: Font At(params (string, double)[] places); FontAxis[] Axes { get; }; bool Has(Rune character); bool IsBold { get; }; bool IsItalic { get; }; static Font Load(ReadOnlySpan<byte> data); static Font Load(ReadOnlySpan<byte> data, string name); static string[] NamesIn(ReadOnlySpan<byte> data); static bool TryLoad(ReadOnlySpan<byte> data, out Font? font, out string? problem); static bool TryLoad(ReadOnlySpan<byte> data, string name, out Font? font, out string? problem); string Name { get; }
+- `FontAxis`: FontAxis(string Tag, string Name, double Least, double Usual, double Most); double Least; double Most; double Usual; string Name; string Tag
+- `FontFamily`: FontFamily(Font Regular); Font Regular; Font? Bold; Font? BoldItalic; Font? Italic; static FontFamily Of(Font upright, Font? italic = default)
+- `FontFeatures`: None; Ligatures; TabularFigures; LiningFigures; OldStyleFigures; SmallCapitals; SlashedZero
+- `Footnote : Inline`: Footnote(params Inline[] content); Inline[] Content { get; }; string? Mark
+- `Frame : Block`: Frame(Block Content); Align? Align; Block Content; Colour? Background; Line? Border; Line? LeftBar; Sides Padding; TextStyle? Style; double CornerRadius; double MinHeight; double? Width
+- `Heading : Block`: Heading(int level, params Inline[] content); Align? Align; Inline[] Content { get; }; TextStyle? Style; bool Bookmark; bool Numbered; int Level { get; }
+- `HeadingNumber`: HeadingNumber(string Format); bool Restarts; made from string; string Format
+- `HeadingSpace`: HeadingSpace(double Before, double After = 0); double After; double Before
+- `Hyphenation`: static Hyphenation Load(string patterns, string exceptions = "", int left = 2, int right = 2); string Divide(string word)
+- `Image : Block`: Image(Picture Picture); Align? Align; Picture Picture; double? Height; double? Width; string? Description
+- `Inline`: made from string
+- `InlineDrawing : Inline`: InlineDrawing(Drawing Drawing, double Depth = 0); Drawing Drawing; double Depth; double? TextSize
+- `Leader : Inline`: Leader(char Mark = ., TextStyle? Style = default); TextStyle? Style; char Mark
+- `Line`: Line(double Width, Colour Colour); Colour Colour; double Width
+- `LineCap`: Flat; Round; Square
+- `LineJoin`: Miter; Round; Bevel
+- `Link : Inline`: Link(string target, params Inline[] content); Inline[] Content { get; }; TextStyle? Style; static bool IsAddress(string? text); string Target { get; }
+- `List : Block`: List(params Block[] items); Func<int, string>? Marker; Block[] Items { get; }; TextStyle? Style; double Gap; double Indent; int Start; static string Letters(int number); static string Numbers(int number)
+- `MultiColumn : Block`: MultiColumn(int count, params Block[] blocks); Block[] Blocks { get; }; Line? Line; TextStyle? Style; double ColumnGap; double Gap; int Count
+- `NumberOf : Inline`: NumberOf(string Id, TextStyle? Style = default); TextStyle? Style; string Id
+- `NumberStyle`: Arabic; LowerRoman; UpperRoman; LowerLetter; UpperLetter
+- `PageBreak : Block`: PageBreak(PageSetup? Page = default); PageSetup? Page; PageSide? Side
+- `PageCount : Inline`: PageCount(TextStyle? Style = default); TextStyle? Style
+- `PageNumber : Inline`: PageNumber(TextStyle? Style = default); TextStyle? Style
+- `PageOf : Inline`: PageOf(string Id, TextStyle? Style = default); TextStyle? Style; string Id
+- `PageSetup`: Block? Background; Block? EvenFooter; Block? EvenHeader; Block? FirstBackground; Block? FirstFooter; Block? FirstHeader; Block? Footer; Block? Header; NumberStyle Numbers; PageSetup Turned(); Sides Margins; Watermark? Watermark; bool Mirrored; double Gap; double Height; double Width; int? FirstNumber; static PageSetup A4 { get; }; static PageSetup A5 { get; }; static PageSetup Letter { get; }
+- `PageSide`: Right; Left
+- `Paint`: made from Colour
+- `Paint.Linear : Paint`: Linear(double x1, double y1, double x2, double y2, params Paint.Stop[] stops); Paint.Stop[] Stops { get; }; Transform Transform; double X1 { get; }; double X2 { get; }; double Y1 { get; }; double Y2 { get; }
+- `Paint.Radial : Paint`: Radial(double x, double y, double radius, params Paint.Stop[] stops); Paint.Stop[] Stops { get; }; Shape.Point? Focus; Transform Transform; double Radius { get; }; double X { get; }; double Y { get; }
+- `Paint.Solid : Paint`: Solid(Colour Colour); Colour Colour
+- `Paint.Stop`: Stop(double Offset, Colour Colour); Colour Colour; double Offset
+- `Paragraph : Block`: Paragraph(params Inline[] content); Align? Align; Inline[] Content { get; }; TextStyle? Style; double FirstLineIndent; int LinesTogether; int? MaxLines; string? StyleName
+- `PdfOptions`: PdfStandard Standard; Rune? Replacement; bool Accessible; bool ShowBlocks; bool ShowBookmarks; int MaxPages; string? Password
+- `PdfRejection`: MissingCharacter; MissingFont; DamagedFont; TooLarge; WrongTable; WrongLink; Misplaced; WrongNumber; TooMuchForQrCode; TooManyPages; TooMuchWork; WrongAttachment; WrongBarcode; CannotDraw; WrongPassword; UnknownScript; NotAccessible
+- `PdfResult`: 
+- `PdfResult.Done : PdfResult`: Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, Rune[] Replaced); IReadOnlyDictionary<string, Area[]> Areas; IReadOnlyDictionary<string, int> Places; Rune[] Replaced; string[] Shortened; byte[] Bytes; int Pages
+- `PdfResult.Rejected : PdfResult`: Rejected(PdfRejection Reason, string Message); PdfResult.Rejected[] Others; PdfRejection Reason; string Message; string? Where
+- `PdfStandard`: Pdf17; PdfA2b; PdfA2u; PdfA3b; PdfA3u; PdfA2a; PdfA3a
+- `Pen`: Pen(double Width, Paint Paint); double[] Dashes; LineCap Cap; LineJoin Join; Paint Paint; double DashStart; double MiterLimit; double Width; made from Line
+- `Picture`: const int MaxPixels = 100000000; int Height { get; }; int Width { get; }; static Picture FromPixels(int width, int height, ReadOnlySpan<byte> rgba); static Picture Load(ReadOnlySpan<byte> file); static bool TryLoad(ReadOnlySpan<byte> file, out Picture? picture, out string? problem)
+- `QrCode : Block`: QrCode(string Text); Align? Align; Colour Colour; Colour? Background; QrCorrection Correction; double Size; int QuietZone; string Text; string? Description
+- `QrCorrection`: Low; Medium; Quartile; High
+- `Row : Block`: Row(params RowItem[] items); RowItem[] Items { get; }; VerticalAlign Align; double Gap
+- `RowItem`: RowItem(Block Content, Width Width); Block Content; Width Width; made from Block; made from string
+- `Rule : Block`: Rule(Line Line); Align? Align; Line Line; double? Width
+- `RunningTitle : Inline`: RunningTitle(int Level = 1, TextStyle? Style = default); TextStyle? Style; bool Last; int Level
+- `Shape`: 
+- `Shape.Ellipse : Shape.Figure`: Ellipse(double X, double Y, double RadiusX, double RadiusY); Ellipse(double x, double y, double radius); double RadiusX; double RadiusY; double X; double Y
+- `Shape.Figure : Shape`: Paint? Fill; Pen? Stroke; bool EvenOdd
+- `Shape.Group : Shape`: Group(params Shape[] shapes); Shape[] Shapes { get; }; Shape.Figure? Clip; Transform Transform; double Opacity
+- `Shape.Label : Shape`: Label(string Text, double X, double Y); Align Anchor; TextStyle? Style; VerticalAlign Vertical; double X; double Y; double? MaxWidth; string Text
+- `Shape.Line : Shape.Figure`: Line(double X1, double Y1, double X2, double Y2); double X1; double X2; double Y1; double Y2
+- `Shape.Path : Shape.Figure`: Path(params Shape.Step[] steps); Shape.Step[] Steps { get; }; static Shape.Path Parse(string text)
+- `Shape.Point`: Point(double X, double Y); double X; double Y; made from (double, double)
+- `Shape.Polyline : Shape.Figure`: Polyline(params Shape.Point[] points); Shape.Point[] Points { get; }; bool Closed
+- `Shape.Rectangle : Shape.Figure`: Rectangle(double X, double Y, double Width, double Height); double CornerRadius; double Height; double Width; double X; double Y
+- `Shape.Step`: static Shape.Step Close { get; }; static Shape.Step Curve(double x1, double y1, double x2, double y2, double x, double y); static Shape.Step Line(double x, double y); static Shape.Step Move(double x, double y)
+- `Sides`: Sides(double Left, double Top, double Right, double Bottom); Sides(double all); Sides(double horizontal, double vertical); double Bottom; double Left; double Right; double Top; made from double
+- `Spacer : Block`: Spacer(double Height); double Height
+- `Table : Block`: Table(params TableColumn[] columns); Colour? FooterBackground; Colour? HeaderBackground; Colour? Stripe; Func<TablePart, TableRow[]>? Footer; TableColumn[] Columns { get; }; TableRow[] Header; TableRow[] Rows; Line? BottomLine; Line? ColumnLine; Line? FooterLine; Line? HeaderLine; Line? Outline; Line? RowLine; Line? TopLine; Sides Padding; TextStyle FooterStyle; TextStyle HeaderStyle; TextStyle? Style
+- `TableColumn`: TableColumn(Width Width, Align Align = Left); Align Align; TextStyle? Style; Width Width; bool NamesRows; char? LineUpAt; made from Width; made from double
+- `TablePart`: TablePart(int First, int End, bool IsLast); Range Before { get; }; Range Rows { get; }; Range SoFar { get; }; bool IsLast; int End; int First
+- `TableRow`: TableRow(params Cell?[] cells); Colour? Background; Cell[] Cells { get; }; Line? LineAbove; Sides? Padding; TextStyle? Style; bool KeepWithNext; bool KeepWithPrevious; int GroupLevel
+- `Text : Inline`: Text(string Value, TextStyle? Style = default); TextStyle? Style; string Value
+- `TextScript`: Normal; Superscript; Subscript
+- `TextStyle`: Colour? Colour; FontFamily? Font; FontFeatures? Features; Hyphenation? Hyphenation; TextScript? Script; TextStyle Over(TextStyle under); bool? Bold; bool? Italic; bool? Strike; bool? Unbroken; bool? Underline; double? LetterSpacing; double? LineHeight; double? Rise; double? Size; static TextStyle Emphasis { get; }; static TextStyle Strong { get; }; static TextStyle Subscript { get; }; static TextStyle Superscript { get; }; string? Language
+- `Transform`: Transform(double A, double B, double C, double D, double E, double F); Transform Then(Transform next); double A; double B; double C; double D; double E; double F; static Transform Move(double x, double y); static Transform None { get; }; static Transform Scale(double size); static Transform Scale(double x, double y); static Transform Turn(double degrees, double x = 0, double y = 0)
+- `Units`: static double Cm(double centimetres); static double Inches(double inches); static double Mm(double millimetres)
+- `VerticalAlign`: Top; Middle; Bottom; Stretch
+- `Watermark`: Watermark(string Text); TextStyle Style; bool Over; double Angle; string Text
+- `Width`: Width AtLeast(double points); Width AtMost(double points); static Width Auto { get; }; static Width Points(double points); static Width Share(double parts = 1); made from double
+
+### Druk.Charts
+
+- `Axis`: Func<double, string>? Format; bool Hidden; double? From; double? Step; double? To
+- `Bars : Series`: Bars(string name, double[] values); Colour? BelowZero; int? Highlight
+- `Chart : Canvas`: Chart(string[] names, params Series[] series); Axis Axis; Func<double, string>? Format; Limit[] Limits; Series[] Series { get; }; string[] Names { get; }; Labels Labels; Look Look; bool Sideways; bool Stacked; double? Height; protected virtual Drawing Draw(CanvasSpace space)
+- `Labels`: Key; None; All
+- `Limit`: Limit(string Name, double Value); Colour? Colour; double Value; string Name
+- `Look`: Colour Base; Colour Grid; Colour Paper; Colour[] Colours; TextStyle Small; TextStyle Value; double BarWidth; double LineWidth
+- `Part`: Part(string Name, double Value); Colour? Colour; double Value; string Name
+- `Series`: Colour? Colour; double[] Values { get; }; string Name { get; }
+- `Shares : Canvas`: Shares(params Part[] parts); Func<double, string>? Format; Part[] Parts { get; }; Look Look; bool OnlyPercent; double Size; protected virtual Drawing Draw(CanvasSpace space); string? Middle
+- `Sparkline : Canvas`: Sparkline(double[] values); Colour Colour; double[] Values { get; }; double Height; double LineWidth; protected virtual Drawing Draw(CanvasSpace space)
+- `Trend : Series`: Trend(string name, double[] values); bool Dashed; bool Filled
