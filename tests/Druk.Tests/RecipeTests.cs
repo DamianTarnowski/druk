@@ -393,6 +393,41 @@ public partial class RecipeTests
         }
     }
 
+    [Fact]
+    public async Task An_answer_of_a_model()
+    {
+        var turns = 0;
+        Assert.NotNull(await Printed("Write a note."));
+        Assert.Equal(2, turns);
+
+        Task<string> Ask(List<string> talk) => Task.FromResult(turns++ == 0 ? "{}" : Druk.Samples.Answers.Note);
+
+        async Task<byte[]?> Printed(string task)
+        {
+            // guide: a document from the answer of a language model
+            var look = new DocumentLook { Font = Liberation.Sans, Code = new() { Font = Liberation.Mono } }; // Druk decides how it looks, the model only what stands there
+            List<string> talk = [task + "\nAnswer with JSON only, by this schema:\n" + DocumentJson.Schema]; // or give the schema to the structured outputs of your provider, strict
+            for (var turn = 0; turn < 3; turn++)
+            {
+                var answer = await Ask(talk); // your call to any model
+                talk.Add(answer);
+                switch (DocumentJson.Read(answer, look))
+                {
+                    case DocumentJsonResult.Rejected wrong:
+                        talk.Add(wrong.Message); // written for the model: what to mend, each with its place in the JSON
+                        break;
+                    case DocumentJsonResult.Done done:
+                        var document = done.Document with { Author = "Signpost Ltd" }; // an ordinary Document; document.ToMarkdown() gives it back as text
+                        if (document.ToPdf() is PdfResult.Done pdf) return pdf.Bytes;
+                        talk.Add(done.Explain((PdfResult.Rejected)document.ToPdf()).Message);
+                        break;
+                }
+            }
+            return null;
+            // end
+        }
+    }
+
     /// <summary>A disk for the recipes: only what a program writes on purpose is really written.</summary>
     private static class File
     {

@@ -313,6 +313,29 @@ switch (KsefFile.Read(xml)) // the bytes of the file as they are, because the li
 }
 ```
 
+<!-- a document from the answer of a language model -->
+```csharp
+var look = new DocumentLook { Font = Liberation.Sans, Code = new() { Font = Liberation.Mono } }; // Druk decides how it looks, the model only what stands there
+List<string> talk = [task + "\nAnswer with JSON only, by this schema:\n" + DocumentJson.Schema]; // or give the schema to the structured outputs of your provider, strict
+for (var turn = 0; turn < 3; turn++)
+{
+    var answer = await Ask(talk); // your call to any model
+    talk.Add(answer);
+    switch (DocumentJson.Read(answer, look))
+    {
+        case DocumentJsonResult.Rejected wrong:
+            talk.Add(wrong.Message); // written for the model: what to mend, each with its place in the JSON
+            break;
+        case DocumentJsonResult.Done done:
+            var document = done.Document with { Author = "Signpost Ltd" }; // an ordinary Document; document.ToMarkdown() gives it back as text
+            if (document.ToPdf() is PdfResult.Done pdf) return pdf.Bytes;
+            talk.Add(done.Explain((PdfResult.Rejected)document.ToPdf()).Message);
+            break;
+    }
+}
+return null;
+```
+
 ## All types
 
 What can be set stands as `type name`. `?` means that it may be left out, and everything not marked `required` has a sensible value anyway. `T[]` stands for `IReadOnlyList<T>`, which takes `[a, b, .. more]`; `params` ones take their entries one after another as well. "Made from" means that such a value may stand where this type is wanted.
@@ -334,7 +357,8 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `Colour`: Colour(byte Red, byte Green, byte Blue, double Opacity = 1); byte Blue; byte Green; byte Red; double Opacity; static Colour Black { get; }; static Colour Grey(byte shade); static Colour Hex(string text); static Colour White { get; }
 - `Column : Block`: Column(params Block[] blocks); Block[] Blocks { get; }; TextStyle? Style; double Gap
 - `Contents : Block`: TextStyle[] Styles; double[] LevelGaps; char Leader; double Gap; double Indent; int Levels
-- `Document`: DateTimeOffset? Created; Attachment[] Attachments; FontFamily[] Fallback; HeadingNumber[] HeadingNumbers; HeadingSpace[] HeadingSpaces; TextStyle[] Headings; PageSetup Page; PdfResult ToPdf(PdfOptions? options = default, CancellationToken ct = default); TextStyle NoteStyle; TextStyle Style; double Gap; required FontFamily Font; required Block[] Body; string? Author; string? Creator; string? Keywords; string? Language; string? Subject; string? Title
+- `Document`: DateTimeOffset? Created; DocumentOrigin Origin; Attachment[] Attachments; FontFamily[] Fallback; HeadingNumber[] HeadingNumbers; HeadingSpace[] HeadingSpaces; TextStyle[] Headings; PageSetup Page; PdfResult ToPdf(PdfOptions? options = default, CancellationToken ct = default); TextStyle NoteStyle; TextStyle Style; double Gap; required FontFamily Font; required Block[] Body; string? AISystem; string? Author; string? Creator; string? Keywords; string? Language; string? Subject; string? Title
+- `DocumentOrigin`: Unspecified; WrittenByAI; WrittenWithAI
 - `Drawing : Block`: Drawing(double canvasWidth, double canvasHeight, params Shape[] shapes); Align? Align; Shape[] Shapes { get; }; double CanvasHeight { get; }; double CanvasWidth { get; }; double? Height; double? Width; static Drawing LoadSvg(ReadOnlySpan<byte> file); static bool TryLoadSvg(ReadOnlySpan<byte> file, out Drawing? drawing, out string? problem, ICollection<string>? leftOut = default); string? Description
 - `FacturXProfile`: Minimum; BasicWithoutLines; Basic; EN16931; Extended; XRechnung
 - `FirstThatFits : Block`: FirstThatFits(params Block[] variants); Block[] Variants { get; }; double? MaxHeight
@@ -422,6 +446,6 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `Look`: Colour Base; Colour Grid; Colour Paper; Colour[] Colours; TextStyle Small; TextStyle Value; double BarWidth; double LineWidth
 - `Part`: Part(string Name, double Value); Colour? Colour; double Value; string Name
 - `Series`: Colour? Colour; double[] Values { get; }; string Name { get; }
-- `Shares : Canvas`: Shares(params Part[] parts); Func<double, string>? Format; Part[] Parts { get; }; Look Look; bool OnlyPercent; double Size; protected virtual Drawing Draw(CanvasSpace space); string? Middle
+- `Shares : Canvas`: Shares(params Part[] parts); Func<double, string>? Format; Part[] Parts { get; }; Look Look; bool OnlyAmounts; bool OnlyPercent; double Size; protected virtual Drawing Draw(CanvasSpace space); string? Middle
 - `Sparkline : Canvas`: Sparkline(double[] values); Colour Colour; double[] Values { get; }; double Height; double LineWidth; protected virtual Drawing Draw(CanvasSpace space)
 - `Trend : Series`: Trend(string name, double[] values); bool Dashed; bool Filled
