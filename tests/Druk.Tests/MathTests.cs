@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -335,6 +336,50 @@ public class MathTests
         Assert.False(Formula.TryRead("x", new() { Size = double.NaN }, out _, out _));
         Assert.Contains("ą", Refuse(@"\textbf{ą}"), StringComparison.Ordinal);
         Assert.True(Formula.TryRead(@"\textbf{ą} \text{ż}", new() { Words = Druk.Fonts.Liberation.Sans }, out _, out problem), problem);
+    }
+
+    [Fact]
+    public void A_damaged_font_is_a_refusal()
+    {
+        byte[] whole;
+        using (var stream = typeof(Formula).Assembly.GetManifestResourceStream("DrukMath")!)
+        {
+            whole = new byte[stream.Length];
+            stream.ReadExactly(whole);
+        }
+        var places = new List<(int At, int Length)>();
+        for (var i = 12; i < 12 + 16 * whole[5]; i += 16)
+            if (Encoding.ASCII.GetString(whole, i, 4) is "MATH" or "GSUB" or "CFF ") places.Add((BinaryPrimitives.ReadInt32BigEndian(whole.AsSpan(i + 8)), BinaryPrimitives.ReadInt32BigEndian(whole.AsSpan(i + 12))));
+        Assert.Equal(3, places.Count);
+        var random = new Random(7);
+        var (set, refused) = (0, 0);
+        for (var i = 0; i < 400; i++)
+        {
+            var data = whole.ToArray();
+            var (at, length) = places[i % 3];
+            for (var changes = random.Next(1, 200); changes > 0; changes--) data[at + random.Next(i % 2 == 0 ? Math.Min(length, 600) : length)] = (byte)random.Next(256);
+            Font font;
+            try
+            {
+                font = Font.Load(data);
+            }
+            catch (InvalidDataException)
+            {
+                continue;
+            }
+            foreach (var source in (string[])[Known[0], Known[3], Known[14], Known[15], @"\left(\begin{matrix}1\\2\\3\\4\\5\\6\end{matrix}\right)"])
+            {
+                var clock = Stopwatch.GetTimestamp();
+                if (Formula.TryRead(source, new() { Font = font }, out var formula, out _))
+                {
+                    set++;
+                    Document(formula.Drawing).ToPdf();
+                }
+                else refused++;
+                Assert.True(Stopwatch.GetElapsedTime(clock) < TimeSpan.FromSeconds(1));
+            }
+        }
+        Assert.True(set > 50 && refused > 50, $"{set} set, {refused} refused");
     }
 
     [Fact]

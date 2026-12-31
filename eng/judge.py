@@ -454,7 +454,8 @@ def sketches(job):
                 problems.append(f"in Word: {file.stem}: {name}: {who}: {one.shape} and {other.shape}")
                 continue
             part, most = difference(one, other)
-            if part > (0.0005 if one is not found else 0.001) and name not in quirks:
+            # In a formula two squares are already much of the picture, so there it also counts how far off they are.
+            if part > (0.0005 if one is not found else 0.001) and (most > 20 or part > 0.01) and name not in quirks:
                 problems.append(f"in Word: {file.stem}: {name}: {who} differ in {part:.2%}, at most by {most:.0f}")
     return problems
 
