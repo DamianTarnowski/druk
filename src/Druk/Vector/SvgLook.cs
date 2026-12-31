@@ -65,8 +65,11 @@ internal sealed record SvgLook
 
     public bool Strike { get; init; }
 
-    /// <summary>The colours of the element that asked for the last of these two lines, which are theirs as well.</summary>
-    public (SvgPaint Fill, SvgPaint Stroke) Lined { get; init; }
+    /// <summary>The colours of the element that asked for the first of these two lines, which are theirs as well.</summary>
+    public (SvgPaint, SvgPaint, double, double, Colour?) Lined { get; init; }
+
+    /// <summary>All that says which colours letters have.</summary>
+    public (SvgPaint, SvgPaint, double, double, Colour?) Colours => (Fill, Stroke, FillOpacity, StrokeOpacity, Fill.Kind == SvgPaintKind.Current || Stroke.Kind == SvgPaintKind.Current ? Color : null);
 
     public Shape.WordLine Line { get; init; }
 

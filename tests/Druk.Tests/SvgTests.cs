@@ -26,6 +26,8 @@ public class SvgTests
     [InlineData("<text x='5' y='50' fill-opacity='0' stroke='red'>a</text>", "<text>: stroke without a fill")]
     [InlineData("<text x='5' y='50' stroke='red' stroke-dasharray='1'>a</text>", "<text>: stroke with dashes")]
     [InlineData("<text x='5' y='50' text-decoration='underline'>a<tspan fill='red'>b</tspan></text>", "<tspan>: text-decoration of another colour")]
+    [InlineData("<text x='5' y='50' text-decoration='underline'>a<tspan fill='red' text-decoration='line-through'>b</tspan></text>", "<tspan>: text-decoration of another colour")]
+    [InlineData("<text x='5' y='50' fill='currentColor' text-decoration='underline'>a<tspan color='red'>b</tspan></text>", "<tspan>: text-decoration of another colour")]
     [InlineData("<linearGradient id='g'><stop/></linearGradient><text id='a' x='5' y='50'>b<tspan fill='url(#g)'>a</tspan></text>", "<tspan>: fill g")]
     [InlineData("<g style='writing-mode:tb;word-spacing:3px'><text x='5' y='50' style='word-spacing:0'>a</text></g>", "<text>: writing-mode")]
     [InlineData("<text x='5' y='50' textLength='30'>a<tspan dy='3'>b</tspan></text>", "<text>: textLength")]

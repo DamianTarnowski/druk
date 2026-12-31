@@ -337,7 +337,7 @@ internal sealed class SvgReader
             foreach (SvgWordGaps gap in (ReadOnlySpan<SvgWordGaps>)[SvgWordGaps.FontVariant, SvgWordGaps.WordSpacing, SvgWordGaps.TextTransform, SvgWordGaps.TextDecoration, SvgWordGaps.WritingMode, SvgWordGaps.Direction, SvgWordGaps.DominantBaseline])
                 if ((look.WordGaps & gap) != 0) _gaps.Add($"{node}: {string.Concat(gap.ToString().Select((ch, i) => char.IsAsciiLetterUpper(ch) ? (i > 0 ? "-" : "") + char.ToLowerInvariant(ch) : ch.ToString()))}");
             rise += Shift(node, look);
-            if ((look.Underline || look.Strike) && (look.Fill, look.Stroke) != look.Lined) _gaps.Add($"{node}: text-decoration of another colour");
+            if ((look.Underline || look.Strike) && look.Colours != look.Lined) _gaps.Add($"{node}: text-decoration of another colour");
             var line = Inherited(node, "alignment-baseline") is { } said1 and not ("" or "auto" or "baseline") && Lines(said1) is { } other ? other : look.Line;
             var colour = Colour(node, look);
             var style = new TextStyle
@@ -551,7 +551,7 @@ internal sealed class SvgReader
         if (node["xml:space"] is { } spaces) look = look with { Spaces = spaces == "preserve" };
         if (_styles.Of(node).GetValueOrDefault("font-size") is { } letters and not "inherit") Size("font-size", letters); // others are counted in it
         if (node.Parent is null) _rem = look.Size; // but its own size is counted in the usual one
-        var lined = false;
+        var lined = look.Underline || look.Strike;
         foreach (var (name, value) in _styles.Of(node))
         {
             if (value is "inherit") continue;
@@ -640,7 +640,6 @@ internal sealed class SvgReader
                     break;
                 case "text-decoration" or "text-decoration-line":
                     look = look with { Underline = look.Underline || value.Contains("underline", StringComparison.Ordinal), Strike = look.Strike || value.Contains("line-through", StringComparison.Ordinal) };
-                    lined |= value.Contains("line", StringComparison.Ordinal);
                     Gap(SvgWordGaps.TextDecoration, value.Contains("overline", StringComparison.Ordinal));
                     break;
                 case "dominant-baseline":
@@ -670,7 +669,7 @@ internal sealed class SvgReader
                     break;
             }
         }
-        return lined ? look with { Lined = (look.Fill, look.Stroke) } : look;
+        return !lined && (look.Underline || look.Strike) ? look with { Lined = look.Colours } : look;
 
         void Size(string name, string value)
         {
