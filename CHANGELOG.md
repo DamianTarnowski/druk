@@ -8,7 +8,7 @@ New in Druk, for whole books and reports:
 - `Document.HeadingNumbers` numbers headings, `NumberOf` says the number of one, and `RunningTitle` puts the title of the section into a header or a footer.
 - `Footnote`: notes at the foot of the page, which go on on the next one when they are long.
 - `MultiColumn`: text in columns that end at the same height.
-- Page numbers in Roman numerals or letters and from any number (`PageSetup.Numbers`, `FirstNumber`), other headers and footers on even pages (`EvenHeader`, `EvenFooter`) and margins that change sides there (`Mirrored`).
+- Page numbers in Roman numerals or letters and from any number (`PageSetup.Numbers`, `FirstNumber`), other headers and footers on even pages (`EvenHeader`, `EvenFooter`) and margins that change sides there (`Mirrored`). `PageBreak.Side` begins a chapter on a right page.
 - `PageSetup.Background` and `FirstBackground`: what lies under the whole page, such as a cover, a bar along the edge or marks to fold a letter at.
 - `Document.HeadingSpaces` and `Contents.LevelGaps` say once how much room there is around headings and in a table of contents.
 

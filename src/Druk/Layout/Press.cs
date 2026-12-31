@@ -16,8 +16,9 @@ internal sealed class Press
     /// <param name="Setup">The paper.</param>
     /// <param name="Where">Where in the document it stands.</param>
     /// <param name="Number">The number of the first page, unless pages are counted on.</param>
+    /// <param name="Side">The side it has to begin on.</param>
     /// <param name="Body">The blocks.</param>
-    private sealed record Section(PageSetup Setup, string Where, int? Number, Box Body);
+    private sealed record Section(PageSetup Setup, string Where, int? Number, PageSide? Side, Box Body);
 
     private sealed record Page(PageSetup Setup, int Number, Box? Header, Box? Footer, double Top, Box Body, Box? Notes, double Bottom)
     {
@@ -305,6 +306,7 @@ internal sealed class Press
         var (setup, where) = (_document.Page ?? new(), nameof(Document.Page));
         string? id = null;
         var starts = true;
+        PageSide? side = null;
         for (var from = 0; ;)
         {
             Check(setup.Width, "The width of the paper", 3);
@@ -319,10 +321,11 @@ internal sealed class Press
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
             var body = _builder.Stack(_document.Body, nameof(Document.Body), from, to, width, _around, Check(_document.Gap, nameof(Document.Gap)));
             if (id is not null) body.Marks = new(id, width);
-            sections.Add(new(setup, where, starts ? setup.FirstNumber : null, body));
+            sections.Add(new(setup, where, starts ? setup.FirstNumber : null, side, body));
             if (to == _document.Body.Count) return sections;
             var next = (PageBreak)_document.Body[to];
-            id = next.Id;
+            (id, side) = (next.Id, next.Side);
+            CheckSide(next, to);
             starts = next.Page is not null;
             if (next.Page is not null) (setup, where) = (next.Page, $"{nameof(Document.Body)}[{to}].{nameof(PageBreak.Page)}");
             from = to + 1;
@@ -333,6 +336,18 @@ internal sealed class Press
     {
         if (!Enum.IsDefined(setup.Numbers)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no way to write numbers called {setup.Numbers}.");
         if (setup.FirstNumber is { } number) Check(number, nameof(PageSetup.FirstNumber), 1, 1_000_000);
+    }
+
+    public static void CheckSide(PageBreak next, int at)
+    {
+        if (next.Side is not { } side) return;
+        RefusedException? wrong = null;
+        if (!Enum.IsDefined(side)) wrong = new(PdfRejection.WrongNumber, $"There is no side of a book called {side}.");
+        else if (next.Page?.FirstNumber is { } number && number % 2 == 0 == (side == PageSide.Right))
+            wrong = new(PdfRejection.WrongNumber, $"The page has to be on the {(side == PageSide.Right ? "right, where numbers are odd" : "left, where numbers are even")}, but its first number is {number}.");
+        if (wrong is null) return;
+        wrong.In($"{nameof(Document.Body)}[{at}]");
+        throw wrong;
     }
 
     /// <summary>Tells the reader how the pages are numbered, when that is not from 1 up.</summary>
@@ -356,8 +371,13 @@ internal sealed class Press
         var titles = new string?[OnPage.Levels]; // of the sections that go on to the next page
         var past = new HashSet<int>(); // the headings on them
         var seen = -1; // how many pages have been looked through for them, or -1 until somebody asks
-        foreach (var (section, (setup, where, from, body)) in sections.Index())
+        foreach (var (section, (setup, where, from, side, body)) in sections.Index())
         {
+            if (side is not null && pages.Count > 0 && pages[^1] is var last && last.Number % 2 != 0 == (side == PageSide.Right))
+            {
+                if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
+                pages.Add(new(last.Setup, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom)); // nothing is on it
+            }
             NoteBox[]? over = null; // what is left of the notes of the page before
             var number = from ?? (pages.Count == 0 ? 1 : pages[^1].Number + 1);
             for (Box? rest = body; rest is not null || over is not null;)

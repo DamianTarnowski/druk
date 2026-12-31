@@ -88,6 +88,37 @@ public class NumberTests
     }
 
     [Fact]
+    public void A_chapter_can_begin_on_the_right()
+    {
+        var page = Small(3) with { Height = 200, Margins = new(40, 20, 10, 20), Mirrored = true, Header = new Paragraph("h", new PageNumber(), "/", new PageCount()) };
+        PageBreak right = new() { Side = PageSide.Right }, left = new() { Side = PageSide.Left };
+        var document = Document("a", right, "b", right with { Id = "c" }, "c", left, "d", left, new Paragraph("e ", new PageOf("c")), new PageBreak(), "f", right, "g") with { Page = page };
+        var file = document.Read();
+        string[] pages = ["h1/9 a", "", "h3/9 b", "", "h5/9 c", "h6/9 d", "", "h8/9 e 5", "h9/9 f"];
+        // After the ninth, f, the next on the right is the eleventh.
+        pages = [.. pages.Select(line => line.Replace("/9", "/11")), "", "h11/11 g"];
+        Assert.Equal(pages, Enumerable.Range(1, file.Pages.Count).Select(number => string.Join(' ', file.Lines(number))));
+        // Numbers that begin anew: what counts is on which side the page before was.
+        file = (Document("a", new PageBreak(), "b", new PageBreak(page with { FirstNumber = 1 }) { Side = PageSide.Right }, "c", new PageBreak(page with { FirstNumber = 1 }) { Side = PageSide.Right }, "d") with { Page = page with { Numbers = NumberStyle.LowerRoman } }).Read();
+        Assert.Equal(["hi/5 a", "hii/5 b", "h1/5 c", "", "h1/5 d"], Enumerable.Range(1, file.Pages.Count).Select(number => string.Join(' ', file.Lines(number))));
+        Assert.Contains("/PageLabels <</Nums [0 <</S /r>> 2 <</S /D>> 4 <</S /D>> ]>>", file.Root);
+
+        var word = DocxTests.Word(document);
+        Assert.Empty(word.Changes);
+        Assert.Equal(["nextPage", "oddPage", "oddPage", "evenPage", "evenPage", "oddPage"], Part(word, "document").Descendants(W + "sectPr").Select(one => Value(one.Element(W + "type")!, "val")));
+        Assert.Single(Part(DocxTests.Word(Document("a", right, "b") with { Page = page with { FirstNumber = 5 } }), "document").Descendants(W + "pgNumType"));
+
+        foreach (var wrong in (PageBreak[])[new(page with { FirstNumber = 2 }) { Side = PageSide.Right }, new(page with { FirstNumber = 1 }) { Side = PageSide.Left }, new() { Side = (PageSide)7 }])
+        {
+            var refused = Assert.IsType<PdfResult.Rejected>(Document("a", wrong, "b").ToPdf());
+            Assert.Equal((PdfRejection.WrongNumber, "Body[1]"), (refused.Reason, refused.Where));
+            var inWord = Assert.IsType<DocxResult.Rejected>(Document("a", wrong, "b").ToDocx());
+            Assert.Equal((DocxRejection.WrongNumber, "Body[1]"), (inWord.Reason, inWord.Where));
+        }
+        Assert.Equal(PdfRejection.TooManyPages, Assert.IsType<PdfResult.Rejected>(document.ToPdf(new() { MaxPages = 10 })).Reason);
+    }
+
+    [Fact]
     public void A_page_can_be_named_after_its_last_section()
     {
         var header = new Paragraph(new RunningTitle(), "-", new RunningTitle { Last = true }, " ", new RunningTitle(2) { Last = true });

@@ -369,4 +369,21 @@ public sealed record Spacer(double Height) : Block;
 
 /// <summary>Ends the page. It may stand only directly in <see cref="Document.Body"/>. Its <see cref="Block.Id"/> is a name for the next page.</summary>
 /// <param name="Page">How the pages from here on look, if they change.</param>
-public sealed record PageBreak(PageSetup? Page = null) : Block;
+public sealed record PageBreak(PageSetup? Page = null) : Block
+{
+    /// <summary>
+    /// On which side what follows has to begin, such as every chapter of a book on the right. Pages with an odd number are on the right. When the next one is not,
+    /// it stays empty, without a header and a footer, and is counted all the same.
+    /// </summary>
+    public PageSide? Side { get; init; }
+}
+
+/// <summary>One of the two pages that lie side by side in an open book.</summary>
+public enum PageSide
+{
+    /// <summary>The right one, which has an odd number.</summary>
+    Right,
+
+    /// <summary>The left one, which has an even number.</summary>
+    Left,
+}
