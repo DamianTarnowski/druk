@@ -1553,6 +1553,100 @@ sealed class Druk.FormulaOptions
 
 # Druk.Pages
 
+sealed class Druk.Pages.Bundle
+  BundleResult ToPdf(CancellationToken ct = default)
+  BundleWords Words { get; init; }
+  Func<BundleContents, Document?>? Contents { get; init; }
+  Func<BundlePage, Block?>? Stamp { get; init; }
+  IReadOnlyList<FontFamily> Fallback { get; init; }
+  Rune? Replacement { get; init; }
+  bool StampAtFoot { get; init; }
+  long? MaxBytes { get; init; }
+  new()
+  required FontFamily Font { get; init; }
+  required IReadOnlyList<Enclosure> Enclosures { get; init; }
+  string? Language { get; init; }
+  string? Title { get; init; }
+
+sealed class Druk.Pages.BundleContents
+  Document ToDocument()
+  IReadOnlyList<BundleEntry> Entries { get; }
+  int Pages { get; }
+  int Part { get; }
+  int Parts { get; }
+
+sealed class Druk.Pages.BundleEntry
+  bool Repaired { get; init; }
+  bool Restricted { get; init; }
+  new()
+  required int FirstPage { get; init; }
+  required int FirstPart { get; init; }
+  required int LastPage { get; init; }
+  required int LastPart { get; init; }
+  required int Number { get; init; }
+  required string Name { get; init; }
+  string? Address { get; init; }
+
+sealed class Druk.Pages.BundlePage
+  new()
+  required PageSize Size { get; init; }
+  required int Count { get; init; }
+  required int CountInBundle { get; init; }
+  required int Enclosure { get; init; }
+  required int Number { get; init; }
+  required int NumberInBundle { get; init; }
+  required string Name { get; init; }
+
+sealed class Druk.Pages.BundlePart
+  bool TooLarge { get; init; }
+  byte[] Bytes { get; init; }
+  int FirstPage { get; init; }
+  int LastPage { get; init; }
+  int Pages { get; init; }
+  new(byte[] Bytes, int Pages, int FirstPage, int LastPage)
+
+enum Druk.Pages.BundleRejection
+  Unopened = 0
+  NoEnclosures = 1
+  Contents = 2
+  Stamp = 3
+  LimitTooSmall = 4
+  TooMuchWork = 5
+  TooLarge = 6
+
+abstract class Druk.Pages.BundleResult
+
+sealed class Druk.Pages.BundleResult.Done : BundleResult, IEquatable<BundleResult>
+  IReadOnlyDictionary<int, IReadOnlyList<PagesLoss>> Lost { get; init; }
+  IReadOnlyList<BundleEntry> Entries { get; init; }
+  IReadOnlyList<BundlePart> Parts { get; init; }
+  new(IReadOnlyList<BundlePart> Parts, IReadOnlyList<BundleEntry> Entries, IReadOnlyDictionary<int, IReadOnlyList<PagesLoss>> Lost)
+
+sealed class Druk.Pages.BundleResult.Rejected : BundleResult, IEquatable<BundleResult>
+  BundleRejection Reason { get; init; }
+  IReadOnlyList<UnopenedEnclosure> Unopened { get; init; }
+  PdfResult.Rejected? Document { get; init; }
+  new(BundleRejection Reason, string Message)
+  string Message { get; init; }
+
+sealed class Druk.Pages.BundleWords
+  Func<BundlePage, string> Stamp { get; init; }
+  Func<int, int, string> PartOf { get; init; }
+  new()
+  string Contents { get; init; }
+  string Name { get; init; }
+  string Number { get; init; }
+  string Pages { get; init; }
+  string Part { get; init; }
+
+sealed class Druk.Pages.Enclosure
+  new(string name, PdfPages pages)
+  new(string name, ReadOnlyMemory<byte> file)
+  string Name { get; }
+  string? Bookmark { get; init; }
+  string? Password { get; init; }
+  virtual string ToString()
+
 sealed class Druk.Pages.OpenOptions
   new()
   string? Password { get; init; }
@@ -1631,6 +1725,13 @@ sealed class Druk.Pages.PdfPages : IEnumerable, IEnumerable<PdfPage>, IReadOnlyC
   static PdfPages Join(params IEnumerable<PdfPages> files)
   static PdfPages Of(params ReadOnlySpan<PdfPage> pages)
   static PdfPages op_Implicit(PdfPage page)
+
+sealed class Druk.Pages.UnopenedEnclosure
+  Enclosure Enclosure { get; init; }
+  PagesRejection Reason { get; init; }
+  int Number { get; init; }
+  new(int Number, Enclosure Enclosure, PagesRejection Reason, string Message)
+  string Message { get; init; }
 
 # Druk.Preview
 

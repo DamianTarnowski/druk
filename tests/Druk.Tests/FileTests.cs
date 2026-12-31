@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Druk.Codes;
+using Druk.Pages;
 using Druk.Samples;
 using static Druk.Tests.Printing;
 
@@ -57,6 +58,7 @@ public class FileTests
         foreach (var (name, document) in Samples()) sums.Append(name).Append("-docx ").Append(Convert.ToHexStringLower(SHA256.HashData(Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes))).Append('\n');
         sums.Append("texts ").Append(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(Samples().Select(sample => sample.Document.ToMarkdown())))))).Append('\n');
         sums.Append("pages ").Append(Convert.ToHexStringLower(SHA256.HashData(PagesTests.Stamped()))).Append('\n');
+        sums.Append("bundle ").Append(Convert.ToHexStringLower(SHA256.HashData([.. Assert.IsType<BundleResult.Done>(Together.Enclosures(60_000)).Parts.SelectMany(part => part.Bytes)]))).Append('\n');
         foreach (var (name, document) in Samples())
         {
             // Letters of several sizes, large ones too, and all that is mixed and turned.

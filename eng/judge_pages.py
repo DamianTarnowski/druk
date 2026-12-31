@@ -1,7 +1,7 @@
 """Shows what Druk.Pages made of other people's PDF files to programs that owe it nothing.
 
     DRUK_JUDGE=folder DRUK_PDFS=files dotnet run --project tests/Druk.Tests -c Release -f net11.0 -- -class Druk.Tests.JudgePages
-    python eng/judge_pages.py folder/pages files [part of a name...]
+    python eng/judge_pages.py folder/pages files [part of a name...]           with a name, no bundles
     python eng/judge_pages.py --part ...           without qpdf and Poppler where they are missing; pikepdf looks at the structure instead
 
 Every file was written anew three times: as it is (copy), with an empty page drawn over each page (over), and with each page drawn on an empty one (form). All
@@ -11,6 +11,14 @@ three have to look like the file they came from, as far as each program can draw
     pikepdf   as many pages of the same size, where it opens the source at all
     PDFium    the same pixels on the first pages of all three
     Poppler   the same pixels and the same text on the first pages of the copy
+
+Then the bundles in folder/bundles, which have twelve of the files each, the odd ones as one file and the even ones in several parts:
+
+    qpdf      the structure is sound, or no worse than in the files
+    size      no part is larger than it may be, unless it holds one page
+    pikepdf   every page is there once; each line of the contents, each bookmark and each number that a reader shows leads to the right page
+    PDFium    every page says in its stamp which it is; around the stamp the first pages of every file look as before
+    Poppler   the same pixels, once more
 
 A password stands beside its file, in file.pdf.password. Needs qpdf and Poppler on the path, and pip install pikepdf pypdfium2 pillow numpy.
 """
@@ -26,6 +34,8 @@ from pathlib import Path
 
 import numpy as np
 
+OF_DATA = ("decod", "content stream", "page content", "checking", "Version", "not encrypted", "not linearized", "succeeded with warnings",
+           "re-processed", "input stream is complete", "SOS", "errors detected", "parse error", "treating unexpected")
 PAGES, SECONDS, WORKERS = 6, int(os.environ.get("SECONDS_EACH", 90)), int(os.environ.get("WORKERS", min(8, os.cpu_count() or 1)))
 
 
@@ -175,7 +185,7 @@ def judge(folder, files, name, blind, step):
             continue
         wrong = structure(made)
         if wrong and structure(source, password):  # data that were damaged there still are
-            wrong = [line for line in wrong if not any(word in line for word in ("decod", "content stream", "page content", "checking", "Version", "not encrypted", "not linearized", "succeeded with warnings"))]
+            wrong = [line for line in wrong if not any(word in line for word in OF_DATA)]
         if wrong:
             found.append(("qpdf " + kind, " | ".join(wrong)[-260:]))
     wanted, got = sizes(source, password), sizes(copy, "")
@@ -203,6 +213,151 @@ def judge(folder, files, name, blind, step):
     if before and text != copied:
         found.append(("text", f"{len(copied)} letters not {len(text)}"))
     return found
+
+
+def shown(file, password, pages, poppler=False):
+    """Pages of a file, counted from 0, so large that a stamp can be told from what is around it."""
+    if poppler:
+        from PIL import Image
+
+        pictures = []
+        for page in pages:
+            with tempfile.TemporaryDirectory() as folder:
+                run("pdftoppm", *(["-upw", password] if password else []), "-cropbox", "-f", page + 1, "-l", page + 1, "-scale-to", 700, file, folder + "/p")
+                found = sorted(Path(folder).iterdir())
+                if not found:
+                    return "nothing"
+                with Image.open(found[0]) as image:
+                    pictures.append(np.asarray(image.convert("RGB")).astype(np.int16))
+        return pictures
+    import pypdfium2
+
+    try:
+        pdf = pypdfium2.PdfDocument(file, password=password or None)
+        return [np.asarray(pdf[i].render(scale=700 / max(*pdf[i].get_size(), 1), rev_byteorder=True).to_pil().convert("RGB")).astype(np.int16) for i in pages]
+    except Exception as problem:
+        return f"{type(problem).__name__}: {problem}"[:200]
+
+
+def without_stamp(picture, size, foot):
+    """The picture of a page with its label painted over, so nothing else may differ. A label is at most 210 x 30 points, and larger on large pages."""
+    short = min(size)
+    scale = max(short / 650 if short > 650 else short / 200 if short < 200 else 1, max(size) / 14000)
+    rows, columns = picture.shape[:2]
+    high, wide = int(30 * scale / size[1] * rows) + 3, int(210 * scale / size[0] * columns) + 3
+    picture = picture.copy()
+    picture[(rows - high if foot else 0):(rows if foot else high), max(0, columns - wide):] = 0
+    return picture
+
+
+def judge_bundle(folder, files, number, skip, step):
+    import pikepdf
+    import pypdfium2
+
+    about, found, seen_pages = json.loads((folder / f"{number}.json").read_text("utf-8")), [], []
+    names = [entry["Name"] for entry in about["Entries"]]
+    passwords = {name: (files / f"{name}.pdf.password").read_text("utf-8") if (files / f"{name}.pdf.password").exists() else "" for name in names}
+    count = about["Entries"][0]["FirstPage"] - 1  # pages of contents
+    for i, part in enumerate(about["Parts"]):
+        path = folder / f"{number}-{i + 1}.pdf"
+        here = [entry for entry in about["Entries"] if entry["FirstPart"] <= i + 1 <= entry["LastPart"]]
+        size = path.stat().st_size
+        if about["Limit"] and size > about["Limit"] and not (part["TooLarge"] and part["FirstPage"] == part["LastPage"]):
+            found.append(("size", f"part {i + 1}: {size} of {about['Limit']}"))
+        if wrong := structure(path):
+            bad = [name for name in {entry["Name"] for entry in here} if structure(files / f"{name}.pdf", passwords[name])]
+            left = [line for line in wrong if not any(word in line for word in OF_DATA)]
+            if left or not bad:
+                found.append(("qpdf bundle", f"part {i + 1}: " + " | ".join(left or wrong)[-260:]))
+        with pikepdf.open(path) as pdf:
+            places = {page.obj.objgen: at for at, page in enumerate(pdf.pages)}
+            own = len(pdf.pages) - (part["LastPage"] - part["FirstPage"] + 1)
+            if len(pdf.pages) != part["Pages"] or own < 1:
+                found.append(("count", f"part {i + 1}: {len(pdf.pages)} pages"))
+            starts = [max(entry["FirstPage"], part["FirstPage"]) - part["FirstPage"] + own for entry in here]
+            leads = [places.get(note.Dest[0].objgen) for page in pdf.pages[:own] for note in page.obj.get("/Annots", [])]
+            if [at for at in leads if at is not None][::2] != starts or leads[::2] != leads[1::2]:
+                found.append(("links", f"part {i + 1}: {leads} not {starts}"))
+            with pdf.open_outline() as outline:
+                top = [(mark.title, places.get(mark.destination[0].objgen)) for mark in outline.root]
+                wanted = [("Contents", 0)] + [(f"{entry['Number']}. {entry['Name']}", at) for entry, at in zip(here, starts)]
+                if top != wanted:
+                    found.append(("bookmarks", f"part {i + 1}: {[(a, b) for a, b in zip(top, wanted) if a != b][:2]}"))
+                for mark, start, end in zip(outline.root[1:], starts, starts[1:] + [len(pdf.pages)]):
+                    below = list(mark.children)
+                    while below:
+                        one = below.pop()
+                        below += one.children
+                        if one.destination is not None and not start <= places.get(one.destination[0].objgen, -1) < end:
+                            found.append(("bookmarks", f"part {i + 1}: '{one.title}' of '{mark.title}' leads out of it"))
+            labels = [page.label for page in pdf.pages]
+            if labels != [str(at + 1) for at in range(own)] + [str(at) for at in range(part["FirstPage"], part["LastPage"] + 1)]:
+                found.append(("labels", f"part {i + 1}: {labels[:9]}"))
+        step("text")
+        pdf = pypdfium2.PdfDocument(path)
+        total = about["Entries"][-1]["LastPage"]
+        for at in range(own, len(pdf)):
+            page = part["FirstPage"] + at - own
+            seen_pages.append(page)
+            entry = next(entry for entry in here if entry["FirstPage"] <= page <= entry["LastPage"])
+            text = "".join(pdf[at].get_textpage().get_text_bounded().split())
+            if not text and structure(files / f"{entry['Name']}.pdf", passwords[entry["Name"]]):
+                continue  # PDFium gives such a page up
+            if f"Enclosure{entry['Number']},page{page - entry['FirstPage'] + 1}of{entry['LastPage'] - entry['FirstPage'] + 1}{page}" not in text and max(pdf[at].get_size()) < 140 * min(pdf[at].get_size()):
+                found.append(("stamp", f"part {i + 1}, page {at + 1} ({entry['Name']}): {text[-80:]}"))
+        for entry in here:
+            name = entry["Name"]
+            wanted = [page for page in range(entry["FirstPage"], min(entry["LastPage"], entry["FirstPage"] + 3) + 1) if part["FirstPage"] <= page <= part["LastPage"]]
+            if name in skip or not wanted:
+                continue
+            with tempfile.TemporaryDirectory() as place:
+                source = flattened(files / f"{name}.pdf", passwords[name], Path(place))[0]
+                for poppler in (False, True):
+                    step(f"source\t{name}")
+                    before = shown(source, passwords[name] if source == files / f"{name}.pdf" else "", [page - entry["FirstPage"] for page in wanted], poppler)
+                    step(f"made\t{name}")
+                    after = shown(path, "", [page - part["FirstPage"] + own for page in wanted], poppler)
+                    if not isinstance(before, str) and not isinstance(after, str):
+                        sizes = [pdf[page - part["FirstPage"] + own].get_size() for page in wanted]
+                        before, after = ([without_stamp(picture, size, about["StampAtFoot"]) for picture, size in zip(pictures, sizes)] for pictures in (before, after))
+                    if wrong := apart(before, after):
+                        found.append((("Poppler" if poppler else "PDFium") + " bundle", f"{name}: {wrong}"))
+    if seen_pages != list(range(count + 1, about["Entries"][-1]["LastPage"] + 1)):
+        found.append(("count", "pages are missing or doubled"))
+    return found
+
+
+def bundle(folder, files, number):
+    """Judges a bundle in a process of its own. Files that PDFium does not survive are not drawn; the others are."""
+    skip = []
+    while True:
+        try:
+            child = subprocess.run([sys.executable, __file__, "--bundle", str(folder), str(files), str(number)], input="\n".join(skip).encode(), capture_output=True, timeout=20 * SECONDS)
+            said, wrong = child.stdout, child.stderr
+        except subprocess.TimeoutExpired as late:
+            said, wrong = late.stdout or b"", b"nothing was judged in time"
+        lines = [json.loads(line) for line in said.decode("utf-8").splitlines()]
+        if lines and lines[-1][0] == "done":
+            return lines[-1][1]
+        last = lines[-1][1] if lines else ""
+        if not last.startswith("source\t") or last.split("\t")[1] in skip:
+            return [("bundle", f"{last}: {wrong.decode('utf-8', 'replace')[-600:]}")]
+        skip.append(last.split("\t")[1])
+
+
+def bundles(folder, files, kinds, known):
+    """Files that look otherwise in a copy already, such as those with notes that every program draws in its own way, are not counted once more."""
+    numbers = sorted(int(path.stem) for path in folder.glob("*.json"))
+    with ThreadPoolExecutor(WORKERS) as pool:
+        for number, found in zip(numbers, pool.map(lambda one: bundle(folder, files, one), numbers)):
+            for kind, what in found:
+                if kind in ("PDFium bundle", "Poppler bundle") and what.split(":")[0] in known:
+                    continue
+                kinds[kind] += 1
+                print(f"bundle {number}\t{kind}\t{what}", flush=True)
+    refused = (folder / "refused.txt").read_text("utf-8").splitlines()
+    print("\n".join(refused[:20]))
+    print(f"{len(numbers)} bundles in {len(list(folder.glob('*.pdf')))} files, {len(refused)} refused")
 
 
 def several(folder, files, names):
@@ -243,6 +398,9 @@ def child(folder, files, blind):
 def main():
     if sys.argv[1] == "--several":
         return child(*sys.argv[2:])
+    if sys.argv[1] == "--bundle":
+        found = judge_bundle(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], sys.stdin.read().splitlines(), lambda what: print(json.dumps(("step", what)), flush=True))
+        return print(json.dumps(("done", found)), flush=True)
     folder, files, *named = (one for one in sys.argv[1:] if one != "--part")
     if "--part" not in sys.argv and not (shutil.which("qpdf") and shutil.which("pdftoppm")):
         sys.exit("missing: qpdf or Poppler")
@@ -256,13 +414,17 @@ def main():
         pages, picture = sizes(files / f"{line[0]}.pdf", password), drawn(files / f"{line[0]}.pdf", password)
         if not isinstance(pages, str) and pages or not isinstance(picture, str) and picture:
             print(f"{line[0]}\trefused\t{line[1][:110]} pikepdf: {pages if isinstance(pages, str) else len(pages)}, PDFium: {picture if isinstance(picture, str) else len(picture)}")
+    known = set()
     kinds, counts = Counter(), Counter(line[1].split(",")[0] for line in refused)
     with ThreadPoolExecutor(WORKERS) as pool:
         for results in pool.map(lambda some: several(folder, files, some), [fine[i:i + 20] for i in range(0, len(fine), 20)]):
             for name, found in results:
+                known |= {name for kind, _ in found if kind.startswith(("PDFium", "Poppler"))}
                 for kind, what in found:
                     kinds[kind] += 1
                     print(f"{name}\t{kind}\t{what}", flush=True)
+    if (folder.parent / "bundles").exists() and not named:
+        bundles(folder.parent / "bundles", files, kinds, known)
     print(f"{len(fine)} files opened, {len(refused)} refused: {dict(counts)}")
     print(f"differences: {dict(kinds) or 'none'}")
     sys.exit(1 if kinds else 0)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `Bundle` in `Druk.Pages` makes one file of many: a list of contents with links, a stamp on every page that says which enclosure it is, which page of how many and which page of the whole, bookmarks for the enclosures with the old ones below them, and page numbers in the reader that are those on the paper. With `MaxBytes` it makes several files that are no larger than that, each with the whole list. Files that do not open are all named at once.
 - `SECURITY.md` says for every package what counts as a security bug, and what does not.
 - `Druk.Tool` has what the MCP Registry asks for: its name in the README, the address of the feed and a description that is short enough.
 - The tests run on GitHub, on Windows, Linux and macOS, with .NET 10 and 11.

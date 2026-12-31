@@ -23,14 +23,14 @@ public class PagesTests
     private static string Plain(string pages, string rest = "", string drawing = "0 0 10 10 re f") =>
         $"%PDF-1.4\n1 0 obj <</Type /Catalog /Pages 2 0 R {rest}>> endobj\n2 0 obj <</Type /Pages {pages}>> endobj\n9 0 obj <</Length {drawing.Length}>> stream\n{drawing}\nendstream endobj\ntrailer <</Root 1 0 R>>\n";
 
-    private static string Drawing(PdfPages pages, int page = 0)
+    internal static string Drawing(PdfPages pages, int page = 0)
     {
         var (source, leaf) = (pages[page].Source, pages[page].Leaf);
         var contents = source.Resolve(leaf.Own["Contents"], PagesFiltersTests.Work());
         return string.Join('|', (contents.AsArray ?? [leaf.Own["Contents"]]).Select(stream => Encoding.Latin1.GetString(source.Data(source.Get(stream.Target, PagesFiltersTests.Work()), PagesFiltersTests.Work())!)));
     }
 
-    private static Entries Dictionary(PdfPage page, params string[] way)
+    internal static Entries Dictionary(PdfPage page, params string[] way)
     {
         var at = page.Leaf.Own;
         foreach (var key in way) at = page.Source.Resolve(at[key], PagesFiltersTests.Work()).AsDictionary!;

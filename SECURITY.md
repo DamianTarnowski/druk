@@ -4,7 +4,7 @@ Druk prints what strangers write, and reads their fonts, pictures, drawings, PDF
 
 These count, in every package:
 
-- an exception caused by what stands in a text or a file, where the answer should be a file or a refusal: from `ToPdf`, `ToDocx`, `ToSvg`, `ToImages`, `ToThumbnail` and `ToMarkdown`, from `Font.TryLoad`, `Picture.TryLoad`, `Drawing.TryLoadSvg` and `Formula.TryRead`, from `Markdown.Read`, `PdfPages.Open`, `KsefFile.Read`, `DocumentJson.Read` and `PdfSigner.Sign`, and from `Load` and `Read` beside a `Try…` any exception but the one they document,
+- an exception caused by what stands in a text or a file, where the answer should be a file or a refusal: from `ToPdf`, `ToDocx`, `ToSvg`, `ToImages`, `ToThumbnail` and `ToMarkdown`, from `Font.TryLoad`, `Picture.TryLoad`, `Drawing.TryLoadSvg` and `Formula.TryRead`, from `Markdown.Read`, `PdfPages.Open`, `Bundle.ToPdf`, `KsefFile.Read`, `DocumentJson.Read` and `PdfSigner.Sign`, and from `Load` and `Read` beside a `Try…` any exception but the one they document,
 - a hang, or time and memory out of proportion to the size of the document and its files,
 - a text or an address that changes the structure of the file that is written, be it PDF, Word, SVG, XML or Markdown,
 - a file that makes Druk open another file or an address in the network,

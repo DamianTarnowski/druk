@@ -64,15 +64,20 @@ internal sealed partial class Binder
     private readonly PdfPage[] _pages;
     private readonly int[] _numbers;
     private readonly Work _work;
+    private readonly BundlePlan? _plan;
     private readonly List<Part> _parts = [];
     private readonly Dictionary<Source, Part> _partOf = [];
     private readonly Dictionary<PdfPage, int> _forms = [];
     private readonly Dictionary<string, int> _small = [];
     private readonly Queue<(Part Part, int Number, int To)> _waiting = new();
 
-    public Binder(PdfPage[] pages, CancellationToken ct)
+    /// <param name="pages">The pages of the new file.</param>
+    /// <param name="ct">Stops the work.</param>
+    /// <param name="plan">What a bundle wants besides, when they are part of one.</param>
+    /// <param name="work">Counts the work of several files together.</param>
+    public Binder(PdfPage[] pages, CancellationToken ct, BundlePlan? plan = null, Work? work = null)
     {
-        (_pages, _numbers) = (pages, new int[pages.Length]);
+        (_pages, _numbers, _plan) = (pages, new int[pages.Length], plan);
         var met = new HashSet<PdfPage>();
         for (var i = 0; i < pages.Length; i++)
         {
@@ -81,7 +86,7 @@ internal sealed partial class Binder
             if (!places.TryGetValue(pages[i].Index, out var known)) places[pages[i].Index] = known = [];
             known.Add(i);
         }
-        _work = new(_parts.Sum(part => Work.For(part.Source.Length)) + 100_000L * pages.Length, ct);
+        _work = work ?? new(_parts.Sum(part => Work.For(part.Source.Length)) + 100_000L * pages.Length, ct);
 
         void Meet(PdfPage page)
         {
@@ -92,6 +97,28 @@ internal sealed partial class Binder
             foreach (var layer in page.Over) Meet(layer.Page);
         }
     }
+
+    /// <summary>
+    /// How long the file is after each page, up to the first that goes beyond a limit. Nothing comes of it but the numbers. What pages share counts for the first
+    /// of them, so this finds in one go how many pages fit into a file.
+    /// </summary>
+    public List<int> Measure(long limit)
+    {
+        var tree = _out.Reserve();
+        for (var i = 0; i < _numbers.Length; i++) _numbers[i] = _out.Reserve();
+        var ends = new List<int>();
+        for (var i = 0; i < _numbers.Length; i++)
+        {
+            _out.Set(_numbers[i], Page(i, tree));
+            CopyWaiting();
+            ends.Add(_out.Length);
+            if (_out.Length > limit) break;
+        }
+        return ends;
+    }
+
+    /// <summary>What a file that pages come from had and does not have here.</summary>
+    public IEnumerable<PagesLoss> LostOf(Source source) => _partOf.TryGetValue(source, out var part) ? part.Lost : [];
 
     public PagesResult.Done Bind(PagesOptions options)
     {
@@ -111,6 +138,7 @@ internal sealed partial class Binder
         CopyWaiting();
         root.Append(Layers());
         CopyWaiting();
+        if (_plan is not null) root.Append(_plan.Numbers()).Append(" /PageMode /UseOutlines");
         if (Metadata.Clean(options.Title) is { Length: > 0 } title) root.Append(" /ViewerPreferences <</DisplayDocTitle true>>");
         else title = "";
         foreach (var part in _parts) LookForLosses(part);
@@ -175,7 +203,7 @@ internal sealed partial class Binder
     {
         var (crop, unit) = (page.Leaf.Crop, page.Leaf.Unit);
         var height = (layer.Turn % 180 == 0 ? crop.Height : crop.Width) * unit;
-        return Matrix.Seen(layer.Page.Leaf.Crop, layer.Page.Turn, layer.Page.Leaf.Unit).Then(Matrix.Move(0, height - layer.Page.Size.Height)).Then(Matrix.Seen(crop, layer.Turn, unit).Back());
+        return Matrix.Seen(layer.Page.Leaf.Crop, layer.Page.Turn, layer.Page.Leaf.Unit * layer.Scale).Then(Matrix.Move(0, height - layer.Page.Size.Height * layer.Scale)).Then(Matrix.Seen(crop, layer.Turn, unit).Back());
     }
 
     /// <summary>What to draw before the drawing of a page and after it.</summary>
@@ -316,14 +344,16 @@ internal sealed partial class Binder
     /// <summary>What a page calls by name, when it shares its resources with pages that stay behind. Null when they may as well come along whole.</summary>
     private HashSet<string>? Called(Part part, int index, Entries resources)
     {
-        if (part.Used.Count == part.Source.Pages.Count) return null;
+        // Of a file that may be only so long, nobody knows yet how many pages come along.
+        var alone = _plan is { IsLimited: true };
+        if (alone ? part.Source.Pages.Count == 1 : part.Used.Count == part.Source.Pages.Count) return null;
         if (part.Users is null)
         {
             part.Users = [];
             foreach (var page in part.Used) foreach (var one in part.Source.Shared(part.Source.Pages[page], _work)) part.Users[one] = part.Users.GetValueOrDefault(one) + 1;
         }
         var all = part.Source.Users(_work);
-        if (part.Source.Shared(part.Source.Pages[index], _work).All(one => all[one] == part.Users[one])) return null;
+        if (part.Source.Shared(part.Source.Pages[index], _work).All(one => all[one] == (alone ? 1 : part.Users[one]))) return null;
         var drawing = Draw(part, index);
         var flow = Flowing(part, drawing);
         if (flow.Mended || !drawing.IsWhole) return null; // it may call for more than could be read

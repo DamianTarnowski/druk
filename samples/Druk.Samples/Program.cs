@@ -76,4 +76,18 @@ foreach (var (name, make) in new (string, Func<PagesResult>)[] { ("letterhead", 
     }
     else failed++;
 }
+foreach (var (name, most) in new (string, long?)[] { ("enclosures", null), ("enclosures-divided", 60_000) })
+{
+    var clock = Stopwatch.GetTimestamp();
+    if (Together.Enclosures(most) is BundleResult.Done done)
+    {
+        var time = Stopwatch.GetElapsedTime(clock);
+        foreach (var (i, part) in done.Parts.Index())
+        {
+            File.WriteAllBytes(Path.Combine(folder, done.Parts.Count == 1 ? $"{name}.pdf" : $"{name}-{i + 1}.pdf"), part.Bytes);
+            Console.WriteLine($"{name}, part {i + 1}: {part.Pages} pages, {part.Bytes.Length:N0} bytes{(part.TooLarge ? ", too large" : "")}, {time.TotalMilliseconds:0} ms for all");
+        }
+    }
+    else failed++;
+}
 return failed;
