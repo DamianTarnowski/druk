@@ -13,6 +13,7 @@ internal sealed partial class InlineReader
     private readonly bool _extended, _formulas;
     private readonly Dictionary<string, (string Target, string? Title)> _links;
     private readonly Dictionary<string, Node>? _notes;
+    private readonly Func<string, bool>? _others; // whether a name that no note has stands for something else
     private readonly List<Slot> _slots = [];
     private readonly StringBuilder _plain = new();
     private readonly List<Bracket> _brackets = [];
@@ -23,11 +24,11 @@ internal sealed partial class InlineReader
     private Run? _last; // of the runs of asterisks and the like that may still pair
     private Dictionary<int, Queue<int>>? _ticks;
 
-    private InlineReader(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended, bool formulas) => (_text, _links, _notes, _extended, _formulas) = (text, links, notes, extended, formulas);
+    private InlineReader(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended, bool formulas, Func<string, bool>? others) => (_text, _links, _notes, _extended, _formulas, _others) = (text, links, notes, extended, formulas, others);
 
-    public static List<Piece> Read(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended, bool formulas = false)
+    public static List<Piece> Read(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended, bool formulas = false, Func<string, bool>? others = null)
     {
-        var reader = new InlineReader(text, links, notes, extended, formulas);
+        var reader = new InlineReader(text, links, notes, extended, formulas, others);
         reader.ReadAll();
         reader.Pair(null);
         return reader.Flat();
@@ -282,7 +283,7 @@ internal sealed partial class InlineReader
     /// <summary>Puts the number of a note in the place of the brackets that end here, when there is one of that name.</summary>
     private bool Note(Bracket bracket, int at)
     {
-        if (_notes is null || bracket.IsImage || at - bracket.At > 200 || !_text.AsSpan(bracket.At + 1, at - bracket.At - 1).StartsWith("^") || _text[(bracket.At + 2)..at] is var name && !_notes.ContainsKey(LinkRules.Folded(name))) return false;
+        if (_notes is null || bracket.IsImage || at - bracket.At > 200 || !_text.AsSpan(bracket.At + 1, at - bracket.At - 1).StartsWith("^") || _text[(bracket.At + 2)..at] is var name && !_notes.ContainsKey(LinkRules.Folded(name)) && _others?.Invoke(name) != true) return false;
         _plain.Clear();
         _slots.RemoveRange(bracket.Slot + 1, _slots.Count - bracket.Slot - 1);
         _slots[bracket.Slot].Piece = new(Mark.Note, name);

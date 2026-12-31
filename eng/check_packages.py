@@ -21,13 +21,15 @@ WANTED = {
     "Druk.Pages": COMMON | {f"lib/{net}/Druk.Pages.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Preview": COMMON | {f"lib/{net}/Druk.Preview.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Markdown": COMMON | {f"lib/{net}/Druk.Markdown.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.AI": COMMON | {f"lib/{net}/Druk.AI.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Math": COMMON | {"OFL.txt"} | {f"lib/{net}/Druk.Math.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Charts": COMMON | {f"lib/{net}/Druk.Charts.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Invoices": COMMON | {f"lib/{net}/Druk.Invoices.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "OFL-emoji.txt", "OFL-math.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
                  | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Emoji", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Math", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
 }
-EXACTLY = {"Druk.Docx", "Druk.Math", "Druk.Pages", "Druk.Preview", "Druk.Signing"}  # they use parts of Druk that are not public, so no other version will do
+EXACTLY = {"Druk.AI", "Druk.Docx", "Druk.Math", "Druk.Pages", "Druk.Preview", "Druk.Signing"}  # they use parts of Druk that are not public, so no other version will do
+OTHERS = {"Druk.AI": {"Druk.Charts", "Druk.Markdown"}}  # what a package needs besides Druk
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt",
         "OFL-emoji.txt": "src/Druk.Fonts.Emoji/Fonts/OFL.txt", "OFL-math.txt": "src/Druk.Math/Fonts/OFL.txt", "LICENSES.txt": "src/Druk.Hyphenation/Patterns/LICENSES.txt"}
 
@@ -52,9 +54,11 @@ def check(folder, name):
         commit = re.search(r'<repository type="git" url="https://github.com/[^"]+"[^>]* commit="([0-9a-f]{40})"', about)
         if not commit:
             problems.append("does not say which commit it was built from")
-        for dependency, wanted in re.findall(r'<dependency id="([^"]+)" version="([^"]+)"', about):
-            if (dependency, wanted) != ("Druk", f"[{version}]" if name in EXACTLY else version):
+        needed = re.findall(r'<dependency id="([^"]+)" version="([^"]+)"', about)
+        for dependency, wanted in needed:
+            if dependency not in {"Druk"} | OTHERS.get(name, set()) or wanted != (f"[{version}]" if name in EXACTLY else version):
                 problems.append(f"depends on {dependency} {wanted}")
+        problems += [f"does not depend on {other}" for other in sorted(OTHERS.get(name, set()) - {dependency for dependency, _ in needed})]
         problems += folders(package)
         if ".mcp/server.json" in files:
             said = json.loads(package.read(".mcp/server.json"))

@@ -33,6 +33,26 @@ public static class Markdown
         return writer.All(root);
     }
 
+    /// <summary>
+    /// Reads a text in which only emphasis, code, links and the like are Markdown: the words of a heading, a cell of a table, a field of a form. Whatever makes a block at
+    /// the beginning of a line, such as <c>#</c>, <c>-</c> or <c>1.</c>, is text here, so <c>2026. That was a year</c> stays as it is.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    /// <param name="look">How it looks.</param>
+    /// <param name="losses">One sentence for every link that is only text, every picture of which there is only its description and every formula that could not be set.</param>
+    public static IReadOnlyList<Inline> ReadInline(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var writer = new Writer(look ?? new(), [], []);
+        losses = writer.Losses;
+        return writer.Line(text.Replace('\0', '\uFFFD').ReplaceLineEndings("\n"));
+    }
+
+    /// <summary>Reads a text like <see cref="ReadInline(string, MarkdownLook?, out IReadOnlyList{string})"/>.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="look">How it looks.</param>
+    public static IReadOnlyList<Inline> ReadInline(string text, MarkdownLook? look = null) => ReadInline(text, look, out _);
+
     private sealed class Writer(MarkdownLook look, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node> notes)
     {
         private readonly Dictionary<string, Node> _headings = new(StringComparer.Ordinal); // by the names that links use
@@ -42,13 +62,22 @@ public static class Markdown
         private readonly Dictionary<Node, string> _names = [];
         private readonly TextStyle?[] _styles = new TextStyle?[24];
         private readonly Dictionary<Node, Footnote> _notes = [];
-        private int _line; // that is being written
+        private readonly Dictionary<string, Inline?> _others = new(StringComparer.Ordinal); // what names stand for that no note has
+        private int _line; // that is being written, or 0 when there is only one
         private bool _inNote;
         private readonly Func<int, string> _bullet = _ => look.Bullet;
 
         public List<string> Losses { get; } = [];
 
-        private void Lose(string what) => Losses.Add(FormattableString.Invariant($"Line {_line}: {what}"));
+        private void Lose(string what) => Losses.Add(_line == 0 ? what : FormattableString.Invariant($"Line {_line}: {what}"));
+
+        public List<Inline> Line(string text) => Inlines(Pieces(text));
+
+        private bool Stands(string name)
+        {
+            if (!_others.TryGetValue(name, out var said)) _others[name] = said = look.Note!(name);
+            return said is not null;
+        }
 
         /// <summary>Reads the text of all leaves, to know which headings links lead to.</summary>
         public void Prepare(Node node)
@@ -68,7 +97,7 @@ public static class Markdown
 
         private List<Piece> Pieces(string text)
         {
-            var pieces = InlineReader.Read(text, links, notes, extended: true, look.Formulas is not null);
+            var pieces = InlineReader.Read(text, links, notes, extended: true, look.Formulas is not null, look.Note is null ? null : Stands);
             foreach (var piece in pieces) if (piece.Mark == Mark.OpenLink && piece.Value.StartsWith('#')) _wanted.Add(Uri.UnescapeDataString(piece.Value[1..]).ToLowerInvariant());
             return pieces;
         }
@@ -284,8 +313,9 @@ public static class Markdown
                     case Mark.CloseStrike: Say(); struck--; break;
                     case Mark.Note when pictures == 0:
                         Say();
-                        if (_inNote) text.Append($"[^{piece.Value}]"); // a note cannot stand in another
-                        else into.Add(Note(notes[LinkRules.Folded(piece.Value)]));
+                        var known = notes.TryGetValue(LinkRules.Folded(piece.Value), out var node);
+                        if (_inNote && (known || _others[piece.Value] is Footnote)) text.Append($"[^{piece.Value}]"); // a note cannot stand in another
+                        else into.Add(known ? Note(node!) : _others[piece.Value]!);
                         break;
                     case Mark.OpenImage:
                         if (pictures++ == 0) Lose($"Of the picture '{piece.Value}' there is only its description.");

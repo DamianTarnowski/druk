@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Documents for programs with language models: a JSON schema for the answer of any model, a reader that turns the answer into a Druk document or says in sentences with JSON paths what the model has to mend, and any document back as Markdown for a model to read or a search to index. Calls no model and needs no SDK. Plain C#, no dependencies but Druk.</Description>
+    <PackageTags>ai;llm;structured-outputs;json-schema;pdf;report;markdown;rag;nativeaot</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <ProjectReference Include="../Druk.Charts/Druk.Charts.csproj" />
+    <ProjectReference Include="../Druk.Markdown/Druk.Markdown.csproj" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <InternalsVisibleTo Include="Druk.Tests" />
+  </ItemGroup>
+  <!-- This package uses parts of Druk that are not public and may change with every version, so it goes only with the Druk it was built with. -->
+  <Target Name="AskForThisVersionOfDruk" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_Exact Include="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(_ProjectReferencesWithVersions.ProjectVersion)]" />
+      <_ProjectReferencesWithVersions Remove="@(_ProjectReferencesWithVersions)" />
+      <_ProjectReferencesWithVersions Include="@(_Exact)" />
+    </ItemGroup>
+  </Target>
+</Project>

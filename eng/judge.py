@@ -9,6 +9,7 @@
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
     Mustang     the electronic invoices, their XML and what the file says about it; 180 random ones by the rules of EN 16931, XRechnung and Basic, and broken ones, in which it
                 has to find the rule that was broken; MUSTANG says where Mustang-CLI.jar is
+    jsonschema  takes the schema for the answers of models and every random answer that Druk made pages of, and the schema has only what strict modes allow
     pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one; it also reads what files say about the
                 part an AI had in them, and so does ExifTool where EXIFTOOL says where it is
     HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
@@ -32,7 +33,7 @@
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx cmarkgfm
-pyhanko blackrenderer skia-python ziamath latex2mathml.
+pyhanko blackrenderer skia-python ziamath latex2mathml jsonschema.
 The jars of DSS 6.5 come from Maven Central: eu.europa.ec.joinup.sd-dss: dss-pades-pdfbox, dss-validation, dss-utils-apache-commons, dss-crl-parser-x509crl,
 dss-policy-jaxb and dss-cms-object, and what they need. Java has to be a JDK.
 """
@@ -112,6 +113,53 @@ def origin(file):
             code, told = run(os.environ["EXIFTOOL"], "-json", "-n", "-XMP-iptcExt:all", file)
             answers["ExifTool"] = {name: value for name, value in json.loads(told)[0].items() if name != "SourceFile"} if code == 0 else told
     return [f"origin: {file.name}: {who} read {found}, not {wanted}" for who, found in answers.items() if found != wanted]
+
+
+def answers(schema):
+    """The schema for the answers of models: a schema by jsonschema, one that strict modes take, and one that says yes to every answer Druk read and no to a changed one."""
+    import jsonschema
+
+    problems, counts = [], {"properties": 0, "unions": 0, "letters": 0, "depth": 0}
+    rules = json.loads(schema.read_text("utf-8"))
+    jsonschema.Draft202012Validator.check_schema(rules)
+
+    def walk(one, path, depth):
+        # What OpenAI, Anthropic and Google document for their strict modes at the end of 2026, all at once.
+        if other := set(one) - {"type", "description", "properties", "required", "additionalProperties", "items", "enum", "anyOf"}:
+            problems.append(f"{path}: {sorted(other)}")
+        counts["depth"] = max(counts["depth"], depth)
+        counts["unions"] += "anyOf" in one or isinstance(one.get("type"), list)
+        counts["letters"] += sum(len(str(value)) for value in one.get("enum", []))
+        if "anyOf" in one and set(one) - {"anyOf", "description"}:
+            problems.append(f"{path}: something beside anyOf")
+        if "properties" in one:
+            if one.get("additionalProperties") is not False or list(one["properties"]) != one.get("required"):
+                problems.append(f"{path}: not closed, or not everything required")
+            counts["properties"] += len(one["properties"])
+            counts["letters"] += sum(map(len, one["properties"]))
+        for name, inside in one.get("properties", {}).items():
+            walk(inside, f"{path}.{name}", depth + 1)
+        for i, inside in enumerate(one.get("anyOf", [])):
+            walk(inside, f"{path}|{i}", depth)
+        if "items" in one:
+            walk(one["items"], f"{path}[]", depth + 1)
+
+    walk(rules, "$", 1)
+    if counts["depth"] > 10 or counts["properties"] > 5000 or counts["unions"] > 16 or counts["letters"] > 120_000 or rules.get("type") != "object":
+        problems.append(f"too much for a strict mode: {counts}")
+    judge, read = jsonschema.Draft202012Validator(rules), 0
+    for file in sorted(schema.parent.glob("*.json")):
+        if file == schema:
+            continue
+        answer = json.loads(file.read_text("utf-8"))
+        read += 1
+        problems += [f"{file.name}: {one.json_path}: {one.message[:200]}" for one in judge.iter_errors(answer)][:2]
+        for wrong in ({**answer, "more": 1}, {name: value for name, value in answer.items() if name != "notes"}, {**answer, "blocks": answer["blocks"] + [{"type": "picture"}]}):
+            if judge.is_valid(wrong):
+                problems.append(f"{file.name}: the schema takes what it should not")
+    if read < 1000:
+        problems.append(f"only {read} answers")
+    return [f"answers: {one}" for one in problems]
 
 
 def invoice(file):
@@ -880,7 +928,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "origin", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "origin", "answers", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1112,6 +1160,9 @@ def main():
         jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
         made = sorted(one for one in (folder / "origin").glob("*") if one.suffix in (".pdf", ".docx"))
         jobs.append(("files that name an AI", threads.map(origin, made), len(made)))
+        schemas = sorted((folder / "answers").glob("schema.json"))
+        if not partial or find_spec("jsonschema"):
+            jobs.append(("schema for models, with 1000 answers", threads.map(answers, schemas), len(schemas)))
         if os.environ.get("MUSTANG"):
             printed = [file for file in holders if file.stem.startswith("electronic")] + sorted((folder / "invoices").glob("*.pdf"))
             jobs.append(("electronic invoices", threads.map(invoice, printed), len(printed)))

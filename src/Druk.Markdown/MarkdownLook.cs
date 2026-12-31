@@ -58,6 +58,12 @@ public sealed record MarkdownLook
     public Func<string, string, Block?>? Picture { get; init; }
 
     /// <summary>
+    /// What stands for <c>[^name]</c> when the text has no note of that name, asked with the name: a <see cref="Footnote"/>, or a <see cref="Link"/> to an entry in a list of
+    /// sources, when the program knows what a language model was given to read. When the answer is null, or without a function, the brackets are text.
+    /// </summary>
+    public Func<string, Inline?>? Note { get; init; }
+
+    /// <summary>
     /// Sets the formulas of the text: <c>$x^2$</c> and <c>\(x^2\)</c> in a line, <c>$$x^2$$</c> and <c>\[x^2\]</c> on lines of their own, as language models write them.
     /// Druk.Math has it ready: <c>Formulas = new FormulaOptions { Size = 10.5 }.Read</c>. Without it a dollar is only a dollar.
     /// </summary>

@@ -1,0 +1,256 @@
+namespace Druk.AI;
+
+/// <summary>What a model is told about the answer it has to give.</summary>
+internal static class Schema
+{
+    /// <summary>
+    /// Written for the strict modes of all large providers at once, so with the least that any of them takes: every property is required and nothing else may be there, the
+    /// kind of a block is an enum of one word, nothing refers to anything, there are no limits of numbers or lengths and no property may be null, which some count as a union. What
+    /// does not apply is empty instead. The reader checks everything the schema cannot say.
+    /// </summary>
+    public const string Text = """
+        {
+          "type": "object",
+          "description": "A business document that is printed as PDF. A program does the layout: fonts, colours, page numbers, totals and the form of numbers and dates. You give the contents. Fields called text, and cells of columns of the type text, may hold this Markdown and no other: **bold**, *italic*, `code`, links as [words](https://example.com), and [^id] where a note or a source belongs. No HTML, no headings, lists, tables or pictures inside a text: there are blocks for them. Write everything in the language of the document. A field that does not apply is an empty string or an empty list.",
+          "properties": {
+            "title": { "type": "string", "description": "The title, printed large on top of the first page. Do not repeat it as a heading. Plain text." },
+            "subtitle": { "type": "string", "description": "A line under the title, or empty. Plain text." },
+            "language": { "type": "string", "description": "The language of the document as a BCP 47 tag, such as en-GB or pl. Numbers and dates are printed the way that is usual in it." },
+            "author": { "type": "string", "description": "The person or company the document comes from. Empty unless you were told." },
+            "date": { "type": "string", "description": "The date of the document as YYYY-MM-DD. Empty unless you were told." },
+            "blocks": {
+              "type": "array",
+              "description": "What the document says, from the top.",
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "description": "A heading over the blocks that follow it.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["heading"] },
+                      "level": { "type": "integer", "description": "1 for a chapter, 2 for a section in it, 3 for a part of a section." },
+                      "text": { "type": "string" }
+                    },
+                    "required": ["type", "level", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "One paragraph of text.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["paragraph"] },
+                      "text": { "type": "string" }
+                    },
+                    "required": ["type", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "A list of points.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["list"] },
+                      "style": { "type": "string", "enum": ["bullets", "numbers", "letters"], "description": "What stands before the points: dots, 1. 2. 3. or a) b) c). The program writes it, so do not put it in the text." },
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "text": { "type": "string" },
+                            "level": { "type": "integer", "description": "1 for a point of the list, 2 for a point under the last one of level 1, 3 for one under that." }
+                          },
+                          "required": ["text", "level"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["type", "style", "items"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "A table. Rows with a sum are added by the program: never write one yourself, but set sum and total_label.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["table"] },
+                      "title": { "type": "string", "description": "What the table shows, printed above it, or empty." },
+                      "columns": {
+                        "type": "array",
+                        "description": "At least one. More than eight seldom fit on a page.",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "header": { "type": "string", "description": "The name of the column, without the unit." },
+                            "type": { "type": "string", "enum": ["text", "number", "amount", "date"], "description": "number: a count or a measure. amount: money, printed with at least two decimal places. date: a day." },
+                            "unit": { "type": "string", "description": "For number and amount: the currency or the unit of all cells, such as EUR, kg or %. Otherwise empty." },
+                            "align": { "type": "string", "enum": ["auto", "left", "center", "right"], "description": "auto is right for numbers and left for the rest." },
+                            "sum": { "type": "boolean", "description": "Whether the program adds up the numbers of this column below the table." }
+                          },
+                          "required": ["header", "type", "unit", "align", "sum"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "rows": {
+                        "type": "array",
+                        "description": "The rows, each with one cell for every column, in the same order. Cells are strings: text as it is, a number or an amount with digits and a decimal point only, such as 1234.50 or -3, a date as YYYY-MM-DD. An empty string is an empty cell.",
+                        "items": { "type": "array", "items": { "type": "string" } }
+                      },
+                      "total_label": { "type": "string", "description": "What stands before the sums, such as Total. Empty when no column has a sum." }
+                    },
+                    "required": ["type", "title", "columns", "rows", "total_label"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "Short facts, each a name with its value, such as Customer: Example Ltd or Valid until: 31 May. For what is not a table.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["facts"] },
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": { "type": "string", "description": "Without a colon at the end." },
+                            "text": { "type": "string", "description": "The value." }
+                          },
+                          "required": ["name", "text"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["type", "items"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "A frame with something the reader must not miss. Use few of them.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["callout"] },
+                      "tone": { "type": "string", "enum": ["note", "success", "warning", "critical"] },
+                      "title": { "type": "string", "description": "A few words, or empty." },
+                      "text": { "type": "string" }
+                    },
+                    "required": ["type", "tone", "title", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "The words of somebody else, exactly as they were said or written.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["quote"] },
+                      "text": { "type": "string", "description": "Without quotation marks around it." },
+                      "by": { "type": "string", "description": "Who said it, or empty." }
+                    },
+                    "required": ["type", "text", "by"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "A chart of numbers that you know. Never invent them.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["chart"] },
+                      "kind": { "type": "string", "enum": ["bars", "stacked_bars", "horizontal_bars", "line", "area", "shares"], "description": "bars compare, horizontal_bars are for long names, line and area show change over time, shares are the parts of a whole and take one series without numbers below zero." },
+                      "title": { "type": "string", "description": "What the chart shows, printed above it, or empty." },
+                      "description": { "type": "string", "description": "What can be seen in the chart, in one sentence, for people who cannot see it." },
+                      "unit": { "type": "string", "description": "The unit of all numbers, such as EUR, t or %, or empty." },
+                      "names": { "type": "array", "description": "What the numbers belong to: months, places, products. Short.", "items": { "type": "string" } },
+                      "series": {
+                        "type": "array",
+                        "description": "At most eight.",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": { "type": "string", "description": "What the numbers are. A chart with one series shows it only when it has no title." },
+                            "values": { "type": "array", "description": "One number for every entry of names, in the same order. null for one that is not known.", "items": { "type": ["number", "null"] } }
+                          },
+                          "required": ["name", "values"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["type", "kind", "title", "description", "unit", "names", "series"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "A QR code. Only for an address or a text that you were given.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["qr"] },
+                      "content": { "type": "string", "description": "What a phone reads, such as https://example.com." },
+                      "text": { "type": "string", "description": "What the code is for, printed beside it." }
+                    },
+                    "required": ["type", "content", "text"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "Lines on which people sign.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["signatures"] },
+                      "people": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": { "type": "string", "description": "Printed under the line, or empty." },
+                            "role": { "type": "string", "description": "Such as For the supplier, or empty." }
+                          },
+                          "required": ["name", "role"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["type", "people"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "What follows begins on a new page. Pages end by themselves, so this is seldom needed.",
+                    "properties": { "type": { "type": "string", "enum": ["page_break"] } },
+                    "required": ["type"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "The list of sources, mostly at the end. The program numbers them, and [^id] in a text becomes a link to the source with that id. Only sources that you were given or have opened.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["sources"] },
+                      "title": { "type": "string", "description": "The heading over the list, such as Sources, or empty." },
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": { "type": "string", "description": "A short name, such as s1. No two sources or notes have the same." },
+                            "title": { "type": "string" },
+                            "url": { "type": "string", "description": "An address with http or https, or empty." },
+                            "details": { "type": "string", "description": "Author, publisher, page or date, or empty." }
+                          },
+                          "required": ["id", "title", "url", "details"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["type", "title", "items"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "notes": {
+              "type": "array",
+              "description": "Notes at the foot of the page on which [^id] stands in a text. Every one of them has to be referred to. Empty when there are none.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string", "description": "A short name, such as n1." },
+                  "text": { "type": "string" }
+                },
+                "required": ["id", "text"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["title", "subtitle", "language", "author", "date", "blocks", "notes"],
+          "additionalProperties": false
+        }
+        """;
+}
