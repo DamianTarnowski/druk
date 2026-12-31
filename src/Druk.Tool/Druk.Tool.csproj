@@ -25,6 +25,9 @@
     <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../Druk/UNICODE-LICENSE.txt" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../Druk.Fonts.Liberation/Fonts/OFL.txt" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../Druk.Hyphenation/Patterns/LICENSES.txt" Pack="true" PackagePath="/" Visible="false" />
     <InternalsVisibleTo Include="Druk.Tests" />
   </ItemGroup>
 </Project>

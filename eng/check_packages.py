@@ -3,6 +3,7 @@
     for one in src/*/; do dotnet pack $one -c Release -o folder; done
     python eng/check_packages.py folder
 """
+import json
 import re
 import sys
 import zipfile
@@ -18,6 +19,8 @@ WANTED = {
     "Druk.Pages": COMMON | {f"lib/{net}/Druk.Pages.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Markdown": COMMON | {f"lib/{net}/Druk.Markdown.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Charts": COMMON | {f"lib/{net}/Druk.Charts.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
+                 | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
 }
 EXACTLY = {"Druk.Docx", "Druk.Pages"}  # they use parts of Druk that are not public, so no other version will do
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt",
@@ -47,6 +50,9 @@ def check(folder, name):
             if (dependency, wanted) != ("Druk", f"[{version}]" if name in EXACTLY else version):
                 problems.append(f"depends on {dependency} {wanted}")
         problems += folders(package)
+        if ".mcp/server.json" in files:
+            said = json.loads(package.read(".mcp/server.json"))
+            problems += [f".mcp/server.json speaks of {one}" for one in {said["version"], *(package["version"] for package in said["packages"])} if one != version]
     symbols = found[0].with_suffix(".snupkg")
     if symbols.exists():
         with zipfile.ZipFile(symbols) as package:
