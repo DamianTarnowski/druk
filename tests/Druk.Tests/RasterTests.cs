@@ -96,6 +96,31 @@ public class RasterTests
     }
 
     [Fact]
+    public void What_is_cut_away_takes_nothing_else_with_it()
+    {
+        // Nothing of the group is left, and there is no box around nothing.
+        var gone = new Group(new Rectangle(2, 2, 4, 4) { Fill = Red }) { Clip = new Rectangle(10, 10, 4, 4) };
+        foreach (var turned in new[] { gone, gone with { Transform = new Transform(0.5, 0.5, -0.5, 0.5, 9, 0) } })
+        {
+            Assert.Equal(25, Covered(2, turned, new Rectangle(5, 5, 5, 5) { Fill = Black }), 0.01);
+            Assert.Equal(25, Covered(2, new Group(turned, new Rectangle(5, 5, 5, 5) { Fill = Black }) { Transform = Transform.Move(1, 1) }), 0.01);
+        }
+    }
+
+    [Fact]
+    public void Dashes_go_on_around_the_start_of_a_closed_line_and_out_of_the_drawing()
+    {
+        // Eight pieces with corners, of which only the one where the line starts and ends would be without its point.
+        double Around(params double[] dashes) => Covered(4, new Rectangle(4, 4, 12, 12) { Stroke = new Pen(4, Black) { Dashes = dashes } });
+        Assert.Equal(192, Around(1000), 0.05);
+        Assert.Equal(192 - 4 * 4, Around(6, 4, 50), 0.05);
+        Assert.Equal(192, Around(), 0.05);
+        // Longer than what is in sight.
+        Assert.Equal(2 * 10, Covered(4, new Polyline((10, 10), (5000, 10)) { Stroke = new Pen(2, Black) { Dashes = [900, 100] } }), 0.05);
+        Assert.Equal(2 * 10, Covered(4, new Polyline((4700, 10), (10, 10)) { Stroke = new Pen(2, Black) { Dashes = [900, 100] } }), 0.05);
+    }
+
+    [Fact]
     public void Dashes_start_where_they_are_asked_to()
     {
         double Dashed(Pen pen, params Point[] points) => Covered(8, new Polyline(points) { Stroke = pen });

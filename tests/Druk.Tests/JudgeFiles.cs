@@ -192,6 +192,11 @@ public class JudgeFiles
                     { KeepWithNext = row.KeepWithNext, KeepWithPrevious = row.KeepWithPrevious, Style = row.Style, LineAbove = row.LineAbove, Background = row.Background })],
                 Footer = table.Footer is { } footer ? part => part.IsLast ? footer(part with { First = 0 }) : [] : null,
             },
+            // The words of a drawing are outlines there, and are compared as pictures.
+            Canvas or Barcode => new Spacer(1),
+            Column column => new Column([.. column.Blocks.Select(AsInWord)]) { Gap = column.Gap },
+            Frame frame => frame with { Content = AsInWord(frame.Content) },
+            Row row => new Row([.. row.Items.Select(item => item with { Content = AsInWord(item.Content) })]) { Gap = row.Gap, Align = row.Align },
             _ => block,
         };
 

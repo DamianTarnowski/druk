@@ -384,6 +384,7 @@ def sketches(job):
 
     file, source = job
     problems = []
+    known = excused(source)
 
     def drawn(**what):
         with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(**what, dpi=96, background="white", skip_system_fonts=True)))) as image:
@@ -392,10 +393,11 @@ def sketches(job):
     for name, _, pixels, svg in sketched(file):
         found = np.asarray(pixels).astype(float)
         high, wide = found.shape[:2]
-        outlines = drawn(svg_string=svg, width=wide, height=high)
-        compared = {"the pixels and the SVG": (found, outlines)}
-        if name and (source / name).is_file():
-            compared["the SVG and the file"] = (outlines, drawn(svg_path=str(source / name), width=wide, height=high))
+        # A picture has whole pixels, and Word pulls both to the same size. By itself resvg would keep the shape.
+        pulled = re.sub(r'^(<svg [^>]*?)width="[^"]*" height="[^"]*"', rf'\1width="{wide}" height="{high}" preserveAspectRatio="none"', svg)
+        compared = {"the pixels and the SVG": (found, drawn(svg_string=pulled))}
+        if name and name not in known and (source / name).is_file():
+            compared["the SVG and the file"] = (drawn(svg_string=svg, width=wide, height=high), drawn(svg_path=str(source / name), width=wide, height=high))
         for who, (one, other) in compared.items():
             if one.shape != other.shape:
                 problems.append(f"in Word: {file.stem}: {name}: {who}: {one.shape} and {other.shape}")
@@ -420,6 +422,11 @@ def difference(drawn, wanted):
     return (off > 12).mean(), off.max()
 
 
+def excused(source):
+    """Drawings that need not agree, a line for each: the name, a tab and why."""
+    return {(place.parent / line.split("\t")[0]).relative_to(source).as_posix() for place in (source / "known.txt", *source.glob("*/known.txt")) if place.exists() for line in place.read_text("utf-8").splitlines()}
+
+
 def drawing(job):
     """Pages of one file, drawn by PDFium and by Poppler, against what resvg makes of the SVG files they came from."""
     import io
@@ -432,8 +439,7 @@ def drawing(job):
     problems = []
     pdf = pypdfium2.PdfDocument(file)
     names = file.with_suffix(".txt").read_text("utf-8").split("\n")
-    # Files that need not agree, a line for each: the name, a tab and why.
-    known = {(place.parent / line.split("\t")[0]).relative_to(source).as_posix() for place in (source / "known.txt", *source.glob("*/known.txt")) if place.exists() for line in place.read_text("utf-8").splitlines()}
+    known = excused(source)
     for number, (page, name) in enumerate(zip(pdf, names, strict=True), 1):
         if name in known:
             continue

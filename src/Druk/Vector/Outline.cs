@@ -176,5 +176,5 @@ internal readonly record struct Bounds(double Left, double Top, double Right, do
     public bool Meets(Bounds other) => Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
 
     /// <summary>The box around this one as it lies after a transform.</summary>
-    public Bounds Under(Transform transform) => Nothing.With(transform.Of(new(Left, Top))).With(transform.Of(new(Right, Top))).With(transform.Of(new(Left, Bottom))).With(transform.Of(new(Right, Bottom)));
+    public Bounds Under(Transform transform) => IsNothing ? Nothing : Nothing.With(transform.Of(new(Left, Top))).With(transform.Of(new(Right, Top))).With(transform.Of(new(Left, Bottom))).With(transform.Of(new(Right, Bottom)));
 }

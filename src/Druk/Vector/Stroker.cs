@@ -20,7 +20,7 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
     private readonly record struct Stop(Point Place, bool Smooth);
 
     private readonly double _half = pen.Width / 2, _tolerance = Edges.Tolerance / Math.Max(transform.Growth, 1e-9);
-    private readonly List<Stop> _stops = [], _dash = [];
+    private readonly List<Stop> _stops = [], _dash = [], _first = [];
     private readonly List<Point> _corners = [];
     private readonly double[] _pattern = pen.Dashes.Count % 2 == 0 ? [.. pen.Dashes] : [.. pen.Dashes, .. pen.Dashes];
     private readonly double _round = pen.Dashes.Sum() * (1 + pen.Dashes.Count % 2);
@@ -70,7 +70,7 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
         {
             if (drawn)
             {
-                if (_stops.Count > 1 && _round > 0) Dash();
+                if (_stops.Count > 1 && _round > 0) Dash(closed && _stops.Count > 2);
                 else Draw(_stops, closed && _stops.Count > 2, new(1, 0));
             }
             _stops.Clear();
@@ -79,14 +79,19 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
     }
 
     /// <summary>Goes along the line and draws it in pieces.</summary>
-    private void Dash()
+    /// <param name="closed">Whether its end is joined to its start. Then a dash that ends there and one that starts there are one.</param>
+    private void Dash(bool closed)
     {
         var seen = new Bounds(area.Left, area.Top, area.Right, area.Bottom).Wider(1).Under(transform.Back()).Wider(Layer.Reach(pen) + _half);
         double left = pen.DashStart - Math.Floor(pen.DashStart / _round) * _round;
         var index = 0;
         Skip(left);
         _dash.Clear();
+        _first.Clear();
         if (index % 2 == 0) _dash.Add(_stops[0]);
+        // Whether the dash is still the one from the start of the line, which waits for the last one.
+        var opens = closed && index % 2 == 0;
+        var whole = opens;
         Point way = default;
         for (var i = 1; i < _stops.Count; i++)
         {
@@ -104,8 +109,10 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
                 if (index % 2 == 0)
                 {
                     _dash.Add(new(On(at), false));
-                    Draw(_dash, false, way);
+                    if (opens) _first.AddRange(_dash);
+                    else Draw(_dash, false, way);
                     _dash.Clear();
+                    opens = whole = false;
                 }
                 else _dash.Add(new(On(at), false));
                 index = (index + 1) % _pattern.Length;
@@ -127,12 +134,22 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
                 left = before - Math.Floor(before / _round) * _round;
                 index = 0;
                 Skip(left);
+                // What there is of a dash that goes on out of sight.
+                if (_dash.Count > 0 && _dash[^1].Place != On(at)) _dash.Add(new(On(at), false));
+                if (_dash.Count > 1) Draw(_dash, false, way);
                 at = far;
                 _dash.Clear();
+                opens = whole = false;
                 if (index % 2 == 0) _dash.Add(new(On(at), false));
             }
         }
-        if (index % 2 == 0 && _dash.Count > 0) Draw(_dash, false, way);
+        if (whole) Draw(_dash, true, way);
+        else if (index % 2 == 0 && _dash.Count > 0)
+        {
+            for (var i = 1; i < _first.Count; i++) _dash.Add(_first[i]);
+            Draw(_dash, false, way);
+        }
+        else if (_first.Count > 0) Draw(_first, false, way);
         _dash.Clear();
 
         // From the start of the pattern to this far in it. A dash without length that starts just there is still to come.
