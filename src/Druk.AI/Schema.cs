@@ -17,7 +17,7 @@ internal static class Schema
             "subtitle": { "type": "string", "description": "A line under the title, or empty. Plain text." },
             "language": { "type": "string", "description": "The language of the document as a BCP 47 tag, such as en-GB or pl. Numbers and dates are printed the way that is usual in it." },
             "author": { "type": "string", "description": "The person or company the document comes from. Empty unless you were told." },
-            "date": { "type": "string", "description": "The date of the document as YYYY-MM-DD. Empty unless you were told." },
+            "date": { "type": "string", "description": "The date of the document as YYYY-MM-DD, if the task says it. Otherwise an empty string: never guess it." },
             "blocks": {
               "type": "array",
               "description": "What the document says, from the top.",

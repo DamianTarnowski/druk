@@ -35,7 +35,7 @@ The document cannot be printed yet. Mend what is listed here, keep the rest as i
 - $.blocks[5].text: The text refers to [^s2], and there is no source and no note with this id. Add one, or take the reference out.
 ```
 
-If your provider has structured outputs, give it `DocumentJson.Schema` there instead of in the prompt. The schema keeps to what the strict modes of OpenAI, Anthropic and Google have in common: everything is required, nothing else is allowed, nothing refers to itself.
+If your provider has structured outputs, give it `DocumentJson.Schema` there instead of in the prompt. The schema keeps to what the strict modes of OpenAI, Anthropic and Google have in common: everything is required, nothing else is allowed, nothing refers to itself. It has been tried with models of OpenAI and Google; for Anthropic we only have the documentation.
 
 ## What a model can ask for
 
@@ -47,7 +47,7 @@ Headings, paragraphs with simple Markdown, lists, tables with columns of text, n
 - **Whatever the answer says, there is no exception**, and the work is bounded.
 - The result is an ordinary `Document`. Change it with `with`, put blocks of your own around, print it as PDF/A or save it with [Druk.Docx](https://www.nuget.org/packages/Druk.Docx).
 
-A schema cannot tell whether what the model wrote is true. Check numbers that matter against your own data.
+A schema cannot tell whether what the model wrote is true. Check numbers that matter against your own data. A model does not know what day it is either, so tell it when the date matters.
 
 ## A document as text
 

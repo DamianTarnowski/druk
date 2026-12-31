@@ -1173,6 +1173,10 @@ def missing(folder, pictures, fonts):
         problems.append("missing: DSS is not set, so nobody has said what level the signatures have")
     if not os.environ.get("DRUK_KSEF"):
         problems.append("missing: DRUK_KSEF is not set, so nobody has looked for the values of files of KSeF")
+    # Said now, and not by a mistake after an hour of work.
+    needed = ("asn1crypto", "blackrenderer", "cmarkgfm", "docx", "fontTools", "jsonschema", "lxml", "pikepdf", "PIL", "pyhanko", "pyhanko_certvalidator", "pypdfium2", "pyphen", "resvg_py", "skia", "uharfbuzz", "ziamath", "zxingcpp")
+    if lacking := [name for name in needed if not find_spec(name)]:
+        sys.exit(f"missing: the Python modules {', '.join(lacking)}")
     if pictures is None:
         problems.append("missing: the folder of pictures was not named")
     else:

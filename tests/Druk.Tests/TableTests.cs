@@ -325,6 +325,21 @@ public class TableTests
     }
 
     [Fact]
+    public void Words_over_several_columns_leave_narrow_ones_as_they_are_beside_one_that_takes_the_rest()
+    {
+        // Numbers of rows, names, amounts, and under them a cell for the words before the sum.
+        double Name(string sum, params Width[] columns)
+        {
+            var table = new Table([.. columns.Select(width => new TableColumn(width))]) { Padding = 0, Rows = [new("1", "Name", "5"), new(new Cell(sum) { Columns = 2 }, "5")] };
+            return Document(table).Read().Text(1).Single(piece => piece.Text == "Name").X;
+        }
+        const string Long = "Everything there is taken together";
+        Assert.Equal(Name("All", Width.Auto, Width.Share(), Width.Auto), Name(Long, Width.Auto, Width.Share(), Width.Auto), 0.01);
+        Assert.True(Name(Long, Width.Auto, Width.Auto, Width.Share()) > Name("All", Width.Auto, Width.Auto, Width.Share()) + 20); // nobody else has the room
+        Assert.True(Name(Long, Width.Auto, Width.Share().AtMost(30), Width.Auto) > Name("All", Width.Auto, Width.Share().AtMost(30), Width.Auto) + 20);
+    }
+
+    [Fact]
     public void Long_words_never_make_impossible_what_can_be_printed_with_short_ones()
     {
         var printed = 0;

@@ -266,9 +266,12 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             var free = Enumerable.Range(place.Column, place.Cell.Columns).Where(i => table.Columns[i].Width.Kind != WidthKind.Points).ToArray();
             if (free.Length == 0) continue;
             var points = Enumerable.Range(place.Column, place.Cell.Columns).Except(free).Sum(i => table.Columns[i].Width.Value);
-            var lacks = Math.Max(0, need.Least - points - free.Sum(i => found[i].Least)) / free.Length;
-            var likes = Math.Max(0, need.Most - points - free.Sum(i => found[i].Most)) / free.Length;
-            foreach (var i in free) found[i] = new(found[i].Must, found[i].Least + lacks, found[i].Most + likes);
+            // A column that takes the rest of the room has it for this cell too, so the others stay as narrow as what stands in them.
+            var open = Array.FindAll(free, i => table.Columns[i].Width is { Kind: WidthKind.Share, Ceiling: null });
+            if (open.Length == 0) open = free;
+            var lacks = Math.Max(0, need.Least - points - free.Sum(i => found[i].Least)) / open.Length;
+            var likes = Math.Max(0, need.Most - points - free.Sum(i => found[i].Most)) / open.Length;
+            foreach (var i in open) found[i] = new(found[i].Must, found[i].Least + lacks, found[i].Most + likes);
             Widen(found, free, need.Must - points);
         }
         return found;

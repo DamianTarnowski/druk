@@ -131,6 +131,18 @@ public class AnswerTests
         Assert.Contains("too large", Problems(Table(Column("number", "", true), $"{large}, [\"0.01\"]"))[0].Message);
     }
 
+    [Fact]
+    public void The_words_before_a_sum_do_not_make_a_narrow_column_wide()
+    {
+        // Models like to number the rows, and then the words stand over the numbers and the names.
+        var file = Read(Table($"{Column("text")}, {Column("text")}, {Column("number", "", true)}, {Column("text")}, {Column("number", "", true)}", """["1", "Signs", "10", "x", "5"], ["2", "Posts", "20", "y", "6"]""", "Everything taken together")).Document.Read();
+        var pieces = file.Text(1);
+        double X(string text) => pieces.Single(piece => piece.Text == text).X;
+        Assert.True(X("Signs") - X("1") < 40, $"{X("1")} {X("Signs")}");
+        Assert.Equal(X("1"), pieces.First(piece => piece.Text.StartsWith("Everything", StringComparison.Ordinal)).X, 0.01);
+        Assert.Contains("Everything taken together3011", string.Concat(pieces.Select(piece => piece.Text)).Replace("\u00A0", " "));
+    }
+
     [Theory]
     [InlineData("number", "W", "Power", "5", "Power (W)", "5")]
     [InlineData("number", "W", "Power in W", "5", "Power in W", "5")]
