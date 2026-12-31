@@ -37,7 +37,7 @@ var invoice = new Document
 if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf) File.WriteAllBytes("invoice.pdf", pdf.Bytes);
 ```
 
-![An invoice, a letter, a statement, two pages of a handbook and a page of charts](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/samples.png)
+![The cover of an offer, an invoice, a letter, a page of charts, two pages of a handbook, a statement and the report of an inspection](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/samples.png)
 
 - **A document is plain data**: a tree of immutable records. Two that say the same are equal, so you can build, compare and test them like any other value.
 - **The same document gives the same bytes** on Windows, Linux and macOS, x64 and ARM. Nothing comes from a clock, a random number or the fonts of the system.
