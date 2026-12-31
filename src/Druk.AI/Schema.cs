@@ -200,7 +200,7 @@ internal static class Schema
                         "items": {
                           "type": "object",
                           "properties": {
-                            "name": { "type": "string", "description": "Printed under the line, or empty." },
+                            "name": { "type": "string", "description": "The name printed under the line that Druk draws, or empty. No underscores." },
                             "role": { "type": "string", "description": "Such as For the supplier, or empty." }
                           },
                           "required": ["name", "role"],

@@ -767,6 +767,8 @@ internal sealed partial class AnswerReader(DocumentLook look)
         colours = colours with { Colours = [look.Accent, .. colours.Colours.Where(colour => Far(colour, look.Accent)).Take(7)] };
         var grouped = series.Exists(one => Array.Exists(one.Values, value => Math.Abs(value) >= 9999.995)) ? 4 : 5;
         string format(double value) => Values.Write(value, _language, grouped) + Values.Before(unit, _language);
+        // The numbers of the parts stand one below another, so all have as many decimal places as the longest of them.
+        string share(double value) => Values.Write(value, _language, grouped, series[0].Values.Max(one => Values.Write(double.IsNaN(one) ? 0 : one, "en") is var text && text.IndexOf('.') is >= 0 and var point ? text.Length - point - 1 : 0)) + Values.Before(unit, _language);
         var heard = description.Length > 0 ? description : title.Trim().Length > 0 ? Builder.Plain(Markdown.ReadInline(title)) : string.Join(", ", series.Select(one => one.Name).Where(name => name.Length > 0).DefaultIfEmpty(kind));
         Block block;
         if (kind == "shares")
@@ -774,7 +776,7 @@ internal sealed partial class AnswerReader(DocumentLook look)
             for (var i = 0; i < names.Length; i++)
                 if (!(series[0].Values[i] >= 0)) _findings.Wrong(string.Create(CultureInfo.InvariantCulture, $"{fields.Path}.series[0].values[{i}]"), "A share of a whole is a number that is not below zero.");
             if (names.Length > 8) _findings.Wrong(fields.Path + ".names", "A chart of shares shows at most eight parts, because nobody could tell more colours apart. Join the smallest ones.");
-            block = new Shares([.. names.Select((name, i) => new Part(name, series[0].Values[i]))]) { Look = colours, Format = format, Description = heard, OnlyAmounts = unit == "%" };
+            block = new Shares([.. names.Select((name, i) => new Part(name, series[0].Values[i]))]) { Look = colours, Format = share, Description = heard, OnlyAmounts = unit == "%" };
         }
         else
         {
@@ -851,7 +853,15 @@ internal sealed partial class AnswerReader(DocumentLook look)
                 return null;
             }
             if (Fields.Of(person, path, _findings, ["name", "role"]) is not { } one) continue;
-            var (name, role) = (Words(one.Text("name"), path + ".name"), Words(one.Text("role"), path + ".role"));
+            var (name, role) = (Words(Named("name"), path + ".name"), Words(Named("role"), path + ".role"));
+            string Named(string field)
+            {
+                // A line is drawn anyway, and one made of characters below it would look like a second.
+                var said = one.Text(field);
+                if (said.AsSpan().ContainsAnyExcept("_.\u2026-\u2013\u2014 \u00A0") || said.Trim().Length < 3) return said;
+                _findings.Notice($"{path}.{field}", "Druk draws the line to sign on, so this one is left out.");
+                return "";
+            }
             people.Add(new Column(new Spacer(_size * 2.9), new Rule(new(0.6, Colour.Grey(120))), new Paragraph(name), new Paragraph(role) { Style = Small }) { Gap = 3 });
             _places.Add(string.Create(CultureInfo.InvariantCulture, $"{where}.Blocks[{(people.Count - 1) / Beside}].Items[{(people.Count - 1) % Beside}]"), path);
         }

@@ -336,6 +336,16 @@ public class AnswerTests
     }
 
     [Fact]
+    public void A_line_to_sign_on_is_drawn_once()
+    {
+        var done = Read(Whole("""{ "type": "signatures", "people": [{ "name": "__________", "role": "Seller" }, { "name": "A. B.", "role": "…………" }] }"""));
+        Assert.Equal(["$.blocks[0].people[0].name", "$.blocks[0].people[1].role"], done.Notices.Select(one => one.Path));
+        var text = new PrintedFile(done.Document.Print().Bytes).Text(1).Select(piece => piece.Text).ToArray();
+        Assert.Contains("Seller", text);
+        Assert.DoesNotContain(text, one => one.Contains('_') || one.Contains('…'));
+    }
+
+    [Fact]
     public void Numbers_of_a_column_or_a_chart_are_all_written_alike()
     {
         var text = Text(Table(Column("number"), "[\"8900\"], [\"11200\"]"));
@@ -350,6 +360,8 @@ public class AnswerTests
         Assert.Equal("8900\u00A0EUR", ((Charts.Chart)Chart("bars", "EUR", "8900, 1200")).Format!(8900));
         Assert.True(((Charts.Shares)Chart("shares", "%", "22.9, 77.1")).OnlyAmounts); // they are percentages already
         Assert.False(((Charts.Shares)Chart("shares", "t", "22.9, 77.1")).OnlyAmounts);
+        var share = ((Charts.Shares)Chart("shares", "%", "11.01, 88.9")).Format!;
+        Assert.Equal(["11.01%", "88.90%"], new[] { 11.01, 88.9 }.Select(share));
         var drawn = ((Charts.Shares)Chart("shares", "%", "22.9, 77.1")) with { Description = null };
         var spoken = new PrintedFile((Printing.Document(drawn) with { Title = "T", Language = "en" }).Print(new() { Accessible = true }).Bytes);
         Assert.Contains(spoken.Structure().All, one => one.Kind == "Figure" && one.Dictionary.Contains("a 22.9%, b 77.1%", StringComparison.Ordinal));
