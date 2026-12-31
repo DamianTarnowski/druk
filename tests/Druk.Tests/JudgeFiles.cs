@@ -88,6 +88,14 @@ public class JudgeFiles
             for (var i = 0; i < 60; i++) File.WriteAllBytes(Path.Combine(data, $"{i}.xml"), InvoiceTests.Fine(InvoiceTests.Random(random, profile), profile).Xml);
         }
 
+        // Those with something odd in them that Druk let through: nobody else may find a mistake there either.
+        var odd = Directory.CreateDirectory(Path.Combine(folder, "odd")).FullName;
+        for (int i = 0, made = 0; made < 100 && i < 10_000; i++)
+        {
+            var profile = new[] { FacturXProfile.EN16931, FacturXProfile.XRechnung, FacturXProfile.Basic }[i % 3];
+            if (InvoiceTests.Broken(random, InvoiceTests.Random(random, profile)).Check(profile) is InvoiceResult.Done done) File.WriteAllBytes(Path.Combine(odd, $"{made++}.xml"), done.Xml);
+        }
+
         var right = Encoding.UTF8.GetString(InvoiceTests.Fine(InvoiceTests.German, FacturXProfile.XRechnung).Xml);
         var wrong = Directory.CreateDirectory(Path.Combine(folder, "wrong")).FullName;
         foreach (var (name, from, to) in new[]

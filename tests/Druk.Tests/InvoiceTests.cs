@@ -183,31 +183,11 @@ public class InvoiceTests
     public void Broken_invoices_are_refused_or_make_a_sound_file_but_never_throw()
     {
         var random = new Random(41);
-        string?[] texts = [null, "", " ", "a", "\u0000", "\uD800", "\uFFFF", "ż\r\nł", "]]>", "&<>\"'", new string('W', 300), "日", "#x", "DE", "12"];
-        string? Any() => texts[random.Next(texts.Length)];
         int fine = 0, refused = 0;
         for (var i = 0; i < 3000; i++)
         {
             var good = Random(random, i % 2 == 0 ? FacturXProfile.EN16931 : FacturXProfile.XRechnung);
-            var bad = random.Next(16) switch
-            {
-                0 => good with { Number = Any()! },
-                1 => good with { Currency = Any()! },
-                2 => good with { Seller = good.Seller with { Name = Any()!, VatNumber = Any() } },
-                3 => good with { Buyer = good.Buyer with { Address = new(Any()!, Any()!, Any()!, Any()!) } },
-                4 => good with { Notes = [Any()!, Any()!] },
-                5 => good with { Payment = new InvoicePayment.Transfer(Any()!) { Bic = Any(), Holder = Any(), Reference = Any() } },
-                6 => good with { Lines = [.. good.Lines, new(Any()!, random.Next(-5, 5), random.Next(-2, 9), new Vat.Exempt(Any()!, Any()))] },
-                7 => good with { Discounts = [new(Any()!, random.Next(-3, 100)) { Vat = new Vat.Standard(random.Next(-3, 120)) }] },
-                8 => good with { Payment = new InvoicePayment.DirectDebit(Any()!, Any()!, Any()!) },
-                9 => good with { Payment = new InvoicePayment.Card(Any()!) },
-                10 => good with { Seller = good.Seller with { ElectronicAddress = new(Any()!, Any()!), Contact = new(Any(), Any(), Any()), TaxNumber = Any(), LegalNotice = Any() } },
-                11 => good with { Kind = (InvoiceKind)random.Next(5), Earlier = [new(Any()!)] },
-                12 => good with { Lines = [good.Lines[0] with { Unit = Any()!, Gtin = Any(), Note = Any(), Description = Any(), ItemNumber = Any() }] },
-                13 => good with { DeliveredTo = new(new(Any()!, Any()!, Any()!, "DE"), Any()) },
-                14 => good with { Terms = Any(), EarlyPayments = [new(random.Next(-9, 2000), random.Next(-1, 120))], Issued = DateOnly.MaxValue },
-                _ => good with { Seller = null!, Buyer = random.Next(2) == 0 ? null! : good.Buyer },
-            };
+            var bad = Broken(random, good);
             if (bad.Check((FacturXProfile)random.Next(2, 6)) is not InvoiceResult.Done done) { refused++; continue; }
             fine++;
             Tree(done);
@@ -340,6 +320,32 @@ public class InvoiceTests
         IReadOnlyList<Block> blocks => blocks.SelectMany(Said),
         _ => [],
     };
+
+    /// <summary>The same invoice with something odd in it, which may be a mistake or not.</summary>
+    internal static Druk.Invoice Broken(Random random, Druk.Invoice good)
+    {
+        string?[] texts = [null, "", " ", "a", "\u0000", "\uD800", "\uFFFF", "ż\r\nł", "]]>", "&<>\"'", new string('W', 300), "日", "#x", "DE", "12"];
+        string? Any() => texts[random.Next(texts.Length)];
+        return random.Next(16) switch
+        {
+            0 => good with { Number = Any()! },
+            1 => good with { Currency = Any()! },
+            2 => good with { Seller = good.Seller with { Name = Any()!, VatNumber = Any() } },
+            3 => good with { Buyer = good.Buyer with { Address = new(Any()!, Any()!, Any()!, Any()!) } },
+            4 => good with { Notes = [Any()!, Any()!] },
+            5 => good with { Payment = new InvoicePayment.Transfer(Any()!) { Bic = Any(), Holder = Any(), Reference = Any() } },
+            6 => good with { Lines = [.. good.Lines, new(Any()!, random.Next(-5, 5), random.Next(-2, 9), new Vat.Exempt(Any()!, Any()))] },
+            7 => good with { Discounts = [new(Any()!, random.Next(-3, 100)) { Vat = new Vat.Standard(random.Next(-3, 120)) }] },
+            8 => good with { Payment = new InvoicePayment.DirectDebit(Any()!, Any()!, Any()!) },
+            9 => good with { Payment = new InvoicePayment.Card(Any()!) },
+            10 => good with { Seller = good.Seller with { ElectronicAddress = new(Any()!, Any()!), Contact = new(Any(), Any(), Any()), TaxNumber = Any(), LegalNotice = Any() } },
+            11 => good with { Kind = (InvoiceKind)random.Next(5), Earlier = [new(Any()!)] },
+            12 => good with { Lines = [good.Lines[0] with { Unit = Any()!, Gtin = Any(), Note = Any(), Description = Any(), ItemNumber = Any() }] },
+            13 => good with { DeliveredTo = new(new(Any()!, Any()!, Any()!, "DE"), Any()) },
+            14 => good with { Terms = Any(), EarlyPayments = [new(random.Next(-9, 2000), random.Next(-1, 120))], Issued = DateOnly.MaxValue },
+            _ => good with { Seller = null!, Buyer = random.Next(2) == 0 ? null! : good.Buyer },
+        };
+    }
 
     /// <summary>A valid invoice of any kind: rates, discounts, ways to pay and all that may be left out.</summary>
     internal static Druk.Invoice Random(Random random, FacturXProfile profile)
