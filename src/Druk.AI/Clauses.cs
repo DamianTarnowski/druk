@@ -24,6 +24,8 @@ internal sealed partial class AnswerReader
     [GeneratedRegex(@"\[\[([^\[\]\n]{1,200})\]\]")]
     private static partial Regex Reference();
 
+    private static bool IsClause(Target one) => one.Path.Contains(".items[", StringComparison.Ordinal);
+
     private static string Mark(string id) => $"clause-{id}";
 
     /// <summary>A name without what belongs only into the text, or to a link.</summary>
@@ -60,7 +62,10 @@ internal sealed partial class AnswerReader
             var id = Simple(fields.Line("id"));
             if (id.Length == 0) return;
             if (id.Length > 150 || id.AsSpan().IndexOfAny("[]\\`") >= 0) _findings.Wrong(one.Path + ".id", "There has to be a short name, such as payment, that texts refer to as [[payment]], or an empty string.");
-            else if (!_names.TryAdd(id, one with { Id = id })) _findings.Wrong(one.Path + ".id", Twice(id, _names[id].Path));
+            else if (_names.TryAdd(id, one with { Id = id })) return;
+            // Small models call a section and its first clause the same. What is said of the section is true of the clause in it.
+            else if (_names[id] is var other && other.Section == one.Section && !other.Smaller && !IsClause(other) && IsClause(one)) _findings.Notice(one.Path + ".id", $"The section has the id '{Fields.Cut(id)}' as well, so [[{Fields.Cut(id)}]] means the section.");
+            else _findings.Wrong(one.Path + ".id", Twice(id, other.Path));
         }
     }
 
@@ -136,7 +141,7 @@ internal sealed partial class AnswerReader
         if (!_names.TryGetValue(Simple(said), out var one))
             _findings.Wrong(path, $"The text refers to [[{name}]], and no clause and no heading has this id. " + (_names.Count == 0 ? "Give the one you mean this id, or say it without a reference." : $"There are only these: {string.Join(", ", _names.Values.Take(60).Select(known => known.Id))}."));
         else if (one.Smaller) _findings.Wrong(path, $"The text refers to [[{name}]], a heading of a lower level, which has no number. Refer to a clause under it, or write its words.");
-        else if (!one.Counts && _names[one.Id].Path is var place && (one.Section != _section || !place.Contains(".items[", StringComparison.Ordinal)))
+        else if (!one.Counts && (one.Section != _section || !IsClause(one)))
             _findings.Wrong(path, $"The text refers to [[{name}]], which stands under a heading without a number, so nobody could tell where to look. Say in words where it is, such as the name of the annex, without the reference.");
         else if (looks.Levels.Select(level => level.Reference).Prepend(looks.Heading).Select(words => words?[..words.IndexOf('{', StringComparison.Ordinal)].Trim() ?? "").FirstOrDefault(word => word.Length > 0 && Ends(before.AsSpan().TrimEnd(), word)) is { } twice)
             _findings.Wrong(path, $"The program writes the words of a reference as well, so '{twice} [[{name}]]' would have '{twice}' twice. Write only [[{name}]].");

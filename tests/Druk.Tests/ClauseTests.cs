@@ -79,7 +79,8 @@ public class ClauseTests
         Assert.Contains("under a heading without a number", Problem(Paragraph("See [[a]]."), Heading("a", unnumbered: true)), StringComparison.Ordinal);
         Assert.Contains("under a heading without a number", Problem(Heading("", unnumbered: true), Clauses("1 a: x"), Heading(""), Paragraph("See [[a]].")), StringComparison.Ordinal);
         Assert.Contains("under a heading without a number", Problem(Clauses("1 a: x"), Heading(""), Paragraph("See [[a]].")), StringComparison.Ordinal);
-        Assert.Contains("The id 'A' stands in $.blocks[0] as well.", Problem(Heading("a"), Clauses("1 A: x")), StringComparison.Ordinal);
+        Assert.Contains("The id 'A' stands in $.blocks[0] as well.", Problem(Heading("a"), Heading("b"), Clauses("1 A: x")), StringComparison.Ordinal);
+        Assert.Contains("The id 'a' stands in $.blocks[0].items[0] as well.", Problem(Clauses("1 a: x", "1 a: y")), StringComparison.Ordinal);
         Assert.Contains("There has to be a short name, such as payment", Problem(Heading("a]b")), StringComparison.Ordinal);
         Assert.Contains("The first clause of a block has the level 1.", Problem(Clauses("2 : x")), StringComparison.Ordinal);
         Assert.Contains("A clause of level 3 has to stand under one of level 2.", Problem(Clauses("1 : x", "3 : x")), StringComparison.Ordinal);
@@ -87,6 +88,10 @@ public class ClauseTests
         Assert.Contains("The list is empty.", Problem(Clauses()), StringComparison.Ordinal);
         // A word that only ends like that of a level is another word.
         Assert.Contains(Close("robust. ust. 1"), string.Join('\n', Lines(Whole(string.Join(", ", Paragraph("robust. [[light]][^n]"), Clauses("1 light: x"))))), StringComparison.Ordinal);
+        // A section and a clause in it with one name: it is that of the section.
+        var both = Read(Whole(string.Join(", ", Heading("a"), Clauses("1 a: x", "1 light: y"), Heading(""), Paragraph("See [[a]].[^n]"))));
+        Assert.Equal(("$.blocks[1].items[0].id", "The section has the id 'a' as well, so [[a]] means the section."), Assert.Single(both.Notices) is var notice ? (notice.Path, notice.Message) : default);
+        Assert.Contains("See§1.", new PrintedFile(both.Document.Print().Bytes).Lines(1).ConvertAll(Close));
         // Who has not asked for clauses gets none.
         var plain = Look with { Clauses = null };
         Assert.Contains("There is no block of the type 'clauses'.", Assert.IsType<DocumentJsonResult.Rejected>(DocumentJson.Read(Whole(Paragraph("x[^n]") + ", " + Clauses("1 : x")), plain)).Message, StringComparison.Ordinal);
