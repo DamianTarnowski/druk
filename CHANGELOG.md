@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- `Drawing.LoadSvg` and `TryLoadSvg` read words as well: `text` and `tspan` with places, anchors, base lines, letter spacing and `textLength`. They are set in the font of the text around the drawing and stay text, which can be found and read aloud. Before, a file with words was refused.
+- `Drawing.LoadSvg` and `TryLoadSvg` read words as well: `text` and `tspan` with places, anchors, base lines, letter spacing, `textLength` and a line around the letters. They are set in the font of the text around the drawing and stay text, which can be found and read aloud. Before, a file with words was refused.
+- They read `paint-order`.
 
 ## 0.2.0-preview.1 (2026-12-31)
 

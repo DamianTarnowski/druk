@@ -174,6 +174,7 @@ class Words:
             (0.3, lambda: f'transform="rotate({r.randint(-5, 5)} 1000 200)"'),
             (0.3, lambda: f'dominant-baseline="{r.choice(["middle", "central", "hanging", "text-before-edge"])}"'),
             (0.2, lambda: 'style="font-style: italic"'),
+            (0.3, lambda: r.choice(['stroke="#ffd166" stroke-width="4" stroke-linejoin="round" paint-order="stroke"', 'stroke="#e63946" stroke-width=".5"'])),
         ):
             if r.random() < share:
                 said.append(one())
@@ -188,7 +189,7 @@ class Words:
         return f"<text {' '.join(said)}>\n    {inside}\n</text>\n"
 
     def file(self):
-        return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 400" font-family="Liberation Sans">\n{"".join(self.text() for _ in range(self.random.randint(1, 4)))}</svg>\n'
+        return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 400" font-family="Liberation Sans">\n<rect x="1200" y="320" width="300" height="50" fill="gold" stroke="#1d3557" stroke-width="16" paint-order="{self.random.choice(["stroke", "normal"])}"/>\n{"".join(self.text() for _ in range(self.random.randint(1, 4)))}</svg>\n'
 
 
 if __name__ == "__main__":

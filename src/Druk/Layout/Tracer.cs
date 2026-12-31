@@ -88,7 +88,13 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
                         var wanted = Shaper.Combine(part.Style, around);
                         IsPlain |= wanted.Font!.Pick(wanted.Bold!.Value, wanted.Italic!.Value) is null;
                     }
-                    foreach (var one in WordPlaces.Of(words, around, shaper, canvas, toCanvas)) Write(one.Shape, one.Line, one.Left, one.Baseline, layers);
+                    foreach (var one in WordPlaces.Of(words, around, shaper, canvas, toCanvas))
+                    {
+                        var edge = one.Edge is null ? [] : Trace([one.Outline(_fonts, effort)], around, canvas, toCanvas);
+                        if (one.EdgeUnder) layers.AddRange(edge);
+                        Write(one.Shape, one.Line, one.Left, one.Baseline, layers);
+                        if (!one.EdgeUnder) layers.AddRange(edge);
+                    }
                     break;
                 case Signs signs:
                     var (set, all, x, y) = Sketcher.Place(signs, shaper);

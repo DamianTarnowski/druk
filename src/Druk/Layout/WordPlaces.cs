@@ -1,3 +1,4 @@
+using Druk.Typography;
 using Druk.Vector;
 
 namespace Druk.Layout;
@@ -9,7 +10,36 @@ internal static class WordPlaces
     private const double Least = 0.5;
 
     /// <summary>One line of text with the place where it starts.</summary>
-    public readonly record struct Placed(TextShape Shape, TextShape.Line Line, double Left, double Baseline);
+    public readonly record struct Placed(TextShape Shape, TextShape.Line Line, double Left, double Baseline)
+    {
+        /// <summary>The line around the letters.</summary>
+        public Pen? Edge { get; init; }
+
+        /// <summary>Whether it is drawn before the letters.</summary>
+        public bool EdgeUnder { get; init; }
+
+        /// <summary>That line as a shape. Pictures of a font with colours have none.</summary>
+        public Shape.Path Outline(Dictionary<Font, GlyphReader> fonts, Effort effort)
+        {
+            var (steps, left) = (new List<Shape.Step>(), Left);
+            foreach (ref readonly var glyph in Shape.Glyphs)
+            {
+                var run = Shape.Runs[glyph.Run];
+                var font = run.Font.Font;
+                if (glyph.Slot != 0 && !font.IsColoured)
+                {
+                    if (!fonts.TryGetValue(font, out var reader)) fonts[font] = reader = new(font);
+                    var outline = reader.Outline(run.Font.Glyph(glyph.Slot));
+                    effort.Add(1 + outline.Length / 4);
+                    var scale = run.Size / font.UnitsPerEm;
+                    var place = new Transform(scale, 0, 0, -scale, left, Baseline - run.Rise);
+                    foreach (var step in outline) steps.Add(place.Of(step));
+                }
+                left += glyph.Advance + glyph.Kern;
+            }
+            return new(steps) { Stroke = Edge };
+        }
+    }
 
     /// <summary>
     /// All words that can be seen. The font is seldom the one that the file was drawn with, and where it is wider words may leave the drawing. Then all that hang on
@@ -52,7 +82,7 @@ internal static class WordPlaces
     /// <summary>Words that hang on one place, how much room they take from the line they stand on up to the top of their capital letters, and where the next ones would go on.</summary>
     private static (List<Placed> Line, Bounds Box, Shape.Point End) Line(Fixed<Shape.WordPart> parts, int from, int to, Shape.Point origin, double share, TextStyle around, Shaper shaper)
     {
-        var found = new List<(TextShape Shape, TextShape.Line Line, double Left, double Baseline, double High, bool Hidden)>(to - from);
+        var found = new List<(TextShape Shape, TextShape.Line Line, double Left, double Baseline, double High, Shape.WordPart Part)>(to - from);
         double x = 0, y = 0;
         for (var i = from; i < to; i++)
         {
@@ -71,15 +101,15 @@ internal static class WordPlaces
                 Shape.WordLine.Bottom => font.Descender,
                 _ => 0,
             };
-            found.Add((shape, line, x, y + up - part.Rise * share, run.Size * font.CapHeight / font.UnitsPerEm, part.Hidden));
+            found.Add((shape, line, x, y + up - part.Rise * share, run.Size * font.CapHeight / font.UnitsPerEm, part));
             x += line.Width;
         }
         var start = origin.X - parts[from].Anchor switch { Align.Centre => x / 2, Align.Right => x, _ => 0 };
         var (placed, box) = (new List<Placed>(found.Count), Bounds.Nothing);
-        foreach (var (shape, line, left, baseline, high, hidden) in found)
+        foreach (var (shape, line, left, baseline, high, part) in found)
         {
-            if (hidden) continue;
-            var one = new Placed(shape, line, start + left, origin.Y + baseline);
+            if (part.Hidden) continue;
+            var one = new Placed(shape, line, start + left, origin.Y + baseline) { Edge = part.Edge is { } edge ? edge with { Width = edge.Width * share } : null, EdgeUnder = part.EdgeUnder };
             placed.Add(one);
             box = box.With(new Bounds(one.Left, one.Baseline - high, one.Left + line.Width, one.Baseline));
         }

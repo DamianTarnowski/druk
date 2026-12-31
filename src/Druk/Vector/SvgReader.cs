@@ -251,17 +251,13 @@ internal sealed class SvgReader
         var opacity = Share(node, "opacity", 1);
         if (opacity <= 0) return;
         if (opacity < 1 && (fill is null || stroke is null)) (fill, stroke, opacity) = (Faded(fill, opacity), Faded(stroke, opacity), 1);
-        List<Shape> shapes =
-        [
-            figure with
-            {
-                Fill = fill, EvenOdd = look.FillEvenOdd,
-                Stroke = stroke is null ? null : new(look.StrokeWidth, stroke) { Cap = look.Cap, Join = look.Join, MiterLimit = look.Miter, Dashes = look.Dashes, DashStart = look.DashStart },
-            },
-        ];
+        var whole = figure with { Fill = fill, EvenOdd = look.FillEvenOdd, Stroke = stroke is null ? null : Edge(look, stroke) };
+        List<Shape> shapes = look.StrokeUnder && fill is not null && stroke is not null ? [whole with { Fill = null }, whole with { Stroke = null }] : [whole];
         for (var i = clips.Count - 1; i > 0; i--) shapes = [new Group(shapes) { Clip = clips[i] }];
         Add(into, new Group(shapes) { Transform = Moved(node), Opacity = opacity, Clip = clips.Count > 0 ? clips[0] : null });
     }
+
+    private static Pen Edge(SvgLook look, Paint paint) => new(look.StrokeWidth, paint) { Cap = look.Cap, Join = look.Join, MiterLimit = look.Miter, Dashes = look.Dashes, DashStart = look.DashStart };
 
     private void Count(int steps)
     {
@@ -306,7 +302,7 @@ internal sealed class SvgReader
         List<Shape> shapes = [new Words(Fixed<WordPart>.Of(scale == 1 ? parts : [.. parts.Select(part => part with
         {
             X = part.X / scale, Y = part.Y / scale, Right = part.Right / scale, Down = part.Down / scale, Rise = part.Rise / scale, Length = part.Length / scale,
-            Style = part.Style with { Size = part.Style.Size / scale, LetterSpacing = part.Style.LetterSpacing / scale },
+            Style = part.Style with { Size = part.Style.Size / scale, LetterSpacing = part.Style.LetterSpacing / scale }, Edge = part.Edge is { } edge ? edge with { Width = edge.Width / scale } : null,
         })]))];
         if (scale != 1) shapes = [new Group(shapes) { Transform = Transform.Scale(scale) }];
         for (var i = clips.Count - 1; i > 0; i--) shapes = [new Group(shapes) { Clip = clips[i] }];
@@ -343,6 +339,7 @@ internal sealed class SvgReader
                 Colour = colour ?? Druk.Colour.Black,
             };
             var hidden = !look.Visible || colour is null;
+            var edge = hidden || look.StrokeWidth <= 0 ? null : Around(node, look);
             var level = new Level(count, Places(node, "x", port, Way.X, look), Places(node, "y", port, Way.Y, look), Places(node, "dx", port, Way.X, look), Places(node, "dy", port, Way.Y, look));
             var places = level.X.Count + level.Y.Count + level.Right.Count + level.Down.Count > 0;
             if (places) levels.Add(level);
@@ -390,14 +387,15 @@ internal sealed class SvgReader
                     if (at < one.Down.Count) down = one.Down[at];
                 }
                 count++;
-                if (x is not null || y is not null) unseen = default;
+                if (x is not null) unseen = unseen with { X = null, Right = 0 };
+                if (y is not null) unseen = unseen with { Y = null, Down = 0 };
                 (x, y, right, down) = (x ?? unseen.X, y ?? unseen.Y, right + unseen.Right, down + unseen.Down);
                 unseen = look.Size < 1e-6 ? (x, y, right, down) : default;
                 if (look.Size < 1e-6) return;
                 if (first || x is not null || y is not null || right != 0 || down != 0)
                 {
                     first = false;
-                    var part = new WordPart("", style) { X = x, Y = y, Right = right, Down = down, Rise = rise, Anchor = look.Anchor, Line = line, Hidden = hidden };
+                    var part = new WordPart("", style) { X = x, Y = y, Right = right, Down = down, Rise = rise, Anchor = look.Anchor, Line = line, Hidden = hidden, Edge = edge, EdgeUnder = edge is not null && look.StrokeUnder };
                     // When the look is the same again, the letters go on in the same part.
                     if (parts.Count <= own || x is not null || y is not null || right != 0 || down != 0 || part != parts[^1] with { Text = "", X = null, Y = null, Right = 0, Down = 0 })
                     {
@@ -413,9 +411,21 @@ internal sealed class SvgReader
 
         Colour? Colour(SvgNode node, SvgLook look)
         {
-            if (look.StrokeWidth > 0 && look.StrokeOpacity > 0 && look.Stroke.Kind != SvgPaintKind.None) _gaps.Add($"{node}: stroke");
-            if (look.Fill.Kind != SvgPaintKind.Link) return Painted(look.Fill, look.FillOpacity, look, port, node, Size) is Paint.Solid { Colour: var colour } ? colour : null;
+            if (look.Fill.Kind != SvgPaintKind.Link)
+            {
+                if (Painted(look.Fill, look.FillOpacity, look, port, node, Size) is Paint.Solid { Colour: { Opacity: > 0 } colour }) return colour;
+                if (look.Visible && look.StrokeWidth > 0 && look.StrokeOpacity > 0 && look.Stroke.Kind != SvgPaintKind.None) _gaps.Add($"{node}: stroke without a fill");
+                return null;
+            }
             _gaps.Add($"{node}: fill {SvgStyles.Short(look.Fill.Link!)}");
+            return null;
+        }
+
+        Pen? Around(SvgNode node, SvgLook look)
+        {
+            if (look.Stroke.Kind is SvgPaintKind.None || look.StrokeOpacity <= 0) return null;
+            if (look.Stroke.Kind != SvgPaintKind.Link && look.Dashes.Count == 0) return Painted(look.Stroke, look.StrokeOpacity, look, port, node, Size) is { } paint ? Edge(look, paint) : null;
+            _gaps.Add($"{node}: stroke {(look.Dashes.Count > 0 ? "with dashes" : SvgStyles.Short(look.Stroke.Link!))}");
             return null;
         }
 
@@ -533,7 +543,7 @@ internal sealed class SvgReader
     {
         if (node["xml:space"] is { } spaces) look = look with { Spaces = spaces == "preserve" };
         if (_styles.Of(node).GetValueOrDefault("font-size") is { } letters and not "inherit") Size("font-size", letters); // others are counted in it
-        if (node.Parent is null) _rem = look.Size;
+        if (node.Parent is null) _rem = look.Size; // but its own size is counted in the usual one
         foreach (var (name, value) in _styles.Of(node))
         {
             if (value is "inherit") continue;
@@ -590,6 +600,12 @@ internal sealed class SvgReader
                     break;
                 case "stroke-dashoffset":
                     look = look with { DashStart = Length(node, name, value, port, Way.Both) ?? 0 };
+                    break;
+                case "paint-order": // what is not named comes last, in the usual order
+                    var order = value.ToLowerInvariant().Split((char[])[' ', '\t', '\n', '\r'], 5, StringSplitOptions.RemoveEmptyEntries);
+                    if (order is [] or ["normal"]) look = look with { StrokeUnder = false };
+                    else if (order.All(one => one is "fill" or "stroke" or "markers") && order.Distinct().Count() == order.Length) look = look with { StrokeUnder = order.First(one => one != "markers" || order.Length == 1) == "stroke" };
+                    else Wrong(name, value);
                     break;
                 case "visibility" when value is "visible" or "hidden" or "collapse":
                     look = look with { Visible = value == "visible" };
@@ -957,7 +973,7 @@ internal sealed class SvgReader
                 "q" => 96 / 101.6,
                 "em" => size,
                 "ex" => size / 2,
-                "rem" when size is not null => node.Parent is null ? 16 : _rem,
+                "rem" when size is not null => node.Parent is null && name == "font-size" ? 16 : _rem,
                 _ => null,
             };
             if (unit is { } one) return number * one;

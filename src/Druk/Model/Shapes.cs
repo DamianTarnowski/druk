@@ -186,6 +186,12 @@ public abstract record Shape
 
         /// <summary>Whether they only take up room.</summary>
         public bool Hidden { get; init; }
+
+        /// <summary>The line around every letter.</summary>
+        public Pen? Edge { get; init; }
+
+        /// <summary>Whether the letters cover the inner half of that line.</summary>
+        public bool EdgeUnder { get; init; }
     }
 
     /// <summary>The lines of a font that <see cref="Words"/> may stand by.</summary>

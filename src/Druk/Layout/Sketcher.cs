@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Druk.Pdf;
+using Druk.Typography;
 using Druk.Vector;
 using static Druk.Layout.RefusedException;
 
@@ -238,6 +239,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
     }
 
     private readonly Dictionary<Same, Form> _known = [];
+    private readonly Dictionary<Font, GlyphReader> _fonts = [];
 
     public Form Make(Drawing drawing, TextStyle around)
     {
@@ -272,7 +274,13 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
                     Draw(label, sheet, around);
                     break;
                 case Shape.Words words:
-                    foreach (var one in WordPlaces.Of(words, around, shaper, sheet.Canvas, sheet.ToCanvas)) Write(one.Shape, one.Line, one.Left, one.Baseline, sheet);
+                    foreach (var one in WordPlaces.Of(words, around, shaper, sheet.Canvas, sheet.ToCanvas))
+                    {
+                        var edge = one.Edge is null ? null : one.Outline(_fonts, effort);
+                        if (edge is not null && one.EdgeUnder) Draw(edge, sheet);
+                        Write(one.Shape, one.Line, one.Left, one.Baseline, sheet);
+                        if (edge is not null && !one.EdgeUnder) Draw(edge, sheet);
+                    }
                     sheet.Whole.HasLabels = true;
                     break;
                 case Shape.Signs signs:

@@ -22,7 +22,9 @@ public class SvgTests
     [Theory]
     [InlineData("<text x='5' y='50'><textPath id='name' href='#a'>a</textPath></text>", "<textPath id=\"name\">")]
     [InlineData("<text x='5' y='50' rotate='10'>a</text>", "<text>: rotate")]
-    [InlineData("<text x='5' y='50' stroke='red'>a</text>", "<text>: stroke")]
+    [InlineData("<text x='5' y='50' fill='none' stroke='red'>a</text>", "<text>: stroke without a fill")]
+    [InlineData("<text x='5' y='50' fill-opacity='0' stroke='red'>a</text>", "<text>: stroke without a fill")]
+    [InlineData("<text x='5' y='50' stroke='red' stroke-dasharray='1'>a</text>", "<text>: stroke with dashes")]
     [InlineData("<linearGradient id='g'><stop/></linearGradient><text id='a' x='5' y='50'>b<tspan fill='url(#g)'>a</tspan></text>", "<tspan>: fill g")]
     [InlineData("<g style='writing-mode:tb;word-spacing:3px'><text x='5' y='50' style='word-spacing:0'>a</text></g>", "<text>: writing-mode")]
     [InlineData("<text x='5' y='50' textLength='30'>a<tspan dy='3'>b</tspan></text>", "<text>: textLength")]
@@ -144,9 +146,10 @@ public class SvgTests
         foreach (var text in new[] { "", "#12", "#12g", "rgb(1,2)", "rgb(1,2,3", "rgb(a,b,c)", "redd", "hsl(1,2)" }) Assert.False(SvgColour.TryRead(text, out _), text);
     }
 
+    private static IEnumerable<Shape> All(IEnumerable<Shape> shapes) => shapes.SelectMany(shape => shape is Shape.Group group ? All(group.Shapes) : [shape]);
+
     private static List<Shape.WordPart> Words(string inside)
     {
-        static IEnumerable<Shape> All(IEnumerable<Shape> shapes) => shapes.SelectMany(shape => shape is Shape.Group group ? All(group.Shapes) : [shape]);
         var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
         return [.. All(drawing.Shapes).OfType<Shape.Words>().SelectMany(words => words.Parts)];
     }
@@ -184,6 +187,7 @@ public class SvgTests
     [InlineData("<text x='50' y='50' text-anchor='middle' textLength='80'>AB</text>", "AB", 0.5)] // the room after the last letter does not count
     [InlineData("<text x='1' y='50'><tspan textLength='40'>AB</tspan><tspan font-weight='bold'>CD</tspan></text>", "ABCD", 0.32)]
     [InlineData("<text x='30' y='50' font-size='0'>.<tspan font-size='16'>After it</tspan></text>", "After it", 0.6)]
+    [InlineData("<text x='30' y='90'><tspan font-size='0'>.</tspan><tspan y='50'>After it</tspan></text>", "After it", 0.6)]
     [InlineData("<text x='20' y='50' font-size='1000'><tspan font-size='.9'>.</tspan><tspan font-size='16'>Sizes</tspan></text>", ".Sizes", 0.4)]
     public void Words_stand_where_they_should(string inside, string said, double middle)
     {
@@ -226,6 +230,21 @@ public class SvgTests
         var watch = Stopwatch.StartNew();
         Assert.Single(Words($"<text>{inside}</text>"));
         Assert.True(watch.Elapsed < Patience(4), $"{watch.Elapsed}");
+    }
+
+    [Fact]
+    public void Letters_may_have_a_line_around_them()
+    {
+        var parts = Words("<g stroke='white' stroke-width='4' paint-order='stroke'><text x='5' y='50'>a<tspan paint-order='normal' stroke-width='1'>b</tspan><tspan stroke='none'>c</tspan></text></g>");
+        Assert.Equal([(4, true), (1, false), (null, false)], parts.Select(part => (part.Edge?.Width, part.EdgeUnder)));
+    }
+
+    [Fact]
+    public void Lines_may_lie_under_the_inside()
+    {
+        static Shape.Figure[] Read(string order) => [.. All(Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><rect width='5' height='5' stroke='red' paint-order='{order}'/></svg>")).Shapes).Cast<Shape.Figure>()];
+        foreach (var order in (string[])["stroke", "stroke fill", "markers stroke"]) Assert.Collection(Read(order), one => Assert.Null(one.Fill), one => Assert.Null(one.Stroke));
+        foreach (var order in (string[])["normal", "fill", "fill stroke", "markers", "markers fill stroke"]) Assert.Single(Read(order));
     }
 
     [Fact]
