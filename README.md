@@ -86,7 +86,7 @@ var electronic = invoice with { Attachments = [Attachment.FacturX(xml, FacturXPr
 var result = electronic.ToPdf(new() { Standard = PdfStandard.PdfA3b });
 ```
 
-You make the XML; Druk puts it in and says in the file what it is.
+You bring the XML; Druk puts it in and says in the file what it is. With `Druk.Invoices` you bring only the data: it makes the XML and the pages, and lists what the rules of EN 16931 or XRechnung would not accept.
 
 Every page of a long table can end with sums. The function is told which rows stand on the page:
 

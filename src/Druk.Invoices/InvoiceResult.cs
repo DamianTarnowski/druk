@@ -28,8 +28,9 @@ public abstract record InvoiceResult
         public Attachment Attachment => Attachment.FacturX(_xml.Items, Profile);
 
         /// <summary>
-        /// What a QR code for the transfer has to say (EPC069-12, known as GiroCode), or null when there is no transfer in euros to make. <see cref="InvoiceLook.ShowPaymentCode"/>
-        /// prints it; with this one you can put it elsewhere: <c>new QrCode(done.PaymentCode)</c>.
+        /// What a QR code for the transfer has to say, or null when none is to be made or there is no such code. In euros it is EPC069-12, known as GiroCode, and in zlotys to a
+        /// Polish account the code of the Polish Bank Association. <see cref="InvoiceLook.ShowPaymentCode"/> prints it; with this one you can put it elsewhere:
+        /// <c>new QrCode(done.PaymentCode)</c>.
         /// </summary>
         public string? PaymentCode => Druk.PaymentCode.Of(Invoice, Totals.ToPay);
 

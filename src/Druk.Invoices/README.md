@@ -45,6 +45,8 @@ switch (invoice.Check())
 
 `done.ToDocument` gives a `Document` like any other, so `with { Page = ..., Created = ... }` changes what you like. For pages of your own take `done.ToBlocks()`, or write them yourself and put in `done.Attachment`.
 
+`ShowPaymentCode` prints a QR code that the apps of banks read: in euros the one known as GiroCode, in zlotys to a Polish account the "2D" code of the Polish Bank Association.
+
 Has your program a class called `Invoice` as well? Say which one you mean: `using Invoice = Druk.Invoice;`.
 
 ## Profiles

@@ -28,6 +28,14 @@ public class InvoiceTests
         Buyer = Plain.Buyer with { ElectronicAddress = new("04011000-12345-34", "0204") },
     };
 
+    /// <summary>In zlotys, to a Polish account.</summary>
+    internal static Druk.Invoice Polish { get; } = Plain with
+    {
+        Number = "FV 1234/34/2012", Currency = "PLN",
+        Seller = new("Zakład Znaków „Żółw” Spółka z o.o.", new("Młyńska 12", "60-001", "Poznań", "PL")) { VatNumber = "PL1234567890" },
+        Payment = new InvoicePayment.Transfer("PL61 1090 1014 0000 0712 1981 2874"),
+    };
+
     internal static InvoiceResult.Done Fine(Druk.Invoice invoice, FacturXProfile profile = FacturXProfile.EN16931)
     {
         var result = invoice.Check(profile);
@@ -283,6 +291,26 @@ public class InvoiceTests
         var done = Fine(Plain with { Payment = new InvoicePayment.Transfer(iban) { Bic = bic } });
         Assert.Equal(kind, Tree(done).Descendants(Ram + "SpecifiedTradeSettlementPaymentMeans").Single().Element(Ram + "TypeCode")!.Value);
         Assert.Equal(code, done.PaymentCode is not null);
+    }
+
+    /// <summary>The form of the examples in the recommendation: 1234567890|PL|92124012340001567890123456|001200|Odbiorca 1|FV 1234/34/2012|||</summary>
+    [Fact]
+    public void In_zlotys_the_code_is_that_of_the_polish_banks()
+    {
+        string? Code(Druk.Invoice invoice) => Fine(invoice).PaymentCode;
+        Assert.Equal("1234567890|PL|61109010140000071219812874|002380|Zakład Znaków Żółw S|FV 1234/34/2012|||", Code(Polish));
+        Assert.Equal("|PL|61109010140000071219812874|002380|Jan Nowak|Przelew ekspress|||", Code(Polish with
+        {
+            Seller = Polish.Seller with { Name = "Jan Nowak", VatNumber = null, TaxNumber = "27/123/45678", Number = "7" }, Payment = new InvoicePayment.Transfer("PL61109010140000071219812874") { Reference = "Przelew ekspress" },
+        }));
+        Assert.StartsWith("5260001546|", Code(Polish with { Seller = Polish.Seller with { VatNumber = null, TaxNumber = "526-000-15-46", Number = "7" } }));
+        Assert.StartsWith("|PL|", Code(Polish with { Seller = Polish.Seller with { Address = new("Ring 1", "10115", "Berlin", "DE"), VatNumber = "DE123456789", TaxNumber = "2712345678" } })); // no number of a Polish company
+        Assert.Contains("|1234567|", Code(Polish with { Lines = [new("Bridge", 1, 12_345.67m, new Vat.Zero())] }));
+        Assert.Null(Code(Polish with { Number = "Faktura (końcowa) 12" })); // brackets are not among the characters
+        Assert.Null(Code(Polish with { Number = new string('7', 33) }));
+        Assert.Null(Code(Polish with { Payment = new InvoicePayment.Transfer("DE89370400440532013000") }));
+        Assert.Null(Code(Polish with { Currency = "CZK" }));
+        Assert.Null(Code(Polish with { Seller = Polish.Seller with { Name = "東京" } }));
     }
 
     [Fact]

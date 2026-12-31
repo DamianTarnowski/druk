@@ -48,7 +48,7 @@ New packages:
 
 - `Druk.Charts`: bars, lines, shares of a whole and small lines in tables, drawn as shapes.
 - `Druk.Math`: formulas written as in LaTeX, set by the rules that a font for formulas has in its table `MATH`, as drawings whose letters are text. What it does not know is refused by name and place.
-- `Druk.Invoices`: one set of data gives both the XML (Factur-X and ZUGFeRD in the profiles EN 16931 and Basic, XRechnung 3.0) and the visible invoice, in English, German, Polish or French, with a QR code for SEPA transfers. Mistakes come back all at once, each with its place and its rule.
+- `Druk.Invoices`: one set of data gives both the XML (Factur-X and ZUGFeRD in the profiles EN 16931 and Basic, XRechnung 3.0) and the visible invoice, in English, German, Polish or French, with a QR code for transfers in euros (SEPA) or in zlotys. Mistakes come back all at once, each with its place and its rule.
 - `Druk.Markdown`: CommonMark with the tables, notes and lists of things to do of GitHub as blocks of a document, and formulas between dollars with `Druk.Math`. What could not be printed as written is told in sentences.
 - `Druk.Docx`: `document.ToDocx()` writes the same document as a Word file to go on editing, with styles, numbering, notes, tables, sections and fields of Word, and tells what Word will show otherwise.
 - `Druk.Signing`: PAdES signatures (B-B, and B-T with your time stamp function), with a certificate or a key kept elsewhere, several signatures in one file, certification, and files with a password.

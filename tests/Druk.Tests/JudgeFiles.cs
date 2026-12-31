@@ -73,7 +73,7 @@ public class JudgeFiles
         {
             ("english", InvoiceTests.Plain, FacturXProfile.EN16931, InvoiceLabels.English), ("german", InvoiceTests.German, FacturXProfile.XRechnung, InvoiceLabels.German),
             ("polish", InvoiceTests.Plain with { Kind = InvoiceKind.CreditNote }, FacturXProfile.Basic, InvoiceLabels.Polish), ("french-long", InvoiceTests.Long(90), FacturXProfile.EN16931, InvoiceLabels.French),
-            ("full", InvoiceTests.Full, FacturXProfile.XRechnung, InvoiceLabels.German), ("full-english", InvoiceTests.Full with { Currency = "EUR" }, FacturXProfile.EN16931, InvoiceLabels.English),
+            ("polish-transfer", InvoiceTests.Polish, FacturXProfile.EN16931, InvoiceLabels.Polish), ("full", InvoiceTests.Full, FacturXProfile.XRechnung, InvoiceLabels.German), ("full-english", InvoiceTests.Full with { Currency = "EUR" }, FacturXProfile.EN16931, InvoiceLabels.English),
         })
         {
             var done = InvoiceTests.Fine(invoice, profile);
