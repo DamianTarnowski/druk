@@ -17,6 +17,8 @@
     resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them. It also draws the
                 SVG in Word files, for Druk's own pixels to be compared with, and there zxing-cpp reads the barcodes.
                 It draws the pages that Druk made as SVG as well, which have to look like PDFium's drawing of the PDF
+    Skia        draws every emoji of Unicode by way of blackrenderer, HarfBuzz says that each is one glyph, and PDFium draws and reads what Druk made of them;
+                DRUK_EMOJI says where emoji-test.txt from https://www.unicode.org/Public/emoji/ is
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
@@ -26,7 +28,7 @@
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx cmarkgfm
-pyhanko.
+pyhanko blackrenderer skia-python.
 The jars of DSS 6.5 come from Maven Central: eu.europa.ec.joinup.sd-dss: dss-pades-pdfbox, dss-validation, dss-utils-apache-commons, dss-crl-parser-x509crl,
 dss-policy-jaxb and dss-cms-object, and what they need. Java has to be a JDK.
 """
@@ -527,6 +529,69 @@ def nearly(drawn, wanted):
     return (off > 80).mean(), off.max()
 
 
+def emoji(file):
+    """A file with one emoji on a page: how many glyphs HarfBuzz makes of it, whether Skia draws the same picture and PDFium reads the same characters."""
+    import ctypes
+    from types import SimpleNamespace
+
+    import numpy
+    import pypdfium2
+    import skia
+    import uharfbuzz as hb
+    from blackrenderer.backends.skia import SkiaCanvas
+    from blackrenderer.font import BlackRendererFont
+
+    path = Path(__file__).resolve().parent.parent / "src" / "Druk.Fonts.Emoji" / "Fonts" / "NotoColorEmoji.ttf"
+    skias, shaper, problems, off = BlackRendererFont(path), hb.Font(hb.Face(hb.Blob.from_file_path(str(path)))), [], []
+    everywhere = skia.PathBuilder()
+    everywhere.addRect(skia.Rect.MakeLTRB(-1e4, -1e4, 1e4, 1e4))
+    everywhere = SimpleNamespace(path=everywhere.detach())
+
+    class Canvas(SkiaCanvas):  # blackrenderer knows of no paint without an outline
+        def drawPathSolid(self, path, *rest):
+            super().drawPathSolid(path or everywhere, *rest)
+
+        def drawPathLinearGradient(self, path, *rest):
+            super().drawPathLinearGradient(path or everywhere, *rest)
+
+        def drawPathRadialGradient(self, path, *rest):
+            super().drawPathRadialGradient(path or everywhere, *rest)
+
+    pdf = pypdfium2.PdfDocument(str(file))
+    for page, line in zip(pdf, file.with_suffix(".txt").read_text("ascii").splitlines()):
+        text = "".join(chr(int(code, 16)) for code in line.split())
+        buffer = hb.Buffer()
+        buffer.add_str(text)
+        buffer.guess_segment_properties()
+        hb.shape(shaper, buffer)
+        if len(buffer.glyph_infos) != 1:
+            problems.append(f"emoji: {line}: {len(buffer.glyph_infos)} glyphs for HarfBuzz")
+            continue
+        words = page.get_textpage()
+        if words.get_text_range().strip().replace("\ufe0f", "") != text.replace("\ufe0f", ""):
+            problems.append(f"emoji: {line}: PDFium reads {words.get_text_range()!r}")
+        ours = numpy.asarray(page.render(scale=2, rev_byteorder=True).to_pil().convert("RGB")).astype(int)
+        x, y = ctypes.c_double(), ctypes.c_double()
+        pypdfium2.raw.FPDFText_GetCharOrigin(words, 0, ctypes.byref(x), ctypes.byref(y))
+        height, width = ours.shape[:2]
+        surface = skia.Surface(width, height)
+        surface.getCanvas().clear(skia.ColorWHITE)
+        canvas = Canvas(surface.getCanvas())
+        with canvas.savedState():
+            canvas.translate(2 * x.value, height - 2 * y.value)
+            canvas.scale(128 / skias.unitsPerEm, -128 / skias.unitsPerEm)
+            skias.drawGlyph(skias.glyphNames[buffer.glyph_infos[0].codepoint], canvas)
+        wanted = numpy.asarray(surface.makeImageSnapshot().toarray(colorType=skia.kRGBA_8888_ColorType))[:, :, :3].astype(int)
+        # Of the picture, how much has another colour. Along thin lines two programs always differ a little.
+        share = (numpy.abs(ours - wanted).max(axis=2) > 48).sum() / max(1, ((255 - wanted).max(axis=2) > 8).sum())
+        off.append(share)
+        if share > 0.07:
+            problems.append(f"emoji: {line}: Skia draws something else, {share:.1%} of the picture")
+    if off and numpy.median(off) > 0.005:
+        problems.append(f"emoji: {file.name}: {numpy.median(off):.2%} of an ordinary picture is off")
+    return problems
+
+
 def pages(file):
     """Pages as SVG, drawn by resvg, against the PDF of the same document drawn by PDFium. Then what else is wrong with them, and how much the worst one differs."""
     import io
@@ -621,7 +686,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "signed", "signed/locked"):
+    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -631,6 +696,8 @@ def missing(folder, pictures, fonts):
         problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoice")
     if not os.environ.get("SOFFICE"):
         problems.append("missing: SOFFICE is not set, so nobody has opened the Word files")
+    if not os.environ.get("DRUK_EMOJI"):
+        problems.append("missing: DRUK_EMOJI is not set, so nobody has looked at the emoji")
     if not os.environ.get("DSS"):
         problems.append("missing: DSS is not set, so nobody has said what level the signatures have")
     if pictures is None:
@@ -869,6 +936,8 @@ def main():
             jobs.append(("Word files with drawings", processes.map(sketches, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in inside]), len(inside)))
         vectors = sorted((folder / "svg").glob("*.pdf"))
         jobs.append(("documents as SVG", apart(processes.map(pages, vectors, chunksize=4)), len(vectors)))
+        smileys = sorted((folder / "emoji").glob("*.pdf"))
+        jobs.append(("files with 200 emoji each", processes.map(emoji, smileys), len(smileys)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
         closed = sorted((folder / "locked").glob("*.pdf"))

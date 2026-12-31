@@ -481,6 +481,27 @@ public class JudgeFiles
         }
     }
 
+    /// <summary>Every emoji of Unicode in the package with emoji, one on a page, and beside each file the characters of its pages.</summary>
+    [Fact]
+    public void Emoji()
+    {
+        var folder = In("emoji");
+        var list = Environment.GetEnvironmentVariable("DRUK_EMOJI") is { Length: > 0 } path ? File.ReadLines(path) : [];
+        var signs = list.Where(line => line.Length > 0 && line[0] != '#').Select(line => line[..line.IndexOf(';')].Trim()).ToArray();
+        // Some are in the typeface of the text as well, and that comes first unless a picture is asked for.
+        var wanted = signs.Select(line => (Line: line, Text: string.Concat(line.Split(' ').Select(code => char.ConvertFromUtf32(int.Parse(code, NumberStyles.HexNumber, CultureInfo.InvariantCulture))))))
+            .Where(sign => sign.Line.Contains(' ') || !Liberation.Sans.Regular.Has(Rune.GetRuneAt(sign.Text, 0)));
+        foreach (var (number, part) in wanted.Chunk(200).Index())
+        {
+            var standard = number % 2 == 0 ? PdfStandard.PdfA2a : PdfStandard.PdfA2u;
+            var body = part.SelectMany((sign, i) => i == 0 ? (Block[])[new Paragraph(new Text(sign.Text, new() { Size = 64 }))] : [new PageBreak(), new Paragraph(new Text(sign.Text, new() { Size = 64 }))]).ToArray();
+            var document = Document(body) with { Fallback = [Noto.Emoji], Page = new() { Width = 120, Height = 110, Margins = 10 }, Title = "Emoji", Language = "en" };
+            File.WriteAllBytes(Path.Combine(folder, $"{number:00}-{standard}.pdf"), document.Print(new() { Standard = standard }).Bytes);
+            File.WriteAllLines(Path.Combine(folder, $"{number:00}-{standard}.txt"), part.Select(sign => sign.Line));
+        }
+        Done(folder);
+    }
+
     /// <summary>PDF files and beside each its pages as SVG, which have to look the same: samples, documents of anything in anything, the letters of every font and every drawing.</summary>
     [Fact]
     public void Svg()
