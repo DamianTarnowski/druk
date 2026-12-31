@@ -76,7 +76,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF, Word and PNG files from Markdown with charts and formulas, and an MCP server that does it for language models and shows them the pages |
 | `Druk.Fonts.Liberation`, `Druk.Fonts.Emoji`, `Druk.Hyphenation` | fonts as wide as Arial, Times New Roman and Courier New; emoji; where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian |
 
-All of them are plain C# and depend on nothing but `Druk`. The libraries work with trimming and NativeAOT.
+All of them are plain C# and depend on nothing but one another. The libraries work with trimming and NativeAOT.
 
 Coming from another library? [From QuestPDF](https://github.com/DamianTarnowski/druk/blob/main/docs/from-questpdf.md) and [from MigraDoc](https://github.com/DamianTarnowski/druk/blob/main/docs/from-migradoc.md) show how the same things are written here, and what is missing.
 

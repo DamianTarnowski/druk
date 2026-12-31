@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0-preview.3 (unreleased)
+## 0.2.0-preview.3 (2026-12-31)
 
 For rows, tables and text:
 

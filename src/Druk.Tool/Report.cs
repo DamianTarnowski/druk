@@ -111,7 +111,8 @@ internal sealed class Report
             said.Append(CultureInfo.InvariantCulture, $"There is nothing to look at: the document has {(count == 1 ? "1 page" : $"{count} pages")}.");
             return shown;
         }
-        said.Append(CultureInfo.InvariantCulture, $"Pictures of {(numbers.Count == 1 ? "page" : "pages")} {string.Join(", ", numbers)} of {count} follow.");
+        if (numbers.Count == 1) said.Append(CultureInfo.InvariantCulture, $"A picture of page {numbers[0]} of {count} follows.");
+        else said.Append(CultureInfo.InvariantCulture, $"Pictures of pages {string.Join(", ", numbers)} of {count} follow.");
         if (wanted.Any(page => page < count && page > numbers[^1] - 1)) said.Append(CultureInfo.InvariantCulture, $" No more than {Most} are shown at once, and fewer when they are large; ask for the others by their numbers.");
         if (Said("letterhead") is not null) said.Append(" They are without the letterhead.");
         if (kind == ".docx") said.Append(" They show the document as a PDF file has it. Word may divide lines and pages in other places.");
