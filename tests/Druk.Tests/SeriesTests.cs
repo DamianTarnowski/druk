@@ -122,16 +122,15 @@ public class SeriesTests
     [Fact]
     public void A_letter_does_not_feel_how_long_the_one_before_it_is()
     {
-        // The number of pages takes one line more with every digit, so there are more pages before the second letter in every round.
-        var first = Paper with { Width = 60, FirstHeader = null, Header = new Paragraph([.. Enumerable.Repeat<Inline>(new PageCount(), 9)]), Footer = null };
+        // The number of pages takes more lines in the header when it has three digits, so there are more pages before the second letter in the next round.
+        var first = Paper with { Width = 60, Height = 600, FirstHeader = null, Header = new Paragraph([.. Enumerable.Repeat<Inline>(new PageCount(), 12)]), Footer = null };
         var second = Paper with { FirstHeader = "low", Header = "high\nhigh\nhigh\nhigh", Footer = new Paragraph(new PageNumber(), "/", new PageCount()) };
         Block[] letter = [.. Enumerable.Range(0, 40).Select(i => (Block)$"line {i}")];
         var alone = Pages(Document(letter) with { Page = second });
-        for (var lines = 60; lines < 200; lines += 7)
-        {
-            var together = Pages(Document([.. Enumerable.Range(0, lines).Select(i => (Block)"a"), .. Anew(letter, new(second))]) with { Page = first });
-            Assert.Equal(alone, together.TakeLast(alone.Count));
-        }
+        // With this many lines it has 100 pages in one round and 108 in the next, which is less than the second letter has, so its pages come where others of it were.
+        var together = Pages(Document([.. Enumerable.Repeat((Block)"a", 2680), .. Anew(letter, new(second))]) with { Page = first });
+        Assert.Equal(108 + alone.Count, together.Count);
+        Assert.Equal(alone, together.TakeLast(alone.Count));
     }
 
     [Fact]
