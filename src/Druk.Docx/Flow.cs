@@ -159,16 +159,18 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private void Finish(Place place, bool next)
     {
         // An empty paragraph between a table and the end of a cell is not there for Word, neither its height nor its lines. Before another one it is.
-        if (_tables > 0 && _hollow) Fill(_room);
+        // In a cell that comes or goes it does so too: Word keeps a row that has anything else in it.
+        var change = place.Around.Style.Change;
+        if (_tables > 0 && _hollow) Fill(_room, change: change);
         else if (_tables > 0 && _last == Written.Table && _room > Hair)
         {
-            Fill(_room - Hair);
-            Fill(0);
+            Fill(_room - Hair, change: change);
+            Fill(0, change: change);
         }
-        else if (_asked || _newPage || _names.Count > 0 || _last == Written.Table) Fill(_room);
+        else if (_asked || _newPage || _names.Count > 0 || _last == Written.Table) Fill(_room, change: change);
         else if (_last == Written.Nothing) Paragraph(place, new() { Next = next }, [], place.Around.Style);
         (_room, _asked) = (0, false);
-        Settle(end: _tables == 0 || place.Around.Style.Change is null);
+        Settle(end: _tables == 0 || change is null);
     }
 
     /// <summary>An empty paragraph of this height and no more, for places where Word needs one and the document has none.</summary>

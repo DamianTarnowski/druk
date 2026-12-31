@@ -488,7 +488,7 @@ public class ChangeTests
         Assert.Contains("[-went-]", Show(((Row)((Frame)lost.Document.Body[0]).Content!).Items[1].Content, null), StringComparison.Ordinal);
     }
 
-    public static TheoryData<string> Places => ["list", "cell", "between", "header", "field", "note twice", "own note twice", "link"];
+    public static TheoryData<string> Places => ["list", "cell", "between", "header", "field", "note twice", "own note twice", "link", "table in table"];
 
     /// <summary>Changes in all the places where Word is strict about what may stand in what. Its library looks at the files, and at every part of them.</summary>
     [Theory]
@@ -505,6 +505,7 @@ public class ChangeTests
             "between" => (Document(Grid(), "between them", Grid(null, "y")), Document(Grid(), Grid(null, "y"))),
             "header" => (Document("a") with { Page = new() { Header = new Paragraph("went"), Footer = Points("one") } }, Document("a") with { Page = new() { EvenHeader = new Paragraph("came") } }),
             "field" => (Document(new Paragraph("The sum is ")), Document(new Paragraph("The sum is ", new Blank("sum")))),
+            "table in table" => (Document("a", Grid(Grid(Points("first")))), Document("a")),
             "note twice" => (Document(new Paragraph("One sentence", note), "end"), Document(new Paragraph("One sentence", note), new Paragraph("Another one", note), "end")),
             "own note twice" => (Document(new Paragraph("One sentence", own), "end"), Document(new Paragraph("One sentence", own), new Paragraph("Another one", own), "end")),
             _ => (Document(new Paragraph("See ", new Link("https://a.example", "this"), " and more")), Document(new Paragraph("See ", new Link("https://a.example", [new Text("this", new() { Comment = new("Really?") })]), " and that"))),
@@ -520,8 +521,10 @@ public class ChangeTests
                 foreach (var tracked in part.Descendants(W + "ins").Concat(part.Descendants(W + "del"))) Assert.Empty(tracked.Elements(W + "hyperlink"));
                 // A remark goes on around a link, and its sign is no part of the link.
                 Assert.Empty(part.Descendants(W + "hyperlink").Descendants(W + "commentReference"));
-                // Of an item that went before a table, or came there, no number is left when one takes only one side.
-                foreach (var last in part.Descendants(W + "p").Where(p => p.Element(W + "pPr")?.Element(W + "rPr")?.Element(W + "del") is not null && p.ElementsAfterSelf().FirstOrDefault()?.Name == W + "tbl")) Assert.Fail(last.ToString());
+                // A row goes only when every paragraph in it does.
+                foreach (var row in part.Descendants(W + "tr"))
+                    if (row.Element(W + "trPr")?.Elements().FirstOrDefault(one => one.Name == W + "ins" || one.Name == W + "del") is { } change)
+                        Assert.All(row.Descendants(W + "p"), p => Assert.NotNull(p.Element(W + "pPr")?.Element(W + "rPr")?.Element(change.Name)));
             }
         }
     }
