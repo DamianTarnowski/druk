@@ -96,6 +96,15 @@ public class RasterTests
     }
 
     [Fact]
+    public void A_corner_is_as_sharp_as_the_curves_that_meet_in_it()
+    {
+        // Just over the limit, where the straight pieces of the curves would still have a point 4 times as long as the line is wide.
+        double Corner(double limit) => Covered(4, new Shape.Path(Step.Move(20, 2.5), Step.Curve(16, 0, 14, 5, 6, 10), Step.Curve(8.1, 6.25, 10, 4, 6, 0)) { Stroke = new Pen(1, Black) { MiterLimit = limit } });
+        double tip = Math.Atan2(5, 8) - Math.Atan2(3.75, 2.1), sharp = 1 / Math.Sin(Math.Abs(tip) / 2);
+        Assert.True(Corner(sharp + 0.02) > Corner(sharp - 0.02) + 0.3);
+    }
+
+    [Fact]
     public void What_is_cut_away_takes_nothing_else_with_it()
     {
         // Nothing of the group is left, and there is no box around nothing.
@@ -115,6 +124,12 @@ public class RasterTests
         Assert.Equal(192, Around(1000), 0.05);
         Assert.Equal(192 - 4 * 4, Around(6, 4, 50), 0.05);
         Assert.Equal(192, Around(), 0.05);
+        // A line without length is a dot where there is a dash, and nothing in a gap.
+        double Dot(double start) => Covered(4, new Shape.Path(Step.Move(10, 10), Step.Close) { Stroke = new Pen(4, Black) { Cap = LineCap.Square, Dashes = [3, 5], DashStart = start } });
+        Assert.Equal(16, Dot(0), 0.05);
+        Assert.Equal(16, Dot(-6), 0.05);
+        Assert.Equal(0, Dot(4), 0.05);
+        Assert.Equal(0, Dot(-2), 0.05);
         // Longer than what is in sight.
         Assert.Equal(2 * 10, Covered(4, new Polyline((10, 10), (5000, 10)) { Stroke = new Pen(2, Black) { Dashes = [900, 100] } }), 0.05);
         Assert.Equal(2 * 10, Covered(4, new Polyline((4700, 10), (10, 10)) { Stroke = new Pen(2, Black) { Dashes = [900, 100] } }), 0.05);

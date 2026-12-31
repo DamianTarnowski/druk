@@ -19,6 +19,8 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
     /// <param name="Smooth">Whether it turns there only because a curve became straight pieces.</param>
     private readonly record struct Stop(Point Place, bool Smooth);
 
+    private const double Near = 1.0 / 1024; // of a curve
+
     private readonly double _half = pen.Width / 2, _tolerance = Edges.Tolerance / Math.Max(transform.Growth, 1e-9);
     private readonly List<Stop> _stops = [], _dash = [], _first = [];
     private readonly List<Point> _corners = [];
@@ -54,7 +56,11 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
                     var from = _stops[^1].Place;
                     var count = Edges.Pieces(from, step, _tolerance);
                     effort.Add(1 + count / 2);
-                    for (var piece = 1; piece <= count; piece++) To(piece == count ? step.End : Edges.On(from, step, (double)piece / count), piece < count);
+                    // A corner or an end is as the curve goes just there, and not as the straight pieces do.
+                    if (count > 1) To(Edges.On(from, step, Near), true);
+                    for (var piece = 1; piece < count; piece++) To(Edges.On(from, step, (double)piece / count), true);
+                    if (count > 1) To(Edges.On(from, step, 1 - Near), true);
+                    To(step.End, false);
                     break;
             }
         }
@@ -70,12 +76,22 @@ internal sealed class Stroker(Edges edges, Effort effort, Pen pen, Transform tra
         {
             if (drawn)
             {
-                if (_stops.Count > 1 && _round > 0) Dash(closed && _stops.Count > 2);
+                if (_round > 0 && _stops.Count > 1) Dash(closed && _stops.Count > 2);
+                else if (_round > 0 && !Starts()) { }
                 else Draw(_stops, closed && _stops.Count > 2, new(1, 0));
             }
             _stops.Clear();
             drawn = false;
         }
+    }
+
+    /// <summary>Whether a dash stands where the line starts, and not a gap.</summary>
+    private bool Starts()
+    {
+        var far = pen.DashStart - Math.Floor(pen.DashStart / _round) * _round;
+        var index = 0;
+        while (index < _pattern.Length - 1 && far >= _pattern[index] && (far > 0 || index % 2 != 0)) far -= _pattern[index++];
+        return index % 2 == 0;
     }
 
     /// <summary>Goes along the line and draws it in pieces.</summary>
