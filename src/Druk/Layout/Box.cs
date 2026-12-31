@@ -451,6 +451,9 @@ internal sealed class MultiColumnBox : Box
     protected override Cut? Divide(double room, bool force) =>
         _content is null || Fill(room, force) is not { } found ? null : new(new MultiColumnBox(_look, found.Columns) { Shift = Shift }, found.Left is null ? new SpaceBox(0) : new MultiColumnBox(_look, found.Left) { Shift = Shift });
 
+    protected override Cut? DivideEnd(int lines) =>
+        _content?.SplitEnd(lines) is { } cut ? new(new MultiColumnBox(_look, cut.First) { Shift = Shift }, new MultiColumnBox(_look, cut.Rest) { Shift = Shift }) : null;
+
     /// <summary>Fills columns of a height one after another. Null when not even the first has anything in it.</summary>
     private (Box?[] Columns, Box? Left)? Fill(double room, bool force)
     {

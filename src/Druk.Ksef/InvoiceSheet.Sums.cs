@@ -130,34 +130,28 @@ internal sealed partial class InvoiceSheet
         private static int High(Block? block) => block switch { Column column => column.Blocks.Sum(High), Paragraph { Content: [Text text, ..] } => 1 + text.Value.Count(ch => ch == '\n'), _ => 1 };
     }
 
-    /// <summary>Small sections in two columns, each where there is more room, and large ones across the page. A row moves to the next page as a whole, so it is never high.</summary>
+    /// <summary>Small sections in two columns, as many on this page as there is room for, and large ones across the page.</summary>
     private void Side(List<Block> body, IReadOnlyList<Part> parts)
     {
-        const int Most = 22, Stacked = 26;
-        Column Set(Part part) => new([Section(part.Title), .. part.Lines, .. part.Facts.Count > 0 ? new Block[] { Facts(part.Facts) } : []]) { Gap = 3 };
-        List<Block> left = [], right = [];
-        int lefts = 0, rights = 0;
+        const int Most = 22;
+        Column Set(Part part) => new([Section(part.Title), .. part.Lines, .. part.Facts.Count > 0 ? new Block[] { Facts(part.Facts) } : []]) { Gap = 3, KeepTogether = part.Size <= Most };
+        var small = new List<Block>();
         void End()
         {
-            if (right.Count > 0) body.Add(new Row(new Column(left) { Gap = 12 }, new Column(right) { Gap = 12 }) { Gap = 24 });
-            else body.AddRange(left);
-            (left, right, lefts, rights) = ([], [], 0, 0);
+            if (small.Count > 1) body.Add(new MultiColumn(2, [.. small]) { Gap = 12, ColumnGap = 24 });
+            else body.AddRange(small);
+            small.Clear();
         }
         foreach (var part in parts)
         {
             if (part.IsEmpty) continue;
-            if (part.Size > Most || Math.Min(lefts, rights) is > 0 and var above && above + part.Size > Stacked) End();
-            if (part.Size > Most) body.Add(Set(part));
-            else if (lefts <= rights)
+            if (part.Size <= Most)
             {
-                left.Add(Set(part));
-                lefts += part.Size;
+                small.Add(Set(part));
+                continue;
             }
-            else
-            {
-                right.Add(Set(part));
-                rights += part.Size;
-            }
+            End();
+            body.Add(Set(part));
         }
         End();
     }

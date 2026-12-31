@@ -242,6 +242,20 @@ public class FitTests
     }
 
     [Fact]
+    public void Only_the_end_of_columns_goes_along_with_what_wants_company()
+    {
+        // Sixteen lines in two columns fill eight of ten, and the block below is three high and does not want to stand alone.
+        var file = (Document(new MultiColumn(2, [.. Enumerable.Range(1, 16).Select(i => new Paragraph($"n{i}"))]), new Paragraph("x\ny\nz") { KeepTogether = true, LinesBefore = 2 }) with { Page = Small(10), Gap = 0 }).Read();
+        Assert.Equal(Enumerable.Range(1, 14).Select(i => $"n{i}"), file.Text(1).Select(piece => piece.Text));
+        Assert.Equal(["n15", "n16", "x", "y", "z"], file.Text(2).Select(piece => piece.Text));
+        // Of blocks that stay together the last one goes.
+        Block Part(string name) => new Paragraph($"{name}1\n{name}2\n{name}3") { KeepTogether = true };
+        file = (Document(new MultiColumn(2, Part("a"), Part("b"), Part("c")), new Paragraph("x\ny\nz\nq\nr") { KeepTogether = true, LinesBefore = 1 }) with { Page = Small(10), Gap = 0 }).Read();
+        Assert.Equal(["a1", "a2", "a3", "b1", "b2", "b3"], file.Text(1).Select(piece => piece.Text));
+        Assert.Equal("c1", file.Text(2)[0].Text);
+    }
+
+    [Fact]
     public void Columns_say_what_they_cannot_do()
     {
         Assert.Equal(PdfRejection.WrongNumber, Document(new MultiColumn(0, "a")).Refuse());

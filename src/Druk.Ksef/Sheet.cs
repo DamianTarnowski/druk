@@ -40,6 +40,14 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
     public IReadOnlyList<Block> Blocks()
     {
         var body = new List<Block>();
+        if (look.Environment != KsefSystem.Production)
+        {
+            var words = look.Environment == KsefSystem.Demo ? Say("Środowisko przedprodukcyjne KSeF (DEMO)", "Demo environment of KSeF") : Say("Środowisko testowe KSeF (TEST)", "Test environment of KSeF");
+            body.Add(new Frame(new Paragraph($"{words}. {Say("Ten dokument nie wywołuje skutków prawnych.", "This document has no legal effect.")}") { Style = new() { Size = 8, Bold = true, Colour = Colour.Hex("#7A5200") } })
+            {
+                Background = Colour.Hex("#FDF3DC"), LeftBar = new(3, Colour.Hex("#E0A100")), Padding = new(8, 5),
+            });
+        }
         Fill(body);
         return Fixed<Block>.Of(body);
     }

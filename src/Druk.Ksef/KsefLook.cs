@@ -12,7 +12,7 @@ public sealed record KsefLook
     /// <summary>The day on which KSeF took the invoice and gave it its number, as your program knows it from KSeF. For the buyer it is the day on which the invoice was received.</summary>
     public DateOnly? Accepted { get; init; }
 
-    /// <summary>Which KSeF the links lead to.</summary>
+    /// <summary>Which KSeF the file comes from. The links lead there, and a file from one of the two for trying things out says at the top of the page that it has no legal effect.</summary>
     public KsefSystem Environment { get; init; }
 
     /// <summary>

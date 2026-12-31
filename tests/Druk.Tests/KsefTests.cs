@@ -85,7 +85,10 @@ public class KsefTests
         var hash = Convert.ToBase64String(SHA256.HashData(xml)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var link = $"https://{host}.ksef.mf.gov.pl/invoice/1234563218/16-02-2026/{hash}";
         Assert.Equal(link, Fine(xml).InvoiceLink(environment));
-        Assert.Contains(link, Text(Fine(xml).ToDocument(Liberation.Sans, new() { Environment = environment })));
+        var text = Text(Fine(xml).ToDocument(Liberation.Sans, new() { Environment = environment }));
+        Assert.Contains(link, text);
+        // Nobody should take one from the test systems for a real one.
+        Assert.Equal(environment != KsefSystem.Production, text.Contains("nie wywołuje skutków prawnych", StringComparison.Ordinal));
         Assert.NotEqual(hash, Fine([.. xml, (byte)'\n']).Hash);
     }
 

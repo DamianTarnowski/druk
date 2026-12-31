@@ -9,6 +9,7 @@ For rows, tables and text:
 - `VerticalAlign.Stretch`: frames side by side in a row, or in the cells of a table, become equally high, so that cards end on one line.
 - `TableRow.Padding` and `Cell.Padding`: other room than in the rest of the table, for a taller header, a total that breathes or a picture that fills its cell.
 - A paragraph with `MaxLines = 1` asks for no more room than its first word and the ellipsis need, so a long subject no longer pushes a short name beside it onto three lines. When the first word that does not fit is so long that half of the line would stay empty, such as an address, it is cut inside.
+- When what stands below a `MultiColumn` moves to the next page and wants company, only the end of the columns goes along, and no longer all of them.
 - `Paragraph.StyleName` names the style of a paragraph for Word files.
 - One `Text`, `PageNumber` or other inline works where a block, a cell or a part of a row is wanted, just as a string does.
 - `Document.Origin` and `AISystem` say in the file, in the words of IPTC, that an AI wrote it or had a part in it. Nothing is printed unless you ask for it.
