@@ -67,6 +67,7 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
 
     private Box Set(Row row, Look look, bool afterNothing = false)
     {
+        if (row.IsInText && look.Size == Size.Display) look = look with { Size = Size.Text };
         var line = Count(new Box());
         var kinds = Kinds(row.Nodes, afterNothing);
         Kind? before = afterNothing ? Kind.Ordinary : null;
@@ -113,14 +114,12 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
     /// <summary>What every node is to its neighbours, once it is known which signs stand between two things.</summary>
     private static Kind[] Kinds(List<Node> nodes, bool afterNothing)
     {
-        var kinds = new Kind[nodes.Count];
-        int last = -1, lines = nodes.Count(IsLine);
-        var isOpen = false;
+        var kinds = nodes.ConvertAll(node => node.Kind).ToArray();
+        PairLines(nodes, kinds);
+        var last = -1;
         for (var i = 0; i < nodes.Count; i++)
         {
             if (nodes[i] is Space or Resize) continue;
-            kinds[i] = nodes[i].Kind;
-            if (lines % 2 == 0 && IsLine(nodes[i])) kinds[i] = (isOpen = !isOpen) ? Kind.Opening : Kind.Closing; // so that the minus in |-x| belongs to the x
             var before = last >= 0 ? kinds[last] : (Kind?)null;
             if (kinds[i] == Kind.Binary && (before is null && !afterNothing || before is Kind.Binary or Kind.Operator or Kind.Relation or Kind.Opening or Kind.Punctuation)) kinds[i] = Kind.Ordinary;
             else if (kinds[i] is Kind.Relation or Kind.Closing or Kind.Punctuation && before == Kind.Binary) kinds[last] = Kind.Ordinary;
@@ -128,8 +127,40 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         }
         if (last >= 0 && kinds[last] == Kind.Binary) kinds[last] = Kind.Ordinary;
         return kinds;
+    }
 
-        static bool IsLine(Node node) => (node is Scripted { Body: var body } ? body is Row row ? Reader.Alone(row) : body : node) is Letter { Character: '|' or 0x2016, Kind: Kind.Ordinary };
+    /// <summary>
+    /// Finds the upright lines that are brackets, so that the minus in |-x| belongs to the x and the one in ||x|-|y|| stands between two things. A line closes what the same
+    /// line has opened within the same brackets, when there is something that it can end; so the one in P(A|B) is no bracket.
+    /// </summary>
+    private static void PairLines(List<Node> nodes, Kind[] kinds)
+    {
+        if (!nodes.Exists(node => Line(node) != 0)) return;
+        var open = new List<(int At, int Line)>(); // 0 is a bracket
+        var before = Kind.Opening;
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            if (nodes[i] is Space or Resize) continue;
+            var kind = kinds[i];
+            if (Line(nodes[i]) is not 0 and var line)
+            {
+                if (before is Kind.Ordinary or Kind.Closing or Kind.Inner && open.Count > 0 && open[^1].Line == line)
+                {
+                    (kinds[open[^1].At], kinds[i], kind) = (Kind.Opening, Kind.Closing, Kind.Closing);
+                    open.RemoveAt(open.Count - 1);
+                }
+                else
+                {
+                    open.Add((i, line));
+                    kind = Kind.Opening;
+                }
+            }
+            else if (kind == Kind.Opening) open.Add((i, 0));
+            else if (kind == Kind.Closing && nodes[i] is not Letter { Character: '!' or '?' } && open.FindLastIndex(one => one.Line == 0) is >= 0 and var from) open.RemoveRange(from, open.Count - from);
+            before = kind;
+        }
+
+        static int Line(Node node) => (node is Scripted { Body: var body } ? body is Row row ? Reader.Alone(row) : body : node) is Letter { Character: '|' or 0x2016, Kind: Kind.Ordinary } line ? line.Character : 0;
     }
 
     private Box Set(Node node, Look look) => node switch
@@ -201,7 +232,9 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
 
     private Box Write(Words text, Look look)
     {
-        var font = text.IsName || words is null ? table.Font : words.Pick(text.Bold, text.Italic) ?? throw new WrongFormulaException($"The typeface for words has no {(text.Bold ? text.Italic ? "bold italic" : "bold" : "italic")} font (character {text.At + 1}).");
+        var isOwn = text.IsName || words is null || text.Alphabet != Alphabet.Usual;
+        var font = isOwn ? table.Font : words!.Pick(text.Bold, text.Italic) ?? throw new WrongFormulaException($"The typeface for words has no {(text.Bold ? text.Italic ? "bold italic" : "bold" : "italic")} font (character {text.At + 1}).");
+        var (alphabet, outlines) = (text.Alphabet != Alphabet.Usual ? text.Alphabet : text.Bold ? text.Italic ? Alphabet.BoldItalic : Alphabet.Bold : text.Italic ? Alphabet.Italic : Alphabet.Usual, Outlines.Of(font));
         double size = Em(look), unit = size / font.UnitsPerEm;
         var line = Count(new Box());
         ushort before = 0;
@@ -210,10 +243,14 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         {
             if (Rune.IsControl(rune) || Scripts.NeedMore(rune.Value)) throw new WrongFormulaException($"The words have a character that cannot be set, U+{rune.Value:X4} (character {text.At + 1}).");
             var character = rune.Value;
-            if (ReferenceEquals(font, table.Font) && (text.Bold || text.Italic)) // a font for formulas has other alphabets instead of other weights
+            if (ReferenceEquals(font, table.Font) && alphabet != Alphabet.Usual) // a font for formulas has other alphabets instead of other weights
             {
-                var other = Symbols.In(text.Bold ? text.Italic ? Alphabet.BoldItalic : Alphabet.Bold : Alphabet.Italic, character);
-                if (other == 0 && Rune.IsLetter(rune)) throw new WrongFormulaException($"The font {font.Name} has no {(text.Bold ? "bold" : "italic")} {Name(character)} (character {text.At + 1}). Give a typeface for words.");
+                var other = Symbols.In(alphabet, character);
+                if (other == 0 && Rune.IsLetter(rune))
+                {
+                    var (look1, advice) = alphabet switch { Alphabet.Sans => ("sans serif", ""), Alphabet.Mono => ("monospaced", ""), Alphabet.Italic => ("italic", " Give a typeface for words."), _ => ("bold", " Give a typeface for words.") };
+                    throw new WrongFormulaException($"The font {font.Name} has no {look1} {Name(character)} (character {text.At + 1}).{advice}");
+                }
                 if (other != 0) character = other;
             }
             var glyph = font.Glyph(character);
@@ -225,7 +262,7 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
                 var (kern, own) = font.Kern(Script.Latin, before, glyph, ref taken);
                 line.Width += (kern + own) * unit;
             }
-            var reach = ReferenceEquals(font, table.Font) ? table.Reach(glyph) : new(0, char.IsLower((char)character) || Rune.IsPunctuation(rune) ? font.Descender : 0, 0, font.CapHeight);
+            var reach = outlines.Reach(glyph);
             var width = character == 0x2003 ? size : font.Advance(glyph) * unit;
             line.Put(Count(new GlyphBox(font, size, Ink(text), glyph, rune.ToString()) { Width = width, Height = reach.Top * unit, Depth = -reach.Bottom * unit }), line.Width, 0);
             line.Width += width;
@@ -459,6 +496,7 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         List<Part> all = [.. parts.SelectMany(part => Enumerable.Repeat(part, part.Repeats ? times : 1))];
         if (all.Count == 0) all.Add(parts[0]);
         double whole = all.Sum(part => part.Length) - least * (all.Count - 1), over = all.Count > 1 ? Math.Max(0, whole - asked) / (all.Count - 1) : 0;
+        if ((_boxes += all.Count) > MostBoxes) throw new WrongFormulaException("The formula has too many parts.");
         var pieces = new List<Piece>();
         double at = 0, end = 0, low = 0, high = 0;
         for (var i = 0; i < all.Count; i++)
@@ -473,7 +511,7 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         Smooth();
         var box = Count(new PiecesBox(size, ink, across, pieces));
         if (across) (box.Width, box.Height, box.Depth) = (end * unit, high * unit, -low * unit);
-        else (box.Width, box.Height) = (all.Max(part => table.Font.Advance(part.Glyph)) * unit, end * unit);
+        else (box.Width, box.Height) = (parts.Max(part => table.Font.Advance(part.Glyph)) * unit, end * unit);
         return box;
 
         // Where outlines lie over each other the edge of a straight bar looks thicker on a screen. So all bars between two other pieces become one that just fills the room.
@@ -481,9 +519,10 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         {
             for (var i = 0; i < pieces.Count; i++)
             {
-                if (!all[i].Repeats || !table.IsBar(pieces[i].Glyph)) continue;
+                if (!table.IsBar(pieces[i].Glyph, across)) continue;
                 var last = i;
-                while (last + 1 < pieces.Count && all[last + 1].Repeats && pieces[last + 1].Glyph == pieces[i].Glyph) last++;
+                while (last + 1 < pieces.Count && pieces[last + 1].Glyph == pieces[i].Glyph) last++;
+                if (!all[last].Repeats && !all[i].Repeats) continue;
                 double from = i > 0 ? End(i - 1) : Start(i), to = last + 1 < pieces.Count ? Start(last + 1) : End(last);
                 var reach = table.Reach(pieces[i].Glyph);
                 var (near, far) = across ? (reach.Left, reach.Right) : (reach.Bottom, reach.Top);
@@ -531,7 +570,7 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
     private Box Set(Accent accent, Look look)
     {
         var only = Reader.Alone(accent.Body) as Letter;
-        var body = accent.IsUnder || only is null ? Set(accent.Body, look.Tight) : Set(only, look.Tight);
+        var body = accent.IsUnder ? Set(accent.Body, look) : only is null ? Set(accent.Body, look.Tight) : Set(only, look.Tight);
         var ink = Ink(accent);
         var letter = body as GlyphBox;
         if (letter is not null && !accent.IsUnder && table.Undotted(letter.Glyph) is var undotted && undotted != letter.Glyph) letter = Glyph(undotted, only!.Character, letter.Colour, look);
@@ -625,7 +664,8 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         // From one line to the next, how much of that is above the letters, and the least room between two lines that need more.
         var (step, least) = grid.Look switch { GridLook.Cases => (1.44, 0.2), GridLook.DisplayCases => (1.44, 0.3), GridLook.Aligned or GridLook.Gathered => (1.5, 0.3), GridLook.Lines => (1.15, 0.1), GridLook.Small => (1.2, 0.15), _ => (1.2, 0.2) };
         var columns = grid.Rows.Max(cells => cells.Count);
-        var cells = grid.Rows.ConvertAll(row => row.Select((cell, i) => Set(cell, inside, afterNothing: isAligned && Side(i) != 'r' && i > 0)).ToArray());
+        var isApart = isAligned && grid.Columns.Length == 3; // eqnarray, whose sign has a column of its own
+        var cells = grid.Rows.ConvertAll(row => row.Select((cell, i) => Set(cell, inside, afterNothing: isAligned && !isApart && Side(i) != 'r' && i > 0)).ToArray());
         var widths = new double[columns];
         foreach (var row in cells)
             for (var i = 0; i < row.Length; i++) widths[i] = Math.Max(widths[i], row[i].Width);
@@ -634,7 +674,7 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         double width = 0, line = 0.04 * em;
         for (var i = 0; i < columns; i++)
         {
-            if (i > 0) width += grid.Look switch { GridLook.Aligned => i % grid.Columns.Length == 0 ? 2 : 0, GridLook.Small => 0.6, _ => 1 } * em;
+            if (i > 0) width += grid.Look switch { GridLook.Aligned => i % grid.Columns.Length == 0 ? 2 : isApart ? Thick : 0, GridLook.Small => 0.6, _ => 1 } * em;
             lefts[i] = width;
             width += widths[i];
         }

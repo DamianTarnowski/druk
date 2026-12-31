@@ -128,6 +128,9 @@ public sealed class Formula
         private readonly List<Shape> _shapes = [];
         private readonly List<(GlyphBox Box, double X)> _line = [];
         private double _base, _left, _right, _high, _low;
+        private int _steps;
+
+        private const int MostSteps = 300_000; // of all signs put together from pieces
 
         public (Drawing, double Depth) Draw(Box whole)
         {
@@ -149,7 +152,8 @@ public sealed class Formula
                 var (reach, unit) = (table.Reach(glyph.Glyph), glyph.Size / glyph.Font.UnitsPerEm);
                 (_left, _right) = (Math.Min(_left, x + reach.Left * unit), Math.Max(_right, x + reach.Right * unit));
             }
-            if (box is not { Parts.Count: 0 } || box is GlyphBox or PiecesBox or RuleBox or LineBox) (_left, _right, _high, _low) = (Math.Min(_left, x), Math.Max(_right, x), Math.Max(_high, y + box.Height), Math.Max(_low, box.Depth - y));
+            var end = box is PiecesBox or RuleBox or LineBox || box is GlyphBox { Font: var font } && !ReferenceEquals(font, table.Font) ? x + box.Width : x;
+            if (box is not { Parts.Count: 0 } || box is GlyphBox or PiecesBox or RuleBox or LineBox) (_left, _right, _high, _low) = (Math.Min(_left, x), Math.Max(_right, end), Math.Max(_high, y + box.Height), Math.Max(_low, box.Depth - y));
             foreach (var part in box.Parts) Reach(part.Box, x + part.X, y + part.Y);
         }
 
@@ -170,6 +174,7 @@ public sealed class Formula
                     foreach (var (one, across, up, stretch) in pieces.Pieces)
                     {
                         Shape.Point On(Shape.Point place) => new(Rounded(x + (across + place.X * (pieces.Across ? stretch : 1)) * unit), Rounded(y - (up + place.Y * (pieces.Across ? 1 : stretch)) * unit));
+                        if ((_steps += table.Outline(one).Length) > MostSteps) throw new WrongFormulaException("The formula has too many parts.");
                         foreach (var step in table.Outline(one)) steps.Add(new(step.Kind, On(step.First), On(step.Second), On(step.End)));
                     }
                     if (pieces.Line is { Length: > 0 } over)

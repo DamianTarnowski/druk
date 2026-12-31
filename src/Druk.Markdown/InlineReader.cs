@@ -17,6 +17,7 @@ internal sealed partial class InlineReader
     private readonly StringBuilder _plain = new();
     private readonly List<Bracket> _brackets = [];
     private readonly HashSet<string> _missing = []; // ends of HTML that do not come any more
+    private readonly Dictionary<string, int> _places = []; // where the ends of formulas are, or -1 when none comes any more
     private int _noServer; // an underscore, before which no address without brackets begins
     private int _dead; // brackets below this one can no longer begin a link
     private Run? _last; // of the runs of asterisks and the like that may still pair
@@ -130,7 +131,7 @@ internal sealed partial class InlineReader
 
     /// <summary>
     /// A formula between dollars. One dollar is mostly money, so what stands in a formula begins and ends without a space, and neither a letter nor a digit stands right in
-    /// front of it or behind it.
+    /// front of it or behind it, but for the end of a word such as the one in <c>$n$th</c>.
     /// </summary>
     private int Dollar(int at)
     {
@@ -149,9 +150,10 @@ internal sealed partial class InlineReader
             var skip = _text.AsSpan(end).IndexOfAny('$', '\\');
             end = skip < 0 ? _text.Length : _text[end + skip] == '$' ? end + skip : end + skip + 2;
         }
-        if (end >= _text.Length || char.IsWhiteSpace(_text[end - 1]) || end + 1 < _text.Length && char.IsLetterOrDigit(_text[end + 1])) return Say("$", at + 1);
+        if (end >= _text.Length || char.IsWhiteSpace(_text[end - 1]) || end + 1 < _text.Length && char.IsLetterOrDigit(_text[end + 1]) && !WordEnd().IsMatch(_text.AsSpan(end + 1, Math.Min(4, _text.Length - end - 1)))) return Say("$", at + 1);
         var said = _text[(at + 1)..end];
-        if (!said.Contains('\\') && Words().IsMatch(said)) return Say("$", at + 1); // for $5 or perhaps 6$
+        // For $5 or perhaps 6$, from $5 to 10$, and $5 (US$).
+        if (!said.Contains('\\') && (Words().IsMatch(said) || Amounts().IsMatch(said) || said.Count(one => one is '(' or '[') > said.Count(one => one is ')' or ']'))) return Say("$", at + 1);
         Put(new(Mark.Formula, said, "$"));
         return end + 1;
     }
@@ -160,13 +162,24 @@ internal sealed partial class InlineReader
     [GeneratedRegex(@"\p{L}{2,}\s+\p{L}{3,}")]
     private static partial Regex Words();
 
+    /// <summary>A number, a word and a number.</summary>
+    [GeneratedRegex(@"^\d[\d.,]*\p{L}{0,3}\s+\p{L}+\s+\d")]
+    private static partial Regex Amounts();
+
+    [GeneratedRegex(@"^(?:th|st|nd|rd|s|D)(?![\p{L}\d])")]
+    private static partial Regex WordEnd();
+
+    /// <summary>What divides everything around it in two, so that not even a full stop may be added to it.</summary>
+    [GeneratedRegex(@"\\(?:over|atop|choose)(?![A-Za-z])")]
+    private static partial Regex Infix();
+
     /// <summary>Puts the formula there that stands between two marks of two characters each, unless there is nothing in it.</summary>
     private bool Formula(int at, int end, int next = 0)
     {
         var said = _text.AsSpan(at + 2, end - at - 2).Trim();
         if (said.IsEmpty) return false;
         var mark = _text.Substring(at, 2);
-        Put(new(mark is "$$" or "\\[" ? Mark.AloneFormula : Mark.Formula, next > end + 2 ? string.Concat(said, _text.AsSpan(end + 2, next - end - 2).Trim()) : said.ToString(), mark));
+        Put(new(mark is "$$" or "\\[" ? Mark.AloneFormula : Mark.Formula, next == 0 || _text.AsSpan(end + 2, next - end - 2).Trim() is { IsEmpty: true } ? said.ToString() : Infix().IsMatch(said) ? $"{{{said}}}{_text.AsSpan(end + 2, next - end - 2).Trim()}" : string.Concat(said, _text.AsSpan(end + 2, next - end - 2).Trim()), mark));
         return true;
     }
 
@@ -178,13 +191,11 @@ internal sealed partial class InlineReader
         return next == _text.Length || _text[next] == '\n' ? next : 0;
     }
 
-    /// <summary>The place of a mark, which is not looked for again once it does not come any more.</summary>
+    /// <summary>The next place of a mark. The text is read forwards, so none is looked for again until it is behind.</summary>
     private int Find(string mark, int from)
     {
-        if (_missing.Contains(mark)) return -1;
-        var place = _text.IndexOf(mark, from, StringComparison.Ordinal);
-        if (place < 0) _missing.Add(mark);
-        return place;
+        if (_places.TryGetValue(mark, out var known) && (known < 0 || known >= from)) return known;
+        return _places[mark] = _text.IndexOf(mark, from, StringComparison.Ordinal);
     }
 
     private int Code(int at)

@@ -18,6 +18,9 @@ internal abstract class Node
 internal sealed class Row : Node
 {
     public List<Node> Nodes { get; } = [];
+
+    /// <summary>Whether it stands in a line of words, where sums are small also when the formula around has a line of its own.</summary>
+    public bool IsInText { get; set; }
 }
 
 /// <summary>A letter, a digit or a sign.</summary>
@@ -37,6 +40,9 @@ internal sealed class Words(string text) : Node
     public bool Bold { get; init; }
 
     public bool Italic { get; init; }
+
+    /// <summary>Letters without serifs or all of one width, which are those of the font of the formula.</summary>
+    public Alphabet Alphabet { get; init; }
 
     /// <summary>Whether it is the name of a function, which is always in the font of the formula.</summary>
     public bool IsName { get; init; }
@@ -90,9 +96,6 @@ internal sealed class Fraction(Row above, Row below) : Node
 
     /// <summary>Whether what stands above and below keeps the size of the fraction, as in a continued one.</summary>
     public bool IsContinued { get; init; }
-
-    /// <summary>Whether it was written with <c>\over</c> in the middle.</summary>
-    public bool IsInfix { get; init; }
 }
 
 internal sealed class Root(Row inside, Row? degree) : Node

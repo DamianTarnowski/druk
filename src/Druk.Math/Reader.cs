@@ -26,6 +26,12 @@ internal sealed class Reader
     public static Row Read(string text, double points)
     {
         if (text.Length > Longest) throw new WrongFormulaException($"The formula has {text.Length} characters; at most {Longest} can be read.");
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!char.IsSurrogate(text[i])) continue;
+            if (i + 1 == text.Length || !char.IsSurrogatePair(text[i], text[i + 1])) throw new WrongFormulaException($"The formula has half a character (character {i + 1}).");
+            i++;
+        }
         var reader = new Reader(text, points);
         var row = reader.ReadRow(End.Text);
         if (reader._at == text.Length) return row;
@@ -76,14 +82,14 @@ internal sealed class Reader
 
     private int TakeCharacter()
     {
-        if (Rune.DecodeFromUtf16(_text.AsSpan(_at), out var rune, out var length) != System.Buffers.OperationStatus.Done) throw Wrong("The formula has half a character", _at);
+        Rune.DecodeFromUtf16(_text.AsSpan(_at), out var rune, out var length); // which has no halves, as was seen at the start
         _at += length;
         return rune.Value;
     }
 
     private T Count<T>(T node) where T : Node => ++_nodes <= MostNodes ? node : throw new WrongFormulaException($"The formula has over {MostNodes} parts.");
 
-    private Row ReadRow(End end)
+    private Row ReadRow(End end, bool isBelow = false)
     {
         if (++_depth > Deepest) throw Wrong($"The formula has groups inside groups over {Deepest} deep", _at);
         var (row, colour) = (Count(new Row { At = _at }), _colour);
@@ -99,13 +105,13 @@ internal sealed class Reader
             var command = Command(out var after);
             if (command is "over" or "atop" or "choose")
             {
-                if (row.Nodes.Count == 1 && row.Nodes[0] is Fraction { IsInfix: true }) throw Wrong($@"\{command} comes after another", _at);
+                if (isBelow) throw Wrong($@"\{command} comes after another; put braces around one of them", _at);
                 _at = after;
                 var above = Count(new Row { At = row.At });
                 above.Nodes.AddRange(row.Nodes);
                 row.Nodes.Clear();
-                var below = ReadRow(end);
-                row.Nodes.Add(new Fraction(above, below) { Kind = Kind.Inner, At = row.At, Colour = _colour, HasLine = command == "over", Brackets = command == "choose" ? ('(', ')') : default, IsInfix = true });
+                var below = ReadRow(end, isBelow: true);
+                row.Nodes.Add(new Fraction(above, below) { Kind = Kind.Inner, At = row.At, Colour = _colour, HasLine = command == "over", Brackets = command == "choose" ? ('(', ')') : default });
                 break;
             }
             ReadOne(row.Nodes);
@@ -361,7 +367,7 @@ internal sealed class Reader
                 return;
             case "big" or "Big" or "bigg" or "Bigg" or "bigl" or "Bigl" or "biggl" or "Biggl" or "bigr" or "Bigr" or "biggr" or "Biggr" or "bigm" or "Bigm" or "biggm" or "Biggm":
                 var level = name.StartsWith("bigg", StringComparison.Ordinal) ? 3 : name.StartsWith("Bigg", StringComparison.Ordinal) ? 4 : name[0] == 'b' ? 1 : 2;
-                Add(new Big(ReadBracket(said, at), level) { At = at, Colour = _colour, Kind = name.Length is 4 or 6 && name[^1] is 'l' or 'r' or 'm' ? name[^1] switch { 'l' => Kind.Opening, 'r' => Kind.Closing, _ => Kind.Relation } : Kind.Ordinary });
+                Add(new Big(ReadBracket(said, at), level) { At = at, Colour = _colour, Kind = name[^1] switch { 'l' => Kind.Opening, 'r' => Kind.Closing, 'm' => Kind.Relation, _ => Kind.Ordinary } });
                 return;
             case "overline" or "underline" or "boxed" or "fbox" or "cancel" or "bcancel" or "xcancel":
                 Add(new Ruled(name == "fbox" ? TextArgument(said, at) : ReadArgument(said, at), name switch { "overline" => Ruling.Over, "underline" => Ruling.Under, "cancel" => Ruling.Rising, "bcancel" => Ruling.Falling, "xcancel" => Ruling.Cross, _ => Ruling.Box }) { At = at, Colour = _colour });
@@ -388,10 +394,10 @@ internal sealed class Reader
             case "limits" or "nolimits" or "displaylimits":
                 SetLimits(row, name switch { "limits" => Limits.Always, "nolimits" => Limits.None, _ => Limits.InDisplay }, said, at);
                 return;
-            case "text" or "textrm" or "textnormal" or "mbox" or "hbox" or "textbf" or "textit" or "emph":
+            case "text" or "textrm" or "textnormal" or "textup" or "mbox" or "hbox" or "textbf" or "textit" or "emph" or "textsf" or "texttt":
                 Add(TextArgument(said, at));
                 return;
-            case "mathrm" or "rm" or "mathup" or "textup":
+            case "mathrm" or "rm" or "mathup":
                 Letters(Alphabet.Upright);
                 return;
             case "mathbf" or "bf" or "mathbfup":
@@ -415,10 +421,10 @@ internal sealed class Reader
             case "mathfrak" or "frak":
                 Letters(Alphabet.Fraktur);
                 return;
-            case "mathsf" or "sf" or "textsf":
+            case "mathsf" or "sf":
                 Letters(Alphabet.Sans);
                 return;
-            case "mathtt" or "tt" or "texttt":
+            case "mathtt" or "tt":
                 Letters(Alphabet.Mono);
                 return;
             case "operatorname" or "operatornamewithlimits":
@@ -446,7 +452,7 @@ internal sealed class Reader
                 Add(new Letter('(') { Kind = Kind.Opening, At = at, Colour = _colour });
                 Add(new Words("mod") { At = at, IsName = true, Colour = _colour });
                 Add(new Space(1 / 3.0));
-                row.AddRange(ReadArgument(said, at).Nodes);
+                row.Add(ReadArgument(said, at));
                 Add(new Letter(')') { Kind = Kind.Closing, At = at, Colour = _colour });
                 return;
             case "color" or "textcolor":
@@ -484,7 +490,7 @@ internal sealed class Reader
     }
 
     /// <summary>The one thing in a group, or else the group.</summary>
-    public static Node Alone(Row row) => row.Nodes.Count == 1 && row.Nodes[0] is not (Space or Resize) ? row.Nodes[0] is Row { Kind: Kind.Ordinary } inner ? Alone(inner) : row.Nodes[0] : row;
+    public static Node Alone(Row row) => row.Nodes.Count == 1 && row.Nodes[0] is not (Space or Resize) ? row.Nodes[0] is Row { Kind: Kind.Ordinary, IsInText: false } inner ? Alone(inner) : row.Nodes[0] : row;
 
     private void AddNegated(List<Node> row, int at)
     {
@@ -511,7 +517,10 @@ internal sealed class Reader
         // In LaTeX \color holds until the group ends. With braces after it, everybody means only what is in them, as on web pages.
         SkipSpaces();
         if (!oneArgument && !(More && _text[_at] == '{')) return;
-        row.AddRange(ReadArgument(said, at).Nodes);
+        // What is coloured keeps the room that it has without a colour. Only a change of size must not get out of the braces.
+        var inside = ReadArgument(said, at);
+        if (inside.Nodes.Exists(node => node is Resize)) row.Add(inside);
+        else row.AddRange(inside.Nodes);
         _colour = before;
     }
 
@@ -627,7 +636,7 @@ internal sealed class Reader
                 var name = TakeCommand();
                 if (name is "%" or "$" or "#" or "&" or "_" or "{" or "}") words.Append(name);
                 else if (name is " " or "," or ";" or ":" or "\n" or "space" or "quad") words.Append(name == "quad" ? "\u2003" : " ");
-                else if (name is "text" or "textrm" or "textbf" or "textit" or "emph" or "mathrm" or "textnormal")
+                else if (name is "text" or "textrm" or "textbf" or "textit" or "emph" or "mathrm" or "textnormal" or "textup" or "textsf" or "texttt")
                 {
                     Finish();
                     row.Nodes.Add(TextArgument("\\" + name, place));
@@ -651,7 +660,9 @@ internal sealed class Reader
                     break;
                 case '$':
                     Finish();
-                    row.Nodes.Add(ReadRow(End.Dollar));
+                    var formula = ReadRow(End.Dollar);
+                    formula.IsInText = true;
+                    row.Nodes.Add(formula);
                     _at++;
                     break;
                 case '~':
@@ -680,7 +691,7 @@ internal sealed class Reader
 
         void Finish()
         {
-            if (words.Length > 0) row.Nodes.Add(Count(new Words(words.ToString()) { At = start, Colour = _colour, Bold = said == @"\textbf", Italic = said is @"\textit" or @"\emph" }));
+            if (words.Length > 0) row.Nodes.Add(Count(new Words(words.ToString()) { At = start, Colour = _colour, Bold = said == @"\textbf", Italic = said is @"\textit" or @"\emph", Alphabet = said switch { @"\textsf" => Alphabet.Sans, @"\texttt" => Alphabet.Mono, _ => Alphabet.Usual } }));
             words.Clear();
             start = _at;
         }
@@ -708,9 +719,10 @@ internal sealed class Reader
             _ => null,
         };
         if (known is not var (look, columns, open, close)) throw Wrong($"Druk does not know the environment '{name}'", at);
-        if (plain is "alignedat" or "alignat") ReadName(@"\begin{" + name + "}"); // how many pairs there are, which the rows show
         SkipSpaces();
-        if (look is GridLook.Array or GridLook.Aligned && More && _text[_at] == '[') ReadName(@"\begin{" + name + "}", '[', ']'); // whether the top or the bottom stands on the line
+        // Whether the top or the bottom stands on the line. Other brackets here are a part of the formula: [a, b] &= ab - ba.
+        if (plain is "array" or "aligned" or "alignedat" or "gathered" && More && _text[_at] == '[' && _text.IndexOf(']', _at) is > 0 and var ended && ended - _at < 6 && _text[(_at + 1)..ended].Trim() is "t" or "b" or "c") _at = ended + 1;
+        if (plain is "alignedat" or "alignat") ReadName(@"\begin{" + name + "}"); // how many pairs there are, which the rows show
         var uprights = new List<int>();
         if (look == GridLook.Array)
         {
@@ -779,7 +791,7 @@ internal sealed class Reader
         lines.RemoveAll(line => line > rows.Count);
         return new(rows, look) { Kind = brackets == default ? Kind.Ordinary : Kind.Inner, At = at, Colour = _colour, Columns = columns, Brackets = brackets, Lines = lines, Gaps = gaps, Uprights = uprights ?? [] };
 
-        static bool IsLength(ReadOnlySpan<char> text) => text.Trim() is { Length: > 2 } length && length[^2..] is "em" or "ex" or "pt" or "mm" or "cm" or "mu" or "in";
+        static bool IsLength(ReadOnlySpan<char> text) => text.Trim() is { Length: > 2 } length && length[^2..] is "em" or "ex" or "pt" or "mm" or "cm" or "mu" or "in" && double.TryParse(length[..^2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _);
     }
 
     private Row ReadCell(End end, bool inBraces)

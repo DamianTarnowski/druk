@@ -64,6 +64,11 @@ public class MathTests
     [InlineData("|-b|", 0, 0)] // a line that opens
     [InlineData("|a|-b", 4, 4)]
     [InlineData("|a|^2-b", null, 4)]
+    [InlineData("||a|-|b||", 4, 4)] // lines within lines
+    [InlineData(@"\| |a|-|b| \|", 4, 4)]
+    [InlineData("P(a|b)-P(c|d)", 4, 4)] // no brackets
+    [InlineData(@"\biggl(-b\biggr)", null, 0)]
+    [InlineData(@"a\equiv b\pmod{-n}", null, 0)]
     public void Neighbours_have_the_room_that_their_kinds_ask_for(string source, int? before, int after)
     {
         var signs = Signs(Set(source));
@@ -97,6 +102,12 @@ public class MathTests
     [InlineData(@"\left.x\right|", "x|")]
     [InlineData(@"x^\alpha_\beta", "xαβ")]
     [InlineData(@"{a \over b}", "ab")]
+    [InlineData(@"\begin{align}[a,b] &= c\end{align}", "[a,b]=c")]
+    [InlineData(@"\begin{aligned}[t][a,b] &= c\end{aligned}", "[a,b]=c")]
+    [InlineData(@"\begin{matrix}a \\ [min]\end{matrix}", "a[min]")]
+    [InlineData(@"\textup{for all }x", "for all x")]
+    [InlineData(@"\texttt{a - b}", "a - b")]
+    [InlineData(@"\textsf{max value}", "max value")]
     public void What_is_written_is_what_is_set(string source, string wanted) => Assert.Equal(wanted, Text(source));
 
     [Fact]
@@ -147,6 +158,43 @@ public class MathTests
             Assert.True(parts.Count >= 3);
             for (var i = 1; i < parts.Count; i++) Assert.True(parts[i].Top <= parts[i - 1].Bottom + 0.0002, $"{parts[i - 1]} {parts[i]}");
         }
+    }
+
+    [Fact]
+    public void Sizes_end_with_the_braces_and_words_have_small_sums()
+    {
+        Assert.Equal(Size, One(Set(@"\textcolor{red}{\scriptstyle a}b"), "b").Size);
+        Assert.Equal(Size, One(Set(@"a\pmod{\scriptstyle n}b"), "b").Size);
+        Assert.Equal(Set(@"\sum_a^b", inText: true).Height, Set(@"\text{$\sum_a^b$}").Height, 0.001);
+        Assert.True(Set(@"\sum_a^b").Height > Set(@"\text{$\sum_a^b$}").Height + 5);
+    }
+
+    [Fact]
+    public void Half_a_character_is_refused_also_among_words()
+    {
+        foreach (var source in new[] { "a \ud83d", "\\text{a\ud83d}", "\\tag{\ude00}", "\\text{\ude00\ud83d}" }) Assert.Contains("half a character", Refuse(source));
+        Assert.Equal("a", Text("\\text{a}"));
+    }
+
+    [Fact]
+    public void Nothing_reaches_over_the_edge_and_lines_do_not_cross_accents()
+    {
+        var words = Druk.Fonts.Liberation.Sans;
+        Assert.True(Formula.TryRead(@"a\mathrlap{\text{hello}}", new() { Size = Size, Words = words }, out var formula, out _));
+        Assert.True(formula.Width > Size * 2);
+        double Line(string text) => Assert.Single((Formula.TryRead(text, new() { Size = Size, Words = words }, out var one, out var problem) ? one : throw new InvalidOperationException(problem)).Drawing.Shapes.OfType<Shape.Rectangle>()) is var line ? one.Height - one.Depth - line.Y : 0;
+        Assert.True(Line(@"\overline{\text{Ż}}") > Line(@"\overline{\text{Z}}") + 2);
+        Assert.True(Line(@"\underline{\text{Ą}}") < Line(@"\underline{\text{A}}") - 2);
+    }
+
+    [Fact]
+    public void Long_double_lines_are_one_piece()
+    {
+        var paths = Set(@"\left\| \begin{matrix}1\\2\\3\\4\\5\\6\\7\\8\end{matrix} \right\|").Drawing.Shapes.OfType<Shape.Path>().ToArray();
+        Assert.Equal(2, paths.Length);
+        Assert.All(paths, path => Assert.Equal(2, path.Steps.Count(step => step.Kind == StepKind.Move)));
+        // The most that one formula can ask for has an end.
+        Assert.Contains("too many", Refuse(@"\left( \begin{matrix}" + string.Concat(Enumerable.Repeat(@"1\\", 300)) + @"\end{matrix}" + string.Concat(Enumerable.Repeat(@"\middle(", 1500)) + @"\right)"));
     }
 
     [Fact]
@@ -229,6 +277,7 @@ public class MathTests
     [InlineData("a = 20% of b", "%", 7)] // in LaTeX the rest would be a comment, which nobody who writes this wants
     [InlineData(@"x\", "", null)]
     [InlineData(@"\text{a", "", null)]
+    [InlineData(@"{a \over b \over c}", @"\over", 12)]
     [InlineData(@"\sqrt[3", "", null)]
     [InlineData(@"\mathbb{ą}", "", null)]
     [InlineData("  ", "empty", null)]
@@ -294,7 +343,7 @@ public class MathTests
             Many("{", 20000), Many(@"\frac{", 3000), Many(@"\sqrt{", 39) + "x" + Many("}", 39), Many(@"\left(", 39) + "x" + Many(@"\right)", 39), Many(@"\left(", 3000), Many("x^{", 39) + "x" + Many("}", 39), Many("x", 9999), Many("&", 20000), Many(@"\\", 10000),
             @"\begin{matrix}" + Many(Many("x&", 60) + @"x\\", 100) + @"\end{matrix}", Many(@"\begin{matrix}", 1400), Many(@"\begin{pmatrix}a\\b\\c\\d\\e\\f\\g\\", 30) + "x" + Many(@"\end{pmatrix}", 30), Many(@"\left|\left|x\right|\right|", 700),
             @"\left(\rule{1cm}{10000cm}\right)", @"\left(\begin{matrix}a" + Many(@"\\[1000em]a", 1000) + @"\end{matrix}\right)", @"\hspace{99999999999999999999em}x", @"x\kern-1e99em", Many(@"\hat{", 39) + "x" + Many("}", 39), @"\overbrace{" + Many("x", 9000) + "}",
-            Many(@"\underbrace{", 39) + "x" + Many("}", 39), Many("x'", 5000), Many("'", 9000), Many(@"\color{red}", 1800), Many(@"\not", 5000) + "=", Many(@"\displaystyle ", 1400), Many(@"\big", 5000), "x" + Many("_a", 5000),
+            Many(@"\underbrace{", 39) + "x" + Many("}", 39), Many("x'", 5000), Many("'", 9000), Many(@"\color{red}", 1800), Many(@"\not", 5000) + "=", Many(@"\displaystyle ", 1400), Many(@"\big", 5000), "x" + Many("_a", 5000), Many("|", 9999), Many("|]", 5000), Many("a|", 5000), Many("[|", 5000),
         ];
         Set("x");
         foreach (var source in sources)

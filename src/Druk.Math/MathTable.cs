@@ -37,17 +37,12 @@ internal sealed class MathTable
     private readonly FontTable _table, _slants, _hooks, _kerns, _variants;
     private readonly int[] _constants = new int[Enum.GetValues<Constant>().Length];
     private readonly Dictionary<ushort, ushort[]> _small, _undotted, _flat;
-    private readonly GlyphReader _outlines;
-    private readonly Dictionary<ushort, Ink> _inks = [];
-    private readonly Lock _reading = new();
-
-    /// <summary>How far an outline reaches: to the left and right of the pen, and below and above the line.</summary>
-    public readonly record struct Ink(double Left, double Bottom, double Right, double Top);
+    private readonly Outlines _outlines;
 
     public MathTable(Font font)
     {
         Font = font;
-        _outlines = new(font);
+        _outlines = Outlines.Of(font);
         _table = font.Extra("MATH");
         if (!_table.Exists) throw new DamagedFontException($"The font {font.Name} has no table MATH, which says how formulas are set. Fonts made for mathematics have it.");
         if (_table.U16(0) != 1) throw new DamagedFontException("The font has a table MATH of an unknown version.");
@@ -142,41 +137,28 @@ internal sealed class MathTable
     /// <summary>A lower shape of an accent, for a high letter.</summary>
     public ushort Flat(ushort glyph) => _flat.TryGetValue(glyph, out var found) ? Known(found[0]) : glyph;
 
-    /// <summary>Whether a glyph is an upright rectangle, which can be made longer without a change in its shape.</summary>
-    public bool IsBar(ushort glyph)
+    /// <summary>Whether a glyph is one straight bar or several side by side, which can be made longer without a change in their shape.</summary>
+    public bool IsBar(ushort glyph, bool across)
     {
         var (steps, reach) = (Outline(glyph), Reach(glyph));
-        return steps.Length is 5 or 6 && reach.Right > reach.Left && reach.Top > reach.Bottom && steps.Count(step => step.Kind == StepKind.Move) == 1
-            && steps.All(step => step.Kind == StepKind.Close || step.Kind != StepKind.Curve && (step.End.X == reach.Left || step.End.X == reach.Right) && (step.End.Y == reach.Bottom || step.End.Y == reach.Top));
-    }
-
-    /// <summary>How far the outline of a glyph reaches. The points that only bend its curves count too; in fonts made with care they do not lie further out.</summary>
-    public Ink Reach(ushort glyph)
-    {
-        lock (_reading)
+        if (steps.Length is 0 or > 24 || !(across ? reach.Right > reach.Left : reach.Top > reach.Bottom)) return false;
+        Shape.Point first = default, last = default;
+        foreach (var step in steps)
         {
-            if (_inks.TryGetValue(glyph, out var known)) return known;
-            double left = double.MaxValue, bottom = double.MaxValue, right = double.MinValue, top = double.MinValue;
-            foreach (var step in _outlines.Outline(glyph))
-            {
-                if (step.Kind == StepKind.Close) continue;
-                if (step.Kind == StepKind.Curve)
-                {
-                    Take(step.First);
-                    Take(step.Second);
-                }
-                Take(step.End);
-            }
-            return _inks[glyph] = left > right ? default : new(left, bottom, right, top);
-
-            void Take(Shape.Point place) => (left, bottom, right, top) = (Math.Min(left, place.X), Math.Min(bottom, place.Y), Math.Max(right, place.X), Math.Max(top, place.Y));
+            if (step.Kind == StepKind.Curve) return false;
+            var end = step.Kind == StepKind.Close ? first : step.End;
+            if (across ? end.X != reach.Left && end.X != reach.Right : end.Y != reach.Bottom && end.Y != reach.Top) return false;
+            if (step.Kind == StepKind.Move) first = end;
+            else if (end.X != last.X && end.Y != last.Y) return false;
+            last = end;
         }
+        return true;
     }
 
-    public Shape.Step[] Outline(ushort glyph)
-    {
-        lock (_reading) return _outlines.Outline(glyph);
-    }
+    /// <inheritdoc cref="Outlines.Reach"/>
+    public Ink Reach(ushort glyph) => _outlines.Reach(glyph);
+
+    public Shape.Step[] Outline(ushort glyph) => _outlines.Outline(glyph);
 
     private ushort Known(ushort glyph) => glyph < Font.GlyphCount ? glyph : throw new DamagedFontException("The font asks for a glyph it does not have.");
 
@@ -209,7 +191,7 @@ internal sealed class MathTable
     /// <summary>Glyphs for which a feature has others: one, or several to choose from.</summary>
     private static Dictionary<ushort, ushort[]> Shapes(FontTable table, string feature)
     {
-        const int MostSteps = 100_000;
+        const int MostSteps = 200_000;
         var found = new Dictionary<ushort, ushort[]>();
         if (table.Length < 10) return found;
         var tag = (uint)(feature[0] << 24 | feature[1] << 16 | feature[2] << 8 | feature[3]);
@@ -247,6 +229,7 @@ internal sealed class MathTable
                 var ranges = coverage.U16(0) == 2;
                 for (var j = 0; j < coverage.U16(2); j++)
                 {
+                    Step();
                     int first = coverage.U16(4 + (ranges ? 6 : 2) * j), last = ranges ? coverage.U16(6 + 6 * j) : first, place = ranges ? coverage.U16(8 + 6 * j) : j;
                     for (var glyph = first; glyph <= last; glyph++, place++)
                     {
