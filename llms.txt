@@ -2,7 +2,7 @@
 
 > A library for .NET 10 and 11 that lays out documents and writes them as PDF, PDF/A and PDF/UA, and with `Druk.Docx` as Word files. This page is for language models that write C# with it. The code below is compiled and run by the tests of Druk, and the list of types is made from the library itself, so what stands here exists and what is missing here does not.
 
-Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Ksef`, `Druk.AI`, `Druk.Images`, `Druk.Preview`. Namespaces: `Druk` for the core, `Druk.Ksef`, `Druk.AI` and `Druk.Images`, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
+Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Ksef`, `Druk.Xsd`, `Druk.AI`, `Druk.Images`, `Druk.Preview`. Namespaces: `Druk` for the core, `Druk.Ksef`, `Druk.Xsd`, `Druk.AI` and `Druk.Images`, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
 
 Every file starts with these lines, and with `using Druk.Charts;` or `using Druk.Docx;` when they are needed:
 
@@ -308,6 +308,25 @@ switch (KsefFile.Read(xml)) // the bytes of the file as they are, because the li
         var invoice = done.ToDocument(Liberation.Sans, new() { KsefNumber = number, Language = KsefLanguage.PolishAndEnglish, Accent = Colour.Hex("#1F4E79"), AttachXml = true });
         return invoice.ToPdf(new() { Standard = PdfStandard.PdfA3b }); // PDF/A-3, because the XML is attached
     case KsefResult.Rejected wrong:
+        log($"{wrong.Reason} at {wrong.Where}: {wrong.Message}");
+        return null;
+    default:
+        return null; // never happens, but the compiler does not know it
+}
+```
+
+<!-- an official XML file by its schemas -->
+```csharp
+// Once for the whole program: the schema of the form and all that it imports, as bytes. It serves all threads.
+if (XsdSchemas.Read(files) is not XsdSchemasResult.Done { Schemas: var schemas }) return null;
+switch (schemas.Open(xml))
+{
+    case XsdResult.Done done:
+        foreach (var part in done.Unknown) log($"Not in the schema: {part}"); // it is on the pages all the same
+        foreach (var file in done.Files) log($"{file.Name} has {file.Length} bytes"); // notes in Base64, for example; file.Content has them
+        var look = new XsdLook { Accent = Colour.Hex("#1F4E79"), AttachFiles = true, Fields = new Dictionary<string, XsdField> { ["Podmiot1/OsobaNiefizyczna/NIP"] = new() { Label = "Numer podatnika" }, ["Pouczenie"] = new() { Hidden = true } } };
+        return done.ToDocument(Liberation.Sans, look).ToPdf(new() { Standard = PdfStandard.PdfA3b }); // PDF/A-3, because files are attached
+    case XsdResult.Rejected wrong:
         log($"{wrong.Reason} at {wrong.Where}: {wrong.Message}");
         return null;
     default:

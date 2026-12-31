@@ -69,10 +69,18 @@ def facets(schemas, kind, at):
             return at.rpartition(":")[2], said
         cut = kind.find(X + "restriction")
         if cut is None:  # a union, of which the first will do
-            kind = kind.find(X + "union").find(X + "simpleType")
+            union = kind.find(X + "union")
+            kind = union.find(X + "simpleType")
+            if kind is None:
+                at = union.get("memberTypes").split()[0]
+                kind = schemas.named(at, union)
             continue
+        ways = [part.get("value") for part in cut.iterfind(X + "pattern")]  # one of them is enough, while those of the bases hold as well
+        if ways:
+            said.setdefault("pattern", []).append(ways[0] if len(ways) == 1 else "|".join(f"(?:{way})" for way in ways))
+        listed = "enumeration" in said  # what narrows a list has it whole
         for part in cut:
-            if part.tag != X + "annotation" and part.tag != X + "simpleType":
+            if part.tag not in (X + "annotation", X + "simpleType", X + "pattern") and not (listed and part.tag == X + "enumeration") and isinstance(part.tag, str):
                 said.setdefault(part.tag[len(X):], []).append(part.get("value"))
         base = cut.get("base")
         inner = cut.find(X + "simpleType")
@@ -90,10 +98,13 @@ def fits(pattern, dice, most=40):
             op = str(op)
             if op == "LITERAL":
                 out.append(chr(arg))
-            elif op == "ANY":
+            elif op in ("ANY", "NOT_LITERAL"):
                 out.append("a")
             elif op == "IN":
                 pool = []
+                if str(arg[0][0]) == "NEGATE":
+                    out.append("a")
+                    continue
                 for kind, value in arg:
                     kind = str(kind)
                     if kind == "LITERAL":
@@ -164,8 +175,8 @@ class Maker:
         if base == "anyURI":
             return f"https://example.com/{dice.randrange(10 ** 8)}"
         if "pattern" in said:
-            for _ in range(500):
-                text = fits(said["pattern"][0], dice)
+            for turn in range(500):
+                text = fits(said["pattern"][turn % len(said["pattern"])], dice)
                 if shortest <= len(text) <= longest and all(re.fullmatch(p, text) for p in said["pattern"]):
                     return text
             raise ValueError(said)

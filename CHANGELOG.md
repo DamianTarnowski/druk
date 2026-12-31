@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New package `Druk.Xsd`: an official XML file and the schemas (XSD) it was made by become pages, with every value under the words that the schema has for it, codes in words, tables for what repeats, and balance sheets with their levels and years. It is made for any schema with words, and knows the shapes of the Polish Ministry of Finance: financial statements, PIT-11, PIT-4R, CIT-8, VAT-UE, PCC-3 and JPK_V7M. Files inside the XML come out as bytes, a signature is told and not verified, and what is not on the pages is listed.
 - `SECURITY.md` says for every package what counts as a security bug, and what does not.
 - `Druk.Tool` has what the MCP Registry asks for: its name in the README, the address of the feed and a description that is short enough.
 - The tests run on GitHub, on Windows, Linux and macOS, with .NET 10 and 11.

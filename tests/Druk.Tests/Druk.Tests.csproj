@@ -28,6 +28,7 @@
     <ProjectReference Include="../../src/Druk.Tool/Druk.Tool.csproj" />
     <ProjectReference Include="../../src/Druk.Signing/Druk.Signing.csproj" />
     <ProjectReference Include="../../src/Druk.Preview/Druk.Preview.csproj" />
+    <ProjectReference Include="../../src/Druk.Xsd/Druk.Xsd.csproj" />
     <ProjectReference Include="../../samples/Druk.Samples/Druk.Samples.csproj" />
   </ItemGroup>
   <ItemGroup>

@@ -66,6 +66,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | [`Druk.Math`](https://www.nuget.org/packages/Druk.Math) | formulas written as in LaTeX, in a line of text or on their own |
 | [`Druk.Invoices`](https://www.nuget.org/packages/Druk.Invoices) | electronic invoices (Factur-X, ZUGFeRD, XRechnung): the same data give the XML and the pages |
 | [`Druk.Ksef`](https://www.nuget.org/packages/Druk.Ksef) | invoices of KSeF, the Polish national system, as pages that people like to read: FA(3), FA(2) and the official receipt |
+| [`Druk.Xsd`](https://www.nuget.org/packages/Druk.Xsd) | official XML files as pages, by the words of their schemas (XSD): Polish financial statements, PIT-11, CIT-8, VAT-UE, JPK, and any other form whose schema has words |
 | [`Druk.AI`](https://www.nuget.org/packages/Druk.AI) | a document from the JSON of a language model: a schema for the model, the layout by Druk, and a list of what to mend when something is wrong |
 | [`Druk.Images`](https://www.nuget.org/packages/Druk.Images) | pages as PNG: thumbnails, previews, and pictures by which a model can see what it has made |
 | [`Druk.Markdown`](https://www.nuget.org/packages/Druk.Markdown) | Markdown, such as the answer of a language model, as blocks of a document |

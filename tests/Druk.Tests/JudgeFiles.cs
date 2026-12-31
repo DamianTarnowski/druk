@@ -195,6 +195,31 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>
+    /// Official files as pages: the one of the samples, and all that eng/make_xsd.py made from the schemas in the folder DRUK_XSD. Beside each stand the file it came from and
+    /// what Druk says about it. Every seventh is in English.
+    /// </summary>
+    [Fact]
+    public void Xsd()
+    {
+        var folder = In("xsd");
+        var kinds = XsdTests.Official().Select(kind => (Name: Path.GetFileName(kind.Kind), Schemas: XsdTests.SchemasOf(kind.Kind), kind.Files)).ToArray();
+        var files = kinds.SelectMany(kind => kind.Files.Select(file => (Kind: kind.Name, kind.Schemas, Name: Path.GetFileNameWithoutExtension(file), Xml: File.ReadAllBytes(file)))).Prepend(("", XsdTests.Form, "own", Encoding.UTF8.GetBytes(XsdTests.Xml)));
+        Parallel.ForEach(files.Select((file, i) => (File: file, Number: i)), one =>
+        {
+            var (kind, schemas, name, xml) = one.File;
+            var done = Assert.IsType<XsdResult.Done>(schemas.Open(xml));
+            var look = new XsdLook { Language = one.Number % 7 == 6 ? XsdLanguage.English : XsdLanguage.Polish, AttachXml = true, AttachFiles = true };
+            File.WriteAllBytes(Path.Combine(folder, name + "-PdfA3a.pdf"), done.ToDocument(Liberation.Sans, look).Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+            File.WriteAllBytes(Path.Combine(folder, name + "-PdfA3a.xml"), xml);
+            File.WriteAllText(Path.Combine(folder, name + "-PdfA3a.json"), JsonSerializer.Serialize(new
+            {
+                Kind = kind, English = look.Language == XsdLanguage.English, Unshown = done.Unshown.Select(part => part.ToString()), Unknown = done.Unknown.Select(part => part.ToString()), Files = done.Files.Select(file => new { file.Name, file.Where, file.Length }),
+            }));
+        });
+        Done(folder);
+    }
+
     /// <summary>Files with a password, and beside each the password and the same file without one.</summary>
     [Fact]
     public void Locked()

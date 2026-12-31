@@ -35,6 +35,7 @@ public class FileTests
         yield return ("proposal", Proposal.Make());
         yield return ("formulas", Druk.Samples.Formulas.Make());
         yield return ("structured", StructuredInvoice.Make());
+        yield return ("official", OfficialForm.Make());
         yield return ("answer-report", Answers.Make(Answers.Report));
         yield return ("answer-offer", Answers.Make(Answers.Offer));
         yield return ("answer-comparison", Answers.Make(Answers.Comparison));
