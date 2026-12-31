@@ -15,7 +15,7 @@
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium, and those for transfers on invoices
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
-    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them. It also draws the
+    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look, words included; PDFium and Poppler draw what Druk made of them. It also draws the
                 SVG in Word files, for Druk's own pixels to be compared with, and there zxing-cpp reads the barcodes.
                 It draws the pages that Druk made as SVG as well, which have to look like PDFium's drawing of the PDF
     Skia        draws every emoji of Unicode by way of blackrenderer, HarfBuzz says that each is one glyph, and PDFium draws and reads what Druk made of them;
@@ -531,12 +531,16 @@ def drawing(job):
     pdf = pypdfium2.PdfDocument(file)
     names = file.with_suffix(".txt").read_text("utf-8").split("\n")
     known = excused(source)
+    # Words are set in the font of the document.
+    fonts = [str(font) for font in sorted((Path(__file__).resolve().parent.parent / "src" / "Druk.Fonts.Liberation" / "Fonts").glob("LiberationSans-*.ttf"))]
+    letters = {"font_files": fonts, "font_family": "Liberation Sans", "sans_serif_family": "Liberation Sans"}
     for number, (page, name) in enumerate(zip(pdf, names, strict=True), 1):
         if name in known:
             continue
         wide, high = page.get_size()
-        zoom = max(1, round(800 / max(wide / 0.75, high / 0.75)))
-        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(source / name), zoom=zoom, dpi=96, background="white", skip_system_fonts=True)))) as image:
+        words = Path(name).name.startswith("words-")
+        zoom = 3 if words else max(1, round(800 / max(wide / 0.75, high / 0.75)))
+        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(source / name), zoom=zoom, dpi=96, background="white", skip_system_fonts=True, **letters)))) as image:
             wanted = np.asarray(image.convert("RGB")).astype(float)
         with tempfile.TemporaryDirectory() as folder:
             run("pdftoppm", "-r", 96 * zoom, "-png", "-singlefile", "-f", number, "-l", number, file, Path(folder) / "page")
@@ -549,6 +553,11 @@ def drawing(job):
         found = {who: difference(image, wanted) for who, image in drawn.items()}
         # Each of them has faults of its own in little places. So one has to agree, and the other must not be far off.
         parts = sorted(part for part, _ in found.values())
+        if words:  # not one letter may stand elsewhere
+            part, most = nearly(*(Image.fromarray(image.astype(np.uint8)) for image in (drawn["PDFium"], wanted)))
+            if part > 0 or parts[1] > 0.005:
+                problems.append(f"drawing: {name}: PDFium differs in {part:.3%}, at most by {most:.0f}, and the other one in {parts[1]:.2%}")
+            continue
         if parts[0] > 0.0005 or parts[1] > 0.005:
             problems.append(f"drawing: {name}: " + ", ".join(f"{who} differs in {part:.2%}, at most by {most:.0f}" for who, (part, most) in found.items()))
     return problems

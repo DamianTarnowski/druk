@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text;
+using Druk.Layout;
+using Druk.Pdf;
 using Druk.Vector;
 using static Druk.Tests.Printing;
 
@@ -18,7 +20,12 @@ public class SvgTests
     }
 
     [Theory]
-    [InlineData("<text id='name' x='5' y='5'>a</text>", "<text id=\"name\">")]
+    [InlineData("<text x='5' y='50'><textPath id='name' href='#a'>a</textPath></text>", "<textPath id=\"name\">")]
+    [InlineData("<text x='5' y='50' rotate='10'>a</text>", "<text>: rotate")]
+    [InlineData("<text x='5' y='50' stroke='red'>a</text>", "<text>: stroke")]
+    [InlineData("<linearGradient id='g'><stop/></linearGradient><text id='a' x='5' y='50'>b<tspan fill='url(#g)'>a</tspan></text>", "<tspan>: fill g")]
+    [InlineData("<g style='writing-mode:tb;word-spacing:3px'><text x='5' y='50' style='word-spacing:0'>a</text></g>", "<text>: writing-mode")]
+    [InlineData("<text x='5' y='50' textLength='30'>a<tspan dy='3'>b</tspan></text>", "<text>: textLength")]
     [InlineData("<image href='https://example.com/a.png' width='5' height='5'/>", "<image>")]
     [InlineData("<g filter='url(#f)'><rect width='5' height='5'/></g>", "<g>: filter")]
     [InlineData("<rect width='5' height='5' style='mask:url(#m)'/>", "<rect>: mask")]
@@ -137,6 +144,73 @@ public class SvgTests
         foreach (var text in new[] { "", "#12", "#12g", "rgb(1,2)", "rgb(1,2,3", "rgb(a,b,c)", "redd", "hsl(1,2)" }) Assert.False(SvgColour.TryRead(text, out _), text);
     }
 
+    private static List<Shape.WordPart> Words(string inside)
+    {
+        static IEnumerable<Shape> All(IEnumerable<Shape> shapes) => shapes.SelectMany(shape => shape is Shape.Group group ? All(group.Shapes) : [shape]);
+        var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
+        return [.. All(drawing.Shapes).OfType<Shape.Words>().SelectMany(words => words.Parts)];
+    }
+
+    [Fact]
+    public void Words_are_cut_where_their_look_or_place_changes()
+    {
+        Assert.Equal(["One two ", "three", " four"], Words("<text x='5' y='9'>\n  One \t two <tspan font-weight='700'>three</tspan>\n four <!-- a --></text>").Select(part => part.Text));
+        Assert.Equal(["One two three"], Words("<text x='5' y='9'>One <tspan>two</tspan><!-- a --> <a href='#b'>three</a></text>").Select(part => part.Text));
+        Assert.Equal([" a  b "], Words("<text xml:space='preserve'> a\n b </text>").Select(part => part.Text));
+        Assert.Equal([" a  b "], Words("<text style='white-space:pre'> a\n b </text>").Select(part => part.Text));
+        Assert.Equal([("a", 1.0, null), ("b", 2, null), ("c", 7, 8), ("de", null, 9.0)], Words("<text x='1 2,3'>ab<tspan x='7' y='8 9'>cde</tspan></text>").Select(part => (part.Text, part.X, part.Y)));
+        Assert.Equal([("ab", 0.0, 0.0), ("c", 0, 12), ("d", 5, 0)], Words("<text font-size='10'>ab<tspan dy='1.2em' dx='0 .5em'>cd</tspan></text>").Select(part => (part.Text, part.Right, part.Down)));
+        Assert.Empty(Words("<text x='5' y='9'> <title>Not seen</title> </text><text fill='none'>a</text><text font-size='0'>b</text><g display='none'><text>c</text></g>"));
+        Assert.Equal([("a", false), ("b", true), ("c", false)], Words("<text>a<tspan visibility='hidden'>b</tspan>c</text>").Select(part => (part.Text, part.Hidden)));
+    }
+
+    [Fact]
+    public void Words_have_the_look_of_the_file_and_the_font_of_the_document()
+    {
+        TextStyle Style(string attributes, string outside = "") => Words($"<g {outside}><text {attributes}>a</text></g>")[0].Style;
+        Assert.Equal((16.0, false, false, Colour.Black, null), Style("") is var usual ? (usual.Size, usual.Bold, usual.Italic, usual.Colour, usual.Font) : default);
+        Assert.Equal((20.0, true, true), Style("style='font: italic 600 20px/1.5 Georgia, serif'") is var all ? (all.Size, all.Bold, all.Italic) : default);
+        Assert.Equal((12.0, 1.2, true, true), Style("font-size='1.2em' letter-spacing='.1em' text-decoration='underline'", "font-size='10' text-decoration='line-through'") is var some ? (Math.Round(some.Size!.Value, 9), Math.Round(some.LetterSpacing!.Value, 9), some.Underline, some.Strike) : default);
+        Assert.Equal(new Colour(255, 0, 0) with { Opacity = 0.5 }, Style("fill='red' fill-opacity='.5'").Colour);
+        Assert.Equal([Shape.WordLine.Middle, Shape.WordLine.Centre, Shape.WordLine.Foot], new[] { "dominant-baseline='middle'", "style='dominant-baseline:central'", "" }.Select(one => Words($"<text {one}>a</text>")[0].Line));
+    }
+
+    [Theory]
+    [InlineData("<text x='50' y='50' text-anchor='middle'>Middle</text>", "Middle", 0.5)]
+    [InlineData("<text x='99' y='50' text-anchor='end'>The end <tspan font-weight='bold'>of it</tspan></text>", "The end of it", 1)]
+    [InlineData("<text x='1' y='50' textLength='98'>Spread</text>", "Spread", 0.5)]
+    [InlineData("<text x='2' y='50'>Far too long for this one</text>", "Far too long for this one", 0.5)] // set smaller
+    [InlineData("<text x='.2' y='.5' transform='scale(100)' font-size='.1'>Small</text>", "Small", 0.4)]
+    public void Words_stand_where_they_should(string inside, string said, double middle)
+    {
+        var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
+        static Bounds Around(IEnumerable<Layer> layers, Transform to) => layers.Aggregate(Bounds.Nothing, (box, layer) => box.With(layer switch
+        {
+            Layer.Group group => Around(group.Layers, group.Transform.Then(to)),
+            Layer.Ink ink => Outline.Around(ink.Steps, to),
+            _ => Bounds.Nothing,
+        }));
+        var style = new TextStyle { Font = Fonts.Liberation.Sans, Size = 10, Bold = true, Italic = true, Colour = Colour.White, LineHeight = 1, LetterSpacing = 3, Underline = false, Strike = false, Rise = 5, Unbroken = false, Features = FontFeatures.None };
+        var tracer = new Tracer(new Shaper(new() { Body = [], Font = Fonts.Liberation.Sans }, new Resources(), new(), new Effort(100, default), tagged: false), new Effort(100, default));
+        var all = Around(tracer.Trace(drawing, style).Layers, Transform.Scale(1 / 75.0));
+        Assert.True(all.Left >= 0 && all.Right <= 1.001, $"{all}");
+        if (middle == 1) Assert.InRange(all.Right, 0.97, 1);
+        else Assert.InRange((all.Left + all.Right) / 2, middle - 0.1, middle + 0.1);
+        Assert.InRange(all.Bottom, 0.49, 0.56);
+        Assert.IsType<PdfResult.Done>(Document(drawing).ToPdf());
+        Assert.Equal(said, string.Concat(Words(inside).Select(part => part.Text)));
+    }
+
+    [Fact]
+    public void Words_past_the_edge_are_left_out_or_refused()
+    {
+        Drawing One(string text) => Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='5' height='5'/>{text}</svg>"));
+        Assert.IsType<PdfResult.Done>(Document(One("<text x='200' y='50'>Nobody sees this</text>")).ToPdf());
+        var refused = Assert.IsType<PdfResult.Rejected>(Document(One("<text x='-20' y='50'>Half of it</text>")).ToPdf());
+        Assert.Equal(PdfRejection.TooLarge, refused.Reason);
+        Assert.Contains("'Half of it'", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Damaged_files_are_drawn_or_refused()
     {
@@ -148,6 +222,7 @@ public class SvgTests
             <symbol id="s" viewBox="0 0 10 10"><path d="M0 0h10v10q-5-5-10 0zA3 4 20 1 0 5 5"/></symbol></defs>
             <g transform="translate(3,4) skewX(5) scale(1.1 0.9)" opacity=".7" clip-path="url(#k)"><rect class="a c" x="1mm" y="2" width="50%" height="30" rx="4"/><ellipse id="b" cx="60" cy="40" rx="20" ry="10"/></g>
             <use xlink:href="#s" x="5" y="6" width="20" height="30" fill="currentColor" color="teal"/><polyline points="1,2 3,4 50,60" fill="none" stroke="url(#h)" stroke-width="3" stroke-linejoin="round"/><polygon points="5 5 9 9 5 9" fill-rule="evenodd"/>
+            <text x="40 50" y="20%" dy=".3em" font-size="9" text-anchor="middle" xml:space="preserve">One <tspan id="t" dx="2" style="font:bold 5px a;letter-spacing:1px" textLength="20">two</tspan> &amp; three</text>
             </svg>
             """;
         Assert.Null(Problem(Encoding.UTF8.GetBytes(File)));
@@ -169,9 +244,9 @@ public class SvgTests
                 Assert.False(string.IsNullOrEmpty(problem));
                 return;
             }
-            // What was read is printed. Only numbers that grow past what a PDF holds may stop it then.
+            // What was read is printed. Only numbers that grow past what a PDF holds and words far past the edge may stop it then.
             var result = Document(drawing).ToPdf();
-            Assert.True(result is PdfResult.Done or PdfResult.Rejected { Reason: PdfRejection.WrongNumber }, $"seed {seed}: {result}");
+            Assert.True(result is PdfResult.Done or PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge }, $"seed {seed}: {result}");
             Interlocked.Increment(ref drawn);
         });
         Assert.InRange(drawn, 400, 5900);

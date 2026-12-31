@@ -27,7 +27,7 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
     /// <summary>Forgets what was wrong with earlier drawings.</summary>
     public void Forget() => (Misses, IsPlain) = (false, false);
 
-    public Scene Trace(Drawing drawing, TextStyle around) => new(drawing.CanvasWidth, drawing.CanvasHeight, Trace(drawing.Shapes, around));
+    public Scene Trace(Drawing drawing, TextStyle around) => new(drawing.CanvasWidth, drawing.CanvasHeight, Trace(drawing.Shapes, around, new(0, 0, drawing.CanvasWidth, drawing.CanvasHeight), Transform.None));
 
     public Scene Trace(BarcodeBox box)
     {
@@ -44,7 +44,7 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
         return new(box.Width, box.Height, layers) { Module = look.ModuleWidth };
     }
 
-    private List<Layer> Trace(IReadOnlyList<Shape> shapes, TextStyle around)
+    private List<Layer> Trace(IReadOnlyList<Shape> shapes, TextStyle around, Bounds canvas, Transform toCanvas)
     {
         var layers = new List<Layer>(shapes.Count);
         foreach (var shape in shapes)
@@ -71,7 +71,7 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
                     };
                     var opacity = Rounding.To(group.Opacity, 3);
                     if (opacity == 0 || clip is not null && clip.All(one => one.Item1.Count == 0)) break;
-                    var inside = Trace(group.Shapes, around);
+                    var inside = Trace(group.Shapes, around, canvas, group.Transform.Then(toCanvas));
                     if (inside.Count == 0) break;
                     if (clip is null && opacity == 1 && group.Transform == Transform.None) layers.AddRange(inside);
                     else layers.Add(new Layer.Group(inside, group.Transform, opacity, clip));
@@ -81,6 +81,14 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
                     IsPlain |= asked.Font!.Pick(asked.Bold!.Value, asked.Italic!.Value) is null;
                     var place = Sketcher.Place(label, around, shaper);
                     Write(place.Shape, place.Line, place.Left, place.Baseline, layers);
+                    break;
+                case Words words:
+                    foreach (var part in words.Parts)
+                    {
+                        var wanted = Shaper.Combine(part.Style, around);
+                        IsPlain |= wanted.Font!.Pick(wanted.Bold!.Value, wanted.Italic!.Value) is null;
+                    }
+                    foreach (var one in WordPlaces.Of(words, around, shaper, canvas, toCanvas)) Write(one.Shape, one.Line, one.Left, one.Baseline, layers);
                     break;
                 case Signs signs:
                     var (set, all, x, y) = Sketcher.Place(signs, shaper);
@@ -110,7 +118,7 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
                 {
                     var number = run.Font.Glyph(glyph.Slot);
                     if (font.IsColoured && _colours[font].Draw(number, run.Colour) is var (picture, before, above, _))
-                        layers.Add(new Layer.Group(Trace(picture.Shapes, Nothing), new(scale, 0, 0, scale, left + before * scale, foot - above * scale), 1, null));
+                        layers.Add(new Layer.Group(Trace(picture.Shapes, Nothing, default, Transform.None), new(scale, 0, 0, scale, left + before * scale, foot - above * scale), 1, null));
                     else
                     {
                         var outline = reader.Outline(number);

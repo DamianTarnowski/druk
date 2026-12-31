@@ -15,6 +15,8 @@ internal sealed record SvgLook
         "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
         "color", "background", "background-color", "visibility", "clip-rule", "display", "opacity", "clip-path", "overflow", "stop-color", "stop-opacity", "transform",
         "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry",
+        "font-size", "font-weight", "font-style", "font-variant", "letter-spacing", "word-spacing", "text-anchor", "text-decoration", "text-decoration-line", "text-transform",
+        "dominant-baseline", "alignment-baseline", "baseline-shift", "white-space", "writing-mode", "direction",
         .. Others,
     ]);
 
@@ -46,10 +48,36 @@ internal sealed record SvgLook
 
     public bool Visible { get; init; } = true;
 
+    public double Size { get; init; } = 16;
+
+    public bool Bold { get; init; }
+
+    public bool Italic { get; init; }
+
+    public double Spacing { get; init; }
+
+    public Align Anchor { get; init; }
+
+    public bool Underline { get; init; }
+
+    public bool Strike { get; init; }
+
+    public Shape.WordLine Line { get; init; }
+
+    /// <summary>Whether every space in a text counts.</summary>
+    public bool Spaces { get; init; }
+
+    /// <summary>What Druk cannot do with words. It stands in many files that have none, so it is told of only when there are some.</summary>
+    public SvgWordGaps WordGaps { get; init; }
+
     /// <summary>Whether something that Druk cannot do is there, and not just mentioned.</summary>
-    public static bool IsGap(string name, string value) => Array.IndexOf(Others, name) >= 0 && value.ToLowerInvariant() is not ("" or "none" or "normal" or "auto" or "srgb" or "initial" or "inherit" or "unset")
+    public static bool IsGap(string name, string value) => Array.IndexOf(Others, name) >= 0 && value.ToLowerInvariant() is not ("" or "0" or "none" or "normal" or "auto" or "srgb" or "initial" or "inherit" or "unset")
         && !(name == "paint-order" && value.StartsWith("fill", StringComparison.Ordinal) && !value.Contains("markers stroke", StringComparison.Ordinal)) && !(name == "transform-origin" && value.Trim('0', ' ', 'p', 'x', ',', '%').Length == 0);
 }
+
+/// <summary>Named as in a style, but for the capital letters.</summary>
+[Flags]
+internal enum SvgWordGaps : byte { None = 0, FontVariant = 1, WordSpacing = 2, TextTransform = 4, TextDecoration = 8, WritingMode = 16, Direction = 32, DominantBaseline = 64 }
 
 internal enum SvgPaintKind : byte { None, Colour, Current, Link }
 

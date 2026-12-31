@@ -1,3 +1,4 @@
+using System.Text;
 using Druk.Pdf;
 using static Druk.Shape;
 
@@ -119,6 +120,9 @@ internal sealed class SvgReader
                 return;
             case "path" or "rect" or "circle" or "ellipse" or "line" or "polyline" or "polygon":
                 Draw(node, around, port, into);
+                return;
+            case "text":
+                Write(node, around, port, into);
                 return;
             case "defs" or "symbol" or "clipPath" or "mask" or "marker" or "pattern" or "linearGradient" or "radialGradient" or "filter" or "style" or "title" or "desc" or "metadata" or "view" or "cursor" or "font" or "font-face" or "color-profile" or "solidColor"
                 or "script" or "animate" or "animateTransform" or "animateMotion" or "animateColor" or "set" or "handler" or "listener" or "discard": // the last ones were told of when the file was read
@@ -258,8 +262,195 @@ internal sealed class SvgReader
 
     private void Count(int steps)
     {
-        if ((_steps += steps) > MostSteps) throw new WrongSvgException("The SVG file draws over a million lines and curves.");
+        if ((_steps += steps) > MostSteps) throw new WrongSvgException("The SVG file draws over a million lines, curves and letters.");
     }
+
+    // Words
+
+    /// <summary>An element inside a text: where the letters in it stand, if it says so, counted from its first one.</summary>
+    private sealed record Level(int Start, List<double> X, List<double> Y, List<double> Right, List<double> Down);
+
+    /// <summary>
+    /// Words in the font of the document, whichever one the file names. How wide they are is known only there, so here every group of letters with a look or a place of
+    /// its own just says where it stands or which one it follows.
+    /// </summary>
+    private void Write(SvgNode node, SvgLook around, Port port, List<Shape> into)
+    {
+        if (_outlines)
+        {
+            _gaps.Add($"{node} in something that is cut to a share of its own size");
+            return;
+        }
+        var parts = new List<WordPart>();
+        var levels = new List<Level>();
+        var text = new StringBuilder();
+        var (count, ended, largest) = (0, true, 0.0); // whether a space would be the second one in a row, or the first in the text
+        Inside(node, Apply(around, node, port), 0, 0);
+        Flush();
+        if (ended && parts.Count > 0 && parts[^1] is { Text: [.. var start, ' '] } last)
+        {
+            if (start.Length > 0) parts[^1] = last with { Text = start };
+            else parts.RemoveAt(parts.Count - 1);
+        }
+        if (parts.All(part => part.Hidden)) return;
+        if (Clips(node, port, Size, 0) is not { } clips) return;
+        // Very small and very large letters are set at a usual size and then made to fit.
+        var scale = largest is >= 8 and <= 500 ? 1 : largest / 16;
+        List<Shape> shapes = [new Words(Fixed<WordPart>.Of(scale == 1 ? parts : [.. parts.Select(part => part with
+        {
+            X = part.X / scale, Y = part.Y / scale, Right = part.Right / scale, Down = part.Down / scale, Rise = part.Rise / scale, Length = part.Length / scale,
+            Style = part.Style with { Size = part.Style.Size / scale, LetterSpacing = part.Style.LetterSpacing / scale },
+        })]))];
+        if (scale != 1) shapes = [new Group(shapes) { Transform = Transform.Scale(scale) }];
+        for (var i = clips.Count - 1; i > 0; i--) shapes = [new Group(shapes) { Clip = clips[i] }];
+        Add(into, new Group(shapes) { Transform = Moved(node), Opacity = Share(node, "opacity", 1), Clip = clips.Count > 0 ? clips[0] : null });
+
+        Bounds Size()
+        {
+            _gaps.Add($"{node} that is cut to a share of its own size");
+            return default;
+        }
+
+        void Flush()
+        {
+            if (text.Length == 0) return;
+            parts[^1] = parts[^1] with { Text = text.ToString() };
+            text.Clear();
+        }
+
+        // Parts before the given one belong to others, and nothing may be added to them.
+        void Inside(SvgNode node, SvgLook look, double rise, int own)
+        {
+            if (node.Name != "text")
+                foreach (var name in (ReadOnlySpan<string>)["opacity", "clip-path", "transform"])
+                    if (Look(node, name) is { } said && said is not ("" or "none" or "1")) _gaps.Add($"{node}: {name}");
+            foreach (SvgWordGaps gap in (ReadOnlySpan<SvgWordGaps>)[SvgWordGaps.FontVariant, SvgWordGaps.WordSpacing, SvgWordGaps.TextTransform, SvgWordGaps.TextDecoration, SvgWordGaps.WritingMode, SvgWordGaps.Direction, SvgWordGaps.DominantBaseline])
+                if ((look.WordGaps & gap) != 0) _gaps.Add($"{node}: {string.Concat(gap.ToString().Select((ch, i) => char.IsAsciiLetterUpper(ch) ? (i > 0 ? "-" : "") + char.ToLowerInvariant(ch) : ch.ToString()))}");
+            rise += Shift(node, look);
+            var line = Look(node, "alignment-baseline") is { } said1 && Lines(said1) is { } other ? other : look.Line;
+            var colour = Colour(node, look);
+            var style = new TextStyle
+            {
+                Size = look.Size, Bold = look.Bold, Italic = look.Italic, LetterSpacing = look.Spacing, Underline = look.Underline, Strike = look.Strike, Rise = 0, Script = TextScript.Normal,
+                Colour = colour ?? Druk.Colour.Black,
+            };
+            var hidden = !look.Visible || colour is null;
+            var level = new Level(count, Places(node, "x", port, Way.X, look), Places(node, "y", port, Way.Y, look), Places(node, "dx", port, Way.X, look), Places(node, "dy", port, Way.Y, look));
+            var places = level.X.Count + level.Y.Count + level.Right.Count + level.Down.Count > 0;
+            if (places) levels.Add(level);
+            Flush();
+            var (before, first) = (parts.Count, true);
+            if (node["textLength"] is { Length: > 0 }) own = before;
+            foreach (var child in node.Children)
+                switch (child.Name)
+                {
+                    case "#text":
+                        foreach (var rune in child.Words!.EnumerateRunes()) One(rune);
+                        first = true;
+                        break;
+                    case "tspan" or "a":
+                        if (Look(child, "display") != "none") Inside(child, Apply(look, child, port), rise, own);
+                        first = true;
+                        break;
+                    case "title" or "desc" or "metadata" or "script" or "animate" or "animateTransform" or "animateMotion" or "animateColor" or "set":
+                        break;
+                    default:
+                        _gaps.Add(child.ToString());
+                        break;
+                }
+            if (places) levels.RemoveAt(levels.Count - 1);
+            if (node["textLength"] is not { Length: > 0 } wanted || Length(node, "textLength", wanted, port, Way.X, look.Size) is not { } length) return;
+            Flush();
+            if (parts.Count != before + 1 || node["lengthAdjust"] is "spacingAndGlyphs") _gaps.Add($"{node}: textLength");
+            else if (NotLess(node, "textLength", length)) parts[^1] = parts[^1] with { Length = length };
+
+            void One(Rune rune)
+            {
+                if (rune.Value is ' ' or '\n' or '\r' or '\t')
+                {
+                    if (ended && !look.Spaces) return;
+                    rune = new(' ');
+                }
+                ended = rune.Value == ' ' && !look.Spaces;
+                Count(1 + levels.Count);
+                double? x = null, y = null;
+                double right = 0, down = 0;
+                foreach (var one in levels) // what is said further inside counts
+                {
+                    var at = count - one.Start;
+                    if (at < one.X.Count) x = one.X[at];
+                    if (at < one.Y.Count) y = one.Y[at];
+                    if (at < one.Right.Count) right = one.Right[at];
+                    if (at < one.Down.Count) down = one.Down[at];
+                }
+                count++;
+                if (look.Size <= 0) return;
+                if (first || x is not null || y is not null || right != 0 || down != 0)
+                {
+                    first = false;
+                    Flush();
+                    var part = new WordPart("", style) { X = x, Y = y, Right = right, Down = down, Rise = rise, Anchor = look.Anchor, Line = line, Hidden = hidden };
+                    if (parts.Count > own && x is null && y is null && right == 0 && down == 0 && part == parts[^1] with { Text = "", X = null, Y = null, Right = 0, Down = 0 }) text.Append(parts[^1].Text); // the look is the same again
+                    else
+                    {
+                        if (++_shapes > MostShapes) throw new WrongSvgException("The SVG file draws over 200,000 things.");
+                        parts.Add(part);
+                        largest = Math.Max(largest, look.Size);
+                    }
+                }
+                text.Append(rune.ToString());
+            }
+        }
+
+        Colour? Colour(SvgNode node, SvgLook look)
+        {
+            if (look.StrokeWidth > 0 && look.StrokeOpacity > 0 && look.Stroke.Kind != SvgPaintKind.None) _gaps.Add($"{node}: stroke");
+            if (look.Fill.Kind != SvgPaintKind.Link) return Painted(look.Fill, look.FillOpacity, look, port, node, Size) is Paint.Solid { Colour: var colour } ? colour : null;
+            _gaps.Add($"{node}: fill {SvgStyles.Short(look.Fill.Link!)}");
+            return null;
+        }
+
+        double Shift(SvgNode node, SvgLook look)
+        {
+            if (node.Name == "text" || Look(node, "baseline-shift") is not { } said || said is "" or "baseline" or "inherit") return 0;
+            var whole = look.Size;
+            return said switch
+            {
+                "super" => whole * 0.35,
+                "sub" => -whole * 0.15,
+                _ when said.EndsWith('%') && new Scanner(said) is var scan && scan.Number(out var share) => whole * share / 100,
+                _ => Length(node, "baseline-shift", said, port, Way.Y, whole) ?? 0,
+            };
+        }
+    }
+
+    /// <summary>The places for one letter after another.</summary>
+    private List<double> Places(SvgNode node, string name, Port port, Way way, SvgLook look)
+    {
+        var places = new List<double>();
+        if (node[name] is not { } said) return places;
+        for (int from = 0, to; from < said.Length; from = to + 1)
+        {
+            to = said.AsSpan(from).IndexOfAny(" ,\t\n\r") is var found and >= 0 ? from + found : said.Length;
+            if (to == from) continue;
+            Count(1);
+            if (Length(node, name, said[from..to], port, way, look.Size) is not { } place) break;
+            places.Add(place);
+        }
+        return places;
+    }
+
+    private static WordLine? Lines(string said) => said switch
+    {
+        "auto" or "baseline" or "alphabetic" or "" or "use-script" or "no-change" or "reset-size" => WordLine.Foot,
+        "middle" => WordLine.Middle,
+        "central" => WordLine.Centre,
+        "mathematical" => WordLine.Mathematical,
+        "hanging" => WordLine.Hanging,
+        "text-before-edge" or "before-edge" or "text-top" or "top" => WordLine.Top,
+        "text-after-edge" or "after-edge" or "text-bottom" or "bottom" or "ideographic" => WordLine.Bottom,
+        _ => null,
+    };
 
     /// <summary>The outline of an element, or null when there is none or it says it wrongly.</summary>
     private Figure? Read(SvgNode node, Port port)
@@ -331,6 +522,7 @@ internal sealed class SvgReader
     /// <summary>What an element hands down, given what it got.</summary>
     private SvgLook Apply(SvgLook look, SvgNode node, Port port)
     {
+        if (_styles.Of(node).GetValueOrDefault("font-size") is { } letters and not "inherit") Size("font-size", letters); // others are counted in it
         foreach (var (name, value) in _styles.Of(node))
         {
             if (value is "inherit") continue;
@@ -391,12 +583,69 @@ internal sealed class SvgReader
                 case "visibility" when value is "visible" or "hidden" or "collapse":
                     look = look with { Visible = value == "visible" };
                     break;
+                case "font-weight":
+                    if (value is "normal" or "lighter") look = look with { Bold = false };
+                    else if (value is "bold" or "bolder") look = look with { Bold = true };
+                    else if (new Scanner(value) is var weight && weight.Number(out var heavy) && weight.Ended) look = look with { Bold = heavy >= 600 };
+                    else Wrong(name, value);
+                    break;
+                case "font-style":
+                    look = look with { Italic = value.StartsWith("italic", StringComparison.Ordinal) || value.StartsWith("oblique", StringComparison.Ordinal) };
+                    break;
+                case "letter-spacing":
+                    look = look with { Spacing = value is "normal" or "" ? 0 : Length(node, name, value, port, Way.X, look.Size) ?? look.Spacing };
+                    break;
+                case "text-anchor":
+                    look = look with { Anchor = value switch { "middle" => Align.Centre, "end" => Align.Right, _ => Align.Left } };
+                    break;
+                case "text-decoration" or "text-decoration-line":
+                    look = look with { Underline = look.Underline || value.Contains("underline", StringComparison.Ordinal), Strike = look.Strike || value.Contains("line-through", StringComparison.Ordinal) };
+                    Gap(SvgWordGaps.TextDecoration, value.Contains("overline", StringComparison.Ordinal));
+                    break;
+                case "dominant-baseline":
+                    look = look with { Line = Lines(value) ?? look.Line };
+                    Gap(SvgWordGaps.DominantBaseline, Lines(value) is null);
+                    break;
+                case "white-space":
+                    look = look with { Spaces = value is "pre" or "pre-wrap" or "break-spaces" };
+                    break;
+                case "font-variant":
+                    Gap(SvgWordGaps.FontVariant, value is not ("normal" or "none" or ""));
+                    break;
+                case "text-transform":
+                    Gap(SvgWordGaps.TextTransform, value is not ("none" or ""));
+                    break;
+                case "direction":
+                    Gap(SvgWordGaps.Direction, value is not ("ltr" or ""));
+                    break;
+                case "writing-mode":
+                    Gap(SvgWordGaps.WritingMode, value is not ("horizontal-tb" or "lr-tb" or "lr" or "rl-tb" or "rl" or ""));
+                    break;
+                case "word-spacing":
+                    Gap(SvgWordGaps.WordSpacing, value is not ("normal" or "") && !(new Scanner(value) is var apart && apart.Number(out var room) && room == 0));
+                    break;
                 case "fill-rule" or "clip-rule" or "stroke-linecap" or "stroke-linejoin" or "visibility":
                     Wrong(name, value);
                     break;
             }
         }
+        if (node["xml:space"] is { } spaces) look = look with { Spaces = spaces == "preserve" };
         return look;
+
+        void Size(string name, string value)
+        {
+            double? size = value switch
+            {
+                "xx-small" => 9, "x-small" => 10, "small" => 13, "medium" => 16, "large" => 18, "x-large" => 24, "xx-large" => 32,
+                "smaller" => look.Size / 1.2, "larger" => look.Size * 1.2, "" => look.Size,
+                _ when value.EndsWith('%') && new Scanner(value) is var part && part.Number(out var share) => look.Size * share / 100,
+                _ => Length(node, name, value, port, Way.Both, look.Size),
+            };
+            if (size is < 0) Wrong(name, value);
+            else look = look with { Size = size ?? look.Size };
+        }
+
+        void Gap(SvgWordGaps gap, bool there) => look = look with { WordGaps = there ? look.WordGaps | gap : look.WordGaps & ~gap };
 
         void Wrong(string name, string value) => _gaps.Wrong($"{node} has the {name} '{SvgStyles.Short(value)}'");
 
@@ -672,7 +921,13 @@ internal sealed class SvgReader
     private double Length(SvgNode node, string name, Port port, Way way) => Look(node, name) is { } said ? Length(node, name, said, port, way) ?? 0 : 0;
 
     /// <summary>A length in the units of the drawing, or null when it is none.</summary>
-    private double? Length(SvgNode node, string name, string said, Port port, Way way)
+    /// <param name="node">The element.</param>
+    /// <param name="name">What it says.</param>
+    /// <param name="said">The length.</param>
+    /// <param name="port">What percentages are counted from.</param>
+    /// <param name="way">Across or down.</param>
+    /// <param name="size">How large the letters are, if a length may be counted in them.</param>
+    private double? Length(SvgNode node, string name, string said, Port port, Way way, double size = 0)
     {
         var scan = new Scanner(said);
         if (scan.Number(out var number))
@@ -687,9 +942,12 @@ internal sealed class SvgReader
                 "cm" => 960 / 25.4,
                 "in" => 96,
                 "q" => 96 / 101.6,
+                "em" when size > 0 => size,
+                "ex" when size > 0 => size / 2,
+                "rem" when size > 0 => 16,
                 _ => null,
             };
-            if (unit is { } size) return number * size;
+            if (unit is { } one) return number * one;
         }
         _gaps.Wrong($"{node} has the {name} '{SvgStyles.Short(said)}'");
         return null;

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `Drawing.LoadSvg` and `TryLoadSvg` read words as well: `text` and `tspan` with places, anchors, base lines, letter spacing and `textLength`. They are set in the font of the text around the drawing and stay text, which can be found and read aloud. Before, a file with words was refused.
+
 ## 0.2.0-preview.1 (2026-12-31)
 
 New in Druk, for whole books and reports:

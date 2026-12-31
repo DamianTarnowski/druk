@@ -53,7 +53,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | Text | TrueType, OpenType and variable fonts (`.ttf`, `.otf`) cut down to what is used, kerning, ligatures, small capitals and old-style figures, fallback fonts, emoji in colours, justified text with line breaks chosen for the whole paragraph, words divided in 12 languages, no single lines left at the end or top of a page |
 | Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, a day with its month and references such as *art. 15* stay in one piece |
 | Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels |
-| Drawings | shapes, gradients and words; logos and icons from SVG files, also in a line of text; QR codes, Code 128, GS1-128, EAN-13 and EAN-8 |
+| Drawings | shapes, gradients and words; logos, icons and charts from SVG files, words included, also in a line of text; QR codes, Code 128, GS1-128, EAN-13 and EAN-8 |
 | File | PDF 1.7, PDF/A-2 and 3 (a, b and u), attached files, electronic invoices as Factur-X (ZUGFeRD 2), bookmarks, links, metadata, a password (AES-256) |
 | For everybody | PDF/UA-1: with one option the file says what is a heading, a table or a picture, so that it can be read aloud |
 

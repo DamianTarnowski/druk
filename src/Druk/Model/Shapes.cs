@@ -149,6 +149,71 @@ public abstract record Shape
     }
 
     /// <summary>
+    /// The words of an SVG file. Each of them stands where the one before ends, so nobody knows its place before it is known how wide the letters are in the font of the
+    /// document: see <see cref="Layout.WordPlaces"/>.
+    /// </summary>
+    /// <param name="Parts">The words, one look after another.</param>
+    internal sealed record Words(Fixed<WordPart> Parts) : Shape;
+
+    /// <summary>Some of the <see cref="Words"/>.</summary>
+    /// <param name="Text">What they say, spaces at both ends included.</param>
+    /// <param name="Style">How they look.</param>
+    internal sealed record WordPart(string Text, TextStyle Style)
+    {
+        /// <summary>Where they stand across. Without it, and without <see cref="Y"/>, they go on after the ones before.</summary>
+        public double? X { get; init; }
+
+        /// <summary>Where they stand down.</summary>
+        public double? Y { get; init; }
+
+        /// <summary>How far they move on across.</summary>
+        public double Right { get; init; }
+
+        /// <summary>How far they move on down, and all that follow with them.</summary>
+        public double Down { get; init; }
+
+        /// <summary>How far they alone are lifted.</summary>
+        public double Rise { get; init; }
+
+        /// <summary>Which part of all that go on from this one stands at <see cref="X"/>.</summary>
+        public Align Anchor { get; init; }
+
+        /// <summary>What stands at <see cref="Y"/>.</summary>
+        public WordLine Line { get; init; }
+
+        /// <summary>How long they have to be: the letters are moved apart or together.</summary>
+        public double? Length { get; init; }
+
+        /// <summary>Whether they only take up room.</summary>
+        public bool Hidden { get; init; }
+    }
+
+    /// <summary>The lines of a font that <see cref="Words"/> may stand by.</summary>
+    internal enum WordLine : byte
+    {
+        /// <summary>The one that letters stand on.</summary>
+        Foot,
+
+        /// <summary>Half way up a small letter.</summary>
+        Middle,
+
+        /// <summary>Half way between the top and the bottom of the font.</summary>
+        Centre,
+
+        /// <summary>Half way up to the top of the font.</summary>
+        Mathematical,
+
+        /// <summary>The one that letters of some Indian scripts hang from.</summary>
+        Hanging,
+
+        /// <summary>The top of the font.</summary>
+        Top,
+
+        /// <summary>The bottom of the font.</summary>
+        Bottom,
+    }
+
+    /// <summary>
     /// Glyphs of a font that somebody has chosen and placed already, as a formula does with its letters and with signs that no character stands for, such as a large
     /// root. In a file they are text all the same: every glyph says which characters it means. Whoever makes them sees to it that they do not leave the canvas.
     /// </summary>

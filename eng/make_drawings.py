@@ -1,4 +1,5 @@
-"""Makes 300 SVG files with shapes, gradients, clips, groups and uses at random, always the same ones, for eng/judge.py to compare with what resvg draws.
+"""Makes 300 SVG files with shapes, gradients, clips, groups and uses at random and 100 with words, always the same ones, for eng/judge.py to compare with what
+resvg draws.
 
     python eng/make_drawings.py folder
 """
@@ -142,9 +143,59 @@ class Maker:
         return f'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200">\n<defs>{"".join(self.defs)}</defs>\n{shapes}</svg>\n'
 
 
+class Words:
+    """
+    Words with looks and places at random. In three things resvg does not do as Firefox and Druk do, and they are left out here: it kerns letters of two fonts, it does
+    not count dx in words that are centred or stand at their end, and there it leaves out the room after the last letter.
+    """
+
+    PLAIN = ["office", "naïve", "no;", "(maybe)", "100%", "Größe", "żółć", "12,50 €", "§ 7"]
+    KERNED = ["AVA", "Type", "Wojna", "To.", "Yes,", "Always", "Łódź"]
+
+    def __init__(self, seed):
+        self.random = random.Random(seed)
+
+    def some(self):
+        r = self.random
+        return " ".join([r.choice(self.PLAIN), *r.sample(self.KERNED, r.randint(0, 2)), r.choice(self.PLAIN)])
+
+    def text(self):
+        r = self.random
+        anchor = r.choice(["start", "start", "middle", "end"])
+        x = {"start": r.randint(20, 300), "middle": r.randint(950, 1050), "end": r.randint(1700, 1980)}[anchor]
+        said = [f'x="{x}"', f'y="{r.randint(100, 300)}"', f'font-size="{r.choice([8, 11.5, 14, 20, 26])}"']
+        if anchor != "start":
+            said.append(f'text-anchor="{anchor}"')
+        elif r.random() < 0.3:
+            said.append(f'letter-spacing="{r.choice([1, 2.5, -0.4, ".05em"])}"')
+        for share, one in (
+            (0.4, lambda: f'fill="{r.choice(COLOURS)}"'),
+            (0.2, lambda: f'opacity="{r.uniform(0.3, 0.9):.2f}"'),
+            (0.3, lambda: f'transform="rotate({r.randint(-5, 5)} 1000 200)"'),
+            (0.3, lambda: f'dominant-baseline="{r.choice(["middle", "central", "hanging", "text-before-edge"])}"'),
+            (0.2, lambda: 'style="font-style: italic"'),
+        ):
+            if r.random() < share:
+                said.append(one())
+        inside = self.some()
+        for _ in range(r.randint(0, 2)):
+            own = [r.choice(['font-weight="bold"', 'font-style="italic"', 'style="font: italic 700 18px sans-serif"', 'fill="#c30"'])]
+            if anchor == "start" and r.random() < 0.4:
+                own.append(f'dx="{r.choice([3, -2, 8, "3 1 1"])}"')
+            if r.random() < 0.4:
+                own.append(f'dy="{r.choice([".3em", 4, -5])}"')
+            inside += f"{r.choice([' ', chr(10) + '    '])}<tspan {' '.join(own)}>{self.some()}</tspan> {self.some()}"
+        return f"<text {' '.join(said)}>\n    {inside}\n</text>\n"
+
+    def file(self):
+        return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 400" font-family="Liberation Sans">\n{"".join(self.text() for _ in range(self.random.randint(1, 4)))}</svg>\n'
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
     for seed in range(300):
         (folder / f"random-{seed:03}.svg").write_text(Maker(seed).file(), "utf-8")
+    for seed in range(100):
+        (folder / f"words-{seed:03}.svg").write_text(Words(seed).file(), "utf-8")
     (folder / "known.txt").write_text("".join(f"random-{seed:03}.svg\t{why}\n" for seed, why in KNOWN.items()), "utf-8")

@@ -271,6 +271,10 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
                 case Shape.Label label:
                     Draw(label, sheet, around);
                     break;
+                case Shape.Words words:
+                    foreach (var one in WordPlaces.Of(words, around, shaper, sheet.Canvas, sheet.ToCanvas)) Write(one.Shape, one.Line, one.Left, one.Baseline, sheet);
+                    sheet.Whole.HasLabels = true;
+                    break;
                 case Shape.Signs signs:
                     if (Ready(signs.Colour) is null) break;
                     effort.Add(signs.Glyphs.Count);

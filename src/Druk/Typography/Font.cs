@@ -54,6 +54,7 @@ public sealed class Font
         if (_compact is null && _loca.Length < (GlyphCount + 1) * (_longOffsets ? 4 : 2)) throw new DamagedFontException("The font has too few glyph positions.");
 
         CapHeight = Ascender * 7 / 10;
+        SmallHeight = Ascender / 2;
         if (_tables.TryGetValue("OS/2", out var os2) && os2.Length >= 78)
         {
             var rights = os2.U16(8);
@@ -64,6 +65,7 @@ public sealed class Font
             IsBold = (selection & 32) != 0;
             if ((selection & 128) != 0 || Ascender == 0 && Descender == 0) (Ascender, Descender, LineGap) = (os2.S16(68), os2.S16(70), os2.S16(72));
             if (os2.U16(0) >= 2 && os2.Length >= 90 && os2.S16(88) > 0) CapHeight = os2.S16(88);
+            if (os2.U16(0) >= 2 && os2.Length >= 90 && os2.S16(86) > 0) SmallHeight = os2.S16(86);
         }
         if (Ascender - Descender <= 0) throw new DamagedFontException("The font has no height.");
         (UnderlinePosition, UnderlineThickness) = (-UnitsPerEm / 10, UnitsPerEm / 20);
@@ -260,6 +262,10 @@ public sealed class Font
     internal int Descender { get; }
     internal int LineGap { get; }
     internal int CapHeight { get; }
+
+    /// <summary>How high a small letter such as x is.</summary>
+    internal int SmallHeight { get; }
+
     internal int UnderlinePosition { get; }
     internal int UnderlineThickness { get; }
     internal double ItalicAngle { get; }

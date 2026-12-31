@@ -46,10 +46,15 @@ public sealed record Drawing : Block
 
     /// <summary>
     /// Reads an SVG file that may be anything, for example one uploaded by a user. Druk draws shapes, paths, groups, <c>use</c> and <c>symbol</c>, clipping,
-    /// linear and radial gradients, opacity, and styles that name an element, a class or an id. It does not draw text, pictures, filters, masks, patterns and
-    /// markers, and nothing in it moves: a file with any of them is refused, unless there is a list for what is left out. Nothing is ever fetched. A pixel of
-    /// the file is 0.75 of a point, as on a web page.
+    /// linear and radial gradients, opacity, words, and styles that name an element, a class or an id. It does not draw pictures, filters, masks, patterns and
+    /// markers, words along a path, turned one by one, with an outline or painted with a gradient, and nothing in it moves: a file with any of them is refused, unless
+    /// there is a list for what is left out. Nothing is ever fetched. A pixel of the file is 0.75 of a point, as on a web page.
     /// </summary>
+    /// <remarks>
+    /// Words are set in the font of the text around the drawing, bold and italic where the file says so. The names of fonts in the file are passed over, because
+    /// Druk uses only fonts it was given. In another font words are longer or shorter than their author saw them. Words that would leave the drawing are made smaller,
+    /// down to a half, and past that the document is refused.
+    /// </remarks>
     /// <param name="file">The file, of at most 16 MB, with at most 100,000 elements and a million pieces of paths.</param>
     /// <param name="drawing">The drawing, if it can be used.</param>
     /// <param name="problem">What is wrong with it, if it cannot.</param>

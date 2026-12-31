@@ -17,8 +17,14 @@ internal sealed class SvgNode(string name, SvgNode? parent)
 
     public List<SvgNode> Children { get; } = [];
 
-    /// <summary>What a style sheet says; other text is not kept.</summary>
+    /// <summary>What a style sheet says.</summary>
     public StringBuilder? Text { get; init; }
+
+    /// <summary>Whether what is written in it is seen.</summary>
+    public bool HasWords { get; } = name == "text" || parent is { HasWords: true };
+
+    /// <summary>Some of what is written in an element with words, as a child without a name of its own.</summary>
+    public string? Words { get; init; }
 
     /// <summary>The outline of a path, read once however many times the path is used.</summary>
     public IReadOnlyList<Shape.Step>? Steps { get; set; }
@@ -84,6 +90,7 @@ internal static class SvgFile
                     while (reader.MoveToNextAttribute())
                         if (reader.NamespaceURI.Length == 0) node.Attributes[reader.LocalName] = reader.Value;
                         else if (reader.NamespaceURI == LinkSpace && reader.LocalName == "href") node.Attributes.TryAdd("href", reader.Value);
+                        else if (reader.Name == "xml:space") node.Attributes["xml:space"] = reader.Value;
                     here?.Children.Add(node);
                     root ??= node;
                     if (name is "script" or "animate" or "animateTransform" or "animateMotion" or "animateColor" or "set" or "handler" or "listener" or "discard") gaps.Add(node.ToString());
@@ -95,8 +102,11 @@ internal static class SvgFile
                     here = here!.Parent;
                     depth--;
                     break;
-                case XmlNodeType.Text or XmlNodeType.CDATA:
+                case XmlNodeType.Text or XmlNodeType.CDATA or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace:
                     here?.Text?.Append(reader.Value);
+                    if (here is not { HasWords: true }) break;
+                    if (++count > MostElements) throw new WrongSvgException("The SVG file has over 100,000 elements.");
+                    here.Children.Add(new("#text", here) { Words = reader.Value });
                     break;
             }
         }
