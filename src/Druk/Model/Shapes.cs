@@ -166,6 +166,12 @@ public abstract record Shape
 
         /// <summary>Only what lies inside this figure is seen. Its places are counted as those of the shapes in the group; how it is painted does not matter.</summary>
         public Figure? Clip { get; init; }
+
+        /// <summary>How its colours mix with those under it, as a PDF calls it. Only emoji need it.</summary>
+        internal string? Blend { get; init; }
+
+        /// <summary>Nothing mixes, and what is in the group does not mix with anything outside it either.</summary>
+        internal const string Apart = "Normal";
     }
 
     /// <summary>What any of these figures covers, which one outline cannot always say. Only SVG files need it, and only to cut something to it.</summary>

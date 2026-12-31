@@ -75,13 +75,79 @@ internal sealed class FontUse(Font font, int index)
             if (glyphs[i] == 0) glyphs = glyphs[..i];
         }
         if (glyphs.Length < 2 || font.Shapes.Ligature(glyphs) is not var (glyph, count) || glyph >= font.GlyphCount) return null;
-        var letters = text[..count].ToString();
+        return (Joined(text[..count].ToString(), glyph), count);
+    }
+
+    /// <summary>The number of a glyph that stands for several characters.</summary>
+    private ushort Joined(string letters, ushort glyph)
+    {
         var known = _ligatures.IndexOf(letters);
         var key = -1 - (known < 0 ? _ligatures.Count : known);
         if (known < 0) _ligatures.Add(letters);
         // The same letters may have another ligature among small capitals, so what counts is the glyph too.
-        for (var i = 0; i < _characters.Count && known >= 0; i++) if (_characters[i] == key && _glyphs[i] == glyph) return ((ushort)(i + 1), count);
-        return (Number(key, glyph), count);
+        for (var i = 0; i < _characters.Count && known >= 0; i++) if (_characters[i] == key && _glyphs[i] == glyph) return (ushort)(i + 1);
+        return Number(key, glyph);
+    }
+
+    /// <summary>A glyph in colours: the drawing, and how far its corner lies from the pen and from the line, in units of the font.</summary>
+    internal sealed record Emblem(Form Form, double Left, double Top);
+
+    private Dictionary<(ushort Slot, Colour? Text), Emblem?>? _emblems; // with a colour only those that take on that of the text
+    private ColourGlyphs? _colours;
+
+    /// <summary>A character as a drawing, if it has been made one.</summary>
+    public Emblem? InColours(ushort slot, Colour text) =>
+        _emblems is not null && (_emblems.TryGetValue((slot, null), out var known) || _emblems.TryGetValue((slot, text), out known)) ? known : null;
+
+    /// <summary>Makes a drawing of a character if the font has colours for it.</summary>
+    public void Colour(ushort slot, Colour text, Func<Drawing, Form> make)
+    {
+        _emblems ??= [];
+        if (_emblems.ContainsKey((slot, null)) || _emblems.ContainsKey((slot, text))) return;
+        var found = (_colours ??= font.ReadColours()).Draw(Glyph(slot), text);
+        _emblems[(slot, found is { UsesText: true } ? text : null)] = found is var (drawing, left, top, _) ? new(make(drawing), left, top) : null;
+    }
+
+    /// <summary>
+    /// The number of a glyph that several characters at the beginning of a text make together, such as a family, or of one with the sign after it that asks for its
+    /// picture. With it goes how many characters it takes.
+    /// </summary>
+    public (ushort Slot, int Count)? Sequence(ReadOnlySpan<char> text)
+    {
+        const int AsPicture = 0xFE0F;
+        Span<ushort> glyphs = stackalloc ushort[Substitution.Longest], others = stackalloc ushort[Substitution.Longest];
+        Span<int> ends = stackalloc int[Substitution.Longest], otherEnds = stackalloc int[Substitution.Longest]; // in the text
+        Span<int> runes = stackalloc int[Substitution.Longest], otherRunes = stackalloc int[Substitution.Longest];
+        int count = 0, otherCount = 0, at = 0, seen = 0;
+        var asked = false;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            at += rune.Utf16SequenceLength;
+            seen++;
+            var glyph = font.Glyph(rune.Value);
+            if (rune.Value == AsPicture)
+            {
+                asked |= seen == 2;
+                if (otherCount > 0) (otherEnds[otherCount - 1], otherRunes[otherCount - 1]) = (at, seen); // most fonts leave it out of what they join
+            }
+            else
+            {
+                if (glyph == 0 || otherCount == others.Length) break;
+                (others[otherCount], otherEnds[otherCount], otherRunes[otherCount]) = (glyph, at, seen);
+                otherCount++;
+            }
+            if (seen == 1 && !font.Sequences.Begins(glyph) && !(text.Length > at && text[at] == AsPicture)) return null;
+            if (glyph == 0 || count == glyphs.Length || count + 1 != seen) continue;
+            (glyphs[count], ends[count], runes[count]) = (glyph, at, seen);
+            count++;
+        }
+        if (otherCount == 0) return null;
+        var found = count > 1 ? font.Sequences.Ligature(glyphs[..count]) : null;
+        var other = otherCount > 1 ? font.Sequences.Ligature(others[..otherCount]) : null;
+        var (joined, end, taken) = found is var (one, some) && (other is not var (_, more) || runes[some - 1] >= otherRunes[more - 1]) ? (one, ends[some - 1], runes[some - 1])
+            : other is var (two, many) ? (two, otherEnds[many - 1], otherRunes[many - 1])
+            : asked ? (others[0], otherEnds[0], otherRunes[0]) : default;
+        return taken == 0 || joined >= font.GlyphCount ? null : (Joined(text[..end].ToString(), joined), taken);
     }
 
     /// <summary>The number of the hyphen that divides a word, or 0. For those who hear the text it is a soft one, which says that the word goes on.</summary>
@@ -130,7 +196,8 @@ internal sealed class FontUse(Font font, int index)
     public void Write(PdfFile file, int number)
     {
         double Scale(double units) => units * 1000 / font.UnitsPerEm;
-        var program = font.Subset(_glyphs);
+        HashSet<ushort>? drawn = _emblems is null ? null : [.. _emblems.Where(one => one.Value is not null).Select(one => one.Key.Slot)];
+        var program = font.Subset(_glyphs, drawn is null ? null : index => drawn.Contains((ushort)(index + 1)));
         // Six letters in front of the name mark a part of a font. They come from what the part holds.
         var hash = System.Security.Cryptography.SHA256.HashData(program);
         var name = string.Concat(hash.Take(6).Select(value => (char)('A' + value % 26))) + "+" + font.Name;

@@ -50,6 +50,21 @@ public class RefusalTests
         Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(link)).Refuse());
     }
 
+    [Theory]
+    [InlineData("שלום")] // Liberation Sans has these letters, and they would stand in the wrong order
+    [InlineData("سلام")]
+    [InlineData("नमस्ते")]
+    [InlineData("สวัสดี")]
+    [InlineData("\uFE8D")]
+    public void Scripts_that_would_come_out_wrong_are_refused(string text)
+    {
+        Assert.Equal(PdfRejection.UnknownScript, Document($"So: {text}").Refuse());
+        Assert.NotEmpty(Document($"So: {text}").Print(new() { Replacement = new('?') }).Replaced);
+    }
+
+    [Fact]
+    public void Scripts_beside_them_are_not() => Assert.Equal(["Łódź Київ Αθήνα ﬁ ẞ №"], Document("Łódź Київ Αθήνα ﬁ ẞ №").Read().Lines(1));
+
     [Fact]
     public void Two_blocks_with_one_name_are_refused() => Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph("a") { Id = "x" }, new Paragraph("b") { Id = "x" }).Refuse());
 

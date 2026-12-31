@@ -78,6 +78,7 @@ internal sealed partial class Resources
     // Only for documents with drawings: the forms, and where the fonts of the labels are in the file.
     private Dictionary<Form, int>? _drawings;
     private Dictionary<FontUse, int>? _written;
+    private Dictionary<Form, int>? _writtenForms;
     private Dictionary<string, int>? _shadings;
 
     /// <summary>The number of a drawing on the pages, for <c>/D1 Do</c>. Only those that are asked for go into the file.</summary>
@@ -94,9 +95,12 @@ internal sealed partial class Resources
         return _shadings[key] = number;
     }
 
+    /// <summary>The number of a drawing in the file, which holds it once.</summary>
+    public int Write(PdfFile file, Form form) => (_writtenForms ??= []).TryGetValue(form, out var number) ? number : _writtenForms[form] = form.Write(file, _written ?? [], this);
+
     private void WriteDrawings(PdfFile file, System.Text.StringBuilder text)
     {
-        foreach (var (form, index) in _drawings ?? []) text.Append("/D").Append(index).Append(' ').Append(form.Write(file, _written ?? [], this)).Append(" 0 R ");
+        foreach (var (form, index) in _drawings ?? []) text.Append("/D").Append(index).Append(' ').Append(Write(file, form)).Append(" 0 R ");
     }
 }
 

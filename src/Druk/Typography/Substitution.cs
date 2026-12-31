@@ -12,17 +12,18 @@ internal sealed class Substitution
     private readonly SortedSet<int>[] _lookups = [.. Tags.Select(_ => new SortedSet<int>())]; // of every feature
     private readonly Dictionary<int, Dictionary<ushort, ushort>> _singles = []; // of every lookup
     private readonly List<Dictionary<ushort, List<(ushort[] After, ushort Glyph)>>> _ligatures = []; // of every lookup in their order, by the first letter
+    private readonly int _longest = 8; // the most letters in a ligature
     private int _steps;
 
     /// <param name="gsub">The table.</param>
     /// <param name="at">Which of the fonts of a variable font it is.</param>
     public Substitution(FontTable gsub, Variation? at = null) : this(gsub, at, Tags) { }
 
-    private Substitution(FontTable gsub, Variation? at, uint[] tags)
+    private Substitution(FontTable gsub, Variation? at, uint[] tags, int longest = 8)
     {
         if (gsub.Length < 10) return;
+        _longest = longest;
         var others = at?.Features(gsub) ?? [];
-        if (tags != Tags && others.Count == 0) return;
         var scripts = gsub.From(gsub.U16(4));
         for (var i = 0; i < scripts.U16(0); i++)
         {
@@ -56,16 +57,27 @@ internal sealed class Substitution
     /// </summary>
     public static Dictionary<ushort, ushort>? Always(FontTable gsub, Variation at)
     {
+        if (gsub.Length < 10 || at.Features(gsub).Count == 0) return null;
         var all = new Substitution(gsub, at, [0, 0x7276726E, 0x72636C74]); // rvrn and rclt, after the place of the ligatures
         var always = new Dictionary<ushort, ushort>();
         foreach (var lookup in all._lookups.SelectMany(lookups => lookups).Distinct().Order())
         {
             if (!all._singles.TryGetValue(lookup, out var found)) continue;
-            foreach (var (from, to) in always) if (found.TryGetValue(to, out var next)) always[from] = next;
+            foreach (var (from, to) in always)
+            {
+                all.Step();
+                if (found.TryGetValue(to, out var next)) always[from] = next;
+            }
             foreach (var (from, to) in found) always.TryAdd(from, to);
         }
         return always.Count > 0 ? always : null;
     }
+
+    /// <summary>Glyphs that several characters make together whether asked or not, such as a family or a flag among emoji.</summary>
+    public static Substitution Sequences(FontTable gsub) => new(gsub, null, [0x63636D70], Longest); // ccmp
+
+    /// <summary>The most characters in one of <see cref="Sequences"/>. Two people kissing, each with a colour of skin, are ten.</summary>
+    public const int Longest = 16;
 
     /// <summary>Whether the font has any shapes for one feature.</summary>
     public bool Has(FontFeatures feature)
@@ -159,7 +171,7 @@ internal sealed class Substitution
             {
                 Step();
                 var ligature = set.From(set.U16(2 + 2 * i));
-                if (ligature.U16(2) is not (> 1 and <= 8 and var count)) continue;
+                if (ligature.U16(2) is not (> 1 and var count) || count > _longest) continue;
                 var rest = new ushort[count - 1];
                 for (var j = 0; j < rest.Length; j++) rest[j] = ligature.U16(4 + 2 * j);
                 if (!joined.TryGetValue(glyph, out var known)) joined[glyph] = known = [];

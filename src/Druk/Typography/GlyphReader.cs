@@ -116,6 +116,7 @@ internal sealed class GlyphReader(Font font)
             Simple(data, contours);
             return;
         }
+        var whole = _dots.Count; // points are counted from the start of this glyph, also when it is a part of another
         for (var at = 10; ;)
         {
             int flags = data.U16(at), part = data.U16(at + 2), first, second;
@@ -147,6 +148,7 @@ internal sealed class GlyphReader(Font font)
             for (var i = start; i < _dots.Count; i++) _dots[i] = _dots[i] with { X = _dots[i].X * a + _dots[i].Y * c, Y = _dots[i].X * b + _dots[i].Y * d };
             if (!places) // a point of the part goes where a point of what is there already lies
             {
+                first += whole;
                 if (first >= start || start + second >= _dots.Count) throw Damaged();
                 (x, y) = (_dots[first].X - _dots[start + second].X, _dots[first].Y - _dots[start + second].Y);
             }

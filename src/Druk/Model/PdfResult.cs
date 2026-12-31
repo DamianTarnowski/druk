@@ -115,6 +115,9 @@ public enum PdfRejection
     /// <summary>The <see cref="PdfOptions.Password"/> is empty, too long or hard to type, or the kind of PDF does not allow one.</summary>
     WrongPassword,
 
+    /// <summary>The text has letters that Druk cannot set, whatever font there is: they run from right to left, as in Hebrew, or change beside one another, as in Arabic and Hindi.</summary>
+    UnknownScript,
+
     /// <summary>Something is missing that people who cannot see the page need: a title, a language or what a picture shows. Only when the file is to be <see cref="PdfOptions.Accessible"/>.</summary>
     NotAccessible,
 }

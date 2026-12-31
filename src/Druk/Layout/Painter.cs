@@ -126,6 +126,35 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
     /// <summary>One run of glyphs in one line. The place of each is worked out in full, so rounding in the file never adds up along the line.</summary>
     public void Glyphs(FontUse font, double size, Colour colour, double x, double baseline, ReadOnlySpan<Glyph> glyphs, double perSpace)
     {
+        if (!font.Font.IsColoured) Letters(font, size, colour, x, baseline, glyphs, perSpace);
+        else Emblems(font, size, colour, x, baseline, glyphs, perSpace);
+    }
+
+    /// <summary>A run in which some glyphs are drawings. Their characters are there as well, not to be seen, but to be found, copied and read aloud.</summary>
+    private void Emblems(FontUse font, double size, Colour colour, double x, double baseline, ReadOnlySpan<Glyph> glyphs, double perSpace)
+    {
+        for (int from = 0, to; from < glyphs.Length; from = to)
+        {
+            double start = x, scale = size / font.Font.UnitsPerEm;
+            var drawn = Emblem(glyphs[from]) is not null;
+            for (to = from; to < glyphs.Length && Emblem(glyphs[to]) is not null == drawn; to++) x += Step(glyphs[to]);
+            Letters(font, size, colour, start, baseline, glyphs[from..to], perSpace, seen: !drawn);
+            for (var i = from; drawn && i < to; start += Step(glyphs[i]), i++)
+            {
+                if (Emblem(glyphs[i]) is not { Form: { Operations.Length: > 0 } form } emblem) continue;
+                Transparent |= form.Transparent;
+                Opacity(1);
+                _ops.Text("q ").Matrix(new Transform(scale, 0, 0, -scale, start + emblem.Left * scale, pageHeight - baseline + emblem.Top * scale)).Text(" cm /D").Int(resources.Drawing(form)).Text(" Do Q\n");
+            }
+        }
+
+        FontUse.Emblem? Emblem(in Glyph glyph) => glyph.Slot == 0 ? null : font.InColours(glyph.Slot, colour);
+
+        double Step(in Glyph glyph) => glyph.Advance + glyph.Kern + (glyph.Kind is GlyphKind.Space or GlyphKind.Held ? perSpace : 0);
+    }
+
+    private void Letters(FontUse font, double size, Colour colour, double x, double baseline, ReadOnlySpan<Glyph> glyphs, double perSpace, bool seen = true)
+    {
         var any = false;
         foreach (ref readonly var glyph in glyphs) any |= glyph.Slot != 0;
         if (!any) return;
@@ -136,7 +165,7 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
             _ops.Text("/F").Int(font.Index).Byte((byte)' ').Number(size).Text(" Tf\n");
             _state = _state with { Font = font, Size = size };
         }
-        _ops.Text("BT ").Number(x).Byte((byte)' ').Number(pageHeight - baseline).Text(" Td [<");
+        _ops.Text(seen ? "BT " : "BT 3 Tr ").Number(x).Byte((byte)' ').Number(pageHeight - baseline).Text(" Td [<");
         double wanted = 0, pen = 0;
         var together = 0;
         foreach (ref readonly var glyph in glyphs)
@@ -157,7 +186,7 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
             pen += font.Width(glyph.Slot) * size / 1000;
             wanted += glyph.Advance + glyph.Kern + (glyph.Kind is GlyphKind.Space or GlyphKind.Held ? perSpace : 0);
         }
-        _ops.Text(">] TJ ET\n");
+        _ops.Text(seen ? ">] TJ ET\n" : ">] TJ 0 Tr ET\n");
     }
 
     /// <summary>A filled rectangle: something to look nice, unless it is a line under text or through it.</summary>

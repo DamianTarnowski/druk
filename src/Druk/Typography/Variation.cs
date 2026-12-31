@@ -8,6 +8,7 @@ namespace Druk.Typography;
 internal sealed class Variation
 {
     private const int MostAxes = 64; // the richest fonts there are have some fifteen
+    private const int MostRegions = 4096; // that one number may depend on; such a font has some twenty
 
     private readonly double[] _place; // on every axis from -1 to 1, and 0 where the font is as it was drawn
     private readonly Store? _store;
@@ -99,7 +100,7 @@ internal sealed class Variation
         var changes = new List<(string, int)>();
         if (mvar.Length < 12 || mvar.U16(10) == 0) return changes;
         var store = new Store(mvar.From(mvar.U16(10)), _place);
-        if (mvar.U16(6) < 8) throw new DamagedFontException("The font has a damaged table of varying measures.");
+        if (mvar.U16(6) < 8 || mvar.U16(8) > 1000) throw new DamagedFontException("The font has a damaged table of varying measures."); // there are some forty kinds
         for (var i = 0; i < mvar.U16(8); i++)
         {
             var record = mvar.From(12 + i * mvar.U16(6));
@@ -127,6 +128,7 @@ internal sealed class Variation
 
         bool Holds(FontTable conditions)
         {
+            if (conditions.U16(0) > MostAxes) throw new DamagedFontException("The font has far too many conditions.");
             for (var i = 0; i < conditions.U16(0); i++)
             {
                 var condition = conditions.From(conditions.Size(2 + 4 * i));
@@ -139,7 +141,8 @@ internal sealed class Variation
         }
     }
 
-    public static int Round(double value) => (int)Math.Floor(value + 0.5);
+    /// <summary>To the nearest whole unit. No letter is a million of them wide, and what is held to that never overflows later.</summary>
+    public static int Round(double value) => (int)Math.Floor(Math.Clamp(value, -1_000_000, 1_000_000) + 0.5);
 
     /// <summary>How much a change that is drawn for one place counts here, from 0 to 1.</summary>
     private static double Share(double here, double from, double peak, double to)
@@ -181,7 +184,7 @@ internal sealed class Variation
             var data = _table.From(start);
             int words = data.U16(2) & 0x7FFF, count = data.U16(4);
             if (inner >= data.U16(0)) return 0;
-            if (words > count) throw new DamagedFontException("The font has damaged variations.");
+            if (words > count || count > MostRegions) throw new DamagedFontException("The font has damaged variations.");
             int large = (data.U16(2) & 0x8000) != 0 ? 4 : 2, small = large / 2;
             var row = data.From((int)Math.Min(int.MaxValue / 2, 6 + 2L * count + (long)inner * (words * large + (count - words) * small)));
             double sum = 0;
@@ -241,6 +244,7 @@ internal sealed class Variation
             _oldY.AsSpan(points, 4).Clear();
             _dx.AsSpan(0, points + 4).Clear();
             _dy.AsSpan(0, points + 4).Clear();
+            Work(points); // many glyphs may be one place in the file
             Vary(glyph, points, contours > 0 ? old : default, contours);
             int start = Round(_oldX[points] + _dx[points]), end = Round(_oldX[points + 1] + _dx[points + 1]);
             if (contours > 0) Simple(output, old, contours, points);
@@ -333,7 +337,7 @@ internal sealed class Variation
             {
                 if (one == other) return first == second ? first : 0;
                 if (one > other) (one, other, first, second) = (other, one, second, first);
-                return here <= one ? first : here >= other ? second : first + (second - first) * (here - one) / (other - one);
+                return here <= one ? first : here >= other ? second : first + (second - first) * ((double)here - one) / ((double)other - one);
             }
         }
 

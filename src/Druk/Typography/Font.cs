@@ -18,7 +18,7 @@ public sealed class Font
     private readonly CompactFont? _compact; // outlines of an .otf; those of a .ttf are in the two tables above
     private readonly Kerning _kerning;
     private readonly Dictionary<ushort, ushort>? _always; // glyphs that others stand for at this place of a variable font
-    private Substitution? _shapes; // two threads may both make it, and it comes out the same
+    private Substitution? _shapes, _sequences; // two threads may both make one, and it comes out the same
     private readonly Variation? _at;
     private readonly string? _family;
     private readonly bool _longOffsets, _wideMap;
@@ -77,7 +77,9 @@ public sealed class Font
         (_cmap, _wideMap) = ReadMap();
         _kerning = new(_tables.GetValueOrDefault("GPOS"), _tables.GetValueOrDefault("kern"), at);
         if (_tables.TryGetValue("fvar", out var fvar)) Axes = Array.AsReadOnly(Variation.Axes(fvar, Called));
+        IsColoured = _tables.ContainsKey("COLR") && _tables.ContainsKey("CPAL");
         if (at is not null) _always = Substitution.Always(_tables.GetValueOrDefault("GSUB"), at);
+        if (_always is not null && _always.Values.Any(glyph => glyph >= GlyphCount)) throw new DamagedFontException("The font asks for a glyph it does not have.");
         if (_compact is null)
             for (var glyph = 0; glyph < GlyphCount; glyph++) GlyphData((ushort)glyph); // every outline has to lie inside the file
     }
@@ -150,6 +152,7 @@ public sealed class Font
         BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(50), 1);
         var hhea = Copy("hhea", 36);
         BinaryPrimitives.WriteUInt16BigEndian(hhea.AsSpan(34), (ushort)GlyphCount);
+        foreach (var (tag, place) in new[] { ("hasc", 4), ("hdsc", 6), ("hlgp", 8) }) Change(hhea, place, tag); // the measures of a line are in two tables
         if (tables.TryGetValue("OS/2", out var old) && old.Length >= 78)
         {
             var os2 = Copy("OS/2", 0);
@@ -234,6 +237,15 @@ public sealed class Font
 
         static string Clean(string text) => string.Concat(text.Where(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_').Take(63)) is { Length: > 0 } clean ? clean : "Font";
     }
+
+    /// <summary>Whether some glyphs have colours of their own.</summary>
+    internal bool IsColoured { get; }
+
+    /// <summary>Those colours. What is read once is kept in it, so every document has its own.</summary>
+    internal ColourGlyphs ReadColours() => new(this, _tables["COLR"], _tables["CPAL"]);
+
+    /// <summary>Glyphs that several characters make together. Asked for only in a font with colours.</summary>
+    internal Substitution Sequences => _sequences ??= Substitution.Sequences(_tables.GetValueOrDefault("GSUB"));
 
     /// <summary>Whether the outlines are PostScript ones, which a PDF holds in another way.</summary>
     internal bool IsCompact => _compact is not null;
@@ -453,7 +465,7 @@ public sealed class Font
     /// A font with only these glyphs, numbered in this order after the empty box that every font starts with. Hinting stays out: it is more than half of
     /// many fonts and matters only on screens with large pixels. Tables a PDF reader does not look at stay out as well; of an .otf only the outlines are left.
     /// </summary>
-    internal byte[] Subset(IReadOnlyList<ushort> glyphs)
+    internal byte[] Subset(IReadOnlyList<ushort> glyphs, Func<int, bool>? isDrawing = null)
     {
         var order = new List<ushort>(glyphs.Count + 16) { 0 };
         order.AddRange(glyphs);
@@ -465,7 +477,8 @@ public sealed class Font
         var offsets = new List<int> { 0 };
         for (var i = 0; i < order.Count; i++) // grows while it runs, as composed glyphs bring in their parts
         {
-            WriteOutline(glyf, GlyphData(order[i]), order, parts);
+            if (IsDrawing(i)) WriteFrame(glyf, Advance(order[i]));
+            else WriteOutline(glyf, GlyphData(order[i]), order, parts);
             while (glyf.Length % 4 != 0) glyf.Byte(0);
             if (glyf.Length > MostBytes) throw new DamagedFontException("The outlines of the font take over 64 MB."); // many characters may share one glyph
             offsets.Add(glyf.Length);
@@ -476,8 +489,7 @@ public sealed class Font
         var loca = new ByteWriter(count * 4 + 4);
         foreach (var offset in offsets) _ = longOffsets ? loca.U32((uint)offset) : loca.U16(offset / 2);
         var hmtx = new ByteWriter(count * 4);
-        foreach (var glyph in order)
-            hmtx.U16(Advance(glyph)).U16(_hmtx.U16(glyph < _metrics ? 4 * glyph + 2 : 4 * _metrics + 2 * (glyph - _metrics)));
+        for (var i = 0; i < order.Count; i++) hmtx.U16(Advance(order[i])).U16((ushort)(IsDrawing(i) ? 0 : Bearing(order[i])));
         var head = Table("head").Slice(0, 54).ToArray();
         head.AsSpan(8, 4).Clear();
         BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(50), (short)(longOffsets ? 1 : 0));
@@ -488,6 +500,18 @@ public sealed class Font
         if (maxp.Length >= 32) maxp.AsSpan(16, 12).Clear(); // room for the hinting that is no longer there
 
         return Assemble([("glyf", glyf.ToArray()), ("head", head), ("hhea", hhea), ("hmtx", hmtx.ToArray()), ("loca", loca.ToArray()), ("maxp", maxp)]);
+
+        bool IsDrawing(int place) => isDrawing is not null && place > 0 && place <= glyphs.Count && isDrawing(place - 1);
+    }
+
+    /// <summary>A plain box in place of a letter that is there only to be found and copied. PDFium passes over letters that have no outline.</summary>
+    private void WriteFrame(ByteWriter output, int width)
+    {
+        const byte OnLine = 0x01;
+        short right = (short)Math.Min(width, short.MaxValue), bottom = (short)Math.Clamp(Descender, short.MinValue / 2, short.MaxValue / 2), top = (short)Math.Clamp(Ascender, short.MinValue / 2, short.MaxValue / 2);
+        output.U16(1).U16(0).U16((ushort)bottom).U16((ushort)right).U16((ushort)top).U16(3).U16(0).Byte(OnLine).Byte(OnLine).Byte(OnLine).Byte(OnLine)
+            .U16(0).U16(0).U16((ushort)right).U16(0)
+            .U16((ushort)bottom).U16((ushort)(top - bottom)).U16(0).U16((ushort)(bottom - top));
     }
 
     private void WriteOutline(ByteWriter output, ReadOnlySpan<byte> data, List<ushort> order, Dictionary<ushort, ushort> parts)

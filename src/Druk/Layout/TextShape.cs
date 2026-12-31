@@ -483,6 +483,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private readonly List<Piece> _pieces = [];
     private readonly Dictionary<(FontFamily, bool, bool), FontUse[]> _fonts = [];
     private bool[] _held = [], _words = [];
+    private Func<Drawing, Form>? _drawn; // makes emoji
     private readonly (TextStyle Look, Run Run)[] _lastRuns = new (TextStyle, Run)[16];
     private readonly Run[]?[] _only = new Run[]?[16];
 
@@ -576,6 +577,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             var features = Plainly ? FontFeatures.None : look.Features ?? FontFeatures.None;
             var ligatures = (features & FontFeatures.Ligatures) != 0 && look.LetterSpacing == 0 && !leads;
             var (offset, skip) = (place, 0); // of the piece in all the text; how many more characters are in the last ligature
+            var pictures = Array.Find(fonts, static use => use.Font.IsColoured);
             foreach (var rune in text.EnumerateRunes())
             {
                 var here = place;
@@ -588,8 +590,17 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 if (!words.IsEmpty && words[here] && !unbroken && glyphs.Count > 0 && glyphs[^1].Kind == GlyphKind.Visible) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.SoftHyphen, 0, 0, Seam: true));
                 if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF or (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF)) continue; // say nothing in the scripts Druk sets, or ask for another shape of the character before
                 var holds = held[here] || unbroken;
-                var (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD, features);
-                if (ligatures && kind == GlyphKind.Visible && slot != 0 && font.Ligature(Together(text.AsSpan(here - offset), words.IsEmpty ? default : words[here..]), features) is var (joined, count)) (slot, skip) = (joined, count - 1);
+                FontUse font;
+                ushort slot;
+                GlyphKind kind;
+                // A digit may begin a key with that digit on it, and nothing else before 0xA9 begins a picture.
+                if (pictures is not null && rune.Value is '#' or '*' or (>= '0' and <= '9') or >= 0xA9 && pictures!.Sequence(text.AsSpan(here - offset)) is var (picture, characters)) (font, slot, kind, skip) = (pictures, picture, GlyphKind.Visible, characters - 1);
+                else
+                {
+                    (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD, features);
+                    if (ligatures && kind == GlyphKind.Visible && slot != 0 && font.Ligature(Together(text.AsSpan(here - offset), words.IsEmpty ? default : words[here..]), features) is var (joined, count)) (slot, skip) = (joined, count - 1);
+                }
+                if (font.Font.IsColoured && slot != 0 && !Plainly) font.Colour(slot, look.Colour!.Value, _drawn ??= drawing => new Sketcher(this, effort, new()).Make(drawing, style));
                 if (unbroken && kind is GlyphKind.MayBreak or GlyphKind.SoftHyphen) continue;
                 if (font != current || changed)
                 {
@@ -861,7 +872,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             _ => Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator ? GlyphKind.Space : GlyphKind.Visible,
         };
         // Some fonts have an empty glyph for these, but nobody means to print one.
-        if (!half && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value, features) is var slot and not 0) return (use, slot, kind);
+        var strange = !half && !Lenient && Scripts.NeedMore(rune.Value);
+        if (!half && !strange && !Rune.IsControl(rune) && rune.Value != 0xFFFE) foreach (var use in fonts) if (use.Slot(rune.Value, features) is var slot and not 0) return (use, slot, kind);
         if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.SpaceSeparator && first.Font.Glyph(' ') is var space and not 0) return (first, first.Slot(rune.Value, space), kind);
         if (Lenient) return (first, 0, kind);
         if (options.Replacement is { } replacement && !Rune.IsControl(replacement))
@@ -869,6 +881,8 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             Replaced.Add(rune);
             foreach (var use in fonts) if (use.Slot(replacement.Value) is var slot and not 0) return (use, slot, GlyphKind.Visible);
         }
+        if (strange)
+            throw new RefusedException(PdfRejection.UnknownScript, $"Druk cannot set the character U+{rune.Value:X4} ({rune}). Its script runs from right to left, or its letters change beside one another. Show such text as a picture with a {nameof(Image.Description)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
         if (half) throw new RefusedException(PdfRejection.MissingCharacter, $"The text has half of a character in it: one of two UTF-16 surrogates. Mend the text, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
         throw new RefusedException(PdfRejection.MissingCharacter,
             $"No font has the character U+{rune.Value:X4}{(Rune.IsControl(rune) ? "" : $" ({rune})")}. Add a typeface that has it to {nameof(Document)}.{nameof(Document.Fallback)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");

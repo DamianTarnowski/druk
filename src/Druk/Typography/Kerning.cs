@@ -25,7 +25,7 @@ internal sealed class Kerning
         if (gpos.Length >= 10)
         {
             _gpos = gpos;
-            _lookups = ReadLookups(gpos);
+            _lookups = ReadLookups(gpos, at?.Features(gpos) ?? []);
         }
         if (_lookups.Any(script => script.Length > 0) || kern.Length < 4 || kern.U16(0) != 0) return;
         var place = 4;
@@ -86,7 +86,9 @@ internal sealed class Kerning
         return null;
     }
 
-    private static int[][][] ReadLookups(FontTable gpos)
+    /// <param name="gpos">The table.</param>
+    /// <param name="others">Features that are others at this place of a variable font.</param>
+    private static int[][][] ReadLookups(FontTable gpos, Dictionary<int, FontTable> others)
     {
         const uint Default = 0x44464C54, Latin = 0x6C61746E, Cyrillic = 0x6379726C, Greek = 0x6772656B; // DFLT, latn, cyrl, grek
         var known = new Dictionary<int, int[]>(); // scripts mostly share their lookups
@@ -120,9 +122,10 @@ internal sealed class Kerning
             for (var j = 0; j < language.U16(4); j++)
             {
                 Step();
-                var record = 2 + 6 * language.U16(6 + 2 * j);
+                var number = language.U16(6 + 2 * j);
+                var record = 2 + 6 * number;
                 if (features.U32(record) != 0x6B65726E) continue; // kern
-                var feature = features.From(features.U16(record + 4));
+                var feature = others.TryGetValue(number, out var other) ? other : features.From(features.U16(record + 4));
                 for (var k = 0; k < feature.U16(2); k++)
                 {
                     Step();
@@ -146,11 +149,12 @@ internal sealed class Kerning
             var found = new List<int>();
             for (var i = 0; i < lookup.U16(4); i++)
             {
+                Step();
                 var place = start + lookup.U16(6 + 2 * i);
                 if (kind == 9) // the subtable lies too far away for a short offset
                 {
                     if (gpos.U16(place + 2) != 2) continue;
-                    place = checked(place + gpos.From(place).Size(4));
+                    place += gpos.From(place).Size(4); // which lies inside the table
                 }
                 if (place >= gpos.Length) continue;
                 if (++subtables > MostSubtables) throw new DamagedFontException("The font has far too many kerning tables.");

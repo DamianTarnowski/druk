@@ -193,6 +193,13 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
 
         private static Transform Own(Paint paint) => paint switch { Paint.Linear line => line.Transform, Paint.Radial circle => circle.Transform, _ => Transform.None };
 
+        /// <summary>Mixes the colours of what comes next with those under it, until the state is restored.</summary>
+        public void Blend(string mode)
+        {
+            whole.Transparent = true;
+            Ops.Text("/B").Int(form.Blend(mode)).Text(" gs\n");
+        }
+
         /// <summary>Lets nothing through but where this form is white, until the state is restored.</summary>
         public void Cover(Form white)
         {
@@ -260,7 +267,8 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         var steps = several is null && group.Clip is { } clip ? Steps(clip) : null;
         if (group.Shapes.Count == 0 || opacity == 0 || steps is { Count: 0 }) return;
 
-        var apart = opacity < 1 || several is not null || sheet.Saved >= MostSaved;
+        var together = opacity < 1 || several is not null || group.Blend is not null;
+        var apart = together || sheet.Saved >= MostSaved;
         if (!apart && steps is null && transform == Transform.None)
         {
             Draw(group.Shapes, nameof(Shape.Group.Shapes), sheet, around, depth + 1);
@@ -278,9 +286,10 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         {
             // It is as large as the canvas, seen from where the group is.
             var box = sheet.Canvas.Under(sheet.ToCanvas.Back());
-            var part = new Form(box, opacity < 1 || several is not null);
+            var part = new Form(box, together);
             Draw(group.Shapes, nameof(Shape.Group.Shapes), new(part, sheet.Whole, sheet.Canvas, sheet.ToCanvas) { Numbers = shaper.Resources }, around, depth + 1);
             sheet.Opacity(opacity);
+            if (group.Blend is { } mode and not Shape.Group.Apart) sheet.Blend(mode);
             if (several is not null) sheet.Cover(White(several, box, sheet));
             sheet.Ops.Text("/X").Int(sheet.Form.Part(part)).Text(" Do\n");
         }
@@ -450,6 +459,13 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         shape.Draw(new Painter(shaper.Resources, 0, sheet.Ops), line, Align.Left, 0, -line.Above, line.Width);
         sheet.Restore();
         sheet.Whole.HasLabels = true;
+        foreach (var glyph in shape.Glyphs)
+        {
+            var run = shape.Runs[glyph.Run];
+            if (!run.Font.Font.IsColoured || glyph.Slot == 0 || run.Font.InColours(glyph.Slot, run.Colour) is not { Form: { Operations.Length: > 0 } emblem }) continue;
+            sheet.Form.Uses(emblem);
+            sheet.Whole.Transparent |= emblem.Transparent;
+        }
         foreach (var one in shape.Runs)
         {
             sheet.Form.Uses(one.Font);

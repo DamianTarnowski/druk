@@ -18,7 +18,8 @@ internal sealed class Form(Vector.Bounds box, bool together)
 
     private readonly List<FontUse> _fonts = [];
     private readonly List<double> _opacities = [];
-    private readonly List<Form> _parts = [], _covers = [];
+    private readonly List<Form> _parts = [], _covers = [], _drawings = [];
+    private readonly List<string> _blends = [];
     private readonly Dictionary<(Paint Paint, Transform Transform), int> _gradients = [];
     private readonly Dictionary<(Paint Paint, Transform Transform, Vector.Bounds Box), int> _masks = [];
 
@@ -30,6 +31,19 @@ internal sealed class Form(Vector.Bounds box, bool together)
     public void Uses(double opacity)
     {
         if (!_opacities.Contains(opacity)) _opacities.Add(opacity);
+    }
+
+    /// <summary>Another drawing in this one, by its number in the document. Only words with emoji in them have one.</summary>
+    public void Uses(Form drawing)
+    {
+        if (!_drawings.Contains(drawing)) _drawings.Add(drawing);
+    }
+
+    /// <summary>The number of a way to mix colours, for <c>/B1 gs</c>.</summary>
+    public int Blend(string mode)
+    {
+        if (!_blends.Contains(mode)) _blends.Add(mode);
+        return _blends.IndexOf(mode) + 1;
     }
 
     /// <summary>The number of a part, for <c>/X1 Do</c>.</summary>
@@ -59,7 +73,7 @@ internal sealed class Form(Vector.Bounds box, bool together)
             foreach (var use in _fonts) text.Append("/F").Append(use.Index).Append(' ').Append(fonts[use]).Append(" 0 R ");
             text.Append(">> ");
         }
-        if (_opacities.Count + _masks.Count + _covers.Count > 0)
+        if (_opacities.Count + _masks.Count + _covers.Count + _blends.Count > 0)
         {
             text.Append("/ExtGState <<");
             foreach (var opacity in _opacities) text.Append("/G").Append(resources.Opacity(opacity)).Append(' ').Append(Resources.State(opacity)).Append(' ');
@@ -69,6 +83,7 @@ internal sealed class Form(Vector.Bounds box, bool together)
                 var mask = file.AddStream($"/Type /XObject /Subtype /Form /BBox {Box(area)} /Group <</S /Transparency /CS /DeviceGray>> /Resources <</Shading <</S1 {shading} 0 R>>>>", new ByteWriter(64).Matrix(transform).Text(" cm /S1 sh\n").Written);
                 text.Append("/M").Append(index).Append(" <</SMask <</Type /Mask /S /Luminosity /G ").Append(mask).Append(" 0 R>>>> ");
             }
+            for (var i = 0; i < _blends.Count; i++) text.Append("/B").Append(i + 1).Append(" <</BM /").Append(_blends[i]).Append(">> ");
             for (var i = 0; i < _covers.Count; i++) text.Append("/C").Append(i + 1).Append(" <</SMask <</Type /Mask /S /Luminosity /G ").Append(_covers[i].Write(file, fonts, resources)).Append(" 0 R>>>> ");
             text.Append(">> ");
         }
@@ -82,10 +97,11 @@ internal sealed class Form(Vector.Bounds box, bool together)
             }
             text.Append(">> ");
         }
-        if (_parts.Count > 0)
+        if (_parts.Count + _drawings.Count > 0)
         {
             text.Append("/XObject <<");
             for (var i = 0; i < _parts.Count; i++) text.Append("/X").Append(i + 1).Append(' ').Append(_parts[i].Write(file, fonts, resources)).Append(" 0 R ");
+            foreach (var drawing in _drawings) text.Append("/D").Append(resources.Drawing(drawing)).Append(' ').Append(resources.Write(file, drawing)).Append(" 0 R ");
             text.Append(">> ");
         }
         return file.AddStream($"/Type /XObject /Subtype /Form /BBox {Box(box)}{(together ? " /Group <</S /Transparency /CS /DeviceRGB>>" : "")} {text}>>", Operations.Written);

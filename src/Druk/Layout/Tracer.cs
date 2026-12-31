@@ -11,6 +11,9 @@ namespace Druk.Layout;
 internal sealed class Tracer(Shaper shaper, Effort effort)
 {
     private readonly Dictionary<Font, GlyphReader> _fonts = [];
+    private readonly Dictionary<Font, ColourGlyphs> _colours = [];
+
+    private static readonly TextStyle Nothing = new();
 
     // Only a shaper that is lenient lets these happen.
 
@@ -56,6 +59,8 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
                     effort.Add(steps.Count);
                     if (steps.Count > 0) layers.Add(new Layer.Ink(steps, figure.EvenOdd, fill, pen));
                     break;
+                case Shape.Group { Blend: not (null or Shape.Group.Apart) }:
+                    break; // only the shades of flags, which a small picture does without
                 case Shape.Group group:
                     var clip = group.Clip switch
                     {
@@ -92,15 +97,22 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
             if (!_fonts.TryGetValue(font, out var reader)) _fonts[font] = reader = new(font);
             double start = left, scale = run.Size / font.UnitsPerEm, foot = baseline - run.Rise;
             var steps = new List<Step>();
+            if (font.IsColoured && !_colours.ContainsKey(font)) _colours[font] = font.ReadColours();
             for (to = from; to < glyphs.Length && glyphs[to].Run == glyphs[from].Run; to++)
             {
                 ref readonly var glyph = ref glyphs[to];
                 if (glyph.Slot != 0)
                 {
-                    var outline = reader.Outline(run.Font.Glyph(glyph.Slot));
-                    effort.Add(1 + outline.Length / 4);
-                    var place = new Transform(scale, 0, 0, -scale, left, foot);
-                    foreach (var step in outline) steps.Add(place.Of(step));
+                    var number = run.Font.Glyph(glyph.Slot);
+                    if (font.IsColoured && _colours[font].Draw(number, run.Colour) is var (picture, before, above, _))
+                        layers.Add(new Layer.Group(Trace(picture.Shapes, Nothing), new(scale, 0, 0, scale, left + before * scale, foot - above * scale), 1, null));
+                    else
+                    {
+                        var outline = reader.Outline(number);
+                        effort.Add(1 + outline.Length / 4);
+                        var place = new Transform(scale, 0, 0, -scale, left, foot);
+                        foreach (var step in outline) steps.Add(place.Of(step));
+                    }
                 }
                 else Misses |= glyph.Kind == GlyphKind.Visible;
                 left += glyph.Advance + glyph.Kern;
