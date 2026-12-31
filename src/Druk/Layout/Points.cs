@@ -72,7 +72,10 @@ internal sealed partial class Chapters
         for (var i = start; i < path.Count; i++)
         {
             var one = path[i].Heading is { } number ? new Cited(path[i], "", Whole(number.TrimEnd('.', ' ')), "") : Point(path[i], asked.Id, i == path.Count - 1);
-            if (pieces.Count > 0 && (one.Before + one.Number) is not (['.' or '(' or '-' or '/', ..])) one = one with { Before = " " + one.Before };
+            // Where points are counted as 2.1 and 2.2, the number of the section is there already.
+            var (so, now) = (Join(pieces), one.Before + one.Number + one.After);
+            if (so.Length > 0 && now.Length > so.Length && now.StartsWith(so, StringComparison.Ordinal) && !char.IsLetterOrDigit(now[so.Length])) pieces.Clear();
+            if (pieces.Count > 0 && now is not ['.' or '(' or '-' or '/', ..]) one = one with { Before = " " + one.Before };
             pieces.Add(one);
         }
         said = pieces;

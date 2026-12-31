@@ -28,13 +28,17 @@ public class AnswerTests
     private static string Text(string json) => string.Join('\n', new PrintedFile(Read(json).Document.Print().Bytes).Lines(1));
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void The_schema_keeps_to_what_every_strict_mode_takes(bool edits)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void The_schema_keeps_to_what_every_strict_mode_takes(bool edits, bool clauses)
     {
         string[] known = ["type", "description", "properties", "items", "required", "additionalProperties", "enum", "anyOf"];
         var (properties, unions, deepest) = (0, 0, 0);
-        var schema = edits ? JsonNode.Parse(DocumentJson.EditSchema)! : Schema;
+        var look = Look with { Clauses = clauses ? ClauseLook.English : null };
+        var schema = JsonNode.Parse(edits ? DocumentJson.EditSchemaFor(look) : DocumentJson.SchemaFor(look))!;
+        Assert.Equal(!clauses, schema.ToJsonString() == JsonNode.Parse(edits ? DocumentJson.EditSchema : DocumentJson.Schema)!.ToJsonString());
         Walk(schema, 1);
         Assert.InRange(properties, 40, 5000);
         Assert.InRange(unions, 1, 16); // the most that some take
@@ -489,12 +493,13 @@ public class AnswerTests
     }
 
     /// <summary>An answer made by the schema and nothing else, with a little sense where the schema has none: as many cells as columns, and references to what is there.</summary>
-    internal static JsonNode Any(Random random)
+    internal static JsonNode Any(Random random, DocumentLook? look = null)
     {
+        var asked = look is null ? Schema : JsonNode.Parse(DocumentJson.SchemaFor(look))!;
         string[] words = ["zażółć", "gęślą", "**bold words**", "*slanted*", "`code`", "[here](https://example.com/a?b=1&c=2)", "2026.", "a_b_c", "5 * 3", "Ελλάδα", "x < y", "nieprawdopodobnie", "—", "100%", "C:\\temp", "\"so\"", "(see)", "end."];
         string Say(int most) => string.Join(random.Next(12) == 0 ? "\n" : " ", Enumerable.Range(0, random.Next(1, most)).Select(_ => words[random.Next(words.Length)]));
         string[] ids = [.. Enumerable.Range(0, random.Next(4)).Select(i => $"n{i}")], sources = [.. Enumerable.Range(0, random.Next(4)).Select(i => $"s{i}")];
-        var root = Make(Schema, "").AsObject();
+        var root = Make(asked, "").AsObject();
         root["title"] = "Title " + random.Next();
         root["language"] = new[] { "pl", "en-GB", "de", "fr-CA", "ja" }[random.Next(5)];
         root["date"] = random.Next(2) == 0 ? "" : "2026-0" + random.Next(1, 10);
@@ -521,7 +526,7 @@ public class AnswerTests
                     if ((string?)made["type"] == "table") Fill(made);
                     if ((string?)made["type"] == "chart") Draw(made);
                     if ((string?)made["type"] == "code") made["text"] = string.Join('\n', Enumerable.Range(0, random.Next(1, 9)).Select(_ => new string(' ', random.Next(3) * 4) + Say(9))) + "\n```\n}";
-                    if ((string?)made["type"] == "list") for (int i = 0, level = 0; i < made["items"]!.AsArray().Count; i++) made["items"]![i]!["level"] = level = random.Next(1, Math.Min(3, level + 1) + 1);
+                    if ((string?)made["type"] is "list" or "clauses") for (int i = 0, level = 0; i < made["items"]!.AsArray().Count; i++) made["items"]![i]!["level"] = level = random.Next(1, Math.Min(3, level + 1) + 1);
                     return made;
                 case "array": return new JsonArray([.. Enumerable.Range(0, name == "blocks" ? random.Next(1, 14) : random.Next(1, 5)).Select(_ => Make(schema["items"]!, name))]);
                 case "integer": return random.Next(1, 4);

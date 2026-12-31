@@ -17,10 +17,10 @@ public static class Agreement
             "Dłużnik zapłaci należność w trzech ratach, na rachunek bankowy Wierzyciela wskazany na fakturach.",
             "Za dzień zapłaty uważa się dzień uznania rachunku Wierzyciela.",
             "Wierzyciel może przenieść wierzytelność na osobę trzecią bez zgody Dłużnika.",
-            "Opóźnienie w zapłacie którejkolwiek raty o więcej niż 7 dni powoduje, że cała pozostała należność staje się natychmiast wymagalna.",
+            new Paragraph("Opóźnienie w zapłacie którejkolwiek raty o więcej niż 7 dni powoduje, że cała pozostała należność staje się natychmiast wymagalna.") { Id = "opoznienie" },
         ],
         [("I", new DateOnly(2027, 1, 15), 16_200), ("II", new DateOnly(2027, 2, 15), 16_200), ("III", new DateOnly(2027, 3, 15), 16_200)],
-        "Wierzyciel zrzeka się odsetek w całości, jeżeli wszystkie raty zostaną zapłacone w terminie.",
+        Interest,
         "Spory rozstrzyga sąd właściwy dla siedziby Wierzyciela.");
 
     public static Document Second() => Write(
@@ -31,14 +31,17 @@ public static class Agreement
             new Paragraph("Opóźnienie w zapłacie którejkolwiek raty o więcej niż ", new Text("30 dni", new()
             {
                 Comment = new("Proponowaliśmy 7 dni. Do rozważenia 14 dni jako kompromis.") { Author = "Anna Przykładowa", Time = Sent.AddHours(3) },
-            }), " powoduje, że cała pozostała należność staje się natychmiast wymagalna.") { Align = Align.Justify },
+            }), " powoduje, że cała pozostała należność staje się natychmiast wymagalna.") { Id = "opoznienie" },
             "Dłużnik może spłacić całość wcześniej i nie ponosi z tego tytułu żadnych kosztów.",
         ],
         [("I", new DateOnly(2027, 1, 29), 11_250), ("II", new DateOnly(2027, 2, 15), 11_250), ("III", new DateOnly(2027, 3, 15), 11_250), ("IV", new DateOnly(2027, 4, 15), 11_250)],
-        "Wierzyciel zrzeka się odsetek w całości, jeżeli wszystkie raty zostaną zapłacone w terminie.",
+        Interest,
         "Spory rozstrzyga sąd właściwy dla siedziby Dłużnika.");
 
-    private static Document Write(string debt, Block[] terms, (string Name, DateOnly Day, decimal Sum)[] parts, string interest, string court) => new()
+    /// <summary>The number of the clause it speaks of is not the same in the two versions, and nobody has to think of that.</summary>
+    private static IReadOnlyList<Inline> Interest => ["Wierzyciel zrzeka się odsetek w całości, jeżeli wszystkie raty zostaną zapłacone w terminie. Nie dotyczy to przypadku opisanego w ", new NumberOf("opoznienie"), "."];
+
+    private static Document Write(string debt, Block[] terms, (string Name, DateOnly Day, decimal Sum)[] parts, IReadOnlyList<Inline> interest, string court) => new()
     {
         Font = Liberation.Serif,
         Title = "Ugoda w sprawie zapłaty",
@@ -62,7 +65,7 @@ public static class Agreement
             new Heading(2, "Uznanie długu"),
             Text(debt),
             new Heading(2, "Zasady spłaty") { Id = "splata" },
-            new List([.. terms.Select(term => term is Paragraph { Align: null } one ? Text([.. one.Content]) : term)]) { Marker = List.Numbers, Gap = 5, Indent = 20 },
+            new List([.. terms.Select(term => term is Paragraph one ? one with { Align = Align.Justify } : term)]) { Marker = List.Numbers, Reference = "ust. {0}", Gap = 5, Indent = 20 },
             new Table(new(Width.Auto, Align.Centre), new(Width.Share()), new(Width.Auto, Align.Right))
             {
                 Header = [new("Rata", "Termin płatności", "Kwota")],

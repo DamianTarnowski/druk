@@ -106,6 +106,8 @@ public class ChapterTests
         Block[] clauses = [new Heading(1, "Rent"), Points(".{0}", List.Numbers, "a", new Column("b", Points("({0})", List.Letters, point)))];
         Assert.Equal("1.2(a)", See(Of("x", NumberPath.Whole), clauses));
         Assert.Equal("(a)", See(Of("x", NumberPath.Own), clauses));
+        Assert.Equal("1.2(a)", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), Points(null, n => $"1.{n}", "a", new Column("b", Points("({0})", List.Letters, point)))));
+        Assert.Equal("1 12", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), new List(point) { Marker = List.Numbers, Start = 12 }));
         Assert.Equal("ust. 1", See(Of("x"), new Heading(1, "Rent"), new Heading(1, "Annex") { Numbered = false }, Points("ust. {0}", List.Numbers, point)));
         Assert.Equal("1 ust. 1", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), new Heading(2, "Smaller") { Numbered = false }, Points("ust. {0}", List.Numbers, point)));
     }

@@ -15,7 +15,9 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
 {
     private const int MostText = 20_000_000, MostBlocks = 10_000, MostCells = 500_000, MostColumns = 50, MostTogether = 16;
 
-    private static readonly string[] Kinds = ["heading", "paragraph", "list", "table", "facts", "callout", "quote", "code", "chart", "qr", "signatures", "page_break", "sources"];
+    private static readonly string[] Usual = ["heading", "paragraph", "list", "table", "facts", "callout", "quote", "code", "chart", "qr", "signatures", "page_break", "sources"];
+
+    private string[] Kinds => look.Clauses is null ? Usual : [.. Usual, "clauses"];
 
     private readonly Findings _findings = new();
     private readonly Places _places = new();
@@ -141,6 +143,8 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
                     else places[id] = place[..^3];
                 }
 
+        if (look.Clauses is not null) Find(blocks);
+
         Begin(title, fields);
         foreach (var (block, path) in blocks)
         {
@@ -254,7 +258,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         var made = Blanked(said, path);
         // Marks such as * and _ have divided it, so it is no blank, and nobody would ever fill it in.
         if (text.Contains("{{", StringComparison.Ordinal) && Missing().IsMatch(Letters(made))) _findings.Wrong(path, "Write the name of what is missing in plain words between {{ and }}, without Markdown.");
-        return Referred(Boxed(made));
+        return Referred(Boxed(Numbered(made, path)));
 
         string Letters(IReadOnlyList<Inline> words) => string.Concat(words.Select(one => one is Link link ? Letters(link.Content) : one is Text { Value: var value } letters && !IsCode(letters) ? value : ""));
     }
@@ -461,9 +465,10 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         _places.Add(where, path);
         Block? block = kind switch
         {
-            "heading" => Heading(Own("level", "text"), where),
+            "heading" => Heading(look.Clauses is null ? Own("level", "text") : Own("id", "level", "unnumbered", "text"), where),
             "paragraph" => Paragraph(Own("text"), where),
             "list" => List(Own("style", "items"), where),
+            "clauses" when look.Clauses is not null => Clauses(Own("items"), where),
             "table" => Table(Own("title", "columns", "rows", "total_label"), where),
             "facts" => Facts(Own("items"), where),
             "callout" => Callout(Own("tone", "title", "text"), where),
@@ -489,9 +494,9 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
     private Heading? Heading(Fields? fields, string where)
     {
         if (fields is null) return null;
-        var words = Words(fields.Needed("text"), fields.Path + ".text");
+        var heading = Section(fields, new(fields.Whole("level", 1, 1, 5) + 1)); // the title is the first level
         _places.Add(where, fields.Path + ".text");
-        return new Heading(fields.Whole("level", 1, 1, 5) + 1, words); // the title is the first level
+        return heading with { Content = Words(fields.Needed("text"), fields.Path + ".text") };
     }
 
     private Block? Paragraph(Fields? fields, string where)
@@ -537,8 +542,15 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
             if (items.Count == 0 ? level > 1 : level > items[^1].Level + 1) _findings.Wrong(path + ".level", items.Count == 0 ? "The first point of a list has the level 1." : $"A point of level {level} has to stand under one of level {level - 1}.");
             items.Add((level, Paragraphs(one.Needed("text"), path + ".text"), path + ".text"));
         }
+        // Numbers and letters take turns, so that nobody has to ask which 1. is meant.
+        return items.Count == 0 ? null : Nested(items, where, level => style == "bullets" ? level % 2 == 1 ? Dot : Dash : style == "numbers" == (level % 2 == 1) ? Druk.List.Numbers : Druk.List.Letters);
+    }
+
+    /// <summary>Makes a list with lists in it of items that say how deep they are.</summary>
+    private List Nested(List<(int Level, Block Block, string Path)> items, string where, Func<int, Func<int, string>> marker)
+    {
         var at = 0;
-        return items.Count == 0 ? null : Level(1, where);
+        return Level(1, where);
 
         List Level(int level, string place)
         {
@@ -555,9 +567,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
                 }
                 points.Add(new Column(block, Level(level + 1, here + ".Blocks[1]")) { Gap = 3 });
             }
-            // Numbers and letters take turns, so that nobody has to ask which 1. is meant.
-            Func<int, string> marker = style == "bullets" ? level % 2 == 1 ? Dot : Dash : style == "numbers" == (level % 2 == 1) ? Druk.List.Numbers : Druk.List.Letters;
-            return new List([.. points]) { Marker = marker, Indent = _size * 1.5, Gap = _size * 0.35 };
+            return new List([.. points]) { Marker = marker(level), Indent = _size * 1.5, Gap = _size * 0.35 };
         }
     }
 
@@ -1151,6 +1161,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
                 new() { Size = _size * 2.1, Bold = true, Colour = look.Accent, LineHeight = 1.05 }, new() { Size = _size * 1.45, Bold = true, Colour = look.Accent }, new() { Size = _size * 1.2, Bold = true, Colour = look.Accent }, new() { Bold = true },
             ],
             HeadingSpaces = [new(0), new(_size), new(_size * 0.6), new(_size * 0.3)],
+            HeadingNumbers = look.Clauses is { } clauses ? ["", clauses.Format] : [],
             Gap = _size * 0.75,
             Page = page.Footer is not null ? page : page with
             {

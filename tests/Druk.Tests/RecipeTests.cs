@@ -308,9 +308,9 @@ public partial class RecipeTests
             [
                 new Paragraph(new Text("Contract of sale", new() { Size = 18, Bold = true })) { Align = Align.Centre },
                 new Heading(1, "Goods"),
-                new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters })) { Marker = number => $"1.{number}" },
+                new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters }) { Id = "check" }) { Marker = number => $"1.{number}" },
                 new Heading(1, "Payment"),
-                new List("The buyer pays within 14 days.") { Marker = number => $"2.{number}" },
+                new List(new Paragraph("The buyer pays within 14 days after the check of clause ", new NumberOf("check"), ".")) { Marker = number => $"2.{number}" }, // 1.2; for "§ 1 ust. 2" see List.Reference
                 new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
             ],
         };

@@ -47,6 +47,7 @@ using static Druk.Units; // Mm, Cm, Inches
 | a picture | `new Image(Picture.Load(bytes)) { Width = 200, Description = "…" }` |
 | codes | `new QrCode("…") { Size = 90 }`, `new Barcode("…", BarcodeKind.Ean13)` |
 | a fixed number of labels or cards on a sheet | rows of frames with `MinHeight`, which is the height of the page without its margins and gaps, divided by the rows. What needs more becomes higher, so see whether `Done.Pages` is what you want |
+| "see section 2.3", "§ 3 ust. 2" | `new NumberOf("id")` with the `Id` of a heading or of a point of a list. `List.Reference = "ust. {0}"` says what a point is called |
 | a place to be filled in later | `new Blank("date")` in a paragraph, `document.Blanks()`, `document.Fill(values)` |
 | what changed between two versions | `newer.ChangesSince(older)`: a `Document` with both and a list of `Changes` |
 | a remark on some text | `TextStyle.Comment`; a colour behind the letters is `TextStyle.Highlight` |
@@ -255,9 +256,9 @@ var contract = new Document
     [
         new Paragraph(new Text("Contract of sale", new() { Size = 18, Bold = true })) { Align = Align.Centre },
         new Heading(1, "Goods"),
-        new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters })) { Marker = number => $"1.{number}" },
+        new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters }) { Id = "check" }) { Marker = number => $"1.{number}" },
         new Heading(1, "Payment"),
-        new List("The buyer pays within 14 days.") { Marker = number => $"2.{number}" },
+        new List(new Paragraph("The buyer pays within 14 days after the check of clause ", new NumberOf("check"), ".")) { Marker = number => $"2.{number}" }, // 1.2; for "§ 1 ust. 2" see List.Reference
         new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
     ],
 };
@@ -495,10 +496,11 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `LineCap`: Flat; Round; Square
 - `LineJoin`: Miter; Round; Bevel
 - `Link : Inline`: Link(string target, params Inline[] content); Inline[] Content { get; }; TextStyle? Style; static bool IsAddress(string? text); string Target { get; }
-- `List : Block`: List(params Block[] items); Func<int, string>? Marker; Block[] Items { get; }; TextStyle? Style; double Gap; double Indent; int Start; static string Letters(int number); static string Numbers(int number)
+- `List : Block`: List(params Block[] items); Func<int, string>? Marker; Block[] Items { get; }; TextStyle? Style; double Gap; double Indent; int Start; static string Letters(int number); static string Numbers(int number); string? Reference
 - `MarkupStyles`: TextStyle Blank; TextStyle Comment; TextStyle Deleted; TextStyle Inserted
 - `MultiColumn : Block`: MultiColumn(int count, params Block[] blocks); Block[] Blocks { get; }; Line? Line; TextStyle? Style; double ColumnGap; double Gap; int Count
-- `NumberOf : Inline`: NumberOf(string Id, TextStyle? Style = default); TextStyle? Style; string Id
+- `NumberOf : Inline`: NumberOf(string Id, TextStyle? Style = default); NumberPath Path; TextStyle? Style; string Id
+- `NumberPath`: FromHere; Whole; Own
 - `NumberStyle`: Arabic; LowerRoman; UpperRoman; LowerLetter; UpperLetter
 - `PageBreak : Block`: PageBreak(PageSetup? Page = default); PageSetup? Page; PageSide? Side
 - `PageCount : Inline`: PageCount(TextStyle? Style = default); TextStyle? Style

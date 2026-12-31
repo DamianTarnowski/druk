@@ -343,6 +343,7 @@ sealed class Druk.List : Block, IEquatable<Block>
   new(params IReadOnlyList<Block> items)
   static string Letters(int number)
   static string Numbers(int number)
+  string? Reference { get; init; }
 
 sealed class Druk.MarkupStyles
   TextStyle Blank { get; init; }
@@ -361,9 +362,15 @@ sealed class Druk.MultiColumn : Block, IEquatable<Block>
   new(int count, params IReadOnlyList<Block> blocks)
 
 sealed class Druk.NumberOf : Inline, IEquatable<Inline>
+  NumberPath Path { get; init; }
   TextStyle? Style { get; init; }
   new(string Id, TextStyle? Style = default)
   string Id { get; init; }
+
+enum Druk.NumberPath
+  FromHere = 0
+  Whole = 1
+  Own = 2
 
 enum Druk.NumberStyle
   Arabic = 0
@@ -801,6 +808,20 @@ static class Druk.AINotice
   static Block For(Document document)
   static string Words(DocumentOrigin origin, string? language, string? system = default)
 
+sealed class Druk.ClauseLevel
+  Func<int?, int, string> Marker { get; init; }
+  new(Func<int, string> marker, string? reference = default)
+  new(Func<int?, int, string> Marker, string? Reference = default)
+  string? Reference { get; init; }
+
+sealed class Druk.ClauseLook
+  IReadOnlyList<ClauseLevel> Levels { get; init; }
+  NumberPath Path { get; init; }
+  new(string Heading, params IReadOnlyList<ClauseLevel> Levels)
+  static ClauseLook English { get; }
+  static ClauseLook Polish { get; }
+  string Heading { get; init; }
+
 sealed class Druk.DocumentCitation
   DocumentSource Source { get; init; }
   new(string Path, DocumentSource Source)
@@ -810,9 +831,11 @@ static class Druk.DocumentJson
   static DocumentJsonResult Edit(string json, string edits, DocumentLook look)
   static DocumentJsonResult Read(string json, DocumentLook look)
   static string EditSchema { get; }
+  static string EditSchemaFor(DocumentLook look)
   static string Instructions(DocumentLook look)
   static string Numbered(string json)
   static string Schema { get; }
+  static string SchemaFor(DocumentLook look)
 
 abstract class Druk.DocumentJsonResult
 
@@ -833,6 +856,7 @@ sealed class Druk.DocumentJsonResult.Rejected : DocumentJsonResult, IEquatable<D
 
 sealed class Druk.DocumentLook
   Block? Logo { get; init; }
+  ClauseLook? Clauses { get; init; }
   Colour Accent { get; init; }
   DocumentOrigin Origin { get; init; }
   IReadOnlyList<DocumentSource> Sources { get; init; }

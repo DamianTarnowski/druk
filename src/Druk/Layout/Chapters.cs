@@ -237,7 +237,8 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
         _ => number.ToString(CultureInfo.InvariantCulture),
     };
 
-    private static string Write(int number, char kind) => (number, kind) switch
+    /// <summary>A number as a format asks for it: 1, I, i, A or a.</summary>
+    public static string Write(int number, char kind) => (number, kind) switch
     {
         ( > 0 and < 4000, 'I') => Roman(number),
         ( > 0 and < 4000, 'i') => Roman(number).ToLowerInvariant(),

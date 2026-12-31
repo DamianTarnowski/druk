@@ -66,6 +66,17 @@ if (DocumentJson.Read(json, look) is DocumentJsonResult.Done before && DocumentJ
 
 Words in one place, rows of a table, whole blocks, the title or a note can be changed. Words that stand in the block twice, rows that are not there or two changes of one thing are problems, as everywhere else: then none of the changes is made, and `Message` tells the model why.
 
+## Contracts
+
+A model that numbers clauses itself gets the references wrong as soon as one is added. So let it give them names:
+
+```csharp
+var look = new DocumentLook { Font = Liberation.Serif, Clauses = ClauseLook.Polish }; // or ClauseLook.English, or one of your own
+string answer = await Ask("Write the lease.\n" + DocumentJson.SchemaFor(look));
+```
+
+The answer has clauses such as `{ "id": "late_payment", "level": 1, "text": "…" }`, and where a text speaks of one it says `[[late_payment]]`. Druk counts and writes "§ 3 ust. 2", only "ust. 2" in the same section, or "3.2(a)" the English way. The reference can be clicked, in Word it is a field, and after a change with `DocumentJson.EditSchemaFor(look)` all numbers are right again. A name that nobody has, or a clause under a heading without a number, is a problem for the model to mend.
+
 ## Only the sources you gave
 
 Set `DocumentLook.Sources`, and the model can refer to those and to no others. The list in the document has your titles and addresses, not what the model remembers of them:

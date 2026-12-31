@@ -12,6 +12,14 @@ public static class DocumentJson
     /// </summary>
     public static string Schema => AI.Schema.Text;
 
+    /// <summary>The schema for a look that asks for more than the usual one: with <see cref="DocumentLook.Clauses"/>, it has numbered clauses and names to refer to them. Without them it is <see cref="Schema"/>.</summary>
+    /// <param name="look">The same as for <see cref="Read"/>.</param>
+    public static string SchemaFor(DocumentLook look)
+    {
+        ArgumentNullException.ThrowIfNull(look);
+        return look.Clauses is { } clauses ? AI.Schema.With(Schema, clauses, look.Font) : Schema;
+    }
+
     /// <summary>
     /// Reads an answer. It is lenient where nothing can be misunderstood: JSON between words or fences, a number written as text or the other way round, fields that are left
     /// out because they are empty. Whatever would change or lose what the model said is a problem instead, such as a field nobody knows, a link that leads nowhere or 1,234, which is
@@ -32,6 +40,14 @@ public static class DocumentJson
     /// rest stays as it is, letter by letter. That takes less time and money than the whole document once more, and nothing is lost on the way.
     /// </summary>
     public static string EditSchema => AI.Schema.Edits;
+
+    /// <summary>The schema of changes for a look that asks for more than the usual one, as <see cref="SchemaFor"/> is that of the whole document.</summary>
+    /// <param name="look">The same as for <see cref="Edit"/>.</param>
+    public static string EditSchemaFor(DocumentLook look)
+    {
+        ArgumentNullException.ThrowIfNull(look);
+        return look.Clauses is { } clauses ? AI.Schema.With(EditSchema, clauses, look.Font) : EditSchema;
+    }
 
     /// <summary>The JSON of a document for a model that is to change it: every block has its number, as <c>block</c>, and every row of a table too, as <c>row</c>.</summary>
     /// <param name="json">The document, as <see cref="DocumentJsonResult.Done.Json"/> has it.</param>
@@ -131,6 +147,13 @@ public sealed record DocumentLook
     /// an empty list allows no blanks.
     /// </summary>
     public IReadOnlyList<string>? Blanks { get; init => field = value is null ? null : [.. value]; }
+
+    /// <summary>
+    /// How sections and clauses are counted, for contracts, terms and statutes: <see cref="ClauseLook.Polish"/>, <see cref="ClauseLook.English"/> or one of your own. The model
+    /// then writes clauses with names and refers to them as <c>[[payment]]</c>, and the numbers are right whatever is put in or taken out later. Give it
+    /// <see cref="DocumentJson.SchemaFor"/> instead of <see cref="DocumentJson.Schema"/>. Null, as it is unless set, gives headings no numbers.
+    /// </summary>
+    public ClauseLook? Clauses { get; init; }
 
     /// <summary>The typeface. It needs a bold, an italic and a bold italic font, because a model may ask for them.</summary>
     public required FontFamily Font { get; init; }

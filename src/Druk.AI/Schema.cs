@@ -10,6 +10,76 @@ internal static class Schema
     /// </summary>
     public const string Text = Head + Blocks + Tail;
 
+    /// <summary>A schema with clauses, which only contracts and the like need. For everything else they would be one more way to go wrong.</summary>
+    public static string With(string schema, ClauseLook clauses, FontFamily font)
+    {
+        var (far, near) = AnswerReader.Example(clauses, font);
+        var marks = clauses.Levels.Select((_, level) => string.Join(' ', Enumerable.Range(1, 3).Select(clauses.Marker(level + 1, 1)))).ToArray();
+        var called = (near == far ? $"such as {far}" : $"such as {far}, or {near} in the same section").Replace('\u00A0', ' ');
+        // "§ 3 ust. 2" says what it is, and "3(b)" does not.
+        var word = far.Length > 0 && (char.IsAsciiDigit(far[0]) || far[0] == '(') ? "Write only the word for it before, as in clause [[id]], and no number yourself: it changes" : "Write no such words and numbers yourself: they change";
+        const string Heading = """
+                "type": { "type": "string", "enum": ["heading"] },
+                "level": { "type": "integer", "description": "1 for a chapter, 2 for a section in it, 3 for a part of a section." },
+                "text": { "type": "string" }
+              },
+              "required": ["type", "level", "text"],
+              "additionalProperties": false
+            },
+        """;
+        var other = """
+                "type": { "type": "string", "enum": ["heading"] },
+                "id": { "type": "string", "description": "A short name, such as payment, by which texts refer to this section as [[payment]]. No two headings or clauses have the same. Empty when no text refers to it." },
+                "level": { "type": "integer", "description": "1 for a section, 2 for a part of one. The program numbers those of level 1 as {{SECTIONS}}: do not write the number." },
+                "unnumbered": { "type": "boolean", "description": "true for a heading of level 1 that is no section and gets no number, such as that of an annex. Texts say its name in words and not as [[id]]. Otherwise false." },
+                "text": { "type": "string" }
+              },
+              "required": ["type", "id", "level", "unnumbered", "text"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "description": "The provisions of a contract, of terms or of a statute, each a clause with a number. The program counts them: {{LEVELS}}. It goes on counting after a table or another block, and begins anew under the next heading of level 1.",
+              "properties": {
+                "type": { "type": "string", "enum": ["clauses"] },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string", "description": "A short name, such as late_payment, by which texts refer to this clause as [[late_payment]]. No two headings or clauses have the same. Empty when no text refers to it." },
+                      "level": { "type": "integer", "description": "1 for a clause, 2 for a point under the last clause of level 1, and so on, down to {{DEEPEST}}. The first one of a block has the level 1." },
+                      "text": { "type": "string", "description": "Without its number." }
+                    },
+                    "required": ["id", "level", "text"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["type", "items"],
+              "additionalProperties": false
+            },
+        """.Replace("{{SECTIONS}}", Quoted(string.Join(", ", Enumerable.Range(1, 3).Select(clauses.Number))), StringComparison.Ordinal)
+            .Replace("{{LEVELS}}", Quoted(string.Join(", under these ", marks)), StringComparison.Ordinal)
+            .Replace("{{DEEPEST}}", $"{clauses.Levels.Count}", StringComparison.Ordinal);
+        const string Notes = "and [^id] where a note or a source belongs.";
+        var where = $"[^id] where a note or a source belongs, and [[id]] where the text speaks of a clause or a section with this id. The program prints there what it is called, {Quoted(called)}. {word} when a clause is added.";
+        schema = Put(schema, Heading, other);
+        return schema.Contains(Notes, StringComparison.Ordinal) ? Put(schema, Notes, where) : Put(schema, Changes, Changes + $" A text may hold {where}");
+
+        static string Quoted(string text) => System.Text.Json.JsonEncodedText.Encode(text, System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString();
+
+        static string Put(string schema, string old, string other)
+        {
+            // The two stand at different depths in the two schemas.
+            old = old.ReplaceLineEndings("\n");
+            var at = schema.ReplaceLineEndings("\n").IndexOf(old, StringComparison.Ordinal);
+            return at < 0 ? throw new InvalidOperationException("The schema has changed.") : schema.ReplaceLineEndings("\n").Remove(at, old.Length).Insert(at, other.ReplaceLineEndings("\n"));
+        }
+    }
+
+    private const string Changes = "Whatever you do not name stays as it is, letter by letter.";
+
     private const string Head = """
         {
           "type": "object",
