@@ -364,6 +364,24 @@ public class ImageTests
     }
 
     [Fact]
+    public void A_photo_that_starts_anew_all_the_time_is_soon_done()
+    {
+        // Thousands of scans with nothing in them, each of which promises to begin again after 65,535 squares.
+        var file = PictureTests.File("plain.jpg").ToArray();
+        var at = 2;
+        while (file[at + 1] != 0xDA)
+        {
+            if (file[at + 1] is 0xC0 or 0xC1) (file[at + 5], file[at + 6], file[at + 7], file[at + 8], file[at + 11]) = (0x1F, 0, 0x1F, 0, 0x44); // 7936 by 7936, with sixteen squares of light for one of colour
+            at += 2 + (file[at + 2] << 8 | file[at + 3]);
+        }
+        var scan = file.AsSpan(at, 2 + (file[at + 2] << 8 | file[at + 3])).ToArray();
+        byte[] many = [.. file.AsSpan(0, at), 0xFF, 0xDD, 0, 4, 0xFF, 0xFF, .. Enumerable.Repeat((byte[])[.. scan, 0], 5000).SelectMany(one => one), 0xFF, 0xD9];
+        var watch = Stopwatch.StartNew();
+        Document(new Image(Picture.Load(many)) { Width = 200 }).ToImages(new() { Width = 200 });
+        Assert.True(watch.Elapsed < Patience(15), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
     public void Letters_without_a_font_are_replaced()
     {
         var document = Document("a𒀀b");

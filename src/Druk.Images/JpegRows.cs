@@ -300,7 +300,7 @@ internal sealed class JpegRows : PictureRows
         var bits = new Bits(data);
         var alone = parts.Length == 1; // then its blocks come row by row, and none that only fill up
         int wide = alone ? parts[0].OwnWide : parts[0].BlocksWide / parts[0].Across, high2 = alone ? parts[0].OwnHigh : parts[0].BlocksHigh / parts[0].Down;
-        int run = 0, left = _restart;
+        int run = 0, left = _restart, blocks = alone ? 1 : parts.Sum(part => part.Across * part.Down);
         Span<int> block = stackalloc int[64];
         for (var y = 0; y < high2; y++)
         {
@@ -318,7 +318,9 @@ internal sealed class JpegRows : PictureRows
                     foreach (var part in parts)
                         for (var down = 0; down < part.Down; down++)
                             for (var across = 0; across < part.Across; across++) Block(ref bits, part, x * part.Across + across, y * part.Down + down, block, ref run);
-                if (bits.Ended && _restart == 0) return;
+                if (!bits.Ended) continue;
+                if (_restart == 0) return;
+                _effort.Add(10 * blocks); // work that no byte of the file pays for, and a file can ask for it again and again
             }
         }
 
@@ -578,7 +580,7 @@ internal sealed class JpegRows : PictureRows
             return;
         }
         // Samples stand in the middle of what they cover. Those past the last one that belongs to the picture are only there to fill up.
-        int widest = Math.Max(1, (_fullWidth * part.Across + _most - 1) / _most * part.Side / 8), highest = Math.Max(1, (_fullHeight * part.Down + _mostDown - 1) / _mostDown * part.Side / 8);
+        int widest = ((_fullWidth * part.Across + _most - 1) / _most * part.Side + 7) / 8, highest = ((_fullHeight * part.Down + _mostDown - 1) / _mostDown * part.Side + 7) / 8;
         var (upper, lower, down) = Between(y, haveDown, wantDown, highest);
         ReadOnlySpan<byte> above = Samples(part, upper), below = Samples(part, lower);
         for (var x = 0; x < to.Length; x++)
