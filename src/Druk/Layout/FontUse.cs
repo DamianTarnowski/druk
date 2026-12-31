@@ -164,6 +164,16 @@ internal sealed class FontUse(Font font, int index)
         return slot;
     }
 
+    private Dictionary<(string, ushort), ushort>? _chosen;
+
+    /// <summary>A number for a glyph that somebody has chosen, with the characters it stands for.</summary>
+    public ushort Slot(string means, ushort glyph)
+    {
+        if ((_chosen ??= []).TryGetValue((means, glyph), out var known)) return known;
+        var alone = Rune.TryGetRuneAt(means, 0, out var rune) && rune.Utf16SequenceLength == means.Length;
+        return _chosen[(means, glyph)] = !alone ? Joined(means, glyph) : font.Glyph(rune.Value) == glyph ? Slot(rune.Value) : Number(rune.Value, glyph);
+    }
+
     private ushort Number(int character, ushort glyph)
     {
         if (_glyphs.Count == ushort.MaxValue - 1) throw new RefusedException(PdfRejection.TooLarge, "The document uses over 65,000 different characters.");

@@ -81,6 +81,10 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
                     var place = Sketcher.Place(label, around, shaper);
                     Write(place.Shape, place.Line, place.Left, place.Baseline, layers);
                     break;
+                case Signs signs:
+                    var (set, all, x, y) = Sketcher.Place(signs, shaper);
+                    Write(set, all, x, y, layers);
+                    break;
             }
         }
         return layers;

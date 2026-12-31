@@ -250,6 +250,12 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
                 case Shape.Label label:
                     Draw(label, sheet, around);
                     break;
+                case Shape.Signs signs:
+                    if (Ready(signs.Colour) is null) break;
+                    effort.Add(signs.Glyphs.Count);
+                    var (set, all, x, y) = Place(signs, shaper);
+                    Write(set, all, x, y, sheet);
+                    break;
                 default:
                     throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {shapes[i].GetType().Name}.");
             }
@@ -471,12 +477,17 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         foreach (var (over, edge) in (ReadOnlySpan<(double, string)>)[(canvas.Left - seen.Left, "left"), (seen.Right - canvas.Right, "right"), (canvas.Top - seen.Top, "upper"), (seen.Bottom - canvas.Bottom, "lower")])
             if (!(over <= spare)) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"The label '{(text.Length > 40 ? text[..40] + "..." : text)}' goes {over:0.#} points past the {edge} edge of the drawing. Make room, or set {nameof(Shape.Label.MaxWidth)}."));
 
+        Write(shape, line, left, baseline, sheet);
+        sheet.Whole.HasLabels = true;
+    }
+
+    private void Write(TextShape shape, TextShape.Line line, double left, double baseline, Sheet sheet)
+    {
         sheet.Opacity(1);
         sheet.Save();
         sheet.Turn(new(1, 0, 0, -1, left, baseline)); // letters stand upright only where places are counted from the bottom
         shape.Draw(new Painter(shaper.Resources, 0, sheet.Ops), line, Align.Left, 0, -line.Above, line.Width);
         sheet.Restore();
-        sheet.Whole.HasLabels = true;
         foreach (var glyph in shape.Glyphs)
         {
             var run = shape.Runs[glyph.Run];
@@ -492,6 +503,21 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
             sheet.Form.Uses(opacity);
             sheet.Whole.Transparent = true;
         }
+    }
+
+    /// <summary>Glyphs that are placed already, as a line of text.</summary>
+    public static (TextShape Shape, TextShape.Line Line, double Left, double Baseline) Place(Shape.Signs signs, Shaper shaper)
+    {
+        var font = shaper.Resources.Use(signs.Font);
+        var glyphs = new Glyph[signs.Glyphs.Count];
+        double width = 0;
+        for (var i = 0; i < glyphs.Length; i++)
+        {
+            var (glyph, means, advance) = signs.Glyphs[i];
+            glyphs[i] = new(font.Slot(means, glyph), 0, GlyphKind.Visible, advance, 0);
+            width += advance;
+        }
+        return (new(glyphs, [new(font, Check(signs.Size, "The size of a sign", 0.01), signs.Colour, 0, false, false, null, 0, 0, false, null)], [], null, 0, 0), new(0, glyphs.Length, false, true, width, 0, 0, 0), signs.X, signs.Y);
     }
 
     /// <summary>The words of a label with the place where they start, and how far they reach above and below the line they stand on.</summary>
