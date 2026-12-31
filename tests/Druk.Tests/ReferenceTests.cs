@@ -78,6 +78,23 @@ public class ReferenceTests
         Assert.Equal(expected.Split('/'), (Document(new Paragraph("one two three four five six seven eight") { MaxLines = lines }) with { Page = Small(20) with { Width = 95 } }).Read().Lines(1).Select(line => line.TrimEnd()));
 
     [Fact]
+    public void The_result_says_what_was_cut_short()
+    {
+        const string Long = "one two three four five six seven eight";
+        Paragraph Cut(int lines) => new(Long) { MaxLines = lines };
+        var page = Small(20) with { Width = 95 };
+        IReadOnlyList<string> Of(params IReadOnlyList<Block> body) => (Document(body) with { Page = page }).Print().Shortened;
+        Assert.Equal(["Body[1]"], Of(Cut(3), Cut(2), new Paragraph(Long)));
+        Assert.Equal(["Body[0].Rows[1].Cells[0]"], Of(new Table(Width.Share()) { Rows = [new("a"), new(new Cell(Cut(1)))] }));
+        // What was tried and thrown away does not count, and what is printed in its place does.
+        Assert.Empty(Of(new FirstThatFits(new Column(Cut(1), Cut(3)), "short") { MaxHeight = 20 }));
+        Assert.Equal(["Body[0].Variants[1]"], Of(new FirstThatFits(new Paragraph(Long), Cut(1)) { MaxHeight = 20 }));
+        // A footer comes back on every page and stays one place. Pages that are laid out again for a page number are not counted twice.
+        var pages = Document(Cut(1), new Paragraph("see ", new PageOf("b")), new PageBreak(), new Paragraph("b") { Id = "b" }) with { Page = page with { Footer = Cut(1) } };
+        Assert.Equal(["Body[0]", "Page.Footer"], pages.Print().Shortened);
+    }
+
+    [Fact]
     public void What_is_cut_short_always_fits()
     {
         foreach (var width in Enumerable.Range(40, 60))

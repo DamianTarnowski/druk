@@ -114,6 +114,7 @@ A template is code, so it can be tested like code. The result says where every b
 ```csharp
 var done = (PdfResult.Done)invoice.ToPdf();
 Assert.Equal(done.Areas["last item"][^1].Page, done.Areas["total"][0].Page); // the total stands with the last item
+Assert.Empty(done.Shortened);                                                // no name was cut off by MaxLines
 Assert.Equal(expected, Convert.ToHexString(SHA256.HashData(done.Bytes)));    // the same bytes on every machine
 ```
 

@@ -10,6 +10,10 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
 
     private readonly TextStyle[] _headings = [.. document.Headings];
     private readonly Dictionary<Block, (TextStyle Style, OnPage? Page, string? Number, TextShape Shape)> _measured = new(ReferenceEqualityComparer.Instance);
+    private readonly List<TextShape.Line> _lines = []; // of one text after another
+
+    /// <summary>Where a text was cut off after its <see cref="Paragraph.MaxLines"/>.</summary>
+    public List<string> Shortened { get; } = [];
     private readonly Stack<int> _above = []; // levels of the headings that the next one may stand under
     private int _depth;
 
@@ -233,11 +237,15 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         return new([.. boxes], gap);
     }
 
-    private static TextBox Lines(TextShape shape, double width, Align align, double indent, int together, Tag? tag, int? most = null)
+    private TextBox Lines(TextShape shape, double width, Align align, double indent, int together, Tag? tag, int? most = null)
     {
-        var lines = shape.Break(width, indent, align == Align.Justify);
-        if (most is { } limit) shape.Limit(lines, limit, width);
-        return new(shape, lines, width, align, together) { Tag = tag };
+        shape.Break(width, indent, align == Align.Justify, _lines);
+        if (_lines.Count > most)
+        {
+            shape.Limit(_lines, most.Value, width);
+            Shortened.Add(Way.ToString());
+        }
+        return new(shape, [.. _lines], width, align, together) { Tag = tag };
     }
 
     private static double Shift(Align align, double spare) => align switch { Align.Centre => spare / 2, Align.Right => spare, _ => 0 };
@@ -306,7 +314,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     private ColumnBox Choose(FirstThatFits choice, double width, Around around)
     {
         CheckVariants(choice);
-        var (length, headings) = (Way.Length, Headings);
+        var (length, headings, shortened) = (Way.Length, Headings, Shortened.Count);
         Headings = -1; // nobody knows beforehand which of them will be printed, so a list of contents cannot count on them
         for (var i = 0; ; i++)
         {
@@ -323,6 +331,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                     return new([box], 0);
                 }
                 Parent?.Forget(elements);
+                Shortened.RemoveRange(shortened, Shortened.Count - shortened);
             }
             Way.Back(length);
         }

@@ -107,15 +107,15 @@ internal abstract class Box
 internal sealed class TextBox : Box
 {
     private readonly TextShape _shape;
-    private readonly List<TextShape.Line> _lines;
+    private readonly TextShape.Line[] _lines;
     private readonly int _start, _end, _together;
     private readonly double _width;
     private readonly Align _align;
     private double[]? _tops; // of every line of the paragraph, and the end of the last; made when it is first divided
 
-    public TextBox(TextShape shape, List<TextShape.Line> lines, double width, Align align, int together)
+    public TextBox(TextShape shape, TextShape.Line[] lines, double width, Align align, int together)
     {
-        (_shape, _lines, _end, _width, _align, _together) = (shape, lines, lines.Count, width, align, together);
+        (_shape, _lines, _end, _width, _align, _together) = (shape, lines, lines.Length, width, align, together);
         double height = 0;
         foreach (var line in lines) height += line.Height;
         Height = height;
@@ -161,8 +161,8 @@ internal sealed class TextBox : Box
     {
         if (_tops is null)
         {
-            _tops = new double[_lines.Count + 1];
-            for (var i = 0; i < _lines.Count; i++) _tops[i + 1] = _tops[i] + _lines[i].Height;
+            _tops = new double[_lines.Length + 1];
+            for (var i = 0; i < _lines.Length; i++) _tops[i + 1] = _tops[i] + _lines[i].Height;
         }
         return new(new TextBox(this, _start, line), new TextBox(this, line, _end));
     }

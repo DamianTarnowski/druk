@@ -41,6 +41,7 @@ For the file:
 - `FirstThatFits` prints the first of several variants for which there is room.
 - A refusal lists all mistakes at once (`Rejected.Others`).
 - `Done.Areas` says where on the pages blocks stand, and `PdfOptions.ShowBlocks` draws lines around them.
+- `Done.Shortened` lists the places where text was left out because of `MaxLines`.
 - A report of 200 pages takes a quarter less time, an invoice a sixth less. Files are packed in a slightly different way, so their bytes differ from those of 0.1.
 
 New packages:

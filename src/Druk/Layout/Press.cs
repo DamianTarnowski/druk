@@ -187,7 +187,11 @@ internal sealed class Press
         file.Set(catalogue, root.ToString());
         var info = file.Add(Metadata.Info(_document));
         if (_drawn is not null) _drawn.Resources = _resources;
-        return new(_drawn is null ? file.Finish(catalogue, info) : [], pages.Count, places, [.. _shaper.Replaced]) { Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal) };
+        return new(_drawn is null ? file.Finish(catalogue, info) : [], pages.Count, places, [.. _shaper.Replaced])
+        {
+            Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal),
+            Shortened = [.. _builder.Shortened.Distinct()], // a footer that comes back on every page is one place
+        };
     }
 
     /// <summary>What a document has to say about itself before anybody can hear it.</summary>
@@ -265,6 +269,7 @@ internal sealed class Press
     {
         _builder.Parent = _structure?.Restart();
         _builder.Headings = 0;
+        _builder.Shortened.Clear();
         _builder.Mistakes = _mistakes;
         List<Section> sections = [];
         try

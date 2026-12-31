@@ -147,6 +147,12 @@ public abstract record PdfResult
         /// the page of the last item, and a program can put a stamp or a signature where the document left room for it.
         /// </summary>
         public IReadOnlyDictionary<string, IReadOnlyList<Area>> Areas { get; init; } = new Dictionary<string, IReadOnlyList<Area>>();
+
+        /// <summary>
+        /// Where text was left out because a paragraph had more than its <see cref="Paragraph.MaxLines"/>, such as <c>Body[4].Rows[17].Cells[3]</c>. With it a test can say
+        /// that no name was cut, and a program can write to the log that one was.
+        /// </summary>
+        public IReadOnlyList<string> Shortened { get; init; } = [];
     }
 
     /// <summary>The document was refused.</summary>

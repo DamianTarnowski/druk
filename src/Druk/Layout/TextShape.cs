@@ -1,5 +1,6 @@
 using Druk.Pdf;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using Druk.Typography;
 
@@ -36,6 +37,7 @@ internal enum GlyphKind : byte
 /// <param name="Kern">How much further the next glyph of the run stands, in points.</param>
 /// <param name="Seam">Whether a line is better ended here than inside a word, when it has to be one of them: after a mark in a long address, or at a space that is
 /// held only by the custom of a language. A soft hyphen that has it was put there by <see cref="Hyphenation"/>.</param>
+[StructLayout(LayoutKind.Auto)] // a long report has a million of them, and left as written each would have ten bytes of nothing
 internal readonly record struct Glyph(ushort Slot, ushort Run, GlyphKind Kind, double Advance, double Kern, bool Seam = false);
 
 /// <summary>Text with one font and one look.</summary>
@@ -89,6 +91,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     /// <param name="Indent">Where it starts.</param>
     /// <param name="Above">Room above the baseline.</param>
     /// <param name="Below">Room below it.</param>
+    [StructLayout(LayoutKind.Auto)]
     public readonly record struct Line(int Start, int End, bool Hyphen, bool Last, double Width, double Indent, double Above, double Below, bool Ellipsis = false)
     {
         public double Height => Above + Below;
@@ -98,9 +101,12 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     /// <param name="width">Room for a line.</param>
     /// <param name="firstIndent">How much of it the first line leaves empty.</param>
     /// <param name="even">For justified text: choose the breaks so that spaces are of similar width in the whole paragraph. It never takes more lines.</param>
-    public List<Line> Break(double width, double firstIndent, bool even)
+    /// <param name="lines">A list to put them into, whatever is in it. Without one there is a new one.</param>
+    public List<Line> Break(double width, double firstIndent, bool even, List<Line>? lines = null)
     {
-        var lines = Fill(width, firstIndent);
+        lines ??= [];
+        lines.Clear();
+        Fill(lines, width, firstIndent);
         if (!even) return lines;
         for (int first = 0, last; first < lines.Count; first = last + 1)
         {
@@ -237,9 +243,8 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     }
 
     /// <summary>Puts as much as fits in every line.</summary>
-    private List<Line> Fill(double width, double firstIndent)
+    private void Fill(List<Line> lines, double width, double firstIndent)
     {
-        var lines = new List<Line>(1); // most cells of a table have no more
         var start = 0;
         while (true)
         {
@@ -278,7 +283,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             if (forced || at == glyphs.Length)
             {
                 lines.Add(Measure(start, end, false, true, seen, indent));
-                if (!forced) return lines;
+                if (!forced) return;
                 start = next;
                 continue;
             }
@@ -638,7 +643,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD, features);
                     if (ligatures && kind == GlyphKind.Visible && slot != 0 && font.Ligature(Together(text.AsSpan(here - offset), words.IsEmpty ? default : words[here..]), features) is var (joined, count)) (slot, skip) = (joined, count - 1);
                 }
-                if (font.Font.IsColoured && slot != 0 && !Plainly) font.Colour(slot, look.Colour!.Value, _drawn ??= drawing => new Sketcher(this, effort, new()).Make(drawing, style));
+                if (font.Font.IsColoured && slot != 0 && !Plainly) font.Colour(slot, look.Colour!.Value, _drawn ??= Drawer(style));
                 if (unbroken && kind is GlyphKind.MayBreak or GlyphKind.SoftHyphen) continue;
                 if (font != current || changed)
                 {
@@ -687,6 +692,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         var (above, below) = !seen || empty ? Heights(Fonts(style)[0].Font, style) : default;
         return new([.. glyphs], runs.Count == 1 ? Only(runs[0]) : [.. runs], [.. hyphens], limited ? Ellipses() : null, above, below) { HasNotes = Notes.Count > 0 };
     }
+
+    /// <summary>Makes emoji. It stands apart because it takes the style along, and where it is written every text would have to make room for that.</summary>
+    private Func<Drawing, Form> Drawer(TextStyle style) => drawing => new Sketcher(this, effort, new()).Make(drawing, style);
 
     /// <summary>The beginning of a text in which no word may be divided.</summary>
     private static ReadOnlySpan<char> Together(ReadOnlySpan<char> text, ReadOnlySpan<bool> words)
