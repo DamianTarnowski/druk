@@ -148,8 +148,9 @@ internal sealed class Server(Func<Document> make, PreviewOptions options)
                     else
                     {
                         var (status, type, body, policy) = Answer(request, ct);
-                        patience.CancelAfter(Patience + Patience);
-                        await Send(stream, status, type, body, policy, request.IsHead, patience.Token).ConfigureAwait(false);
+                        using var sending = CancellationTokenSource.CreateLinkedTokenSource(ct); // a long document may have taken all the patience there was
+                        sending.CancelAfter(Patience + Patience);
+                        await Send(stream, status, type, body, policy, request.IsHead, sending.Token).ConfigureAwait(false);
                     }
                 }
             }

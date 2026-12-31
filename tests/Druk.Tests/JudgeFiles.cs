@@ -342,9 +342,9 @@ public class JudgeFiles
     public void Svg()
     {
         var folder = In("svg");
-        foreach (var (name, document) in FileTests.Samples()) Write(name, document, ..);
+        var picture = Picture.Load(PngMaker.Soft(64)); // one of dots at random is made larger by every program in another way
+        foreach (var (name, document) in FileTests.Samples()) Write(name, name == "specimen" ? Druk.Samples.Specimen.Make(picture) : document, ..);
         Write("blocks", Druk.Samples.Invoice.Make(), .., blocks: true);
-        var picture = Picture.Load(PngMaker.Soft(64));
         for (int seed = 0, written = 0; written < 400; seed++)
         {
             var (document, _) = RefusalTests.Any(seed, picture);
@@ -364,8 +364,9 @@ public class JudgeFiles
                 Write("picture-" + Path.GetFileName(path), Document(new Image(one) { Width = one.Width }) with { Page = new() { Width = one.Width + 20, Height = one.Height + 20, Margins = 10 } }, ..);
         var root = Environment.GetEnvironmentVariable("DRUK_DRAWINGS") ?? "";
         string[] drawings = root.Length == 0 ? [] : [.. Directory.EnumerateFiles(root, "*.svg", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
+        var seen = new HashSet<string>(); // many files draw the same
         foreach (var (number, path) in drawings.Index())
-            if (Drawing.TryLoadSvg(File.ReadAllBytes(path), out var drawing, out _) && Document(drawing!) with { Page = new() { Width = Math.Max(3, drawing.CanvasWidth), Height = Math.Max(3, drawing.CanvasHeight), Margins = 0 } } is var document && document.ToPdf() is PdfResult.Done)
+            if (Drawing.TryLoadSvg(File.ReadAllBytes(path), out var drawing, out _) && Document(drawing!) with { Page = new() { Width = Math.Max(3, drawing.CanvasWidth), Height = Math.Max(3, drawing.CanvasHeight), Margins = 0 } } is var document && document.ToSvg() is SvgResult.Done { Pages: [var only] } && seen.Add(only.ToString()))
                 Write($"drawing-{number:0000}-{Path.GetFileNameWithoutExtension(path)}", document, ..);
         Done(folder);
 

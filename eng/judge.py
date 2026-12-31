@@ -341,11 +341,11 @@ def barcodes(file):
     return problems
 
 
-def difference(drawn, wanted, side=4):
+def difference(drawn, wanted):
     """How much of a picture is not like the other one, and by how much at most."""
-    height, width = min(drawn.shape[0], wanted.shape[0]) // side * side, min(drawn.shape[1], wanted.shape[1]) // side * side
+    height, width = min(drawn.shape[0], wanted.shape[0]) // 4 * 4, min(drawn.shape[1], wanted.shape[1]) // 4 * 4
     # Squares of 4 by 4 pixels, so that the two ways of softening an edge do not count.
-    squares = [image[:height, :width].reshape(height // side, side, width // side, side, 3).mean((1, 3)) for image in (drawn, wanted)]
+    squares = [image[:height, :width].reshape(height // 4, 4, width // 4, 4, 3).mean((1, 3)) for image in (drawn, wanted)]
     # An edge may lie a little off: each square has to be between the darkest and the lightest of those around the same place in the other picture.
     off = np.zeros(squares[0].shape[:2])
     for one, other in (squares, squares[::-1]):
@@ -392,6 +392,23 @@ def drawing(job):
     return problems
 
 
+def nearly(drawn, wanted):
+    """The same for two large pictures of a page, where even one letter that is missing has to be found."""
+    from PIL import ImageChops, ImageFilter
+
+    off = None
+    soft = [image.reduce(2).filter(ImageFilter.BoxBlur(0.5)) for image in (drawn, wanted)]
+    for one, other in (soft, soft[::-1]):
+        # Each point has to be between the darkest and the lightest of those at most two away.
+        lightest = darkest = other
+        for _ in range(2):
+            lightest, darkest = lightest.filter(ImageFilter.MaxFilter(3)), darkest.filter(ImageFilter.MinFilter(3))
+        beyond = ImageChops.lighter(ImageChops.subtract(one, lightest), ImageChops.subtract(darkest, one))
+        off = ImageChops.lighter(off, beyond) if off else beyond
+    off = np.asarray(off).max(-1)
+    return (off > 80).mean(), off.max()
+
+
 def pages(file):
     """Pages as SVG, drawn by resvg, against the PDF of the same document drawn by PDFium. Then what else is wrong with them, and how much the worst one differs."""
     import io
@@ -416,25 +433,25 @@ def pages(file):
             if not element.tag.endswith("}a") and any(not lead.startswith(("#", "data:image/png;base64,", "data:image/jpeg;base64,")) for lead in leads):
                 problems.append(f"svg: {one.name}: leads to {leads}")
         # PDFium moves the edges of boxes to whole pixels, so there have to be many of those. But every program enlarges a picture in its own way, so those stay as they are.
-        zoom, side = (1, 4) if one.name.startswith("picture-") else (max(4, min(8, 400 / max(page.get_size()))), 16)
-        wanted = np.asarray(page.render(scale=zoom).to_pil().convert("RGB")).astype(float)
+        zoom = 1 if one.name.startswith("picture-") else max(4, min(8, 400 / max(page.get_size())))
+        wanted = page.render(scale=zoom).to_pil().convert("RGB")
         # PDFium stretches a page to whole pixels, and so must resvg.
-        stretched = re.sub(r' width="[\d.]+pt" height="[\d.]+pt"', f' width="{wanted.shape[1]}" height="{wanted.shape[0]}" preserveAspectRatio="none"', said, count=1)
+        stretched = re.sub(r' width="[\d.]+pt" height="[\d.]+pt"', f' width="{wanted.width}" height="{wanted.height}" preserveAspectRatio="none"', said, count=1)
         try:
             answer = bytes(resvg_py.svg_to_bytes(svg_string=stretched, background="white", skip_system_fonts=True))
         except ValueError as problem:
             problems.append(f"svg: {one.name}: resvg says {problem}")
             continue
         with Image.open(io.BytesIO(answer)) as image:
-            drawn = np.asarray(image.convert("RGB")).astype(float)
-        if drawn.shape != wanted.shape:
-            problems.append(f"svg: {one.name}: {drawn.shape} not {wanted.shape}")
+            drawn = image.convert("RGB")
+        if drawn.size != wanted.size:
+            problems.append(f"svg: {one.name}: {drawn.size} not {wanted.size}")
             continue
-        part, most = difference(drawn, wanted, side)
+        part, most = nearly(drawn, wanted)
         worst = max(worst, (part, most, one.name))
-        # In drawings the two do not agree on dashes and points without a length, in little places. Elsewhere there may be none.
-        if part > 0.01 and most > 20 or most > 40 and not one.name.startswith("drawing-"):
-            problems.append(f"svg: {one.name}: differs in {part:.2%}, at most by {most:.0f}")
+        # In some drawings the two do not agree on dashes and points without a length. Elsewhere not even one point may be off.
+        if part > (0.012 if one.name.startswith("drawing-") else 0):
+            problems.append(f"svg: {one.name}: differs in {part:.3%}, at most by {most:.0f}")
     return problems, worst, len(drawings)
 
 
