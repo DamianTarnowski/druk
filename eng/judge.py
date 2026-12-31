@@ -9,9 +9,11 @@
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
     Mustang     the electronic invoices, their XML and what the file says about it; 180 random ones by the rules of EN 16931, XRechnung and Basic, and broken ones, in which it
                 has to find the rule that was broken; MUSTANG says where Mustang-CLI.jar is
-    pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
+    jsonschema  takes the schema for the answers of models and every random answer that Druk made pages of, and the schema has only what strict modes allow
+    pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one; it also reads what files say about the
+                part an AI had in them, and so does ExifTool where EXIFTOOL says where it is
     HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
-    cmark-gfm   random Markdown, which it turns into the same HTML
+    cmark-gfm   random Markdown, which it turns into the same HTML; the Markdown that Druk makes of documents, in which it finds the words that Poppler finds in the PDF
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     KSeF        nobody else is asked about the pages made of files of KSeF, but every value of the file has to be in the text that Poppler finds in the PDF, codes in the words
                 of the Ministry's schema, and zxing-cpp reads QR codes that hold the hash which Python counts. DRUK_KSEF names a folder with the schemas and with files,
@@ -34,7 +36,7 @@
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx cmarkgfm
-pyhanko blackrenderer skia-python ziamath latex2mathml lxml.
+pyhanko blackrenderer skia-python ziamath latex2mathml lxml jsonschema.
 The jars of DSS 6.5 come from Maven Central: eu.europa.ec.joinup.sd-dss: dss-pades-pdfbox, dss-validation, dss-utils-apache-commons, dss-crl-parser-x509crl,
 dss-policy-jaxb and dss-cms-object, and what they need. Java has to be a JDK.
 """
@@ -45,10 +47,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from importlib.util import find_spec
 from multiprocessing import get_context
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 
@@ -93,6 +98,103 @@ def attached(file):
     if code or said or found != wanted:
         return f"attached: {file.name}: {code} {said[:200]} {sorted(name for name in wanted.keys() | found.keys() if wanted.get(name) != found.get(name))[:5]}"
     return None
+
+
+def origin(file):
+    """What a file says about the part an AI had in it: a PDF by pikepdf, and by ExifTool where EXIFTOOL says where it is, a Word file by its custom properties."""
+    import pikepdf
+
+    source, system = file.with_suffix(".txt").read_text("utf-8").split("\n")
+    wanted = {name: value for name, value in (("DigitalSourceType", source), ("AISystemUsed", system)) if value}
+    if file.suffix == ".docx":
+        with zipfile.ZipFile(file) as package:
+            answers = {"docx": {one.get("name"): one[0].text for one in ElementTree.fromstring(package.read("docProps/custom.xml"))}}
+    else:
+        with pikepdf.open(file) as pdf, pdf.open_metadata() as said:
+            space = "{http://iptc.org/std/Iptc4xmpExt/2008-02-29/}"
+            answers = {"pikepdf": {name: said[space + name] for name in ("DigitalSourceType", "AISystemUsed") if space + name in said}}
+        if os.environ.get("EXIFTOOL"):
+            code, told = run(os.environ["EXIFTOOL"], "-json", "-n", "-XMP-iptcExt:all", file)
+            answers["ExifTool"] = {name: value for name, value in json.loads(told)[0].items() if name != "SourceFile"} if code == 0 else told
+    return [f"origin: {file.name}: {who} read {found}, not {wanted}" for who, found in answers.items() if found != wanted]
+
+
+def answers(schema):
+    """The schema for the answers of models: a schema by jsonschema, one that strict modes take, and one that says yes to every answer Druk read and no to a changed one."""
+    import jsonschema
+
+    problems, counts = [], {"properties": 0, "unions": 0, "letters": 0, "depth": 0}
+    rules = json.loads(schema.read_text("utf-8"))
+    jsonschema.Draft202012Validator.check_schema(rules)
+
+    def walk(one, path, depth):
+        # What OpenAI, Anthropic and Google document for their strict modes at the end of 2026, all at once.
+        if other := set(one) - {"type", "description", "properties", "required", "additionalProperties", "items", "enum", "anyOf"}:
+            problems.append(f"{path}: {sorted(other)}")
+        counts["depth"] = max(counts["depth"], depth)
+        counts["unions"] += "anyOf" in one or isinstance(one.get("type"), list)
+        counts["letters"] += sum(len(str(value)) for value in one.get("enum", []))
+        if "anyOf" in one and set(one) - {"anyOf", "description"}:
+            problems.append(f"{path}: something beside anyOf")
+        if "properties" in one:
+            if one.get("additionalProperties") is not False or list(one["properties"]) != one.get("required"):
+                problems.append(f"{path}: not closed, or not everything required")
+            counts["properties"] += len(one["properties"])
+            counts["letters"] += sum(map(len, one["properties"]))
+        for name, inside in one.get("properties", {}).items():
+            walk(inside, f"{path}.{name}", depth + 1)
+        for i, inside in enumerate(one.get("anyOf", [])):
+            walk(inside, f"{path}|{i}", depth)
+        if "items" in one:
+            walk(one["items"], f"{path}[]", depth + 1)
+
+    walk(rules, "$", 1)
+    if counts["depth"] > 10 or counts["properties"] > 5000 or counts["unions"] > 16 or counts["letters"] > 120_000 or rules.get("type") != "object":
+        problems.append(f"too much for a strict mode: {counts}")
+    judge, read = jsonschema.Draft202012Validator(rules), 0
+    for file in sorted(schema.parent.glob("*.json")):
+        if file == schema:
+            continue
+        answer = json.loads(file.read_text("utf-8"))
+        read += 1
+        problems += [f"{file.name}: {one.json_path}: {one.message[:200]}" for one in judge.iter_errors(answer)][:2]
+        for wrong in ({**answer, "more": 1}, {name: value for name, value in answer.items() if name != "notes"}, {**answer, "blocks": answer["blocks"] + [{"type": "picture"}]}):
+            if judge.is_valid(wrong):
+                problems.append(f"{file.name}: the schema takes what it should not")
+    if read < 1000:
+        problems.append(f"only {read} answers")
+    return [f"answers: {one}" for one in problems]
+
+
+def spoken(file):
+    """The Markdown attached to a document, as cmark-gfm understands it, against the words that Poppler finds in the document in the order of its structure."""
+    import html
+
+    import cmarkgfm
+    import pikepdf
+    from cmarkgfm.cmark import Options
+
+    with pikepdf.open(file) as pdf:
+        relation = str(pdf.attachments["document.md"].obj.get("/AFRelationship"))
+        said = pdf.attachments["document.md"].get_file().read_bytes().decode("utf-8")
+    page = cmarkgfm.github_flavored_markdown_to_html(said, options=Options.CMARK_OPT_FOOTNOTES | Options.CMARK_OPT_UNSAFE)
+    page = re.sub(r'<sup class="footnote-ref">.*?</sup>|<a [^>]*class="footnote-backref".*?</a>|<!--.*?-->', " ", page, flags=re.S)
+    code, found = run("pdfinfo", "-struct-text", file)
+    found = "\n".join(re.findall(r'^ *"(.*)"$', found, re.M))
+    # Numbers of points are only counted in Markdown, and Poppler loses a space now and then.
+    a, b = ("".join(re.findall(r"[^\W\d_]", value)) for value in (html.unescape(re.sub("<[^>]*>", "", page)), found))
+    problems = [] if relation == "/Alternative" and not code else [f"spoken: {file.name}: {code}, attached as {relation}"]
+    if file.stem.startswith("sample"):
+        # What is drawn is told in other words, and three samples are little else.
+        if file.stem.split("-")[1] in ("charts", "formulas", "graphics", "answer"):
+            return problems
+        a, b = (Counter(re.findall(r"[^\W\d_]{3,}", value)) for value in (html.unescape(re.sub("<[^>]*>", " ", page)), found))
+        if (lost := sum((b - a).values())) * 100 > sum(b.values()):
+            problems.append(f"spoken: {file.name}: {lost} of {sum(b.values())} words are not in the text, such as {list(b - a)[:8]}")
+    elif a != b and ('class="footnotes"' not in page or sorted(a) != sorted(b)):  # notes stand at the end there
+        at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        problems.append(f"spoken: {file.name}: from letter {at} of {len(a)}: {a[max(0, at - 10):at + 30]!r} is {b[max(0, at - 10):at + 30]!r} in the document")
+    return problems
 
 
 def invoice(file):
@@ -984,7 +1086,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "invoices", "ksef", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1216,6 +1318,14 @@ def main():
         jobs.append(("structures read aloud", threads.map(reading, tagged), len(tagged)))
         holders = sorted((folder / "attached").glob("*.pdf"))
         jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
+        made = sorted(one for one in (folder / "origin").glob("*") if one.suffix in (".pdf", ".docx"))
+        jobs.append(("files that name an AI", threads.map(origin, made), len(made)))
+        schemas = sorted((folder / "answers").glob("schema.json"))
+        if not partial or find_spec("jsonschema"):
+            jobs.append(("schema for models, with 1000 answers", threads.map(answers, schemas), len(schemas)))
+        if not partial or find_spec("cmarkgfm"):
+            written = sorted((folder / "texts").glob("*.pdf"))
+            jobs.append(("documents with their text", processes.map(spoken, written, chunksize=8), len(written)))
         if os.environ.get("MUSTANG"):
             printed = [file for file in holders if file.stem.startswith("electronic")] + sorted((folder / "invoices").glob("*.pdf"))
             jobs.append(("electronic invoices", threads.map(invoice, printed), len(printed)))

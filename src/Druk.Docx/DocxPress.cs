@@ -410,6 +410,9 @@ internal sealed class DocxPress
         app.Xml.WriteStartElement("Properties", "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties");
         app.Xml.WriteElementString("Application", Words.InAttribute(_document.Creator) is { Length: > 0 } creator ? creator : Metadata.Producer);
         app.End();
+        (string Name, string? Value)[] said = [("DigitalSourceType", Metadata.SourceType(_document.Origin)), ("AISystemUsed", Words.InAttribute(_document.AISystem))];
+        var custom = Array.Exists(said, one => one.Value is { Length: > 0 }) ? Add("docProps/custom.xml", "application/vnd.openxmlformats-officedocument.custom-properties+xml") : null;
+        if (custom is not null) Own(custom, said);
 
         var types = new Part("[Content_Types].xml", "", _allowance);
         types.Xml.WriteStartElement("Types", Names.Types);
@@ -432,7 +435,7 @@ internal sealed class DocxPress
 
         var zip = new ZipFile();
         zip.Add(types.Path, types.Finish());
-        zip.Add("_rels/.rels", Relations([(Relation + "officeDocument", main.Path, false), ("http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", core.Path, false), (Relation + "extended-properties", app.Path, false)]));
+        zip.Add("_rels/.rels", Relations([(Relation + "officeDocument", main.Path, false), ("http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties", core.Path, false), (Relation + "extended-properties", app.Path, false), .. custom is null ? (ReadOnlySpan<(string, string, bool)>)[] : [(Relation + "custom-properties", custom.Path, false)]]));
         foreach (var part in _parts)
         {
             zip.Add(part.Path, part.Finish());
@@ -469,6 +472,26 @@ internal sealed class DocxPress
         }
         part.End();
         return part.Finish();
+    }
+
+    /// <summary>Properties that Word has no names for. It shows them among the custom ones of the file. Those without a value are left out.</summary>
+    private static void Own(Part part, ReadOnlySpan<(string Name, string? Value)> properties)
+    {
+        const string Types = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes", Space = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties";
+        part.Xml.WriteStartElement("Properties", Space);
+        part.Xml.WriteAttributeString("xmlns", "vt", null, Types);
+        var number = 2; // the first that is free by the standard
+        foreach (var (name, value) in properties)
+        {
+            if (value is not { Length: > 0 }) continue;
+            part.Xml.WriteStartElement("property", Space);
+            part.Xml.WriteAttributeString("fmtid", "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}");
+            part.Xml.WriteAttributeString("pid", (number++).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            part.Xml.WriteAttributeString("name", name);
+            part.Xml.WriteElementString("vt", "lpwstr", Types, value);
+            part.End();
+        }
+        part.End();
     }
 
     private void Properties(Part part)

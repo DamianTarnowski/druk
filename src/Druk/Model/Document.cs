@@ -63,6 +63,15 @@ public sealed record Document
     /// <summary>The program that made it: yours.</summary>
     public string? Creator { get; init; }
 
+    /// <summary>
+    /// Whether an AI wrote it. The file then says so in words for programs, the property <c>DigitalSourceType</c> of IPTC, which search engines and tools for pictures know
+    /// as well. Nothing is printed. It is one layer of marking and easy to take away; the law may ask for more.
+    /// </summary>
+    public DocumentOrigin Origin { get; init; }
+
+    /// <summary>The AI that had a part in it, such as the name of a model. It stands in the file beside <see cref="Origin"/>, as <c>AISystemUsed</c> of IPTC.</summary>
+    public string? AISystem { get; init; }
+
     /// <summary>When it was made. Left out, the file does not say, because Druk never looks at the clock.</summary>
     public DateTimeOffset? Created { get => _created?.Time; init => _created = Moment.Of(value); }
 
@@ -81,6 +90,19 @@ public sealed record Document
     /// <param name="ct">Stops the work.</param>
     /// <returns>The file, or the reason there is none. What a document says never causes an exception; only what you gave it to call can: a <see cref="List.Marker"/>, a <see cref="Table.Footer"/> or a <see cref="Canvas"/> of yours.</returns>
     public PdfResult ToPdf(PdfOptions? options = null, CancellationToken ct = default) => Layout.Press.Print(this, options ?? new(), ct);
+}
+
+/// <summary>What part an AI had in a document.</summary>
+public enum DocumentOrigin
+{
+    /// <summary>Nothing is said about it.</summary>
+    Unspecified,
+
+    /// <summary>An AI wrote it: <c>trainedAlgorithmicMedia</c> in the words of IPTC.</summary>
+    WrittenByAI,
+
+    /// <summary>People wrote it, and an AI changed or added something: <c>compositeWithTrainedAlgorithmicMedia</c> in the words of IPTC.</summary>
+    WrittenWithAI,
 }
 
 /// <summary>Paper, margins and what repeats on every page.</summary>

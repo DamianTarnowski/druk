@@ -119,6 +119,7 @@ sealed class Druk.Contents : Block, IEquatable<Block>
 
 sealed class Druk.Document
   DateTimeOffset? Created { get; init; }
+  DocumentOrigin Origin { get; init; }
   IReadOnlyList<Attachment> Attachments { get; init; }
   IReadOnlyList<FontFamily> Fallback { get; init; }
   IReadOnlyList<HeadingNumber> HeadingNumbers { get; init; }
@@ -132,12 +133,18 @@ sealed class Druk.Document
   new()
   required FontFamily Font { get; init; }
   required IReadOnlyList<Block> Body { get; init; }
+  string? AISystem { get; init; }
   string? Author { get; init; }
   string? Creator { get; init; }
   string? Keywords { get; init; }
   string? Language { get; init; }
   string? Subject { get; init; }
   string? Title { get; init; }
+
+enum Druk.DocumentOrigin
+  Unspecified = 0
+  WrittenByAI = 1
+  WrittenWithAI = 2
 
 sealed class Druk.Drawing : Block, IEquatable<Block>
   Align? Align { get; init; }
@@ -732,6 +739,53 @@ struct Druk.Width
   static Width Share(double parts = 1)
   static Width op_Implicit(double points)
 
+# Druk.AI
+
+static class Druk.AINotice
+  static Block For(Document document)
+  static string Words(DocumentOrigin origin, string? language, string? system = default)
+
+static class Druk.DocumentJson
+  static DocumentJsonResult Read(string json, DocumentLook look)
+  static string Schema { get; }
+
+abstract class Druk.DocumentJsonResult
+
+sealed class Druk.DocumentJsonResult.Done : DocumentJsonResult, IEquatable<DocumentJsonResult>
+  Document Document { get; init; }
+  DocumentJsonResult.Rejected Explain(PdfResult.Rejected refused)
+  IReadOnlyList<DocumentProblem> Notices { get; init; }
+  new(Document Document, IReadOnlyList<DocumentProblem> Notices)
+  string PathOf(string? where)
+
+sealed class Druk.DocumentJsonResult.Rejected : DocumentJsonResult, IEquatable<DocumentJsonResult>
+  IReadOnlyList<DocumentProblem> Problems { get; init; }
+  new(IReadOnlyList<DocumentProblem> Problems)
+  string Message { get; }
+
+sealed class Druk.DocumentLook
+  Block? Logo { get; init; }
+  Colour Accent { get; init; }
+  DocumentOrigin Origin { get; init; }
+  IReadOnlyList<FontFamily> Fallback { get; init; }
+  PageSetup Page { get; init; }
+  TextStyle Code { get; init; }
+  bool ShowOrigin { get; init; }
+  double Size { get; init; }
+  new()
+  required FontFamily Font { get; init; }
+  string? AISystem { get; init; }
+
+sealed class Druk.DocumentProblem
+  new(string Path, string Message)
+  string Message { get; init; }
+  string Path { get; init; }
+  virtual string ToString()
+
+static class Druk.MarkdownExport
+  static Document WithMarkdown(this Document document, string fileName = "document.md", MarkdownLook? look = default)
+  static string ToMarkdown(this Document document, MarkdownLook? look = default)
+
 # Druk.Charts
 
 sealed class Druk.Charts.Axis
@@ -798,6 +852,7 @@ sealed class Druk.Charts.Shares : Canvas, IEquatable<Block>, IEquatable<Canvas>
   Func<double, string>? Format { get; init; }
   IReadOnlyList<Part> Parts { get; }
   Look Look { get; init; }
+  bool OnlyAmounts { get; init; }
   bool OnlyPercent { get; init; }
   double Size { get; init; }
   new(params IReadOnlyList<Part> parts)
@@ -1412,12 +1467,15 @@ delegate Druk.FormulaReader
 static class Druk.Markdown
   static IReadOnlyList<Block> Read(string text, MarkdownLook? look = default)
   static IReadOnlyList<Block> Read(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
+  static IReadOnlyList<Inline> ReadInline(string text, MarkdownLook? look = default)
+  static IReadOnlyList<Inline> ReadInline(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
 
 sealed class Druk.MarkdownLook
   (string, string) Tasks { get; init; }
   Colour? CodeBackground { get; init; }
   FormulaReader? Formulas { get; init; }
   Func<Table, Table>? Table { get; init; }
+  Func<string, Inline?>? Note { get; init; }
   Func<string, string, Block?>? Fenced { get; init; }
   Func<string, string, Block?>? Picture { get; init; }
   Line Rule { get; init; }

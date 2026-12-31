@@ -414,4 +414,29 @@ public class MarkdownTests
             return Escape(clean.ToString());
         }
     }
+
+    [Theory]
+    [InlineData("2026. That was a year", "2026. That was a year")]
+    [InlineData("# 1 - *not* a list", "# 1 - not a list")]
+    [InlineData("- **a** `b*c`", "- a b*c")]
+    [InlineData("    four spaces", "four spaces")]
+    [InlineData("> a | b", "> a | b")]
+    [InlineData("", "")]
+    public void A_line_of_its_own_has_no_blocks(string source, string text) => Assert.Equal(text, Layout.Builder.Plain(Markdown.ReadInline(source)));
+
+    [Fact]
+    public void Notes_of_others_are_asked_for()
+    {
+        var asked = new List<string>();
+        var look = new MarkdownLook { Note = name => { asked.Add(name); return name == "s1" ? new Link("https://example.com", "[1]") : null; } };
+        Assert.Equal("a[1] b[^x] c", Layout.Builder.Plain(Markdown.ReadInline("a[^s1] b[^x] c", look)));
+        Assert.Contains("s1", asked);
+        var blocks = Markdown.Read("a[^s1] and[^own]\n\n[^own]: mine", look);
+        var paragraph = Assert.IsType<Paragraph>(Assert.Single(blocks));
+        Assert.Contains(paragraph.Content, one => one is Link);
+        Assert.Contains(paragraph.Content, one => one is Footnote);
+        Assert.DoesNotContain("own", asked); // a note of the text itself comes first
+        Markdown.ReadInline("[a](javascript:b) ![c](d.png)", null, out var losses);
+        Assert.Equal(2, losses.Count);
+    }
 }

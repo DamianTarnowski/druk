@@ -11,6 +11,7 @@
     <ProjectReference Include="../../src/Druk.Preview/Druk.Preview.csproj" />
     <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
     <ProjectReference Include="../../src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
+    <ProjectReference Include="../../src/Druk.AI/Druk.AI.csproj" />
     <ProjectReference Include="../../src/Druk.Charts/Druk.Charts.csproj" />
     <ProjectReference Include="../../src/Druk.Math/Druk.Math.csproj" />
     <ProjectReference Include="../../src/Druk.Invoices/Druk.Invoices.csproj" />

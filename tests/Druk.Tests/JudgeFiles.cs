@@ -5,6 +5,7 @@ using System.Text.Json;
 using Druk.Codes;
 using Druk.Fonts;
 using Druk.Pdf;
+using Druk.Samples;
 using static Druk.Tests.Printing;
 
 namespace Druk.Tests;
@@ -58,6 +59,61 @@ public class JudgeFiles
         {
             File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA3b.pdf"), document.Print(new() { Standard = PdfStandard.PdfA3b }).Bytes);
             foreach (var attachment in document.Attachments) File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(folder, $"{name}-PdfA3b")).FullName, attachment.FileName), attachment.Content);
+        }
+        Done(folder);
+    }
+
+    /// <summary>Documents in which an AI had a part, as every kind of PDF and as Word files, and beside each what has to be read out of it.</summary>
+    [Fact]
+    public void Origin()
+    {
+        var folder = In("origin");
+        foreach (var (name, origin, system) in new[] { ("written", DocumentOrigin.WrittenByAI, "Model Ż <1> & more"), ("helped", DocumentOrigin.WrittenWithAI, null), ("system", DocumentOrigin.Unspecified, "Model 2") })
+        {
+            var document = Letter.Make() with { Title = "A letter", Language = "pl", Origin = origin, AISystem = system };
+            foreach (var standard in FileTests.Standards(document))
+            {
+                File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), document.Print(new() { Standard = standard }).Bytes);
+                File.WriteAllText(Path.Combine(folder, $"{name}-{standard}.txt"), $"{Metadata.SourceType(origin)}\n{system}");
+            }
+            File.WriteAllBytes(Path.Combine(folder, $"{name}.docx"), DocxTests.Word(document).Bytes);
+            File.WriteAllText(Path.Combine(folder, $"{name}.txt"), $"{Metadata.SourceType(origin)}\n{system}");
+        }
+        Done(folder);
+    }
+
+    /// <summary>The schema for the answers of models, the answers of the samples and 1000 random ones, all of which print. Fourteen of the files are kept.</summary>
+    [Fact]
+    public void Answers()
+    {
+        var folder = In("answers");
+        File.WriteAllText(Path.Combine(folder, "schema.json"), DocumentJson.Schema);
+        var given = new[] { ("report", Druk.Samples.Answers.Report), ("offer", Druk.Samples.Answers.Offer), ("note", Druk.Samples.Answers.Note), ("comparison", Druk.Samples.Answers.Comparison) }.Concat(Enumerable.Range(0, 1000).Select(seed => ($"random-{seed:0000}", AnswerTests.Any(new(seed + 1000)).ToJsonString())));
+        foreach (var (name, answer) in given)
+        {
+            File.WriteAllText(Path.Combine(folder, name + ".json"), answer);
+            var document = Druk.Samples.Answers.Make(answer);
+            if (name.StartsWith("random", StringComparison.Ordinal) && !name.EndsWith("00", StringComparison.Ordinal)) document.Print(new() { Accessible = true });
+            else File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA2a.pdf"), document.Print(new() { Standard = PdfStandard.PdfA2a }).Bytes);
+        }
+        Done(folder);
+    }
+
+    /// <summary>Documents with their own text attached as Markdown: the samples, and 200 random ones in which nothing is drawn, so that every word is on the page and in the text.</summary>
+    [Fact]
+    public void Texts()
+    {
+        var folder = In("texts");
+        foreach (var (name, document) in FileTests.Samples())
+            if (FileTests.Standards(document).Contains(PdfStandard.PdfA2a)) File.WriteAllBytes(Path.Combine(folder, $"sample-{name}-PdfA3a.pdf"), document.WithMarkdown().Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var answer = AnswerTests.Any(new(seed + 5000)).AsObject();
+            var blocks = answer["blocks"]!.AsArray();
+            foreach (var block in blocks.Where(block => (string?)block!["type"] is "chart" or "qr").ToArray()) blocks.Remove(block);
+            if (blocks.Count == 0) blocks.Add(new System.Text.Json.Nodes.JsonObject { ["type"] = "paragraph", ["text"] = "Nothing" });
+            var document = Druk.Samples.Answers.Make(answer.ToJsonString());
+            File.WriteAllBytes(Path.Combine(folder, $"random-{seed:000}-PdfA3a.pdf"), document.WithMarkdown().Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
         }
         Done(folder);
     }

@@ -11,6 +11,7 @@
     <PackageReference Include="DocumentFormat.OpenXml" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Druk/Druk.csproj" />
+    <ProjectReference Include="../../src/Druk.AI/Druk.AI.csproj" />
     <ProjectReference Include="../../src/Druk.Docx/Druk.Docx.csproj" />
     <ProjectReference Include="../../src/Druk.Fonts.Emoji/Druk.Fonts.Emoji.csproj" />
     <ProjectReference Include="../../src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
