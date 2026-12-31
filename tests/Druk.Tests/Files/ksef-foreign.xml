@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaFa>2026-02-16T08:30:00Z</DataWytworzeniaFa>
+    <SystemInfo>Zeszyt 4.2</SystemInfo>
+  </Naglowek>
+  <Podmiot1>
+    <DaneIdentyfikacyjne>
+      <NIP>1234563218</NIP>
+      <Nazwa>Pracownia Drogowskaz sp. z o.o.</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Jaworowa 14</AdresL1>
+      <AdresL2>30-001 Kraków</AdresL2>
+    </Adres>
+    <DaneKontaktowe>
+      <Email>biuro@drogowskaz.example</Email>
+      <Telefon>12 555 01 02</Telefon>
+    </DaneKontaktowe>
+  </Podmiot1>
+  <Podmiot2>
+    <DaneIdentyfikacyjne>
+      <KodUE>DE</KodUE>
+      <NrVatUE>123456789</NrVatUE>
+      <Nazwa>Wegweiser &amp; Söhne GmbH</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>DE</KodKraju>
+      <AdresL1>Lindenallee 8</AdresL1>
+      <AdresL2>20095 Hamburg</AdresL2>
+    </Adres>
+    <NrKlienta>DE-77</NrKlienta>
+    <JST>2</JST>
+    <GV>2</GV>
+  </Podmiot2>
+  <Podmiot3>
+    <DaneIdentyfikacyjne>
+      <NIP>5555555550</NIP>
+      <Nazwa>Faktor Przykładowy S.A.</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Bankowa 2</AdresL1>
+      <AdresL2>00-950 Warszawa</AdresL2>
+    </Adres>
+    <Rola>1</Rola>
+  </Podmiot3>
+  <PodmiotUpowazniony>
+    <DaneIdentyfikacyjne>
+      <NIP>6666666660</NIP>
+      <Nazwa>Kancelaria Lipowa</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Lipowa 9</AdresL1>
+      <AdresL2>30-002 Kraków</AdresL2>
+    </Adres>
+    <RolaPU>3</RolaPU>
+  </PodmiotUpowazniony>
+  <Fa>
+    <KodWaluty>EUR</KodWaluty>
+    <P_1>2026-03-12</P_1>
+    <P_1M>Kraków</P_1M>
+    <P_2>EXP/2026/03/5</P_2>
+    <OkresFa>
+      <P_6_Od>2026-03-01</P_6_Od>
+      <P_6_Do>2026-03-31</P_6_Do>
+    </OkresFa>
+    <P_13_1>1200</P_13_1>
+    <P_14_1>276</P_14_1>
+    <P_14_1W>1176.86</P_14_1W>
+    <P_13_6_2>48000</P_13_6_2>
+    <P_13_6_3>900</P_13_6_3>
+    <P_13_7>150</P_13_7>
+    <P_13_9>2500</P_13_9>
+    <P_15>53026</P_15>
+    <KursWalutyZ>4.264</KursWalutyZ>
+    <Adnotacje>
+      <P_16>2</P_16>
+      <P_17>1</P_17>
+      <P_18>1</P_18>
+      <P_18A>2</P_18A>
+      <Zwolnienie>
+        <P_19>1</P_19>
+        <P_19A>art. 43 ust. 1 pkt 37 ustawy</P_19A>
+      </Zwolnienie>
+      <NoweSrodkiTransportu>
+        <P_22>1</P_22>
+        <P_42_5>2</P_42_5>
+        <NowySrodekTransportu>
+          <P_22A>2026-02-02</P_22A>
+          <P_NrWierszaNST>2</P_NrWierszaNST>
+          <P_22BMK>Jawor</P_22BMK>
+          <P_22BMD>T-300</P_22BMD>
+          <P_22BK>zielony</P_22BK>
+          <P_22BRP>2026</P_22BRP>
+          <P_22B>120</P_22B>
+          <P_22B1>WJAWT300X6K000147</P_22B1>
+        </NowySrodekTransportu>
+      </NoweSrodkiTransportu>
+      <P_23>2</P_23>
+      <PMarzy>
+        <P_PMarzyN>1</P_PMarzyN>
+      </PMarzy>
+    </Adnotacje>
+    <RodzajFaktury>VAT</RodzajFaktury>
+    <FaWiersz>
+      <NrWierszaFa>1</NrWierszaFa>
+      <P_7>Nadzór nad montażem w Krakowie</P_7>
+      <P_8A>godz.</P_8A>
+      <P_8B>24</P_8B>
+      <P_9A>50</P_9A>
+      <P_11>1200</P_11>
+      <P_12>23</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>2</NrWierszaFa>
+      <P_7>Ciągnik z zamiatarką T-300</P_7>
+      <CN>8701 92 90</CN>
+      <P_8A>szt.</P_8A>
+      <P_8B>1</P_8B>
+      <P_9A>48000</P_9A>
+      <P_11>48000</P_11>
+      <P_12>0 WDT</P_12>
+      <GTU>GTU_07</GTU>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>3</NrWierszaFa>
+      <P_7>Znaki turystyczne do Szwajcarii</P_7>
+      <CN>8310 00 00</CN>
+      <P_8A>szt.</P_8A>
+      <P_8B>30</P_8B>
+      <P_9A>30</P_9A>
+      <P_11>900</P_11>
+      <P_12>0 EX</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>4</NrWierszaFa>
+      <P_7>Prowizja ubezpieczeniowa</P_7>
+      <P_8A>usł.</P_8A>
+      <P_8B>1</P_8B>
+      <P_9A>150</P_9A>
+      <P_11>150</P_11>
+      <P_12>zw</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>5</NrWierszaFa>
+      <P_7>Projekt oznakowania ronda</P_7>
+      <P_8A>usł.</P_8A>
+      <P_8B>1</P_8B>
+      <P_9A>2500</P_9A>
+      <P_11>2500</P_11>
+      <P_12>np II</P_12>
+      <GTU>GTU_12</GTU>
+      <KursWaluty>4.2711</KursWaluty>
+    </FaWiersz>
+    <Platnosc>
+      <TerminPlatnosci>
+        <Termin>2026-04-11</Termin>
+      </TerminPlatnosci>
+      <FormaPlatnosci>6</FormaPlatnosci>
+      <RachunekBankowyFaktora>
+        <NrRB>PL61109010140000071219812874</NrRB>
+        <SWIFT>WBKPPLPP</SWIFT>
+        <RachunekWlasnyBanku>2</RachunekWlasnyBanku>
+        <NazwaBanku>Bank Przykładowy S.A.</NazwaBanku>
+        <OpisRachunku>EUR</OpisRachunku>
+      </RachunekBankowyFaktora>
+      <LinkDoPlatnosci>https://platnosci.example.com/faktura?IPKSeF=123abcDEF4567</LinkDoPlatnosci>
+      <IPKSeF>123abcDEF4567</IPKSeF>
+    </Platnosc>
+    <WarunkiTransakcji>
+      <Zamowienia>
+        <DataZamowienia>2026-02-20</DataZamowienia>
+        <NrZamowienia>PO 4711</NrZamowienia>
+      </Zamowienia>
+      <NrPartiiTowaru>2026-03-A</NrPartiiTowaru>
+      <NrPartiiTowaru>2026-03-B</NrPartiiTowaru>
+      <WarunkiDostawy>DAP Hamburg</WarunkiDostawy>
+      <KursUmowny>4.25</KursUmowny>
+      <WalutaUmowna>PLN</WalutaUmowna>
+      <Transport>
+        <RodzajTransportu>3</RodzajTransportu>
+        <Przewoznik>
+          <DaneIdentyfikacyjne>
+            <NIP>7777777770</NIP>
+            <Nazwa>Przewozy Szara Droga</Nazwa>
+          </DaneIdentyfikacyjne>
+          <AdresPrzewoznika>
+            <KodKraju>PL</KodKraju>
+            <AdresL1>ul. Długa 100</AdresL1>
+            <AdresL2>61-001 Poznań</AdresL2>
+          </AdresPrzewoznika>
+        </Przewoznik>
+        <NrZleceniaTransportu>TR/300</NrZleceniaTransportu>
+        <OpisLadunku>13</OpisLadunku>
+        <JednostkaOpakowania>paleta EUR</JednostkaOpakowania>
+        <DataGodzRozpTransportu>2026-03-10T06:15:00Z</DataGodzRozpTransportu>
+        <DataGodzZakTransportu>2026-03-11T14:00:00Z</DataGodzZakTransportu>
+        <WysylkaZ>
+          <KodKraju>PL</KodKraju>
+          <AdresL1>ul. Jaworowa 14</AdresL1>
+          <AdresL2>30-001 Kraków</AdresL2>
+        </WysylkaZ>
+        <WysylkaPrzez>
+          <KodKraju>DE</KodKraju>
+          <AdresL1>Hauptstraße 5</AdresL1>
+          <AdresL2>10115 Berlin</AdresL2>
+        </WysylkaPrzez>
+        <WysylkaDo>
+          <KodKraju>DE</KodKraju>
+          <AdresL1>Lindenallee 8</AdresL1>
+          <AdresL2>20095 Hamburg</AdresL2>
+        </WysylkaDo>
+      </Transport>
+    </WarunkiTransakcji>
+  </Fa>
+  <Stopka>
+    <Informacje>
+      <StopkaFaktury>Kapitał zakładowy 50 000 zł, wpłacony w całości</StopkaFaktury>
+    </Informacje>
+    <Rejestry>
+      <KRS>0000123456</KRS>
+      <REGON>123456785</REGON>
+      <BDO>000012345</BDO>
+    </Rejestry>
+  </Stopka>
+</Faktura>

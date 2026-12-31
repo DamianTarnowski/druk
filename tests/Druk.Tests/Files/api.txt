@@ -1209,6 +1209,198 @@ sealed class Druk.VatTotal
   decimal Tax { get; init; }
   new(Vat Vat, decimal Net, decimal Tax)
 
+# Druk.Ksef
+
+sealed class Druk.KsefAccount
+  bool IsFactor { get; init; }
+  new(string Number, string? Bank, string? Swift, bool IsFactor)
+  string Number { get; init; }
+  string? Bank { get; init; }
+  string? Swift { get; init; }
+
+enum Druk.KsefEnvironment
+  Production = 0
+  Demo = 1
+  Test = 2
+
+static class Druk.KsefFile
+  const int MaxBytes = 10000000
+  static KsefResult Read(ReadOnlySpan<byte> xml)
+
+sealed class Druk.KsefInvoice
+  DateOnly Issued { get; }
+  DateOnly? Delivered { get; }
+  DateOnly? PeriodFrom { get; }
+  DateOnly? PeriodTo { get; }
+  IReadOnlyList<DateOnly> Due { get; }
+  IReadOnlyList<KsefAccount> Accounts { get; }
+  IReadOnlyList<KsefLine> Lines { get; }
+  IReadOnlyList<KsefLine> Order { get; }
+  IReadOnlyList<KsefParty> Others { get; }
+  IReadOnlyList<KsefReference> Corrects { get; }
+  IReadOnlyList<KsefVat> Vat { get; }
+  KsefInvoiceKind Kind { get; }
+  KsefParty Buyer { get; }
+  KsefParty Seller { get; }
+  bool Paid { get; }
+  bool SplitPayment { get; }
+  decimal Net { get; }
+  decimal Tax { get; }
+  decimal ToPay { get; }
+  decimal Total { get; }
+  string Currency { get; }
+  string Number { get; }
+  string? CorrectionReason { get; }
+
+enum Druk.KsefInvoiceKind
+  Basic = 0
+  Correction = 1
+  Advance = 2
+  Settlement = 3
+  Simplified = 4
+  AdvanceCorrection = 5
+  SettlementCorrection = 6
+
+enum Druk.KsefLanguage
+  Polish = 0
+  English = 1
+  PolishAndEnglish = 2
+
+sealed class Druk.KsefLine
+  bool Before { get; }
+  decimal? Discount { get; }
+  decimal? Gross { get; }
+  decimal? GrossPrice { get; }
+  decimal? Net { get; }
+  decimal? NetPrice { get; }
+  decimal? Quantity { get; }
+  decimal? Tax { get; }
+  long Number { get; }
+  string? Gtin { get; }
+  string? ItemNumber { get; }
+  string? Name { get; }
+  string? Rate { get; }
+  string? Unit { get; }
+
+sealed class Druk.KsefLook
+  Block? Logo { get; init; }
+  Colour Accent { get; init; }
+  DateOnly? Accepted { get; init; }
+  KsefEnvironment Environment { get; init; }
+  KsefLanguage Language { get; init; }
+  bool AttachXml { get; init; }
+  bool ShowCodes { get; init; }
+  double LogoWidth { get; init; }
+  new()
+  string? CertificateLink { get; init; }
+  string? KsefNumber { get; init; }
+
+sealed class Druk.KsefParty
+  KsefRole Role { get; }
+  string? Address { get; }
+  string? Country { get; }
+  string? Email { get; }
+  string? Name { get; }
+  string? Nip { get; }
+  string? OtherNumber { get; }
+  string? OtherRole { get; }
+  string? Phone { get; }
+
+sealed class Druk.KsefReceipt
+  IReadOnlyList<KsefReceived> Invoices { get; }
+  string Session { get; }
+
+sealed class Druk.KsefReceived
+  DateOnly Issued { get; init; }
+  DateTimeOffset Accepted { get; init; }
+  DateTimeOffset Sent { get; init; }
+  new(string KsefNumber, string Number, string SellerNip, DateOnly Issued, DateTimeOffset Sent, DateTimeOffset Accepted, string Hash)
+  string Hash { get; init; }
+  string KsefNumber { get; init; }
+  string Number { get; init; }
+  string SellerNip { get; init; }
+
+sealed class Druk.KsefReference
+  DateOnly Issued { get; init; }
+  new(string Number, DateOnly Issued, string? KsefNumber)
+  string Number { get; init; }
+  string? KsefNumber { get; init; }
+
+enum Druk.KsefRejection
+  NotXml = 0
+  NotAllowed = 1
+  TooLarge = 2
+  UnknownKind = 3
+  Missing = 4
+  WrongValue = 5
+
+abstract class Druk.KsefResult
+
+sealed class Druk.KsefResult.Done : KsefResult, IEquatable<KsefResult>
+  Document ToDocument(FontFamily font, KsefLook? look = default)
+  IReadOnlyList<Block> ToBlocks(KsefLook? look = default)
+  IReadOnlyList<KsefUnshown> Unshown { get; }
+  KsefInvoice? Invoice { get; }
+  KsefReceipt? Receipt { get; }
+  bool Equals(KsefResult.Done? other)
+  byte[] Xml { get; }
+  string Hash { get; }
+  string Schema { get; }
+  string? InvoiceLink(KsefEnvironment environment = Production)
+
+sealed class Druk.KsefResult.Rejected : KsefResult, IEquatable<KsefResult>
+  KsefRejection Reason { get; init; }
+  new(KsefRejection Reason, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+enum Druk.KsefRole
+  Seller = 0
+  Buyer = 1
+  Factor = 2
+  Recipient = 3
+  Predecessor = 4
+  AdditionalBuyer = 5
+  Issuer = 6
+  Payer = 7
+  LocalGovernmentIssuer = 8
+  LocalGovernmentRecipient = 9
+  VatGroupIssuer = 10
+  VatGroupRecipient = 11
+  Employee = 12
+  EnforcementAuthority = 13
+  Bailiff = 14
+  TaxRepresentative = 15
+  Other = 16
+
+sealed class Druk.KsefUnshown
+  new(string Where, string Value)
+  string Value { get; init; }
+  string Where { get; init; }
+  virtual string ToString()
+
+sealed class Druk.KsefVat
+  KsefVatKind Kind { get; init; }
+  decimal Net { get; init; }
+  decimal? Tax { get; init; }
+  decimal? TaxInZloty { get; init; }
+  new(KsefVatKind Kind, decimal Net, decimal? Tax, decimal? TaxInZloty)
+
+enum Druk.KsefVatKind
+  Standard = 0
+  Reduced = 1
+  SecondReduced = 2
+  Taxi = 3
+  OneStopShop = 4
+  Zero = 5
+  ZeroWithinEU = 6
+  ZeroExport = 7
+  Exempt = 8
+  OutsidePoland = 9
+  ServicesWithinEU = 10
+  ReverseCharge = 11
+  Margin = 12
+
 # Druk.Markdown
 
 delegate Druk.FormulaReader

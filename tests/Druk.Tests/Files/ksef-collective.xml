@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaFa>2026-02-16T08:30:00Z</DataWytworzeniaFa>
+    <SystemInfo>Zeszyt 4.2</SystemInfo>
+  </Naglowek>
+  <Podmiot1>
+    <DaneIdentyfikacyjne>
+      <NIP>1234563218</NIP>
+      <Nazwa>Pracownia Drogowskaz sp. z o.o.</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Jaworowa 14</AdresL1>
+      <AdresL2>30-001 Kraków</AdresL2>
+    </Adres>
+    <DaneKontaktowe>
+      <Email>biuro@drogowskaz.example</Email>
+      <Telefon>12 555 01 02</Telefon>
+    </DaneKontaktowe>
+  </Podmiot1>
+  <Podmiot2>
+    <DaneIdentyfikacyjne>
+      <NIP>9876543210</NIP>
+      <Nazwa>Gmina Górne Źródła</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>pl. Kościelny 1</AdresL1>
+      <AdresL2>34-500 Górne Źródła</AdresL2>
+    </Adres>
+    <JST>2</JST>
+    <GV>2</GV>
+  </Podmiot2>
+  <Fa>
+    <KodWaluty>PLN</KodWaluty>
+    <P_1>2026-01-15</P_1>
+    <P_2>KOR/2026/01/2</P_2>
+    <P_13_1>-3000</P_13_1>
+    <P_14_1>-690</P_14_1>
+    <P_15>-3690</P_15>
+    <Adnotacje>
+      <P_16>2</P_16>
+      <P_17>2</P_17>
+      <P_18>2</P_18>
+      <P_18A>2</P_18A>
+      <Zwolnienie>
+        <P_19N>1</P_19N>
+      </Zwolnienie>
+      <NoweSrodkiTransportu>
+        <P_22N>1</P_22N>
+      </NoweSrodkiTransportu>
+      <P_23>2</P_23>
+      <PMarzy>
+        <P_PMarzyN>1</P_PMarzyN>
+      </PMarzy>
+    </Adnotacje>
+    <RodzajFaktury>KOR</RodzajFaktury>
+    <PrzyczynaKorekty>rabat za wielkość zakupów w pierwszym półroczu</PrzyczynaKorekty>
+    <TypKorekty>2</TypKorekty>
+    <DaneFaKorygowanej>
+      <DataWystFaKorygowanej>2025-01-28</DataWystFaKorygowanej>
+      <NrFaKorygowanej>FV/2025/01/27</NrFaKorygowanej>
+      <NrKSeFN>1</NrKSeFN>
+    </DaneFaKorygowanej>
+    <DaneFaKorygowanej>
+      <DataWystFaKorygowanej>2025-02-28</DataWystFaKorygowanej>
+      <NrFaKorygowanej>FV/2025/02/34</NrFaKorygowanej>
+      <NrKSeFN>1</NrKSeFN>
+    </DaneFaKorygowanej>
+    <DaneFaKorygowanej>
+      <DataWystFaKorygowanej>2025-03-28</DataWystFaKorygowanej>
+      <NrFaKorygowanej>FV/2025/03/41</NrFaKorygowanej>
+      <NrKSeF>1</NrKSeF>
+      <NrKSeFFaKorygowanej>1234563218-20250328-0A1B2C3D4E3F-3A</NrKSeFFaKorygowanej>
+    </DaneFaKorygowanej>
+    <DaneFaKorygowanej>
+      <DataWystFaKorygowanej>2025-04-28</DataWystFaKorygowanej>
+      <NrFaKorygowanej>FV/2025/04/48</NrFaKorygowanej>
+      <NrKSeF>1</NrKSeF>
+      <NrKSeFFaKorygowanej>1234563218-20250428-0A1B2C3D4E4F-4A</NrKSeFFaKorygowanej>
+    </DaneFaKorygowanej>
+    <DaneFaKorygowanej>
+      <DataWystFaKorygowanej>2025-05-28</DataWystFaKorygowanej>
+      <NrFaKorygowanej>FV/2025/05/55</NrFaKorygowanej>
+      <NrKSeF>1</NrKSeF>
+      <NrKSeFFaKorygowanej>1234563218-20250528-0A1B2C3D4E5F-5A</NrKSeFFaKorygowanej>
+    </DaneFaKorygowanej>
+    <DaneFaKorygowanej>
+      <DataWystFaKorygowanej>2025-06-28</DataWystFaKorygowanej>
+      <NrFaKorygowanej>FV/2025/06/62</NrFaKorygowanej>
+      <NrKSeF>1</NrKSeF>
+      <NrKSeFFaKorygowanej>1234563218-20250628-0A1B2C3D4E6F-6A</NrKSeFFaKorygowanej>
+    </DaneFaKorygowanej>
+    <OkresFaKorygowanej>1 stycznia – 30 czerwca 2025</OkresFaKorygowanej>
+    <FaWiersz>
+      <NrWierszaFa>1</NrWierszaFa>
+      <P_7>Znaki drogowe pionowe</P_7>
+      <CN>8310 00 00</CN>
+      <P_8A>szt.</P_8A>
+      <P_8B>410</P_8B>
+      <P_12>23</P_12>
+    </FaWiersz>
+  </Fa>
+  <Stopka>
+    <Informacje>
+      <StopkaFaktury>Kapitał zakładowy 50 000 zł, wpłacony w całości</StopkaFaktury>
+    </Informacje>
+    <Rejestry>
+      <KRS>0000123456</KRS>
+      <REGON>123456785</REGON>
+      <BDO>000012345</BDO>
+    </Rejestry>
+  </Stopka>
+</Faktura>
