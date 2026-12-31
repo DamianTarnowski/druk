@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 
 OF_DATA = ("decod", "content stream", "page content", "checking", "Version", "not encrypted", "not linearized", "succeeded with warnings",
-           "re-processed", "input stream is complete", "SOS", "errors detected", "parse error", "(content, offset", "QPDFFake")
+           "re-processed", "input stream is complete", "SOS", "errors detected", "parse error", "(content, offset", "(stream data, offset", "QPDFFake")
 PAGES, SECONDS, WORKERS = 6, int(os.environ.get("SECONDS_EACH", 90)), int(os.environ.get("WORKERS", min(8, os.cpu_count() or 1)))
 
 
@@ -49,7 +49,7 @@ def run(*command, seconds=60):
 
 def structure(file, password=""):
     if shutil.which("qpdf"):
-        code, out, err = run("qpdf", f"--password={password}", "--check", file)
+        code, out, err = run("qpdf", f"--password={password}", "--check", file, seconds=240)
         return (out.decode("utf-8", "replace") + err).splitlines() if code != 0 else []
     import pikepdf
 
