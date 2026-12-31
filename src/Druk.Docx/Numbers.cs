@@ -113,7 +113,8 @@ internal sealed class Numbers(int taken)
                 part.With("ilvl", level);
                 part.Value("start", level == shape.Level ? start : 1);
                 part.Value("numFmt", shape.Marks.Format);
-                part.Value("lvlText", shape.Marks.Format == "bullet" ? shape.Marks.After : $"{shape.Marks.Before}%{level + 1}{shape.Marks.After}");
+                // A no-break space, because a text that refers to the point takes it over: no line may end between "§" and its number.
+                part.Value("lvlText", shape.Marks.Format == "bullet" ? shape.Marks.After : $"{shape.Marks.Before}%{level + 1}{shape.Marks.After}".Replace(' ', '\u00A0'));
                 part.Value("lvlJc", "left");
                 part.Start("pPr");
                 part.Start("ind");

@@ -142,7 +142,7 @@ public class DocxTests
         Assert.Equal(("decimal", "%1.", 7), Numbered(List.Numbers, 7));
         Assert.Equal(("lowerLetter", "%1)", 1), Numbered(List.Letters, 1, 26));
         Assert.Null(Numbered(List.Letters, 1, 27)); // after z) come numbers, and Word would go on with aa)
-        Assert.Equal(("decimal", "§ %1", 3), Numbered(i => $"§ {i}", 3));
+        Assert.Equal(("decimal", "§\u00A0%1", 3), Numbered(i => $"§ {i}", 3));
         Assert.Equal(("upperRoman", "%1.", 1), Numbered(i => new[] { "", "I", "II", "III", "IV" }[i] + "."));
         Assert.Equal(("bullet", "•", 1), Numbered(_ => "•"));
         Assert.Equal(("bullet", "–", 1), Numbered(null));

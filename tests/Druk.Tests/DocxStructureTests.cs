@@ -41,7 +41,7 @@ public class DocxStructureTests
                 if (!counts.TryGetValue(list, out var here)) counts[list] = here = new int[9];
                 here[level]++;
                 for (var i = level + 1; i < 9; i++) if (Value(levels[i].Element(W + "lvlRestart")) != "0") here[i] = 0;
-                number = Value(levels[level].Element(W + "lvlText"))!;
+                number = Value(levels[level].Element(W + "lvlText"))!.Replace('\u00A0', ' ');
                 var digits = levels[level].Element(W + "isLgl") is not null;
                 for (var i = 0; i < 9; i++) number = number.Replace($"%{i + 1}", Written(digits ? "decimal" : Value(levels[i].Element(W + "numFmt"))!, here[i]));
                 number += Value(levels[level].Element(W + "suff")) == "space" ? " " : "\t";

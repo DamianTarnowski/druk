@@ -128,7 +128,7 @@ internal sealed class Outline
             if (level is not null && styles.Heading(i + 1) is { } style) part.Value("pStyle", style.Id);
             if (level is { Plain: true }) part.Empty("isLgl");
             part.Value("suff", level is null ? "nothing" : "space");
-            part.Value("lvlText", level is null ? "" : string.Concat(level.Pieces.Select(piece => piece.Level == 0 ? piece.Text : $"%{piece.Level}")));
+            part.Value("lvlText", level is null ? "" : string.Concat(level.Pieces.Select(piece => piece.Level == 0 ? piece.Text.Replace(' ', '\u00A0') : $"%{piece.Level}")));
             part.Value("lvlJc", "left");
             part.Start("pPr");
             part.Start("ind");
