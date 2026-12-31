@@ -85,8 +85,14 @@ internal sealed class WordCompare(WordFile before, WordFile after, CancellationT
             var (behind, next) = (last, last + 1);
             if (fresh.Cell is { } cell)
             {
-                var near = Enumerable.Range(Math.Max(0, other - 50), Math.Min(now.Length, other + 51) - Math.Max(0, other - 50)).Where(at => now[at].Cell == cell && partner.ContainsKey(at)).OrderBy(at => Math.Abs(at - other)).Select(at => (int?)at).FirstOrDefault();
-                if (near is not { } its)
+                // With another table between them there would be no telling on which side of that it comes.
+                int? Near(int step)
+                {
+                    for (var at = other + step; at >= 0 && at < now.Length && now[at].Cell == cell && Math.Abs(at - other) <= 1000; at += step) if (partner.ContainsKey(at)) return at;
+                    return null;
+                }
+                var (above, below) = (Near(-1), Near(1));
+                if ((above is null || below < other + (other - above) ? below : above) is not { } its)
                 {
                     Note($"The other file has a table or a cell that this one has not, and it cannot be put in as a change. In it stands: '{Short(fresh.Text)}'.");
                     return;

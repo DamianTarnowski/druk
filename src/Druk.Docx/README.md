@@ -51,3 +51,32 @@ contract.ToDocx(new() { FontNames = new Dictionary<string, string> { ["Liberatio
 ```
 
 What stays only in the PDF: attached files, a watermark over the text (it goes under it), more than two lines kept together at the end of a page, `MaxLines` outside headers and footers (all the text is there), the headings of groups in a table on the pages after the first, a note with two places on the page of the second, and the footers of a table on the pages before its last one, because Word does not count what stands on a page.
+
+## Word files that others have made
+
+A contract that comes from the other side is not made by Druk, and it has to go back as the same file with changes that everybody can see. `WordFile` opens it, says what stands there, and puts edits in as tracked changes:
+
+```csharp
+if (WordFile.Open(File.ReadAllBytes("theirs.docx")) is WordOpenResult.Opened(var file))
+{
+    foreach (var one in file.Paragraphs) Console.WriteLine($"[{one.Number}] {one.Label} {one.Text}"); // [12] § 3 Payment is due in 30 days.
+
+    var result = file.Revise(
+    [
+        new WordEdit.Replace(12, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." },
+        new WordEdit.Insert(12, "Later payments bear interest."),
+        new WordEdit.InsertRow(40, ["Deposit", "4,000.00"]),
+        new WordEdit.Remark(3, "Which annex is this?") { Quote = "Annex 2" },
+    ], new() { Author = "A. Lawyer" });
+    if (result is WordReviseResult.Done done) File.WriteAllBytes("back.docx", done.Bytes);
+}
+```
+
+- **Numbers as Word shows them.** `Label` is what Word writes before a paragraph: "§ 3", "2.1.", "a)", also where styles, several lists or changed beginnings have a say in it.
+- **Only words that differ are marked**, however the file has cut them into pieces, and new ones look like their neighbours. Refusing everything gives back the text from before, and accepting everything the text you asked for; Druk reads every changed paragraph once more to be sure.
+- **What nobody has touched stays byte by byte**: styles, pictures, fields, settings, the changes and comments of others.
+- **All or nothing.** Words that are not there or stand there twice, two edits of one place, a locked field or a signed file are problems with a reason and, where it helps, the place that was probably meant.
+- **Two versions compared.** `older.ChangesTo(newer)` gives the edits that make the one say what the other says, for a file that came back without marks. Tables are compared row by row and cell by cell, so a changed amount is a changed amount.
+- **Files of strangers.** Nothing a file says causes an exception, and size and depth have bounds. Nothing is fetched and no macro is run.
+
+Only words are compared and changed, not how they look. A new table cannot be put in as a change, and neither can a row be taken out over which a merged cell reaches. Numbers in Chinese, Japanese, Hebrew or Arabic letters and in words are written with digits in `Label`, and fields `LISTNUM` are not counted. Old files (`.doc`) and those locked with a password are refused.

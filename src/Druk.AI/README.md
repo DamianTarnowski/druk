@@ -77,6 +77,21 @@ string answer = await Ask("Write the lease.\n" + DocumentJson.SchemaFor(look));
 
 The answer has clauses such as `{ "id": "late_payment", "level": 1, "text": "…" }`, and where a text speaks of one it says `[[late_payment]]`. Druk counts and writes "§ 3 ust. 2", only "ust. 2" in the same section, or "3.2(a)" the English way. The reference can be clicked, in Word it is a field, and after a change with `DocumentJson.EditSchemaFor(look)` all numbers are right again. A name that nobody has, or a clause under a heading without a number, is a problem for the model to mend.
 
+## A contract from the other side
+
+Contracts come as Word files, and they go back as Word files with changes that everybody can see. `WordJson` gives a model the text of such a file with a number before every paragraph, the numbers of clauses as Word writes them, the changes others have marked and the comments. It answers with changes, and [Druk.Docx](https://www.nuget.org/packages/Druk.Docx) puts them into that very file as tracked changes:
+
+```csharp
+if (WordFile.Open(bytes) is WordOpenResult.Opened(var file))
+{
+    string answer = await Ask($"{WordJson.Instructions}\n\nProtect the tenant better. Say in a comment why.\n\n{WordJson.Numbered(file)}"); // strict, by WordJson.Schema
+    if (WordJson.Read(answer, file) is WordJsonResult.Done done && file.Revise(done.Edits, new() { Author = "AI" }) is WordReviseResult.Done revised)
+        File.WriteAllBytes("contract.docx", revised.Bytes);
+}
+```
+
+Words, whole paragraphs and rows of tables can be changed, put in and taken out, new clauses are numbered by Word like their neighbours, and a comment can stand next to every change. What `Read` lets through can be done; what cannot, comes back with its place and with a hint, such as "That stands in paragraph 76". A long file is given in parts: `WordJson.Numbered(file, 1, 200)`. The text of the file comes from somebody else, and `Instructions` tells the model that it gives no orders. Models mostly keep to that, so let people look at the changes, which is what they are for.
+
 ## Only the sources you gave
 
 Set `DocumentLook.Sources`, and the model can refer to those and to no others. The list in the document has your titles and addresses, not what the model remembers of them:

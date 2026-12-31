@@ -860,6 +860,31 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>The same pairs, but as two Word files that are opened and compared, so that the older one gets what the newer one says as changes.</summary>
+    [Fact]
+    public void Revised()
+    {
+        var folder = In("revised");
+        var told = 0;
+        foreach (var seed in Enumerable.Range(0, 120))
+        {
+            var (before, after) = (DocxTests.Word(ChangeTests.Pair(seed).Before).Bytes, DocxTests.Word(ChangeTests.Pair(seed).After).Bytes);
+            var file = ((WordOpenResult.Opened)WordFile.Open(before)).File;
+            var (edits, notices) = file.ChangesTo(((WordOpenResult.Opened)WordFile.Open(after)).File);
+            if (edits.Count == 0 || notices.Count > 0)
+            {
+                told++;
+                continue;
+            }
+            var made = Assert.IsType<WordReviseResult.Done>(file.Revise(edits, new() { Author = "Somebody", Time = new(2027, 1, 1, 9, 0, 0, TimeSpan.Zero) })).Bytes;
+            DocxTests.Validate(made, $"any-{seed}");
+            foreach (var (kind, bytes) in new[] { ("both", made), ("old", before), ("new", after) }) File.WriteAllBytes(Path.Combine(folder, $"any-{seed}.{kind}.docx"), bytes);
+        }
+        TestContext.Current.SendDiagnosticMessage($"{told} pairs differ in what cannot be a change");
+        Assert.True(told < 60, $"{told}");
+        Done(folder);
+    }
+
     /// <summary>Random Markdown and what it is in HTML, for the reader that GitHub uses.</summary>
     [Fact]
     public void Marked()

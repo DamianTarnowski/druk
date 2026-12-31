@@ -427,7 +427,7 @@ public class MathTests
                     Document(formula.Drawing).ToPdf();
                 }
                 else refused++;
-                Assert.True(Stopwatch.GetElapsedTime(clock) < TimeSpan.FromSeconds(1));
+                Assert.True(Stopwatch.GetElapsedTime(clock) < Printing.Patience(1));
             }
         }
         Assert.True(set > 50 && refused > 50, $"{set} set, {refused} refused");

@@ -39,7 +39,7 @@
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is. It accepts and rejects all changes in files with two versions
-                in one (eng/judge_changes.py), after which they say what the new and the old one say
+                in one (eng/judge_changes.py), after which they say what the new and the old one say, and the same in files that were opened and compared
     pyHanko     signatures: whole, by the right certificate, with the attributes of PAdES, and nothing suspicious added after them; so do pdfsig of Poppler and
                 openssl cms, and none of the three may pass a file with a changed byte
     EU DSS      the level of every signature, PAdES-BASELINE-B or T; DSS says where its jars are, as a class path
@@ -573,20 +573,15 @@ def office(files):
     return problems
 
 
-def versions(folder):
+def versions(folder, known, labels=True):
     """
     Word files with two versions in one: LibreOffice accepts or rejects everything, and then they say what the new or the old one says, numbers of lists included.
     Where the last paragraph before a table or before the end goes, LibreOffice leaves an empty one, whichever way the file says it. Word does not. So those are passed over.
     """
-    known = {  # Word 16 has all of them right
-        ("any-0", "old"): "LibreOffice counts the points of a list otherwise after it has put two paragraphs together",
-        ("any-12", "old"): "LibreOffice counts the points of a list otherwise after it has put two paragraphs together",
-        ("any-18", "old"): "LibreOffice makes the paragraph after a list that goes a point of it",
-        ("any-77", "old"): "LibreOffice loses a space where two paragraphs become one",
-        ("any-101", "old"): "the list has dots now instead of numbers, and how things look is taken from the new version",
-    }
-    def said_in(file):
+    def said_in(file, labels):
         lines = (line.strip() for line in file.read_text("utf-8-sig").replace("\u00a0", " ").replace("\u200d", "").splitlines())
+        if not labels:  # only words are compared, so a new version may count otherwise
+            lines = (re.sub(r"^(((\d+\.)+\d*|\w\)|[•◦–-])\s*)+", "", line) for line in lines)
         return " ".join(" ".join(line for line in lines if not re.fullmatch(r"(\d+\.|\w\)|[•–-])?", line)).split())
 
     files = sorted(folder.glob("*.both.docx"))
@@ -602,7 +597,7 @@ def versions(folder):
                 if not made.exists() or not wanted.exists():
                     problems.append(f"changes: {name}: {kind}: not written")
                     continue
-                a, b = said_in(wanted), said_in(made)
+                a, b = said_in(wanted, labels or kind == "old"), said_in(made, labels or kind == "old")
                 if (name, kind) in known:
                     if a == b:
                         problems.append(f"changes: {name}: {kind}: is right by now, so it need not be passed over because {known[name, kind]}")
@@ -610,6 +605,17 @@ def versions(folder):
                     at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
                     problems.append(f"changes: {name}: {kind}: from character {at} of {len(a)}: {a[max(0, at - 30):at + 30]!r} became {b[max(0, at - 30):at + 30]!r}")
     return problems
+
+
+VERSIONS_KNOWN = {  # Word 16 has all of them right
+    ("any-0", "old"): "LibreOffice counts the points of a list otherwise after it has put two paragraphs together",
+    ("any-12", "old"): "LibreOffice counts the points of a list otherwise after it has put two paragraphs together",
+    ("any-18", "old"): "LibreOffice makes the paragraph after a list that goes a point of it",
+    ("any-77", "old"): "LibreOffice loses a space where two paragraphs become one",
+    ("any-101", "old"): "the list has dots now instead of numbers, and how things look is taken from the new version",
+}
+REVISED_KNOWN = {name: why for name, why in VERSIONS_KNOWN.items() if name in (("any-12", "old"), ("any-77", "old"))}
+REVISED_KNOWN["any-98", "new"] = "only words are compared, so a point of a list with nothing in it keeps the number it had"
 
 
 def letters(said):
@@ -1348,7 +1354,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "xsd", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "changes", "svg", "images", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "xsd", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "changes", "revised", "svg", "images", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1613,7 +1619,9 @@ def main():
             compared = [file for file in words if file.stem.startswith(("text-", "random-"))]
             jobs.append(("Word files printed", threads.submit(office, compared) if compared else [], len(compared)))
             compared = sorted((folder / "changes").glob("*.both.docx"))
-            jobs.append(("Word files with two versions in one", threads.submit(versions, folder / "changes") if compared else [], len(compared)))
+            jobs.append(("Word files with two versions in one", threads.submit(versions, folder / "changes", VERSIONS_KNOWN) if compared else [], len(compared)))
+            compared = sorted((folder / "revised").glob("*.both.docx"))
+            jobs.append(("Word files of others with changes", threads.submit(versions, folder / "revised", REVISED_KNOWN, False) if compared else [], len(compared)))
         if not partial or find_spec("docx"):
             described = [file for file in words if file.with_suffix(".json").exists()]
             jobs.append(("Word files read", threads.map(word, described), len(described)))

@@ -51,6 +51,7 @@ using static Druk.Units; // Mm, Cm, Inches
 | "see section 2.3", "§ 3 ust. 2" | `new NumberOf("id")` with the `Id` of a heading or of a point of a list. `List.Reference = "ust. {0}"` says what a point is called |
 | a place to be filled in later | `new Blank("date")` in a paragraph, `document.Blanks()`, `document.Fill(values)` |
 | what changed between two versions | `newer.ChangesSince(older)`: a `Document` with both and a list of `Changes` |
+| changes in a Word file that somebody else has made, or two of them compared | `WordFile` in `Druk.Docx`, below |
 | a remark on some text | `TextStyle.Comment`; a colour behind the letters is `TextStyle.Highlight` |
 | in the middle of a height | `new Row(new RowItem(new Spacer(300), Width.Points(1)), block) { Align = VerticalAlign.Middle }` |
 | many PDF files as one, with contents, stamps and bookmarks | `Bundle` in `Druk.Pages`; `PdfPages` for joining alone |
@@ -425,6 +426,43 @@ switch (DocumentJson.Edit(json, answer, look)) // json is done.Json of the docum
         return after.Document.ChangesSince(before.Document, author: "AI").Document.ToDocx(new() { TrackChanges = true }); // or ToPdf(); Fill(values) puts the private things in
     default: return null;
 }
+```
+
+<!-- changes in a Word file of somebody else -->
+```csharp
+if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return null; // package Druk.Docx; damaged, locked, or an old .doc
+foreach (var one in file.Paragraphs) log($"{one.Number} {one.Label} {one.Text}"); // Label is what Word writes before it, such as "§ 3" or "a)"
+var number = file.Paragraphs.First(one => one.Text.Contains("30 days")).Number;
+var result = file.Revise(
+[
+    new WordEdit.Replace(number, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }, // Old has to stand there once; without it, Text is the whole paragraph
+    new WordEdit.Insert(number, "Later payments bear interest."), // a paragraph of its own behind that one, numbered like it
+    new WordEdit.Remark(1, "Which version is this?"),
+], new() { Author = "A. Lawyer" }); // all numbers mean the file as it was; either all edits are made or none
+if (result is WordReviseResult.Rejected no) log(string.Join('\n', no.Problems.Select(one => one.Message)));
+
+if (WordFile.Open(newer) is WordOpenResult.Opened(var other)) // what came back without any marks
+{
+    var comparison = file.ChangesTo(other); // comparison.Notices has what cannot be shown as a change
+    result = file.Revise(comparison.Edits, new() { Author = "The other side" });
+}
+return (result as WordReviseResult.Done)?.Bytes; // Word shows what is new and what is gone, to be accepted or refused
+```
+
+<!-- a model changes a Word file of somebody else -->
+```csharp
+if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return null; // packages Druk.AI and Druk.Docx
+var talk = new List<string> { $"{WordJson.Instructions}\n\n{request}\n\n{WordJson.Numbered(file)}" }; // strict, by WordJson.Schema
+for (var round = 0; round < 3; round++)
+{
+    talk.Add(await Ask(talk));
+    switch (WordJson.Read(talk[^1], file))
+    {
+        case WordJsonResult.Done done: return (file.Revise(done.Edits, new() { Author = "AI" }) as WordReviseResult.Done)?.Bytes; // people accept or refuse every change in Word
+        case WordJsonResult.Rejected wrong: talk.Add(wrong.Message); break; // says what to mend and where the words stand instead
+    }
+}
+return null;
 ```
 
 <!-- pages as PNG pictures -->

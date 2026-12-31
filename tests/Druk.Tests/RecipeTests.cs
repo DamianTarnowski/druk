@@ -592,6 +592,74 @@ public partial class RecipeTests
     }
 
     [Fact]
+    public void A_file_of_somebody_else()
+    {
+        static byte[] Word(params Block[] blocks) => ((DocxResult.Done)Printing.Document(blocks).ToDocx()).Bytes;
+        var said = new List<string>();
+        var (theirs, newer) = (Word("Terms", "Payment is due in 30 days."), Word("Terms", "Payment is due in 21 days."));
+        var made = Changed(theirs, newer, said.Add);
+        Assert.Equal(["1  Terms", "2  Payment is due in 30 days."], said);
+        Assert.Equal("Payment is due in 21 days.", ((WordOpenResult.Opened)WordFile.Open(made!)).File.Paragraphs[1].Text);
+
+        static byte[]? Changed(byte[] theirs, byte[] newer, Action<string> log)
+        {
+            // guide: changes in a Word file of somebody else
+            if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return null; // package Druk.Docx; damaged, locked, or an old .doc
+            foreach (var one in file.Paragraphs) log($"{one.Number} {one.Label} {one.Text}"); // Label is what Word writes before it, such as "§ 3" or "a)"
+            var number = file.Paragraphs.First(one => one.Text.Contains("30 days")).Number;
+            var result = file.Revise(
+            [
+                new WordEdit.Replace(number, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }, // Old has to stand there once; without it, Text is the whole paragraph
+                new WordEdit.Insert(number, "Later payments bear interest."), // a paragraph of its own behind that one, numbered like it
+                new WordEdit.Remark(1, "Which version is this?"),
+            ], new() { Author = "A. Lawyer" }); // all numbers mean the file as it was; either all edits are made or none
+            if (result is WordReviseResult.Rejected no) log(string.Join('\n', no.Problems.Select(one => one.Message)));
+
+            if (WordFile.Open(newer) is WordOpenResult.Opened(var other)) // what came back without any marks
+            {
+                var comparison = file.ChangesTo(other); // comparison.Notices has what cannot be shown as a change
+                result = file.Revise(comparison.Edits, new() { Author = "The other side" });
+            }
+            return (result as WordReviseResult.Done)?.Bytes; // Word shows what is new and what is gone, to be accepted or refused
+            // end
+        }
+    }
+
+    [Fact]
+    public async Task A_model_changes_a_file_of_somebody_else()
+    {
+        var answers = new Queue<string>(["""{"edits":[{"type":"words","paragraph":1,"old":"30 days","new":"14 days","comment":""}]}""", """{"edits":[{"type":"words","paragraph":2,"old":"30 days","new":"14 days","comment":""}]}"""]);
+        var asked = new List<string>();
+        var made = await Changed(((DocxResult.Done)Printing.Document("Terms", "Payment is due in 30 days.").ToDocx()).Bytes, "Make it 14 days.");
+        Assert.Equal("Payment is due in 14 days.", ((WordOpenResult.Opened)WordFile.Open(made!)).File.Paragraphs[1].Text);
+        Assert.Contains("That stands in paragraph 2.", asked[1], StringComparison.Ordinal);
+
+        Task<string> Ask(List<string> talk)
+        {
+            asked.Add(talk[^1]);
+            return Task.FromResult(answers.Dequeue());
+        }
+
+        async Task<byte[]?> Changed(byte[] theirs, string request)
+        {
+            // guide: a model changes a Word file of somebody else
+            if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return null; // packages Druk.AI and Druk.Docx
+            var talk = new List<string> { $"{WordJson.Instructions}\n\n{request}\n\n{WordJson.Numbered(file)}" }; // strict, by WordJson.Schema
+            for (var round = 0; round < 3; round++)
+            {
+                talk.Add(await Ask(talk));
+                switch (WordJson.Read(talk[^1], file))
+                {
+                    case WordJsonResult.Done done: return (file.Revise(done.Edits, new() { Author = "AI" }) as WordReviseResult.Done)?.Bytes; // people accept or refuse every change in Word
+                    case WordJsonResult.Rejected wrong: talk.Add(wrong.Message); break; // says what to mend and where the words stand instead
+                }
+            }
+            return null;
+            // end
+        }
+    }
+
+    [Fact]
     public void Pictures_of_pages()
     {
         var document = Printing.Document("a", new PageBreak(), "b");

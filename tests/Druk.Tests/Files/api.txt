@@ -888,6 +888,24 @@ static class Druk.MarkdownExport
   static Document WithMarkdown(this Document document, string fileName = "document.md", MarkdownLook? look = default)
   static string ToMarkdown(this Document document, MarkdownLook? look = default)
 
+static class Druk.WordJson
+  static WordJsonResult Read(string json, WordFile file)
+  static string Instructions { get; }
+  static string Numbered(WordFile file, int first = 1, int? last = default)
+  static string Schema { get; }
+
+abstract class Druk.WordJsonResult
+
+sealed class Druk.WordJsonResult.Done : WordJsonResult, IEquatable<WordJsonResult>
+  IReadOnlyList<DocumentProblem> Notices { get; init; }
+  IReadOnlyList<WordEdit> Edits { get; init; }
+  new(IReadOnlyList<WordEdit> Edits, IReadOnlyList<DocumentProblem> Notices)
+
+sealed class Druk.WordJsonResult.Rejected : WordJsonResult, IEquatable<WordJsonResult>
+  IReadOnlyList<DocumentProblem> Problems { get; init; }
+  new(IReadOnlyList<DocumentProblem> Problems)
+  string Message { get; }
+
 # Druk.Charts
 
 sealed class Druk.Charts.Axis
@@ -1045,6 +1063,156 @@ sealed class Druk.DocxResult.Rejected : DocxResult, IEquatable<DocxResult>
   new(DocxRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+
+struct Druk.WordCell
+  int Column { get; init; }
+  int Row { get; init; }
+  int Table { get; init; }
+  new(int Table, int Row, int Column)
+
+sealed class Druk.WordChange
+  ChangeKind Kind { get; init; }
+  DateTime? Time { get; init; }
+  int Paragraph { get; init; }
+  new(int Paragraph, ChangeKind Kind, string Text)
+  string Text { get; init; }
+  string? Author { get; init; }
+
+sealed class Druk.WordComment
+  DateTime? Time { get; init; }
+  int Paragraph { get; init; }
+  new(int Paragraph, string Quote, string Text)
+  string Quote { get; init; }
+  string Text { get; init; }
+  string? Author { get; init; }
+
+sealed class Druk.WordComparison
+  IReadOnlyList<WordEdit> Edits { get; init; }
+  IReadOnlyList<string> Notices { get; init; }
+  new(IReadOnlyList<WordEdit> Edits, IReadOnlyList<string> Notices)
+
+abstract class Druk.WordEdit
+  string? Comment { get; init; }
+
+sealed class Druk.WordEdit.Delete : WordEdit, IEquatable<WordEdit>
+  int Paragraph { get; init; }
+  new(int Paragraph)
+
+sealed class Druk.WordEdit.DeleteRow : WordEdit, IEquatable<WordEdit>
+  int Paragraph { get; init; }
+  new(int Paragraph)
+
+sealed class Druk.WordEdit.Insert : WordEdit, IEquatable<WordEdit>
+  bool Before { get; init; }
+  bool Restarts { get; init; }
+  int Paragraph { get; init; }
+  int? Like { get; init; }
+  new(int Paragraph, string Text)
+  string Text { get; init; }
+
+sealed class Druk.WordEdit.InsertRow : WordEdit, IEquatable<WordEdit>
+  IReadOnlyList<string> Cells { get; init; }
+  bool Before { get; init; }
+  int Paragraph { get; init; }
+  int? Like { get; init; }
+  new(int Paragraph, IReadOnlyList<string> Cells)
+
+sealed class Druk.WordEdit.Remark : WordEdit, IEquatable<WordEdit>
+  int Paragraph { get; init; }
+  new(int Paragraph, string Text)
+  string Text { get; init; }
+  string? Quote { get; init; }
+
+sealed class Druk.WordEdit.Replace : WordEdit, IEquatable<WordEdit>
+  int Paragraph { get; init; }
+  new(int Paragraph, string Text)
+  string Text { get; init; }
+  string? Old { get; init; }
+
+sealed class Druk.WordFile
+  IReadOnlyList<WordChange> Changes { get; }
+  IReadOnlyList<WordComment> Comments { get; }
+  IReadOnlyList<WordParagraph> Paragraphs { get; }
+  IReadOnlyList<WordProblem> Check(IReadOnlyList<WordEdit> edits, CancellationToken ct = default)
+  WordComparison ChangesTo(WordFile newer, CancellationToken ct = default)
+  WordReviseResult Revise(IReadOnlyList<WordEdit> edits, WordReviseOptions options, CancellationToken ct = default)
+  static WordOpenResult Open(ReadOnlyMemory<byte> file, CancellationToken ct = default)
+  string? Lock { get; }
+
+abstract class Druk.WordOpenResult
+
+sealed class Druk.WordOpenResult.Opened : WordOpenResult, IEquatable<WordOpenResult>
+  WordFile File { get; init; }
+  new(WordFile File)
+
+sealed class Druk.WordOpenResult.Rejected : WordOpenResult, IEquatable<WordOpenResult>
+  WordRejection Reason { get; init; }
+  new(WordRejection Reason, string Message)
+  string Message { get; init; }
+
+sealed class Druk.WordParagraph
+  WordCell? Cell { get; init; }
+  WordPlace Place { get; init; }
+  bool HasMore { get; init; }
+  int Heading { get; init; }
+  int Number { get; init; }
+  new(int Number, string Text)
+  string Text { get; init; }
+  string? Before { get; init; }
+  string? Hidden { get; init; }
+  string? Label { get; init; }
+  string? Lock { get; init; }
+
+enum Druk.WordPlace
+  Body = 0
+  Footnote = 1
+  Endnote = 2
+  Header = 3
+  Footer = 4
+  TextBox = 5
+
+sealed class Druk.WordProblem
+  WordProblemKind Kind { get; init; }
+  int Edit { get; init; }
+  new(WordProblemKind Kind, int Edit, string Message)
+  string Message { get; init; }
+
+enum Druk.WordProblemKind
+  NoParagraph = 0
+  NotFound = 1
+  FoundTwice = 2
+  Clash = 3
+  Text = 4
+  List = 5
+  Table = 6
+  Locked = 7
+  Protected = 8
+  Same = 9
+  Field = 10
+  Thing = 11
+  Empty = 12
+
+enum Druk.WordRejection
+  Damaged = 0
+  LockedOrOld = 1
+  TooLarge = 2
+
+sealed class Druk.WordReviseOptions
+  DateTimeOffset? Time { get; init; }
+  new()
+  required string Author { get; init; }
+  string? Initials { get; init; }
+
+abstract class Druk.WordReviseResult
+
+sealed class Druk.WordReviseResult.Done : WordReviseResult, IEquatable<WordReviseResult>
+  IReadOnlyList<WordProblem> Notices { get; init; }
+  byte[] Bytes { get; init; }
+  new(byte[] Bytes, IReadOnlyList<WordProblem> Notices)
+
+sealed class Druk.WordReviseResult.Rejected : WordReviseResult, IEquatable<WordReviseResult>
+  IReadOnlyList<WordProblem> Problems { get; init; }
+  new(IReadOnlyList<WordProblem> Problems)
 
 # Druk.Fonts.Emoji
 

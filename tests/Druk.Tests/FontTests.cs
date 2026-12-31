@@ -306,7 +306,7 @@ public class FontTests
         });
         Assert.True(Font.TryLoad(With(font, "name", names), out var unnamed, out _));
         Assert.Equal("Font", unnamed.Name);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Printing.Patience(5), clock.Elapsed.ToString());
     }
 
     [Fact]

@@ -71,11 +71,11 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | [`Druk.AI`](https://www.nuget.org/packages/Druk.AI) | a document from the JSON of a language model: a schema for the model, the layout by Druk, and a list of what to mend when something is wrong |
 | [`Druk.Images`](https://www.nuget.org/packages/Druk.Images) | pages as PNG: thumbnails, previews, and pictures by which a model can see what it has made |
 | [`Druk.Markdown`](https://www.nuget.org/packages/Druk.Markdown) | Markdown, such as the answer of a language model, as blocks of a document |
-| [`Druk.Docx`](https://www.nuget.org/packages/Druk.Docx) | the same document as a Word file to go on editing: styles, numbering, notes, tables, headers and footers of Word |
+| [`Druk.Docx`](https://www.nuget.org/packages/Druk.Docx) | the same document as a Word file to go on editing: styles, numbering, notes, tables, headers and footers of Word. And the other way: opens Word files that others have made, compares two of them, and puts changes and comments in as tracked changes |
 | [`Druk.Signing`](https://www.nuget.org/packages/Druk.Signing) | electronic signatures, PAdES B-B and B-T. PDF/A and PDF/UA stay valid |
 | [`Druk.Pages`](https://www.nuget.org/packages/Druk.Pages) | whole pages of PDF files that already exist: joining, splitting, stamps, letterheads, bundles with contents and bookmarks |
 | [`Druk.Preview`](https://www.nuget.org/packages/Druk.Preview) | pages as SVG for browsers and thumbnails, and a live preview while you write a template |
-| [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF, Word and PNG files from Markdown with charts and formulas, and an MCP server that does it for language models and shows them the pages |
+| [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF, Word and PNG files from Markdown with charts and formulas, reads, changes and compares Word files, and an MCP server that does it for language models and shows them the pages |
 | `Druk.Fonts.Liberation`, `Druk.Fonts.Emoji`, `Druk.Hyphenation` | fonts as wide as Arial, Times New Roman and Courier New; emoji; where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian |
 
 All of them are plain C# and depend on nothing but one another. The libraries work with trimming and NativeAOT.
@@ -136,6 +136,7 @@ It does not turn HTML into PDF or make forms. Text that runs from right to left 
 - **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk in 10,000 tokens, with tested recipes and all types.
 - **A model that writes documents** in your program answers with JSON by the schema of `Druk.AI`, or with Markdown for `Druk.Markdown`. It says what stands in the document. Druk adds up the columns, writes numbers and dates as the language has them and decides how it looks. What cannot be printed comes back as sentences that the model understands, each with its place.
 - **A model that changes a document** says only what changes, by a schema of its own, and Druk shows the old and the new side by side: a PDF or tracked changes of Word, for somebody to agree to. It can refer only to the sources you gave it, and writes `{{name of the buyer}}` for what it need not know.
+- **A model that works on a contract from the other side** gets the Word file as numbered text and answers with changes and comments. Druk puts them into that very file as tracked changes and leaves the rest alone byte by byte, so everybody goes on in Word as they are used to.
 - **An assistant**, such as Claude, makes PDF and Word files by itself through the MCP server in `Druk.Tool`, and sees small pictures of the pages to check its work.
 - **A model that reads documents** gets them as text: `ToMarkdown()` of `Druk.AI` writes any document of Druk as Markdown, and `WithMarkdown()` puts that text into the PDF beside the pages.
 - **What an AI wrote can say so.** `Document.Origin` puts the mark for machines into the metadata, and one option prints a line for people.

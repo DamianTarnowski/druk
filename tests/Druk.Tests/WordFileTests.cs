@@ -262,6 +262,19 @@ public class WordFileTests
         Assert.Empty(Open(older).ChangesTo(Open(older)).Edits);
     }
 
+    [Fact]
+    public void What_has_no_place_beside_a_table_in_a_cell_is_told()
+    {
+        static byte[] With(string front) => Made("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"6000\"/></w:tblGrid><w:tr><w:tc><w:tcPr/>" + front + Table("a|b|c") + P("Behind the inner table.") + "</w:tc></w:tr></w:tbl>" + P("End.") + "<w:sectPr/>");
+        var comparison = Open(With("")).ChangesTo(Open(With(P("Before the inner table."))));
+        Assert.Empty(comparison.Edits);
+        Assert.Contains("Before the inner table.", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+        // Beside a paragraph that both have there is a place.
+        comparison = Open(With(P("First."))).ChangesTo(Open(With(P("First.") + P("Second."))));
+        Assert.Empty(comparison.Notices);
+        Assert.Equal((1, "Second."), Assert.Single(comparison.Edits.Cast<WordEdit.Insert>().Select(one => (one.Paragraph, one.Text))));
+    }
+
     private static string Table(params string[] rows) => "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>" + string.Concat(rows.Select(row => "<w:tr>" + string.Concat(row.Split('|').Select(cell => "<w:tc><w:tcPr/>" + P(cell) + "</w:tc>")) + "</w:tr>")) + "</w:tbl>";
 
     [Fact]
