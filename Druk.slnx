@@ -5,6 +5,7 @@
   <Project Path="src/Druk.Fonts.Emoji/Druk.Fonts.Emoji.csproj" />
   <Project Path="src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
   <Project Path="src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
+  <Project Path="src/Druk.Images/Druk.Images.csproj" />
   <Project Path="src/Druk.Invoices/Druk.Invoices.csproj" />
   <Project Path="src/Druk.Markdown/Druk.Markdown.csproj" />
   <Project Path="src/Druk.Math/Druk.Math.csproj" />
