@@ -11,7 +11,7 @@ public static class Markdown
 
     /// <summary>
     /// The blocks that a text in Markdown stands for: headings, paragraphs, lists, quotes, code, tables and links as CommonMark and GitHub understand them. Every text is
-    /// Markdown, so this never fails. HTML is not understood: its tags are printed as they stand, but for <c>&lt;br&gt;</c>, which ends a line, and comments, which are
+    /// Markdown, so this never fails. HTML is not understood: its tags are printed as they stand, but for <c>&lt;br&gt;</c>, which ends a line, <c>&lt;sup&gt;</c> and <c>&lt;sub&gt;</c>, and comments, which are
     /// left out. The comment <c>&lt;!-- pagebreak --&gt;</c> between other blocks begins a new page. Notes, <c>[^name]</c>, stand at the foot of the page.
     /// </summary>
     /// <param name="text">The text.</param>
@@ -40,7 +40,7 @@ public static class Markdown
         private readonly HashSet<string> _wanted = new(StringComparer.Ordinal);
         private readonly Dictionary<string, List<Piece>> _cells = new(StringComparer.Ordinal);
         private readonly Dictionary<Node, string> _names = [];
-        private readonly TextStyle?[] _styles = new TextStyle?[8];
+        private readonly TextStyle?[] _styles = new TextStyle?[24];
         private readonly Dictionary<Node, Footnote> _notes = [];
         private int _line; // that is being written
         private bool _inNote;
@@ -199,9 +199,11 @@ public static class Markdown
             var (all, inside) = (new List<Inline>(), new List<Inline>());
             var into = all;
             var text = new StringBuilder();
+            TextScript? script = null;
             int bold = 0, italic = 0, struck = 0, pictures = 0, links = 0, outer = 0;
             string? target = null;
-            foreach (var piece in pieces)
+            var tags = Scripts(pieces);
+            foreach (var (place, piece) in pieces.Index())
                 switch (piece.Mark)
                 {
                     case Mark.Text: text.Append(piece.Value); break;
@@ -209,11 +211,16 @@ public static class Markdown
                     case Mark.HardBreak: text.Append('\n'); break;
                     case Mark.Html:
                         if (IsLineBreak(piece.Value)) text.Append('\n');
+                        else if (tags?.TryGetValue(place, out var now) == true)
+                        {
+                            Say();
+                            script = now;
+                        }
                         else if (!piece.Value.StartsWith("<!--", StringComparison.Ordinal)) text.Append(piece.Value);
                         break;
                     case Mark.Code:
                         Say();
-                        if (piece.Value.Length > 0) into.Add(new Text(piece.Value, Letters(look.Code, bold > 0, italic > 0, struck > 0)));
+                        if (piece.Value.Length > 0) into.Add(new Text(piece.Value, Letters(look.Code, bold > 0, italic > 0, struck > 0) with { Script = script }));
                         break;
                     case Mark.OpenStrong: Say(); bold++; break;
                     case Mark.CloseStrong: Say(); bold--; break;
@@ -251,8 +258,8 @@ public static class Markdown
             void Say()
             {
                 if (text.Length == 0) return;
-                var which = (bold > 0 ? 1 : 0) + (italic > 0 ? 2 : 0) + (struck > 0 ? 4 : 0);
-                into.Add(new Text(text.ToString(), which == 0 ? null : _styles[which] ??= new() { Bold = bold > 0 ? true : null, Italic = italic > 0 ? true : null, Strike = struck > 0 ? true : null }));
+                var which = (bold > 0 ? 1 : 0) + (italic > 0 ? 2 : 0) + (struck > 0 ? 4 : 0) + 8 * (int)(script ?? TextScript.Normal);
+                into.Add(new Text(text.ToString(), which == 0 ? null : _styles[which] ??= new() { Bold = bold > 0 ? true : null, Italic = italic > 0 ? true : null, Strike = struck > 0 ? true : null, Script = script }));
                 text.Clear();
             }
         }
@@ -321,6 +328,45 @@ public static class Markdown
         private static bool IsPageBreak(string html) => html.AsSpan().Trim() is var text && text.StartsWith("<!--") && text.EndsWith("-->") && text.Length > 6 && text[4..^3].Trim().Equals("pagebreak", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsLineBreak(string tag) => tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase) && tag.AsSpan(3).Trim(" \t\n/>").Length == 0;
+
+        /// <summary>
+        /// The tags that raise or lower what stands between them, by their places, and how text stands from each on. Nothing when there are none. A tag without its other
+        /// half, or with anything else in it, is not among them.
+        /// </summary>
+        private static Dictionary<int, TextScript?>? Scripts(List<Piece> pieces)
+        {
+            SortedDictionary<int, TextScript?>? found = null; // a tag that ends something has none
+            List<(int Place, TextScript Script)>? open = null;
+            foreach (var (place, piece) in pieces.Index())
+            {
+                if (piece.Mark != Mark.Html || piece.Value.Length is not (5 or 6)) continue;
+                switch (piece.Value.ToLowerInvariant())
+                {
+                    case "<sup>": (open ??= []).Add((place, TextScript.Superscript)); break;
+                    case "<sub>": (open ??= []).Add((place, TextScript.Subscript)); break;
+                    case "</sup>": Close(TextScript.Superscript); break;
+                    case "</sub>": Close(TextScript.Subscript); break;
+                }
+
+                void Close(TextScript script)
+                {
+                    if (open?.FindLastIndex(one => one.Script == script) is not (>= 0 and var which)) return;
+                    (found ??= [])[open[which].Place] = script;
+                    found[place] = null;
+                    open.RemoveRange(which, open.Count - which);
+                }
+            }
+            if (found is null) return null;
+            var (now, around) = (new Dictionary<int, TextScript?>(), new Stack<TextScript?>());
+            around.Push(null);
+            foreach (var (place, script) in found)
+            {
+                if (script is null) around.Pop();
+                else around.Push(script);
+                now[place] = around.Peek();
+            }
+            return now;
+        }
 
         private static string Uncommented(string html)
         {

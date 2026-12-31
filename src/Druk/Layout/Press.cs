@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Druk.Pdf;
 using Druk.Typography;
@@ -12,9 +13,20 @@ internal sealed class Press
     public static readonly TextStyle Plain = new() { Size = 10, Bold = false, Italic = false, Colour = Colour.Black, LineHeight = 1.15, LetterSpacing = 0, Underline = false, Strike = false, Rise = 0 };
 
     /// <summary>Blocks from one <see cref="PageBreak"/> to the next, laid out for their paper.</summary>
-    private sealed record Section(PageSetup Setup, string Where, Box Body);
+    /// <param name="Setup">The paper.</param>
+    /// <param name="Where">Where in the document it stands.</param>
+    /// <param name="Number">The number of the first page, unless pages are counted on.</param>
+    /// <param name="Body">The blocks.</param>
+    private sealed record Section(PageSetup Setup, string Where, int? Number, Box Body);
 
-    private sealed record Page(PageSetup Setup, Box? Header, Box? Footer, double Top, Box Body, Box? Notes, double Bottom);
+    private sealed record Page(PageSetup Setup, int Number, Box? Header, Box? Footer, double Top, Box Body, Box? Notes, double Bottom)
+    {
+        /// <summary>The number as it is written.</summary>
+        public string Label => Chapters.Write(Number, Setup.Numbers);
+
+        /// <summary>The margin on the left.</summary>
+        public double Left => Setup.Mirrored && Number % 2 == 0 ? Setup.Margins.Right : Setup.Margins.Left;
+    }
 
     private readonly Document _document;
     private readonly PdfOptions _options;
@@ -69,7 +81,7 @@ internal sealed class Press
     /// The pages that every <see cref="PageOf"/> and every list of contents speak of, for whoever writes the document as something else than a PDF. A character that
     /// no font has does not stand in the way. Nothing when the document cannot be printed.
     /// </summary>
-    public static Dictionary<string, (int Page, int Length)>? PagesOf(Document document, int most, CancellationToken ct)
+    public static Dictionary<string, (int Page, string Number, int Length)>? PagesOf(Document document, int most, CancellationToken ct)
     {
         try
         {
@@ -151,6 +163,7 @@ internal sealed class Press
             root.Append($" /OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /Info (sRGB IEC61966-2.1) /DestOutputProfile {profile} 0 R>>]");
         }
         if (_structure is not null) root.Append(_structure.Write(file, numbers, ct));
+        root.Append(Labels(pages));
         root.Append(Attachments.Write(file, _document, _options.Standard));
         if (file.IsProtected) root.Append(" /Extensions <</ADBE <</BaseVersion /1.7 /ExtensionLevel 8>>>>"); // what programs from before PDF 2.0 call this encryption
         root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options), pack: false)).Append(" 0 R>>");
@@ -215,9 +228,10 @@ internal sealed class Press
             foreach (var (id, known) in _shaper.Places.ToArray())
             {
                 if (!found.TryGetValue(id, out var page)) throw Lost("#" + id, ct);
-                settled &= page == known.Page;
+                var number = pages[page - 1].Label;
+                settled &= page == known.Page && number == known.Number;
                 // From some point on a number never gets shorter, so two answers cannot take turns for ever.
-                _shaper.Places[id] = (page, round < Free ? 1 : Math.Max(known.Length, PdfFile.Number(page, 0).Length));
+                _shaper.Places[id] = (page, number, round < Free ? 1 : Math.Max(known.Length, number.Length));
             }
             if (settled) return pages;
             if (round == Most) throw new RefusedException(PdfRejection.TooLarge, "The pages that the text speaks of move with every number it says.");
@@ -272,12 +286,14 @@ internal sealed class Press
         var sections = new List<Section>();
         var (setup, where) = (_document.Page ?? new(), nameof(Document.Page));
         string? id = null;
+        var starts = true;
         for (var from = 0; ;)
         {
             Check(setup.Width, "The width of the paper", 3);
             Check(setup.Height, "The height of the paper", 3);
             Builder.CheckSides(setup.Margins, "The margin of the page");
             Check(setup.Gap, nameof(PageSetup.Gap));
+            CheckNumbers(setup);
             var width = setup.Width - setup.Margins.Across;
             if (width <= 0 || setup.Height <= setup.Margins.Down) throw new RefusedException(PdfRejection.TooLarge, "The margins leave no room on the page.");
             _builder.NoteWidth = width;
@@ -285,37 +301,61 @@ internal sealed class Press
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
             var body = _builder.Stack(_document.Body, nameof(Document.Body), from, to, width, _around, Check(_document.Gap, nameof(Document.Gap)));
             if (id is not null) body.Marks = new(id, width);
-            sections.Add(new(setup, where, body));
+            sections.Add(new(setup, where, starts ? setup.FirstNumber : null, body));
             if (to == _document.Body.Count) return sections;
             var next = (PageBreak)_document.Body[to];
             id = next.Id;
+            starts = next.Page is not null;
             if (next.Page is not null) (setup, where) = (next.Page, $"{nameof(Document.Body)}[{to}].{nameof(PageBreak.Page)}");
             from = to + 1;
         }
+    }
+
+    public static void CheckNumbers(PageSetup setup)
+    {
+        if (!Enum.IsDefined(setup.Numbers)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no way to write numbers called {setup.Numbers}.");
+        if (setup.FirstNumber is { } number) Check(number, nameof(PageSetup.FirstNumber), 1, 1_000_000);
+    }
+
+    /// <summary>Tells the reader how the pages are numbered, when that is not from 1 up.</summary>
+    private static string Labels(List<Page> pages)
+    {
+        if (!pages.Exists(page => page.Setup.Numbers != NumberStyle.Arabic || page.Setup.FirstNumber is not null)) return "";
+        var text = new StringBuilder(" /PageLabels <</Nums [");
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var (style, number) = (pages[i].Setup.Numbers, pages[i].Number);
+            if (i > 0 && style == pages[i - 1].Setup.Numbers && number == pages[i - 1].Number + 1) continue;
+            text.Append(CultureInfo.InvariantCulture, $"{i} <</S /{style switch { NumberStyle.LowerRoman => "r", NumberStyle.UpperRoman => "R", NumberStyle.LowerLetter => "a", NumberStyle.UpperLetter => "A", _ => "D" }}{(number == 1 ? "" : $" /St {number}")}>> ");
+        }
+        return text.Append("]>>").ToString();
     }
 
     /// <summary>Divides the document into pages whose headers say that there are <paramref name="count"/> of them.</summary>
     private List<Page> Divide(List<Section> sections, int count, Dictionary<(int Page, int Section), (double Above, double Below)> taken, CancellationToken ct)
     {
         var pages = new List<Page>();
-        var titles = new string?[6]; // of the sections that go on to the next page
+        var titles = new string?[OnPage.Levels]; // of the sections that go on to the next page
         var past = new HashSet<int>(); // the headings on them
         var seen = -1; // how many pages have been looked through for them, or -1 until somebody asks
-        foreach (var (section, (setup, where, body)) in sections.Index())
+        foreach (var (section, (setup, where, from, body)) in sections.Index())
         {
             NoteBox[]? over = null; // what is left of the notes of the page before
+            var number = from ?? (pages.Count == 0 ? 1 : pages[^1].Number + 1);
             for (Box? rest = body; rest is not null || over is not null;)
             {
                 ct.ThrowIfCancellationRequested();
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
                 var first = pages.Count == 0;
                 if (seen >= 0) GoOn();
-                var here = titles; // of the sections that this page is about, as far as is known
+                string?[] here = [.. titles, .. titles]; // of the sections that this page is about, as far as is known
                 for (double? before = null; ;)
                 {
                     var (asked, sure) = (false, seen >= 0);
-                    var header = first && setup.FirstHeader is not null ? Edge(setup.FirstHeader, nameof(PageSetup.FirstHeader)) : Edge(setup.Header, nameof(PageSetup.Header));
-                    var footer = first && setup.FirstFooter is not null ? Edge(setup.FirstFooter, nameof(PageSetup.FirstFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
+                    var header = first && setup.FirstHeader is not null ? Edge(setup.FirstHeader, nameof(PageSetup.FirstHeader))
+                        : number % 2 == 0 && setup.EvenHeader is not null ? Edge(setup.EvenHeader, nameof(PageSetup.EvenHeader)) : Edge(setup.Header, nameof(PageSetup.Header));
+                    var footer = first && setup.FirstFooter is not null ? Edge(setup.FirstFooter, nameof(PageSetup.FirstFooter))
+                        : number % 2 == 0 && setup.EvenFooter is not null ? Edge(setup.EvenFooter, nameof(PageSetup.EvenFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
                     var (above, below) = (Room(header), Room(footer));
                     var given = taken.GetValueOrDefault((pages.Count, section));
                     taken[(pages.Count, section)] = (above, below) = (Math.Max(above, given.Above), Math.Max(below, given.Below));
@@ -333,7 +373,7 @@ internal sealed class Press
                             continue;
                         }
                     }
-                    pages.Add(new(setup, header, footer, setup.Margins.Top + above, now, notes, setup.Margins.Bottom + below));
+                    pages.Add(new(setup, number++, header, footer, setup.Margins.Top + above, now, notes, setup.Margins.Bottom + below));
                     (rest, over) = (left, more);
                     break;
 
@@ -342,7 +382,7 @@ internal sealed class Press
                         if (block is null) return null;
                         var width = setup.Width - setup.Margins.Across;
                         if (_same.TryGetValue(block, out var known) && known.Width == width) return known.Box;
-                        (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount, _shaper.SaidTitle) = (new(pages.Count + 1, count, here), false, false, false);
+                        (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount, _shaper.SaidTitle) = (new(Chapters.Write(number, setup.Numbers), count, here), false, false, false);
                         _builder.Way.Enter(where);
                         _builder.Way.Enter(name);
                         var box = _builder.Build(block, width, _around);
@@ -437,23 +477,27 @@ internal sealed class Press
         // Sees what the pages so far were about.
         void GoOn()
         {
-            for (seen = Math.Max(seen, 0); seen < pages.Count; seen++) pages[seen].Body.Visit(box => See(box, titles, null, past));
+            for (seen = Math.Max(seen, 0); seen < pages.Count; seen++) pages[seen].Body.Visit(box => See(box, titles, null, past, true));
         }
 
         string?[] Titles(Box body)
         {
-            var found = titles.ToArray();
-            var own = new bool[found.Length];
-            body.Visit(box => See(box, found, own, past));
-            return found;
+            var (first, last) = (titles.ToArray(), titles.ToArray());
+            var own = new bool[first.Length];
+            body.Visit(box =>
+            {
+                See(box, first, own, past, false);
+                See(box, last, null, past, false);
+            });
+            return [.. first, .. last];
         }
 
         // In the end these are the titles that go on. Told which of them the page has of its own, it finds those the page is about, and the first of a level stays. A
         // heading in the header of a table comes back on the pages after it, and is no new one there.
-        static void See(Box box, string?[] titles, bool[]? own, HashSet<int> past)
+        static void See(Box box, string?[] titles, bool[]? own, HashSet<int> past, bool done)
         {
             if (box.Marks is not { Bookmark: ({ } level, { Length: > 0 } title), GoesOn: false, Heading: var number }) return;
-            if (number > 0 && (own is null ? !past.Add(number) : past.Contains(number)) || own?[level - 1] == true) return;
+            if (number > 0 && (done ? !past.Add(number) : past.Contains(number)) || own?[level - 1] == true) return;
             for (var i = level; i < titles.Length; i++) if (own is null || !own[i]) titles[i] = null;
             if (own is not null) own[level - 1] = true;
             titles[level - 1] = title;
@@ -468,11 +512,11 @@ internal sealed class Press
         _structure?.StartPage();
         var painter = new Painter(_resources, setup.Height, _operations, _structure) { ShowBlocks = _options.ShowBlocks };
         if (setup.Watermark is { Over: false } under) DrawWatermark(painter, setup, under);
-        if (page.Header is { } header) painter.Aside(Painter.Header, () => painter.Place(header, setup.Margins.Left, setup.Margins.Top));
-        if (page.Footer is { } footer) painter.Aside(Painter.Footer, () => painter.Place(footer, setup.Margins.Left, setup.Height - setup.Margins.Bottom - footer.Height));
+        if (page.Header is { } header) painter.Aside(Painter.Header, () => painter.Place(header, page.Left, setup.Margins.Top));
+        if (page.Footer is { } footer) painter.Aside(Painter.Footer, () => painter.Place(footer, page.Left, setup.Height - setup.Margins.Bottom - footer.Height));
         var edges = painter.Marked.Count;
-        painter.Place(page.Body, setup.Margins.Left, page.Top);
-        if (page.Notes is { } notes) painter.Place(notes, setup.Margins.Left, setup.Height - page.Bottom - notes.Height);
+        painter.Place(page.Body, page.Left, page.Top);
+        if (page.Notes is { } notes) painter.Place(notes, page.Left, setup.Height - page.Bottom - notes.Height);
         if (setup.Watermark is { Over: true } over) DrawWatermark(painter, setup, over);
         painter.Finish();
         return (painter, edges);

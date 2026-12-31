@@ -28,6 +28,12 @@ public sealed record Document
     public IReadOnlyList<TextStyle> Headings { get; init => field = Fixed<TextStyle>.Of(value); } = Fixed<TextStyle>.Of([new() { Size = 18, Bold = true }, new() { Size = 14, Bold = true }, new() { Size = 11.5, Bold = true }]);
 
     /// <summary>
+    /// The room above and below headings, level 1 first, on top of <see cref="Gap"/>. Levels without an entry use the last one. A heading whose own
+    /// <see cref="Block.SpaceBefore"/> or <see cref="Block.SpaceAfter"/> is not 0 has that instead.
+    /// </summary>
+    public IReadOnlyList<HeadingSpace> HeadingSpaces { get; init => field = Fixed<HeadingSpace>.Of(value); } = Fixed<HeadingSpace>.Empty;
+
+    /// <summary>
     /// How headings are numbered, level 1 first, such as <c>{1}.</c> and <c>{1}.{2}</c>. Levels without an entry have no numbers, and so has none unless this is set.
     /// The numbers stand in bookmarks and in the list of contents as well, and <see cref="NumberOf"/> says them in the text.
     /// </summary>
@@ -101,6 +107,21 @@ public sealed record PageSetup
     /// <summary>At the bottom of the first page instead of <see cref="Footer"/>.</summary>
     public Block? FirstFooter { get; init; }
 
+    /// <summary>At the top of pages with an even number instead of <see cref="Header"/>, as in a book. The first page of the document has <see cref="FirstHeader"/> if that is set.</summary>
+    public Block? EvenHeader { get; init; }
+
+    /// <summary>At the bottom of pages with an even number instead of <see cref="Footer"/>.</summary>
+    public Block? EvenFooter { get; init; }
+
+    /// <summary>Whether the left and the right margin change places on pages with an even number. For paper printed on both sides the left one is then where it is bound.</summary>
+    public bool Mirrored { get; init; }
+
+    /// <summary>How the numbers of its pages are written.</summary>
+    public NumberStyle Numbers { get; init; }
+
+    /// <summary>The number of its first page, 1 or more. Left out, pages are counted on from those before.</summary>
+    public int? FirstNumber { get; init; }
+
     /// <summary>Room between the header, the text and the footer, in points.</summary>
     public double Gap { get; init; } = 12;
 
@@ -118,6 +139,25 @@ public sealed record PageSetup
 
     /// <summary>The same paper on its side.</summary>
     public PageSetup Turned() => this with { Width = Height, Height = Width };
+}
+
+/// <summary>How the number of a page is written.</summary>
+public enum NumberStyle
+{
+    /// <summary>1, 2, 3.</summary>
+    Arabic,
+
+    /// <summary>i, ii, iii, as before the first chapter of a book. From 4000 on in digits.</summary>
+    LowerRoman,
+
+    /// <summary>I, II, III. From 4000 on in digits.</summary>
+    UpperRoman,
+
+    /// <summary>a to z, and then aa, bb. From the thousandth on in digits.</summary>
+    LowerLetter,
+
+    /// <summary>A to Z, and then AA, BB. From the thousandth on in digits.</summary>
+    UpperLetter,
 }
 
 /// <summary>Large text across the page, such as DRAFT.</summary>

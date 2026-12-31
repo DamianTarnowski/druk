@@ -419,7 +419,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
                 glyphsOfRun = (Glyph[])[.. glyphsOfRun, new(space, glyphs[from].Run, GlyphKind.Space, 0, 0)]; // read aloud, two lines are one, and words need the space that the end of a line took
             var around = run.Lead is { } lead ? painter.StartLink(lead, new(start, y, end, y + line.Height)) : null;
             var speaking = run.Language is { } language ? painter.StartLanguage(language) : null;
-            if (glyphs[from].Kind == GlyphKind.Leader) Lead(painter, run, glyphs[from], start, x, baseline - run.Rise);
+            if (glyphs[from].Kind == GlyphKind.Leader) Lead(painter, run, glyphs[from], start, x, baseline - run.Rise, from > line.Start, to < line.End);
             else painter.Glyphs(run.Font, run.Size, run.Colour, start, baseline - run.Rise, glyphsOfRun, perSpace);
             var font = run.Font.Font;
             var thickness = run.Size * font.UnderlineThickness / font.UnitsPerEm;
@@ -431,12 +431,18 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
     }
 
     /// <summary>Fills a part of a line with one character. The places are counted from the edge of the paper, so that dots of one line stand under those of another.</summary>
-    private static void Lead(Painter painter, Run run, Glyph mark, double from, double to, double baseline)
+    private static void Lead(Painter painter, Run run, Glyph mark, double from, double to, double baseline, bool after, bool before)
     {
         const int Most = 5000;
         var step = run.Font.Width(mark.Slot) * run.Size / 1000;
-        if (step > 0 && !Rune.IsWhiteSpace(run.Font.Character(mark.Slot)))
+        if (step > 0 && run.Font.Character(mark.Slot) is var sign && !Rune.IsWhiteSpace(sign))
         {
+            if (sign.Value == '.')
+            {
+                // A dot must not look like one of the words or the number beside it.
+                if (after) from += run.Size * 0.15;
+                if (before) to -= run.Size * 0.15;
+            }
             double first = Math.Ceiling(from / step - 0.01), count = Math.Min(Most, Math.Floor(to / step + 0.01) - first);
             if (count > 0)
             {
@@ -451,12 +457,15 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
 }
 
 /// <summary>What a header or a footer may say of its page.</summary>
-/// <param name="number">Its number.</param>
+/// <param name="number">Its number, as it is written.</param>
 /// <param name="count">How many pages there are.</param>
-/// <param name="titles">The headings that the page is about, level 1 first.</param>
-internal sealed class OnPage(int number, int count, string?[] titles)
+/// <param name="titles">The headings that the page is about: the first of each level, level 1 first, and then the last of each.</param>
+internal sealed class OnPage(string number, int count, string?[] titles)
 {
-    public int Number => number;
+    /// <summary>How many levels of headings there are.</summary>
+    public const int Levels = 6;
+
+    public string Number => number;
 
     public int Count => count;
 
@@ -521,7 +530,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     public bool Lenient { get; init; }
 
     /// <summary>The pages that <see cref="PageOf"/> asks about, as far as they are known, and the fewest characters to say each with.</summary>
-    public Dictionary<string, (int Page, int Length)> Places { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, (int Page, string Number, int Length)> Places { get; } = new(StringComparer.Ordinal);
 
     // Short texts said lately, because tables say the same things over and over. A new one takes the place of another.
     private readonly (string Text, TextStyle Style, TextShape Shape, int Effort)[] _said = new (string, TextStyle, TextShape, int)[128];
@@ -756,7 +765,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     break;
                 case PageNumber here:
                     SaidNumber = true;
-                    pieces.Add(new(Numbers().Number.ToString(CultureInfo.InvariantCulture), Checked(here.Style, style), lead));
+                    pieces.Add(new(Numbers().Number, Checked(here.Style, style), lead));
                     break;
                 case PageCount count:
                     SaidCount = true;
@@ -764,9 +773,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     break;
                 case PageOf place:
                     if (string.IsNullOrEmpty(place.Id) || "#" + place.Id == Lost) throw LeadsNowhere("#" + place.Id);
-                    if (!Places.TryGetValue(place.Id, out var known)) Places[place.Id] = known = (0, 1);
+                    if (!Places.TryGetValue(place.Id, out var known)) Places[place.Id] = known = (0, "0", 1);
                     // Room for more digits is made of spaces as wide as one.
-                    pieces.Add(new(known.Page.ToString(CultureInfo.InvariantCulture).PadLeft(known.Length, '\u2007'), Checked(place.Style, style), lead));
+                    pieces.Add(new(known.Number.PadLeft(known.Length, '\u2007'), Checked(place.Style, style), lead));
                     break;
                 case NumberOf number:
                     pieces.Add(new(Chapters.Number(number), Checked(number.Style, style), lead));
@@ -781,7 +790,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 case RunningTitle title:
                     CheckTitle(title, Page is not null);
                     SaidTitle = true;
-                    if (Page!.Titles[title.Level - 1] is { Length: > 0 } words) pieces.Add(new(Accents.Compose(words), Checked(title.Style, style), lead));
+                    if (Page!.Titles[title.Level - 1 + (title.Last ? OnPage.Levels : 0)] is { Length: > 0 } words) pieces.Add(new(Accents.Compose(words), Checked(title.Style, style), lead));
                     break;
                 case Leader leader:
                     effort.Add(Effort.Block); // it can fill a line with more than it says
@@ -803,8 +812,10 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         if (!edge) throw new RefusedException(PdfRejection.Misplaced, "Titles of sections work only in headers and footers.");
     }
 
+    private const double Smaller = 0.65, Higher = 0.35;
+
     /// <summary>The look of the number of a note.</summary>
-    public static TextStyle Raised(TextStyle style) => Checked(new() { Size = Math.Max(0.5, style.Size!.Value * 0.65), Rise = style.Rise + style.Size * 0.35, Underline = false, Strike = false, LetterSpacing = 0, Unbroken = true }, style);
+    public static TextStyle Raised(TextStyle style) => Checked(new() { Size = Math.Max(0.5, style.Size!.Value * Smaller), Rise = style.Rise + style.Size * Higher, Underline = false, Strike = false, LetterSpacing = 0, Unbroken = true }, style);
 
     private OnPage Numbers() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
 
@@ -812,6 +823,18 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     {
         if (style is null) return under;
         var full = style.Over(under);
+        if (full.Script is { } script)
+        {
+            // Turned into numbers at once, so that text in it does not become smaller again.
+            var whole = full.Size!.Value;
+            full = script switch
+            {
+                TextScript.Normal => full with { Script = null },
+                TextScript.Superscript => full with { Script = null, Size = whole * Smaller, Rise = full.Rise + whole * Higher },
+                TextScript.Subscript => full with { Script = null, Size = whole * Smaller, Rise = full.Rise - whole * 0.15 },
+                _ => throw new RefusedException(PdfRejection.WrongNumber, $"There is no script {script}."),
+            };
+        }
         RefusedException.Check(full.Size!.Value, "A font size", 0.5, 2000);
         RefusedException.Check(full.LineHeight!.Value, "A line height", 0.1, 20);
         RefusedException.Check(full.LetterSpacing!.Value, "Letter spacing", -100, 1000);

@@ -195,6 +195,15 @@ internal sealed class Chapters(Document document, Effort effort)
         _ => null,
     };
 
+    /// <summary>The number of a page. Letters are doubled after the last one, as PDF and Word have it, and the numbers of headings go on as in a spreadsheet.</summary>
+    public static string Write(int number, NumberStyle style) => style switch
+    {
+        NumberStyle.LowerRoman => Write(number, 'i'),
+        NumberStyle.UpperRoman => Write(number, 'I'),
+        NumberStyle.LowerLetter or NumberStyle.UpperLetter when number is > 0 and < 1000 => new((char)((style == NumberStyle.LowerLetter ? 'a' : 'A') + (number - 1) % 26), (number + 25) / 26),
+        _ => number.ToString(CultureInfo.InvariantCulture),
+    };
+
     private static string Write(int number, char kind) => (number, kind) switch
     {
         ( > 0 and < 4000, 'I') => Roman(number),

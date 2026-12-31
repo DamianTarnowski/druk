@@ -143,9 +143,9 @@ public class RefusalTests
             static string Letters(IEnumerable<string> texts) => string.Concat(texts.SelectMany(text => text).Where(ch => ch is >= 'a' and <= 'z').Order());
             Assert.True(Letters(words) == Letters(pages.SelectMany(page => page).Select(piece => piece.Text)), $"seed {seed}: {words.Count} words did not come out the same");
             // Read aloud, they come in the very order of the document, whatever pages and columns they stand in.
-            var read = new PrintedFile((document with { Title = "t", Language = "pl" }).Print(new() { MaxPages = 300, Accessible = true }).Bytes);
+            var read = new PrintedFile((document with { Title = "t", Language = document.Language ?? "en" }).Print(new() { MaxPages = 300, Accessible = true }).Bytes);
             Assert.Equal(done.Pages, read.Pages.Count);
-            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u00A0', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H'], StringSplitOptions.RemoveEmptyEntries)));
+            Assert.Equal(string.Join(' ', words), string.Join(' ', read.Structure().Text.Split([' ', '\u00A0', '\u2007', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '–', 'H', 'I', 'V', 'X', 'L', 'C', 'D', 'M'], StringSplitOptions.RemoveEmptyEntries)));
             foreach (var page in pages)
             {
                 var pieces = page.Where(piece => piece.Text.AsSpan().Trim().Length > 0).Select(piece => (piece.X, piece.Top, piece.Size, piece.Text, End: piece.X + piece.Width - (piece.Text.Length - piece.Text.TrimEnd().Length) * 0.278 * piece.Size)).ToArray();
@@ -178,7 +178,18 @@ public class RefusalTests
             Language = random.Next(2) == 0 ? "pl" : null,
             Page = new() { Width = random.Next(60, 500), Height = random.Next(60, 500), Margins = random.Next(0, 25), Header = random.Next(3) == 0 ? new Paragraph(new PageNumber(), " ", new Text("H H", new() { Size = 20 })) : null, Footer = random.Next(3) == 0 ? new Paragraph(new PageNumber(), "/", new PageCount()) : null },
         };
-        return (document, _words);
+        return (document with
+        {
+            HeadingSpaces = random.Next(2) == 0 ? [new(random.Next(0, 9), random.Next(0, 5)), new(random.Next(0, 5))] : [],
+            Page = document.Page with
+            {
+                Margins = random.Next(3) == 0 ? new(random.Next(0, 25), 9, random.Next(0, 25), 9) : document.Page.Margins,
+                Mirrored = random.Next(2) == 0,
+                Numbers = random.Next(2) == 0 ? NumberStyle.Arabic : NumberStyle.UpperRoman,
+                FirstNumber = random.Next(3) == 0 ? random.Next(1, 100) : null,
+                EvenFooter = random.Next(4) == 0 ? new Paragraph(new PageNumber(), new Text("H", TextStyle.Superscript), new Text("H", TextStyle.Subscript)) : null,
+            },
+        }, _words);
     }
 
     private static string Words(Random random) => string.Concat(Enumerable.Range(0, random.Next(0, 30)).Select(_ =>

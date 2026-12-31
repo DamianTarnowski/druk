@@ -70,6 +70,19 @@ public enum FontFeatures
     SlashedZero = 32,
 }
 
+/// <summary>Where text stands in its line.</summary>
+public enum TextScript
+{
+    /// <summary>On the line.</summary>
+    Normal,
+
+    /// <summary>Smaller and higher, as in m².</summary>
+    Superscript,
+
+    /// <summary>Smaller and lower, as in H₂O.</summary>
+    Subscript,
+}
+
 /// <summary>How text looks. What is left out comes from around it: from the paragraph, the table, and in the end from <see cref="Document.Style"/>.</summary>
 public sealed record TextStyle
 {
@@ -78,6 +91,12 @@ public sealed record TextStyle
 
     /// <summary>Italic.</summary>
     public static TextStyle Emphasis { get; } = new() { Italic = true };
+
+    /// <summary>Smaller and higher than what stands around it, as in m².</summary>
+    public static TextStyle Superscript { get; } = new() { Script = TextScript.Superscript };
+
+    /// <summary>Smaller and lower than what stands around it, as in H₂O.</summary>
+    public static TextStyle Subscript { get; } = new() { Script = TextScript.Subscript };
 
     /// <summary>The typeface.</summary>
     public FontFamily? Font { get; init; }
@@ -106,8 +125,13 @@ public sealed record TextStyle
     /// <summary>Whether it is struck through.</summary>
     public bool? Strike { get; init; }
 
-    /// <summary>How far above the line it stands, in points. Less than zero is below. With a smaller size this makes m² or a note mark.</summary>
+    /// <summary>How far above the line it stands, in points. Less than zero is below. For m² there is <see cref="Script"/>.</summary>
     public double? Rise { get; init; }
+
+    /// <summary>
+    /// Text smaller and higher or lower than what stands around it: 65% of its size, and raised by 35% or lowered by 15% of it. Text inside such text goes on from there.
+    /// </summary>
+    public TextScript? Script { get; init; }
 
     /// <summary>Other shapes of its letters and digits, such as digits that line up in a table.</summary>
     public FontFeatures? Features { get; init; }
@@ -146,6 +170,7 @@ public sealed record TextStyle
             Underline = Underline ?? under.Underline,
             Strike = Strike ?? under.Strike,
             Rise = Rise ?? under.Rise,
+            Script = Script ?? under.Script,
             Features = Features ?? under.Features,
             Unbroken = Unbroken ?? under.Unbroken,
             Hyphenation = Hyphenation ?? under.Hyphenation,

@@ -21,6 +21,7 @@ public static class Handbook
             Language = "en-GB",
             Style = new() { Size = 10.5, LineHeight = 1.22, Hyphenation = Hyphenations.EnglishBritish },
             Headings = [new() { Font = Liberation.Sans, Size = 17, Bold = true, Colour = Ink }, new() { Font = Liberation.Sans, Size = 11.5, Bold = true, Colour = Ink }],
+            HeadingSpaces = [new(18, 2), new(7)],
             HeadingNumbers = ["{1}", "{1}.{2}"],
             NoteStyle = new() { Size = 8.5, LineHeight = 1.15 },
             Gap = 7,
@@ -38,12 +39,12 @@ public static class Handbook
                 new Spacer(Mm(24)),
                 new Paragraph("Workshop\nhandbook") { Style = new() { Font = Liberation.Sans, Size = 38, Bold = true, Colour = Ink, LineHeight = 1 } },
                 new Rule(new(2.5, Red)) { Width = Mm(24), SpaceBefore = 6 },
-                new Paragraph("How we look after the machines, the people and the paperwork") { Style = new() { Size = 14, Italic = true, Colour = Soft }, SpaceBefore = 4, SpaceAfter = Mm(26) },
+                new Paragraph("How we look after the machines, the people and the paperwork") { Style = new() { Size = 14, Italic = true, Colour = Soft }, SpaceBefore = 4, SpaceAfter = Mm(23) },
                 new Heading(2, "Contents") { Bookmark = false, Numbered = false },
-                new Contents { Styles = [new() { Font = Liberation.Sans, Size = 10, Bold = true }, new() { Colour = Colour.Grey(60) }], Gap = 4, Indent = 16 },
+                new Contents { Styles = [new() { Font = Liberation.Sans, Size = 10, Bold = true }, new() { Colour = Colour.Grey(60) }], Gap = 3, LevelGaps = [5], Indent = 16 },
 
                 new PageBreak(),
-                Chapter("Before you start", "start") with { SpaceBefore = 0 },
+                Chapter("Before you start", "start"),
                 Text("Everybody who works here has read this handbook and signed the last page of it, which is ", Page("sign"), ". It is short on purpose. What a machine needs in detail stands in the book that came with it, and those books are on the shelf beside the door, not in anybody’s drawer."),
                 Section("What to wear", "wear"),
                 Text("Goggles, always, also for a cut that takes two seconds. Gloves only at machines without turning parts. Long hair goes under a cap, and rings and watches stay in the locker."),
@@ -106,9 +107,9 @@ public static class Handbook
     }
 
     /// <summary>Headings stand nearer to what follows than to what came before.</summary>
-    private static Heading Chapter(string title, string id) => new(1, title) { Id = id, SpaceBefore = 18, SpaceAfter = 2 };
+    private static Heading Chapter(string title, string id) => new(1, title) { Id = id };
 
-    private static Heading Section(string title, string id) => new(2, title) { Id = id, SpaceBefore = 7 };
+    private static Heading Section(string title, string id) => new(2, title) { Id = id };
 
     private static Paragraph Question(string text) => new(text) { Style = new() { Font = Liberation.Sans, Size = 9.5, Bold = true, Colour = Ink }, SpaceBefore = 5, KeepWithNext = true };
 

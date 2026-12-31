@@ -114,6 +114,9 @@ public sealed record Contents : Block
     /// <summary>Room between lines, in points.</summary>
     public double Gap { get; init; } = 3;
 
+    /// <summary>More room above the lines of a level, in points, the most important level first. Levels without an entry have none.</summary>
+    public IReadOnlyList<double> LevelGaps { get; init => field = Fixed<double>.Of(value); } = Fixed<double>.Empty;
+
     /// <summary>What leads from a heading to the number of its page. A space for nothing.</summary>
     public char Leader { get; init; } = '.';
 }

@@ -176,7 +176,7 @@ internal sealed partial class Flow
     }
 
     /// <summary>The page on which a block starts, as Word shows it until it counts the pages itself.</summary>
-    private string Number(string id) => (shared.PageOf(id) ?? 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private string Number(string id) => shared.PageOf(id) ?? "1";
 
     /// <summary>Starts a field, with everything up to what it shows, or ends one.</summary>
     private void Turn(string step, string? code)
@@ -385,7 +385,7 @@ internal sealed partial class Flow
                     break;
                 case RunningTitle title:
                     Shaper.CheckTitle(title, footer is not null);
-                    Title(title.Level, Shaper.Combine(title.Style, style), target);
+                    Title(title, Shaper.Combine(title.Style, style), target);
                     break;
                 case Footnote note:
                     if (shared.Shaper.InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
@@ -409,9 +409,10 @@ internal sealed partial class Flow
         }
     }
 
-    /// <summary>Puts there what Word finds by itself: the first heading of this level on the page, or else the last one before.</summary>
-    private void Title(int level, TextStyle style, string? target)
+    /// <summary>Puts there what Word finds by itself: the first heading of this level on the page, or the last one, or else the last one before.</summary>
+    private void Title(RunningTitle title, TextStyle style, string? target)
     {
+        var (level, last) = (title.Level, title.Last ? " \\l" : "");
         var chapters = shared.Shaper.Chapters;
         var all = chapters.Listed.FindAll(heading => heading.Level == level);
         if (all.Count == 0) return; // Word would write there that it has found nothing
@@ -425,12 +426,12 @@ internal sealed partial class Flow
             if (numbered == all.Count)
             {
                 var end = outline.End(level);
-                _pieces.Add(new(chapters.Number(place)!.TrimEnd()[..^end.Length], style, target) { Field = $"STYLEREF {level} \\n" });
+                _pieces.Add(new(chapters.Number(place)!.TrimEnd()[..^end.Length], style, target) { Field = $"STYLEREF {level}{last} \\n" });
                 _pieces.Add(new(end + " ", style, target));
             }
             else if (numbered > 0) _notes.Add(DocxChangeKind.RunningTitle, "The title of a section stands without its number, because some headings of its level have none, and Word would say 0 for those.");
         }
-        _pieces.Add(new(text, style, target) { Field = $"STYLEREF {level}" });
+        _pieces.Add(new(text, style, target) { Field = $"STYLEREF {level}{last}" });
         if (level > 1 || shared.Document.Body.FirstOrDefault(block => block is not null) is not Heading { Level: 1, Bookmark: true })
             _notes.Add(DocxChangeKind.RunningTitle, "Where the title of a section is asked for, Word goes on with the last one even after a more important heading, and before the first one it shows that. In the PDF nothing stands there.");
     }

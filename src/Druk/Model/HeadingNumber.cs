@@ -14,3 +14,8 @@ public sealed record HeadingNumber(string Format)
     /// <summary>A format, and counting from 1 again after a more important heading.</summary>
     public static implicit operator HeadingNumber(string format) => new(format);
 }
+
+/// <summary>The room around headings of one level.</summary>
+/// <param name="Before">Above, in points. Left out at the top of a page.</param>
+/// <param name="After">Below, in points.</param>
+public sealed record HeadingSpace(double Before, double After = 0);

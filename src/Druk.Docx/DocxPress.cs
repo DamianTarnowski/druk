@@ -20,6 +20,7 @@ internal sealed class DocxPress
     private readonly Dictionary<(Block? Block, bool Footer, double Width, double Gap, Watermark? Watermark), string> _edges = [];
     private readonly List<Step> _path = []; // where in the document the work is
     private bool _headers, _footers; // whether some section so far has them
+    private readonly bool _even, _mirrored; // whether pages with an even number have headers or margins of their own; Word knows that only of the whole document
     private readonly Shared _shared;
     private readonly Builder.Around _around;
 
@@ -36,8 +37,10 @@ internal sealed class DocxPress
         {
             Language = string.IsNullOrEmpty(document.Language) ? null : Words.Language(document.Language),
             Footnotes = null!, // it needs the rest
-            Lists = document.Body.Any(block => HasContents(block, 0, effort)) || Setups(document).Any(setup => new[] { setup.Header, setup.FirstHeader, setup.Footer, setup.FirstFooter }.Any(block => HasContents(block, 0, effort))),
+            Lists = document.Body.Any(block => HasContents(block, 0, effort)) || Setups(document).Any(setup => new[] { setup.Header, setup.FirstHeader, setup.EvenHeader, setup.Footer, setup.FirstFooter, setup.EvenFooter }.Any(block => HasContents(block, 0, effort))),
         };
+        _even = Setups(document).Any(setup => (setup.EvenHeader ?? setup.EvenFooter) is not null);
+        _mirrored = Setups(document).Any(setup => setup.Mirrored);
         _shared.Footnotes = new(_shared, () => Reach(_parts[0], "footnotes", "footnotes"));
         var style = document.Style ?? new();
         var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
@@ -150,8 +153,8 @@ internal sealed class DocxPress
                 void Settings() => WriteSection(main, setup, j == 0 ? references : [], j == 0 && i == 0 && HasFirst(setup), j > 0, columns, room);
                 var final = i + 1 == sections.Count && j + 1 == runs.Count;
                 // The room between what stands in columns and the rest belongs to the rest, so that all columns start and end at one height.
-                var before = j > 0 && columns is null ? _document.Gap + _document.Body[start - 1].SpaceAfter + (First(start, end)?.SpaceBefore ?? 0) : 0;
-                var after = j + 1 < runs.Count && columns is null ? start == end ? _document.Body[end].SpaceBefore : _document.Gap + (_document.Body[end - 1]?.SpaceAfter ?? 0) + _document.Body[end].SpaceBefore : 0;
+                var before = j > 0 && columns is null ? _document.Gap + Room(_document.Body[start - 1]).After + Room(First(start, end)).Before : 0;
+                var after = j + 1 < runs.Count && columns is null ? (start == end ? 0 : _document.Gap + Room(_document.Body[end - 1]).After) + Room(_document.Body[end]).Before : 0;
                 if (start == end && j + 1 == runs.Count) (before, after) = (j > 0 ? 1 : 0, 0); // only there because Word makes columns equally high when something comes after them
                 body.Section(_document.Body, start, end, new(_around, styles.Normal, room, height), _document.Gap, final ? null : Settings, before, after, columns is not null);
                 if (final) Settings();
@@ -167,7 +170,7 @@ internal sealed class DocxPress
         styles.Write(Reach(main, "styles", "styles"), divides, _shared.Outline, _shared.Footnotes.Any);
         _shared.Faces.Write(Reach(main, "fontTable", "fontTable"));
         if (_shared.Numbers.Any || _shared.Outline is not null) _shared.Numbers.Write(Reach(main, "numbering", "numbering"), _shared.Outline, styles);
-        Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses, _shared.Footnotes.Any);
+        Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses, _shared.Footnotes.Any, _even, _mirrored);
         return new(Pack(main, ct), notes.All);
     }
 
@@ -210,6 +213,8 @@ internal sealed class DocxPress
         return runs;
     }
 
+    private (double Before, double After) Room(Block? block) => block is null ? default : _shared.Room(block);
+
     private Block? First(int from, int to)
     {
         for (var i = from; i < to; i++) if (_document.Body[i] is { } block) return block;
@@ -238,6 +243,7 @@ internal sealed class DocxPress
         Check(setup.Height, "The height of the paper", 3);
         Builder.CheckSides(setup.Margins, "The margin of the page");
         Check(setup.Gap, nameof(PageSetup.Gap));
+        Press.CheckNumbers(setup);
         var (width, height) = (setup.Width - setup.Margins.Across, setup.Height - setup.Margins.Down);
         return width > 0 && height > 0 ? (width, height) : throw new RefusedException(PdfRejection.TooLarge, "The margins leave no room on the page.");
     }
@@ -256,8 +262,10 @@ internal sealed class DocxPress
             _path.Clear();
         }
         Edge(false, "default", setup.Header, nameof(PageSetup.Header));
+        if (_even) Edge(false, "even", setup.EvenHeader ?? setup.Header, setup.EvenHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.EvenHeader));
         if (first) Edge(false, "first", setup.FirstHeader ?? setup.Header, setup.FirstHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.FirstHeader));
         Edge(true, "default", setup.Footer, nameof(PageSetup.Footer));
+        if (_even) Edge(true, "even", setup.EvenFooter ?? setup.Footer, setup.EvenFooter is null ? nameof(PageSetup.Footer) : nameof(PageSetup.EvenFooter));
         if (first) Edge(true, "first", setup.FirstFooter ?? setup.Footer, setup.FirstFooter is null ? nameof(PageSetup.Footer) : nameof(PageSetup.FirstFooter));
         return found;
 
@@ -294,6 +302,8 @@ internal sealed class DocxPress
     private void WriteSection(Part part, PageSetup setup, List<(string Element, string Kind, string Id)> references, bool first, bool goesOn, MultiColumn? columns, double each)
     {
         if (setup.Width > Lengths.Most || setup.Height > Lengths.Most) _shared.Notes.Add(DocxChangeKind.Size, "The paper is larger than 22 inches, the most that Word can have.");
+        if (_mirrored && !setup.Mirrored && setup.Margins.Left != setup.Margins.Right)
+            _shared.Notes.Add(DocxChangeKind.Margins, "The margins change places on pages with an even number, because Word does that in the whole document or not at all.");
         part.Start("sectPr");
         foreach (var (element, kind, id) in references)
         {
@@ -312,6 +322,13 @@ internal sealed class DocxPress
         int top = Lengths.Twips(setup.Margins.Top), bottom = Lengths.Twips(setup.Margins.Bottom);
         part.With("top", top).With("right", Lengths.Twips(setup.Margins.Right)).With("bottom", bottom).With("left", Lengths.Twips(setup.Margins.Left)).With("header", top).With("footer", bottom).With("gutter", 0);
         part.End();
+        if (setup.Numbers != NumberStyle.Arabic || setup.FirstNumber is not null)
+        {
+            part.Start("pgNumType");
+            if (setup.Numbers != NumberStyle.Arabic) part.With("fmt", setup.Numbers switch { NumberStyle.LowerRoman => "lowerRoman", NumberStyle.UpperRoman => "upperRoman", NumberStyle.LowerLetter => "lowerLetter", _ => "upperLetter" });
+            if (setup.FirstNumber is { } number && !goesOn) part.With("start", number);
+            part.End();
+        }
         if (columns is not null)
         {
             part.Start("cols");
@@ -327,15 +344,19 @@ internal sealed class DocxPress
     /// <param name="divides">Whether long words are divided at the ends of lines, except in paragraphs that say otherwise.</param>
     /// <param name="guesses">Whether Word has to find the numbers of pages when it opens the file. It asks whoever opens it, so this is for when they are not known.</param>
     /// <param name="notes">Whether there are notes at the bottom of pages.</param>
-    private static void Settings(Part part, bool divides, bool guesses, bool notes)
+    /// <param name="even">Whether pages with an even number have headers and footers of their own.</param>
+    /// <param name="mirrored">Whether the margins change places on them.</param>
+    private static void Settings(Part part, bool divides, bool guesses, bool notes, bool even, bool mirrored)
     {
         part.Root("settings");
+        if (mirrored) part.Empty("mirrorMargins");
         part.Value("defaultTabStop", 720);
         if (divides)
         {
             part.Empty("autoHyphenation");
             part.Value("consecutiveHyphenLimit", 2); // as in Druk
         }
+        if (even) part.Empty("evenAndOddHeaders");
         part.Value("characterSpacingControl", "doNotCompress");
         if (guesses) part.Empty("updateFields");
         if (notes)

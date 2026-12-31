@@ -113,8 +113,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         try
         {
             box = Make(block, width, around);
-            box.Before = Check(block.SpaceBefore, nameof(Block.SpaceBefore));
-            box.After = Check(block.SpaceAfter, nameof(Block.SpaceAfter));
+            (box.Before, box.After) = CheckedRoom(document, block);
         }
         catch (RefusedException refused) when (GoesOn(refused))
         {
@@ -243,6 +242,20 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
 
     private static double Shift(Align align, double spare) => align switch { Align.Centre => spare / 2, Align.Right => spare, _ => 0 };
 
+    /// <summary>The room above and below a block, its own or that of all the headings of its level.</summary>
+    public static (double Before, double After) Room(Document document, Block block)
+    {
+        var (before, after) = (block.SpaceBefore, block.SpaceAfter);
+        if (block is not Heading { Level: >= 1 and var level } || document.HeadingSpaces is not { Count: > 0 and var count } spaces || spaces[Math.Min(level, count) - 1] is not { } space) return (before, after);
+        return (before != 0 ? before : space.Before, after != 0 ? after : space.After);
+    }
+
+    public static (double Before, double After) CheckedRoom(Document document, Block block)
+    {
+        var (before, after) = Room(document, block);
+        return (Check(before, nameof(Block.SpaceBefore)), Check(after, nameof(Block.SpaceAfter)));
+    }
+
     public Around HeadingLook(Heading heading, Around around)
     {
         var look = _headings.Length == 0 ? around : around.With(_headings[Math.Min(heading.Level, _headings.Length) - 1]);
@@ -345,8 +358,11 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             new Paragraph(new Link("#" + NameOf(heading.Number), heading.Text, new Leader(contents.Leader), new PageOf(NameOf(heading.Number))))
             {
                 Style = contents.Styles.Count == 0 ? null : contents.Styles[Math.Min(heading.Level - first, contents.Styles.Count - 1)],
-            }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0) })];
+            }) { Padding = new(contents.Indent * (heading.Level - first), 0, 0, 0), SpaceBefore = LevelGap(contents, heading.Level - first) })];
     }
+
+    /// <summary>The room above a line of a list of contents.</summary>
+    public static double LevelGap(Contents contents, int level) => level < contents.LevelGaps.Count ? Check(contents.LevelGaps[level], nameof(Contents.LevelGaps)) : 0;
 
     public static int CheckCount(MultiColumn columns)
     {

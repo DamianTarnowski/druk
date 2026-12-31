@@ -4,7 +4,7 @@ using Druk.Vector;
 namespace Druk.Docx;
 
 /// <summary>What the body, the headers and the footers of a document have in common.</summary>
-internal sealed class Shared(Document document, Builder builder, Shaper shaper, Effort effort, Notes notes, Faces faces, Styles styles, Numbers numbers, List<Step> path, Func<Dictionary<string, (int Page, int Length)>?> print)
+internal sealed class Shared(Document document, Builder builder, Shaper shaper, Effort effort, Notes notes, Faces faces, Styles styles, Numbers numbers, List<Step> path, Func<Dictionary<string, (int Page, string Number, int Length)>?> print)
 {
     private readonly Dictionary<string, string> _names = new(StringComparer.Ordinal); // of bookmarks, by the Id of a block
     private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase); // for Word they are the same with capitals and without
@@ -14,7 +14,7 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     private readonly Dictionary<(string, QrCorrection, int, Colour, Colour?), string> _codes = [];
     private readonly Dictionary<object, Sketch> _sketches = []; // by the form of a drawing, or by all that makes a barcode look as it does
     private Tracer? _tracer;
-    private Dictionary<string, (int Page, int Length)>? _pages; // on paper, once somebody has asked
+    private Dictionary<string, (int Page, string Number, int Length)>? _pages; // on paper, once somebody has asked
     private bool _printed, _outlined;
     private int _number;
 
@@ -93,14 +93,17 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     /// <summary>The style of the lines of a list of contents that lead to headings of this level.</summary>
     public ParagraphStyle Entry(int level, TextStyle look, double gap, Entry entry) => styles.Of($"toc {level}", look, Letters, Lengths.Twips(gap), entry: entry);
 
+    /// <summary>The room above and below a block.</summary>
+    public (double Before, double After) Room(Block block) => Builder.Room(document, block);
+
     /// <summary>A builder for trying something out. Whatever goes wrong in it stays in it.</summary>
     public Builder Trial() => new(document, shaper, builder.Effort) { NoteWidth = NoteWidth };
 
-    /// <summary>The page on which this block starts in the PDF, or nothing when there can be no PDF. Laid out for that only when somebody asks.</summary>
-    public int? PageOf(string id)
+    /// <summary>The number of the page on which this block starts in the PDF, as it is written, or nothing when there can be no PDF. Laid out for that only when somebody asks.</summary>
+    public string? PageOf(string id)
     {
         if (!_printed) (_printed, _pages) = (true, print());
-        if (_pages?.GetValueOrDefault(id).Page is > 0 and var page) return page;
+        if (_pages?.GetValueOrDefault(id) is { Page: > 0 } place) return place.Number;
         Guesses = true;
         return null;
     }

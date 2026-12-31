@@ -137,7 +137,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     /// <summary>Writes a header or a footer, with the room between it and the text.</summary>
     public void Edge(Block? block, Place place, double gap, Watermark? watermark)
     {
-        shared.Shaper.Page = new(88, 88, new string[6]);
+        shared.Shaper.Page = new("88", 88, new string[2 * OnPage.Levels]);
         _watermark = watermark;
         if (watermark is not null && (block is null || StartsWithTable(block))) Fill(1);
         if (block is not null) Block(block, place, footer == true ? gap : 0, footer == true ? 0 : gap, false, false);
@@ -177,8 +177,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     {
         shared.Effort.Add(Effort.Block);
         if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
-        Check(block.SpaceBefore, nameof(Druk.Block.SpaceBefore));
-        Check(block.SpaceAfter, nameof(Druk.Block.SpaceAfter));
+        Builder.CheckedRoom(shared.Document, block);
         if (Check(block.LinesBefore, nameof(Druk.Block.LinesBefore), 0, 1000) > 2) _notes.Add(DocxChangeKind.LinesTogether, "More than two lines were to go to the next page together with what stands under them. Word takes two.");
         if (block.Id is { } id) Name(id);
         next |= block.KeepWithNext;
@@ -286,9 +285,11 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 // Room above the first block and below the last one is left out, as at the edges of a page. A table has none of its own, so what stands before it
                 // brings the room for both.
                 var table = following < to && StartsWithTable(blocks[following]);
-                var below = following == to ? after : gap + block.SpaceAfter + (table ? blocks[following].SpaceBefore : 0);
+                var room = shared.Room(block);
+                var under = following == to ? 0 : shared.Room(blocks[following]).Before;
+                var below = following == to ? after : gap + room.After + (table ? under : 0);
                 Block(block, place, above, below, following == to ? next : place.Together || WantsLines(blocks[following]), last && following == to);
-                above = following == to || table ? 0 : blocks[following].SpaceBefore;
+                above = table ? 0 : under;
             }
             _path.RemoveAt(_path.Count - 1);
             at = following;
@@ -429,7 +430,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             _pieces.Add(new(" ", style, target) { IsInside = true, Leads = true });
             _pieces.Add(new(Number(Builder.NameOf(number)), style, target) { IsInside = true, Field = $"PAGEREF {target} \\h" });
             var last = i == headings.Count - 1;
-            Write(line, new() { Before = i == 0 ? look.Before : 0, After = last ? 0 : gap, Next = look.Next && last || look.Whole, Whole = look.Whole, Tabs = line.Style.Entry == entry ? [] : [("right", end, leader)] }, style,
+            Write(line, new() { Before = i == 0 ? look.Before : Builder.LevelGap(contents, level - first), After = last ? 0 : gap, Next = look.Next && last || look.Whole, Whole = look.Whole, Tabs = line.Style.Entry == entry ? [] : [("right", end, leader)] }, style,
                 i == 0 ? () => Turn("begin", $"TOC \\o \"{first}-{Math.Min(9L, (long)first + contents.Levels - 1)}\" \\h \\z \\u") : null);
         }
         // The field ends in a paragraph of its own, as in Word, or the last line would lose its style when the list is made anew.
@@ -465,8 +466,9 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             _path.Add(new(nameof(Druk.List.Items), i));
             var (item, end) = (list.Items[i], i == marks.Length - 1);
             _mark = number is null && texts[i].Length == 0 ? null : new(number, Math.Min(place.Lists, Numbers.Levels - 1), texts[i], place.Around.Style, indent);
-            var above = i == 0 ? before : item?.SpaceBefore ?? 0;
-            var below = end ? after : gap + (item?.SpaceAfter ?? 0);
+            var room = item is null ? default : shared.Room(item);
+            var above = i == 0 ? before : room.Before;
+            var below = end ? after : gap + room.After;
             if (item is not null) Block(item, inside, above, below, end ? next : place.Together, last && end);
             else _room += above + below;
             // Nothing in it has taken the mark.

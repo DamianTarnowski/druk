@@ -145,6 +145,9 @@ public enum DocxChangeKind
 
     /// <summary>Blocks that were to run through columns stand in one, or the line between the columns is another.</summary>
     Columns,
+
+    /// <summary>The margins of some pages change places, because they do so elsewhere in the document.</summary>
+    Margins,
 }
 
 /// <summary>Something the file shows otherwise than the document asks.</summary>
