@@ -31,7 +31,7 @@ public class DocxTests
         Assert.True(problems.Length == 0, $"{about}\n{string.Join('\n', problems)}");
     }
 
-    private static XElement Part(DocxResult.Done done, string path)
+    internal static XElement Part(DocxResult.Done done, string path)
     {
         using var zip = new ZipArchive(new MemoryStream(done.Bytes));
         using var stream = zip.GetEntry(path)!.Open();

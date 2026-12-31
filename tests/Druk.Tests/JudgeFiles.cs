@@ -5,6 +5,7 @@ using System.Text.Json;
 using Druk.Codes;
 using Druk.Fonts;
 using Druk.Pdf;
+using Druk.Samples;
 using static Druk.Tests.Printing;
 
 namespace Druk.Tests;
@@ -58,6 +59,25 @@ public class JudgeFiles
         {
             File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA3b.pdf"), document.Print(new() { Standard = PdfStandard.PdfA3b }).Bytes);
             foreach (var attachment in document.Attachments) File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Path.Combine(folder, $"{name}-PdfA3b")).FullName, attachment.FileName), attachment.Content);
+        }
+        Done(folder);
+    }
+
+    /// <summary>Documents in which an AI had a part, as every kind of PDF and as Word files, and beside each what has to be read out of it.</summary>
+    [Fact]
+    public void Origin()
+    {
+        var folder = In("origin");
+        foreach (var (name, origin, system) in new[] { ("written", DocumentOrigin.WrittenByAI, "Model Ż <1> & more"), ("helped", DocumentOrigin.WrittenWithAI, null), ("system", DocumentOrigin.Unspecified, "Model 2") })
+        {
+            var document = Letter.Make() with { Title = "A letter", Language = "pl", Origin = origin, AISystem = system };
+            foreach (var standard in FileTests.Standards(document))
+            {
+                File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), document.Print(new() { Standard = standard }).Bytes);
+                File.WriteAllText(Path.Combine(folder, $"{name}-{standard}.txt"), $"{Metadata.SourceType(origin)}\n{system}");
+            }
+            File.WriteAllBytes(Path.Combine(folder, $"{name}.docx"), DocxTests.Word(document).Bytes);
+            File.WriteAllText(Path.Combine(folder, $"{name}.txt"), $"{Metadata.SourceType(origin)}\n{system}");
         }
         Done(folder);
     }

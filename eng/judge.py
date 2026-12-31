@@ -9,7 +9,8 @@
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
     Mustang     the electronic invoices, their XML and what the file says about it; 180 random ones by the rules of EN 16931, XRechnung and Basic, and broken ones, in which it
                 has to find the rule that was broken; MUSTANG says where Mustang-CLI.jar is
-    pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
+    pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one; it also reads what files say about the
+                part an AI had in them, and so does ExifTool where EXIFTOOL says where it is
     HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
     cmark-gfm   random Markdown, which it turns into the same HTML
     fontTools   outlines and widths of the glyphs in a file against the font they came from
@@ -42,10 +43,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from importlib.util import find_spec
 from multiprocessing import get_context
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 
@@ -90,6 +93,25 @@ def attached(file):
     if code or said or found != wanted:
         return f"attached: {file.name}: {code} {said[:200]} {sorted(name for name in wanted.keys() | found.keys() if wanted.get(name) != found.get(name))[:5]}"
     return None
+
+
+def origin(file):
+    """What a file says about the part an AI had in it: a PDF by pikepdf, and by ExifTool where EXIFTOOL says where it is, a Word file by its custom properties."""
+    import pikepdf
+
+    source, system = file.with_suffix(".txt").read_text("utf-8").split("\n")
+    wanted = {name: value for name, value in (("DigitalSourceType", source), ("AISystemUsed", system)) if value}
+    if file.suffix == ".docx":
+        with zipfile.ZipFile(file) as package:
+            answers = {"docx": {one.get("name"): one[0].text for one in ElementTree.fromstring(package.read("docProps/custom.xml"))}}
+    else:
+        with pikepdf.open(file) as pdf, pdf.open_metadata() as said:
+            space = "{http://iptc.org/std/Iptc4xmpExt/2008-02-29/}"
+            answers = {"pikepdf": {name: said[space + name] for name in ("DigitalSourceType", "AISystemUsed") if space + name in said}}
+        if os.environ.get("EXIFTOOL"):
+            code, told = run(os.environ["EXIFTOOL"], "-json", "-n", "-XMP-iptcExt:all", file)
+            answers["ExifTool"] = {name: value for name, value in json.loads(told)[0].items() if name != "SourceFile"} if code == 0 else told
+    return [f"origin: {file.name}: {who} read {found}, not {wanted}" for who, found in answers.items() if found != wanted]
 
 
 def invoice(file):
@@ -858,7 +880,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "origin", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1088,6 +1110,8 @@ def main():
         jobs.append(("structures read aloud", threads.map(reading, tagged), len(tagged)))
         holders = sorted((folder / "attached").glob("*.pdf"))
         jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
+        made = sorted(one for one in (folder / "origin").glob("*") if one.suffix in (".pdf", ".docx"))
+        jobs.append(("files that name an AI", threads.map(origin, made), len(made)))
         if os.environ.get("MUSTANG"):
             printed = [file for file in holders if file.stem.startswith("electronic")] + sorted((folder / "invoices").glob("*.pdf"))
             jobs.append(("electronic invoices", threads.map(invoice, printed), len(printed)))

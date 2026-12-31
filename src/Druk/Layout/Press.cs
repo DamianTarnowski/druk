@@ -115,6 +115,7 @@ internal sealed class Press
     private PdfResult.Done Print(CancellationToken ct)
     {
         if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no standard {_options.Standard}.");
+        if (!Enum.IsDefined(_document.Origin)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no origin of a document called {_document.Origin}.");
         if (_options.Password is { } password)
         {
             if (_options.Standard != PdfStandard.Pdf17) throw new RefusedException(PdfRejection.WrongPassword, $"{_options.Standard} is meant to be read for ever, so it allows no password. Leave out {nameof(PdfOptions)}.{nameof(PdfOptions.Password)} or the standard.");

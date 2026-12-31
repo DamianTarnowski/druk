@@ -59,11 +59,12 @@ internal static class Metadata
         text.Append("</rdf:Description>\n");
         var schemas = new StringBuilder();
         for (var i = 0; i < document.Attachments.Count; i++) if (document.Attachments[i].Profile is { } profile) Invoice(text, schemas, document.Attachments[i].FileName, profile);
+        Made(text, schemas, document);
         if (options.IsAccessible)
         {
             const string Name = "http://www.aiim.org/pdfua/ns/id/";
             text.Append("<rdf:Description rdf:about=\"\" xmlns:pdfuaid=\"").Append(Name).Append("\">\n<pdfuaid:part>1</pdfuaid:part>\n</rdf:Description>\n");
-            if (standard != PdfStandard.Pdf17) Schema(schemas, "PDF/UA", Name, "pdfuaid", "Integer", "internal", [("part", "The part of ISO 14289 the file follows")]);
+            if (standard != PdfStandard.Pdf17) Schema(schemas, "PDF/UA", Name, "pdfuaid", "internal", [("part", "Integer", "The part of ISO 14289 the file follows")]);
         }
         if (schemas.Length > 0)
             text.Append("<rdf:Description rdf:about=\"\" xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\"")
@@ -71,6 +72,36 @@ internal static class Metadata
                 .Append("<pdfaExtension:schemas><rdf:Bag>").Append(schemas).Append("</rdf:Bag></pdfaExtension:schemas>\n</rdf:Description>\n");
         text.Append("</rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"r\"?>");
         return Encoding.UTF8.GetBytes(text.ToString());
+    }
+
+    /// <summary>What IPTC calls the source of a document in which an AI had a part, or nothing.</summary>
+    public static string? SourceType(DocumentOrigin origin) => origin switch
+    {
+        DocumentOrigin.WrittenByAI => "http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia",
+        DocumentOrigin.WrittenWithAI => "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia",
+        _ => null,
+    };
+
+    /// <summary>Says what part an AI had in the document, in the words of the IPTC Photo Metadata Standard 2025.1. They are made for pictures, but no others are as widely read.</summary>
+    private static void Made(StringBuilder text, StringBuilder schemas, Document document)
+    {
+        const string Name = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+        var (source, system) = (SourceType(document.Origin), Clean(document.AISystem));
+        if (source is null && system.Length == 0) return;
+        var words = new List<(string, string, string)>(2);
+        text.Append("<rdf:Description rdf:about=\"\" xmlns:Iptc4xmpExt=\"").Append(Name).Append("\">\n");
+        if (source is not null)
+        {
+            text.Append("<Iptc4xmpExt:DigitalSourceType>").Append(source).Append("</Iptc4xmpExt:DigitalSourceType>\n");
+            words.Add(("DigitalSourceType", "URI", "The type of the source of the document, from the IPTC vocabulary Digital Source Type"));
+        }
+        if (system.Length > 0)
+        {
+            text.Append("<Iptc4xmpExt:AISystemUsed>").Append(Escape(system)).Append("</Iptc4xmpExt:AISystemUsed>\n");
+            words.Add(("AISystemUsed", "Text", "The AI engine or the model used to make the document"));
+        }
+        text.Append("</rdf:Description>\n");
+        Schema(schemas, "IPTC Extension", Name, "Iptc4xmpExt", "external", System.Runtime.InteropServices.CollectionsMarshal.AsSpan(words));
     }
 
     /// <summary>Says that the document carries the data of an invoice.</summary>
@@ -93,15 +124,15 @@ internal static class Metadata
         text.Append("<rdf:Description rdf:about=\"\" xmlns:fx=\"").Append(Name).Append("\">\n");
         foreach (var (name, value, _) in entries) text.Append("<fx:").Append(name).Append('>').Append(value).Append("</fx:").Append(name).Append(">\n");
         text.Append("</rdf:Description>\n");
-        Schema(schemas, "Factur-X", Name, "fx", "Text", "external", [.. entries.Select(entry => (entry.Name, entry.Meaning))]);
+        Schema(schemas, "Factur-X", Name, "fx", "external", [.. entries.Select(entry => (entry.Name, "Text", entry.Meaning))]);
     }
 
     /// <summary>Explains words that are not of PDF/A itself, as it asks.</summary>
-    private static void Schema(StringBuilder text, string title, string uri, string prefix, string type, string category, ReadOnlySpan<(string Name, string Meaning)> words)
+    private static void Schema(StringBuilder text, string title, string uri, string prefix, string category, ReadOnlySpan<(string Name, string Type, string Meaning)> words)
     {
         text.Append("<rdf:li rdf:parseType=\"Resource\">\n<pdfaSchema:schema>").Append(title).Append("</pdfaSchema:schema>\n<pdfaSchema:namespaceURI>").Append(uri)
             .Append("</pdfaSchema:namespaceURI>\n<pdfaSchema:prefix>").Append(prefix).Append("</pdfaSchema:prefix>\n<pdfaSchema:property><rdf:Seq>\n");
-        foreach (var (name, meaning) in words)
+        foreach (var (name, type, meaning) in words)
             text.Append("<rdf:li rdf:parseType=\"Resource\"><pdfaProperty:name>").Append(name).Append("</pdfaProperty:name><pdfaProperty:valueType>").Append(type).Append("</pdfaProperty:valueType>")
                 .Append("<pdfaProperty:category>").Append(category).Append("</pdfaProperty:category><pdfaProperty:description>").Append(meaning).Append("</pdfaProperty:description></rdf:li>\n");
         text.Append("</rdf:Seq></pdfaSchema:property>\n</rdf:li>");
