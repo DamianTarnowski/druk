@@ -284,9 +284,20 @@ public class XsdTests
     {
         static string Signed(string inside, string id) => $"<ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\" Id=\"{id}\"><ds:SignedInfo/><ds:SignatureValue>AA</ds:SignatureValue><ds:Object><xades:QualifyingProperties xmlns:xades=\"http://uri.etsi.org/01903/v1.3.2#\"/></ds:Object><ds:Object>{inside}</ds:Object></ds:Signature>";
         var inside = Xml[(Xml.IndexOf("?>", StringComparison.Ordinal) + 2)..];
-        var held = Fine(Signed(Signed(inside, "a"), "b"));
-        Assert.Equal(2, held.Signatures.Count);
-        Says("papier i tektura", Text(held));
+        var plain = Text(Fine(Xml));
+        // As XML, or in Base64, as many programs do it, with their lines and with a second signature over it.
+        static string Packed(string xml) => Convert.ToBase64String(Encoding.UTF8.GetBytes(xml), Base64FormattingOptions.InsertLineBreaks);
+        foreach (var held in new[] { Signed(Signed(inside, "a"), "b"), Signed(Packed(Signed(Packed(Xml), "a")), "b"), Signed(Signed(Packed(Xml), "a"), "b"), Signed(Packed(Signed(inside, "a")), "b") })
+        {
+            var done = Fine(held);
+            Assert.Equal(2, done.Signatures.Count);
+            Assert.Empty(done.Unknown);
+            Assert.Contains(plain[..200], Text(done), StringComparison.Ordinal);
+            Says("papier i tektura", Text(done));
+        }
+        // One beside its file, one over a file that is no XML, and one that is damaged.
+        foreach (var other in new[] { "", Packed("%PDF-1.7"), "A", Packed("<other/>") })
+            Assert.Equal(XsdRejection.UnknownKind, Assert.IsType<XsdResult.Rejected>(Made("<s:element name=\"root\"/>").Open(Encoding.UTF8.GetBytes(Signed(other, "a")))).Reason);
     }
 
     /// <summary>What a table, a statement and a line have no place for still stands on the page.</summary>

@@ -31,7 +31,7 @@ switch (schemas.Open(File.ReadAllBytes("pit-11.xml")))
 - **Shapes of a document**, not of a tree: name and value side by side, elements that repeat as a table, sections with the same fields as a table with a row for each, addresses in one place, periods on one line, amounts below one another at the right.
 - **Financial statements**: balance sheet, profit and loss, cash flows and changes in equity as tables with a column for each year and with levels, numbered as the law does it, with the lines that the company added ("w tym").
 - **Files inside**, such as notes to a statement in Base64: the page says name and size, `done.Files` has the bytes, and `AttachFiles` puts them into the PDF.
-- **Signatures** (XAdES): who signed and when, as the file itself has it, on the page and in `done.Signatures`, with the words that nobody has verified it.
+- **Signatures** (XAdES), inside the file or around it, as XML or in Base64, by one person or several: who signed and when, as the file itself has it, on the page and in `done.Signatures`, with the words that nobody has verified it.
 - **Loses nothing quietly.** What the schema does not know is shown under its own name and listed in `done.Unknown`. What is not on the pages is in `done.Unshown`. Both are empty for a file that keeps to its schema.
 - **Takes files from strangers.** No document type definitions, nothing fetched from anywhere, limits for the size, the depth and the number of elements, and types that hold themselves cost nothing. A damaged schema or file is refused and never causes an exception.
 

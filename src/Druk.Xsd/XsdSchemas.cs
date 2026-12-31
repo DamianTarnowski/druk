@@ -62,17 +62,38 @@ public sealed class XsdSchemas
         if (xml.Length > MaxBytes) return new XsdResult.Rejected(XsdRejection.TooLarge, $"The file has {xml.Length} bytes, and more than {MaxBytes} are not read.");
         var bytes = xml.ToArray();
         if (!Tree.TryRead(bytes, MostNodes, MostDepth, false, out var root, out var count, out var trouble)) return new XsdResult.Rejected(trouble.Reason, trouble.Message) { Where = trouble.Where };
-        var file = root;
+        var (file, signatures) = (root, Signature.Of(root));
         while (Signature.Is(file)) // one that holds what was signed, and not the other way round; when several people sign, one holds the other
         {
-            var held = file.Elements.Where(one => one.Local == "Object").SelectMany(one => one.Elements).Where(one => !Signature.IsAbout(one)).ToArray();
-            if ((Array.Find(held, one => !Signature.Is(one) && _schemas.ElementOf(one.Name) is not null) ?? Array.Find(held, Signature.Is)) is not { } inner) break;
-            file = inner;
+            var objects = file.Elements.Where(one => one.Local == "Object").ToArray();
+            var held = objects.SelectMany(one => one.Elements).Where(one => !Signature.IsAbout(one)).ToArray();
+            if ((Array.Find(held, one => !Signature.Is(one) && _schemas.ElementOf(one.Name) is not null) ?? Array.Find(held, Signature.Is)) is { } inner) file = inner;
+            // Many programs put the file into the signature as it is, in Base64. It is shorter than what it stands in, so this ends.
+            else if (objects.Where(one => one.IsLeaf).Select(Packed).FirstOrDefault(one => one.Root is not null) is { Root: { } packed } found)
+            {
+                (file, count) = (packed, found.Count);
+                signatures.AddRange(Signature.Of(packed).Take(Signature.Most - signatures.Count));
+            }
+            else break;
         }
+        if (Signature.Is(file) && _schemas.ElementOf(file.Name) is null)
+            return new XsdResult.Rejected(XsdRejection.UnknownKind, "The file is a signature, and holds nothing that the schemas declare. Either it stands beside the file that was signed, or that is of another kind.");
         if (_schemas.ElementOf(file.Name) is not { } element)
             return new XsdResult.Rejected(XsdRejection.UnknownKind, $"The file begins with {XsdResult.Short(file.Local)}{(file.Name.Space.Length > 0 ? $" of {XsdResult.Short(file.Name.Space)}" : "")}, which none of the schemas declares. It was made by another one, or by another version.");
         Know(file, element);
-        return new XsdResult.Done(this, file, count, Signature.Of(root), bytes);
+        return new XsdResult.Done(this, file, count, signatures, bytes);
+    }
+
+    private static (Node? Root, int Count) Packed(Node node)
+    {
+        try
+        {
+            return Tree.TryRead(Convert.FromBase64String(node.Text), MostNodes, MostDepth, false, out var root, out var count, out _) ? (root, count) : default;
+        }
+        catch (FormatException)
+        {
+            return default;
+        }
     }
 
     /// <summary>What the schema says about an element or an attribute.</summary>

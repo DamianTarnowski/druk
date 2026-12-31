@@ -7,7 +7,7 @@ namespace Druk;
 internal static class Signature
 {
     public const string Space = "http://www.w3.org/2000/09/xmldsig#";
-    private const int Most = 1000;
+    public const int Most = 1000;
 
     public static bool Is(Node node) => node.Local == "Signature" && node.Name.Space == Space;
 
