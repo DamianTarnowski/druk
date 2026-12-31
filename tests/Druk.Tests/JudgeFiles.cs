@@ -242,8 +242,21 @@ public class JudgeFiles
         for (var i = 0; i < 2; i++) File.WriteAllBytes(made[i], OutlineTests.CapitalsFile(numbered: i == 1));
         foreach (var path in Given("DRUK_FONTS", ".ttf", ".otf").Concat(made))
         {
-            var name = Path.GetFileName(path);
-            var font = Font.Load(File.ReadAllBytes(path));
+            var whole = Font.Load(File.ReadAllBytes(path));
+            Write(Path.GetFileName(path), whole);
+            if (whole.Axes.Count == 0) continue;
+            // Of a variable font also the thinnest, the heaviest and two in between.
+            var random = new Random(1);
+            for (var i = 0; i < 4; i++)
+            {
+                var places = whole.Axes.Select(axis => (axis.Tag, i switch { 0 => axis.Least, 1 => axis.Most, _ => Math.Round(axis.Least + random.NextDouble() * (axis.Most - axis.Least), 1) })).ToArray();
+                Write(FormattableString.Invariant($"{Path.GetFileName(path)}@{string.Join(',', places.Select(place => FormattableString.Invariant($"{place.Tag}={place.Item2}")))}"), whole.At(places));
+            }
+        }
+        Done(folder);
+
+        void Write(string name, Font font)
+        {
             var lines = new StringBuilder();
             foreach (var (script, letters) in scripts)
                 foreach (var left in letters)
@@ -282,12 +295,11 @@ public class JudgeFiles
             // The same letters printed, for looking into the part of the font that is in the file.
             var known = string.Concat(scripts[0].Item2.Where(letter => font.Glyph(letter) != 0));
             File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), (Document(known) with { Font = new(font) }).Print().Bytes);
-            if (!font.IsCompact) continue;
+            if (!font.IsCompact) return;
             // PostScript outlines are written anew, one by one, so more of them are looked at, and by those who know the rules of archives.
             var many = Document([.. (Characters() + string.Concat(Enumerable.Range(0x4E00, 2000).Select(code => (char)code))).Where(letter => font.Has(new(letter))).Chunk(40).Select(part => (Block)new string(part))]) with { Font = new(font) };
             foreach (var standard in new[] { PdfStandard.PdfA2b, PdfStandard.PdfA2u }) File.WriteAllBytes(Path.Combine(folder, $"{name}-{standard}.pdf"), many.Print(new() { Standard = standard }).Bytes);
         }
-        Done(folder);
 
         static int Kern(Font font, Typography.Script script, char left, char right)
         {

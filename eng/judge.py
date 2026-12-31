@@ -264,10 +264,13 @@ def kerning(job):
     from fontTools.pens.recordingPen import DecomposingRecordingPen
     from fontTools.ttLib import TTFont
 
-    source = next(one for one in (listing.with_suffix(""), fonts / listing.stem) if one.exists())
+    name, _, place = listing.stem.partition("@")  # Font.ttf@wght=650,wdth=80 is one of the many fonts in a variable font
+    place = {axis: float(value) for axis, value in (one.split("=") for one in place.split(",") if one)}
+    source = next(one for one in (listing.with_name(name), fonts / name) if one.exists())
     face = hb.Face(hb.Blob.from_file_path(str(source)))
     font = hb.Font(face)
-    off = {tag: False for tag in ("rvrn", "liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "rclt")}
+    font.set_variations(place)
+    off = {tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk")} | {tag: bool(place) for tag in ("rvrn", "rclt")}
     wrong = []
     for line in listing.read_text().splitlines():
         script, *numbers = line.split()
@@ -298,9 +301,19 @@ def kerning(job):
     problems = [f"kerning: {listing.stem}: {len(wrong)} pairs differ: {', '.join(wrong[:8])}"] if wrong else []
 
     original = TTFont(source)
+    if place:
+        from fontTools.varLib import instancer
+        original = instancer.instantiateVariableFont(original, place)
     characters = original.getBestCmap()
+    if place:  # some letters are others when they are heavy
+        for code in characters:
+            buffer = hb.Buffer()
+            buffer.add_codepoints([code])
+            buffer.script, buffer.direction = "Latn", "ltr"
+            hb.shape(font, buffer, {**{tag: False for tag in ("liga", "clig", "calt", "ccmp", "locl", "rlig", "mark", "mkmk", "kern")}, "rvrn": True, "rclt": True})
+            characters[code] = original.getGlyphName(buffer.glyph_infos[0].codepoint)
     pieces, unit = original.getGlyphSet(), original["head"].unitsPerEm
-    for file in sorted(listing.parent.glob(f"{listing.stem}*.pdf")):
+    for file in [listing.with_suffix(".pdf"), *sorted(listing.parent.glob(f"{listing.stem}-*.pdf"))]:
         with pikepdf.open(file) as pdf:
             for face in pdf.pages[0].Resources.Font.values():
                 below = face.DescendantFonts[0]

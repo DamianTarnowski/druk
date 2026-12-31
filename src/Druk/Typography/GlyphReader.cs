@@ -43,6 +43,13 @@ internal sealed class GlyphReader(Font font)
         static int Whole(double value) => Variation.Round(Math.Clamp(value, -1e6, 1e6));
     }
 
+    /// <summary>All points of a TrueType outline, also those that only bend its lines.</summary>
+    public List<Point> Places(ushort glyph)
+    {
+        Frame(glyph);
+        return [.. _dots.Select(dot => new Point(dot.X, dot.Y))];
+    }
+
     private Step[] OfTrueType(ushort glyph)
     {
         _dots.Clear();
