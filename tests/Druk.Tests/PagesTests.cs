@@ -60,7 +60,7 @@ public class PagesTests
     [Fact]
     public void Lists_of_pages_are_put_together_as_any_others()
     {
-        var (invoice, letter) = (Open(Invoice.Make().Print().Bytes).Pages, Open(Letter.Make().Print().Bytes).Pages);
+        var (invoice, letter) = (Open(Druk.Samples.Invoice.Make().Print().Bytes).Pages, Open(Letter.Make().Print().Bytes).Pages);
         PdfPages all = [.. invoice, .. letter[1..], letter[0].Turned(90)];
         Assert.Equal(invoice.Count + letter.Count, all.Count);
         Assert.Equal(new PageSize(letter[0].Size.Height, letter[0].Size.Width), all[^1].Size);
@@ -418,7 +418,7 @@ public class PagesTests
     [Fact]
     public void Work_can_be_called_off()
     {
-        var file = Invoice.Make().Print().Bytes;
+        var file = Druk.Samples.Invoice.Make().Print().Bytes;
         var stopped = new CancellationToken(true);
         Assert.Throws<OperationCanceledException>(() => PdfPages.Open(file, ct: stopped));
         Assert.Throws<OperationCanceledException>(() => Open(file).Pages.ToPdf(ct: stopped));
@@ -476,7 +476,7 @@ public class PagesTests
     /// <summary>Two samples on each other, for the sums of files.</summary>
     internal static byte[] Stamped()
     {
-        var (invoice, letter) = (Open(Invoice.Make().Print().Bytes).Pages, Open(Letter.Make().Print().Bytes).Pages);
+        var (invoice, letter) = (Open(Druk.Samples.Invoice.Make().Print().Bytes).Pages, Open(Letter.Make().Print().Bytes).Pages);
         return Write([.. invoice.With(over: letter), .. letter[1..].Turned(180).With(under: invoice)]).Bytes;
     }
 }

@@ -62,6 +62,54 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>
+    /// Invoices of Druk.Invoices: pages with data and what their QR codes say, data alone in the folders of their profiles, and in the folder "wrong" data that nobody may take for an invoice.
+    /// </summary>
+    [Fact]
+    public void Invoices()
+    {
+        var folder = In("invoices");
+        foreach (var (name, invoice, profile, labels) in new[]
+        {
+            ("english", InvoiceTests.Plain, FacturXProfile.EN16931, InvoiceLabels.English), ("german", InvoiceTests.German, FacturXProfile.XRechnung, InvoiceLabels.German),
+            ("polish", InvoiceTests.Plain with { Kind = InvoiceKind.CreditNote }, FacturXProfile.Basic, InvoiceLabels.Polish), ("french-long", InvoiceTests.Long(90), FacturXProfile.EN16931, InvoiceLabels.French),
+            ("full", InvoiceTests.Full, FacturXProfile.XRechnung, InvoiceLabels.German), ("full-english", InvoiceTests.Full with { Currency = "EUR" }, FacturXProfile.EN16931, InvoiceLabels.English),
+        })
+        {
+            var done = InvoiceTests.Fine(invoice, profile);
+            File.WriteAllBytes(Path.Combine(folder, $"{name}-PdfA3a.pdf"), done.ToDocument(Liberation.Sans, new() { Labels = labels, ShowPaymentCode = true }).Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+            File.WriteAllText(Path.Combine(folder, $"{name}-PdfA3a.txt"), done.PaymentCode ?? ""); // what a telephone has to read there
+        }
+
+        var random = new Random(147);
+        foreach (var profile in new[] { FacturXProfile.EN16931, FacturXProfile.XRechnung, FacturXProfile.Basic })
+        {
+            var data = Directory.CreateDirectory(Path.Combine(folder, profile.ToString())).FullName;
+            for (var i = 0; i < 60; i++) File.WriteAllBytes(Path.Combine(data, $"{i}.xml"), InvoiceTests.Fine(InvoiceTests.Random(random, profile), profile).Xml);
+        }
+
+        // Those with something odd in them that Druk let through: nobody else may find a mistake there either.
+        var odd = Directory.CreateDirectory(Path.Combine(folder, "odd")).FullName;
+        for (int i = 0, made = 0; made < 100 && i < 10_000; i++)
+        {
+            var profile = new[] { FacturXProfile.EN16931, FacturXProfile.XRechnung, FacturXProfile.Basic }[i % 3];
+            if (InvoiceTests.Broken(random, InvoiceTests.Random(random, profile)).Check(profile) is InvoiceResult.Done done) File.WriteAllBytes(Path.Combine(odd, $"{made++}.xml"), done.Xml);
+        }
+
+        var right = Encoding.UTF8.GetString(InvoiceTests.Fine(InvoiceTests.German, FacturXProfile.XRechnung).Xml);
+        var wrong = Directory.CreateDirectory(Path.Combine(folder, "wrong")).FullName;
+        foreach (var (name, from, to) in new[]
+        {
+            ("BR-CO-15", ">23.80</ram:GrandTotalAmount>", ">23.81</ram:GrandTotalAmount>"), ("BR-S-08", ">20.00</ram:BasisAmount>", ">21.00</ram:BasisAmount>"),
+            ("BR-DE-15", "<ram:BuyerReference>04011000-12345-34</ram:BuyerReference>", ""), ("BR-DE-6", "<ram:CompleteNumber>+49 30 5550147</ram:CompleteNumber>", ""),
+        })
+        {
+            Assert.Contains(from, right);
+            File.WriteAllText(Path.Combine(wrong, $"{name}.xml"), right.Replace(from, to)); // the name says which rule has to find it
+        }
+        Done(folder);
+    }
+
     /// <summary>Files with a password, and beside each the password and the same file without one.</summary>
     [Fact]
     public void Locked()

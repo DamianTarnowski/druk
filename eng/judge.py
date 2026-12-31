@@ -7,12 +7,13 @@
     qpdf        the structure of every file
     veraPDF     PDF/A-2b, 2u, 2a, 3b, 3u and 3a, for files named so and for every file with a picture; PDF/UA-1 for all 2a and 3a
     Poppler     draws every file without a complaint; its text, attached files and the order to read things in are what went in
-    Mustang     the electronic invoice, its XML and what the file says about it; MUSTANG says where Mustang-CLI.jar is
+    Mustang     the electronic invoices, their XML and what the file says about it; 180 random ones by the rules of EN 16931, XRechnung and Basic, and broken ones, in which it
+                has to find the rule that was broken; MUSTANG says where Mustang-CLI.jar is
     pikepdf     opens files with a password, and so do Poppler and PDFium; what is in them is what is in the same file without one
     HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
     cmark-gfm   random Markdown, which it turns into the same HTML
     fontTools   outlines and widths of the glyphs in a file against the font they came from
-    zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium
+    zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium, and those for transfers on invoices
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
     resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them. It also draws the
                 SVG in Word files, for Druk's own pixels to be compared with, and there zxing-cpp reads the barcodes.
@@ -95,6 +96,40 @@ def invoice(file):
     code, said = run("java", "-jar", os.environ["MUSTANG"], "--action", "validate", "--source", file, "--disable-file-logging")
     answers = re.findall(r'<summary status="(\w+)"', said)  # of the PDF, of the XML and of both
     return None if code == 0 and answers == ["valid"] * 3 else f"Mustang: {file.name}: {code} {answers} {re.findall('<error.*', said)[:3]}"
+
+
+def invoices(folder):
+    """The XML of many invoices at once. Those in the folder "wrong" are named after the rule that each of them breaks."""
+    wrong = folder.name == "wrong"
+    code, said = run("java", "-jar", os.environ["MUSTANG"], "--action", "validateExpectInvalid" if wrong else "validateExpectValid", "-d", folder, "--disable-file-logging")
+    problems, before, seen = [], [], set()
+    for line in said.splitlines():
+        if not (tested := re.search(r"Testing file \d+: +\w+ \((.*)\)", line)):
+            before.append(line)
+            continue
+        file, about = Path(tested[1]), "\n".join(before)
+        errors = re.findall(r"Error \d+:\s*(.*)", about)
+        # The schemas before Factur-X 1.08 want ApplicableHeaderTradeDelivery even when there is nothing to put in it, and one newer rule would rather not see it.
+        warnings = [one for one in re.findall(r"Warning \d+:\s*(.*)", about) if "PEPPOL-EN16931-R008" not in one]
+        if not re.search("XML:invalid" if wrong else "XML:valid", about) or not re.search("EN16931-CII-validation.xslt.*Applying Schematron" if not seen else "Applying Schematron", about, re.S):
+            problems.append(f"Mustang: {folder.name}/{file.name}: not said to be {'wrong' if wrong else 'right'}")
+        if wrong and not any(f"[{file.stem}]" in one for one in errors) or not wrong and errors + warnings:
+            problems.append(f"Mustang: {folder.name}/{file.name}: {(errors + warnings)[:2]}")
+        seen.add(file.name)
+        before = []
+    if missed := {one.name for one in folder.glob("*.xml")} - seen:
+        problems.append(f"Mustang: {folder.name}: {len(missed)} files not looked at, such as {min(missed)}: {code} {said[-300:]}")
+    return problems
+
+
+def transfers(file):
+    """The QR code for the transfer, read from the pages as a telephone would."""
+    import pypdfium2
+    import zxingcpp
+
+    wanted = file.with_suffix(".txt").read_text("utf-8")
+    found = [one.text for page in pypdfium2.PdfDocument(file) for one in zxingcpp.read_barcodes(page.render(scale=3).to_pil(), formats=zxingcpp.BarcodeFormat.QRCode)]
+    return None if found == [wanted] * bool(wanted) else f"transfer: {file.name}: {wanted!r} became {found}"
 
 
 def text(file):
@@ -803,14 +838,14 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
         if not wanted or there != wanted:
             problems.append(f"missing: {group}: {there} files, {wanted or 'none'} promised")
     if not os.environ.get("MUSTANG"):
-        problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoice")
+        problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoices")
     if not os.environ.get("SOFFICE"):
         problems.append("missing: SOFFICE is not set, so nobody has opened the Word files")
     if not os.environ.get("DRUK_EMOJI"):
@@ -1033,8 +1068,12 @@ def main():
         holders = sorted((folder / "attached").glob("*.pdf"))
         jobs.append(("files with others attached", threads.map(attached, holders), len(holders)))
         if os.environ.get("MUSTANG"):
-            invoices = [file for file in holders if file.stem.startswith("electronic")]
-            jobs.append(("electronic invoice", threads.map(invoice, invoices), len(invoices)))
+            printed = [file for file in holders if file.stem.startswith("electronic")] + sorted((folder / "invoices").glob("*.pdf"))
+            jobs.append(("electronic invoices", threads.map(invoice, printed), len(printed)))
+            data = sorted(one for one in (folder / "invoices").glob("*") if one.is_dir())
+            jobs.append(("folders with the data of invoices", threads.map(invoices, data), len(data)))
+        payable = sorted((folder / "invoices").glob("*.pdf"))
+        jobs.append(("invoices with their codes for transfers", processes.map(transfers, payable), len(payable)))
         words = sorted((folder / "docx").glob("*.docx"))
         if os.environ.get("SOFFICE"):
             compared = [file for file in words if file.stem.startswith(("text-", "random-"))]
