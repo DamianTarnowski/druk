@@ -228,6 +228,8 @@ public class DocxStructureTests
         var done = DocxTests.Word(Document(table));
         Assert.Equal([1, 0, 0, 1, 0], Part(done, "document")!.Descendants(W + "tr").Select(row => row.Descendants(W + "keepNext").Count()));
         Assert.Equal(DocxChangeKind.GroupHeading, Assert.Single(done.Changes).Kind);
+        // The style of headings would take the last row to the page of what comes after the table.
+        Assert.Equal("0", Value(Part(DocxTests.Word(Document(new Table(100) { Rows = [new(new Heading(1, "h"))] }, "a")), "document")!.Descendants(W + "keepNext").Single()));
         foreach (var wrong in new[] { table with { Rows = [new("a") { GroupLevel = -1 }] }, new Table(20, 20) { Rows = [new(new Cell("a") { Rows = 2 }, "b"), new("c") { GroupLevel = 1 }] }, new Table(20, 20) { Rows = [new(new Cell("a") { Rows = 2 }, "b") { GroupLevel = 1 }, new("c")] } })
         {
             Assert.Equal(PdfRejection.WrongTable, Document(wrong).Refuse());

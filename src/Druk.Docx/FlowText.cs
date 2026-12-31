@@ -219,6 +219,7 @@ internal sealed partial class Flow
         part.Start("pPr");
         if (!ReferenceEquals(style, shared.Styles.Normal)) part.Value("pStyle", style.Id);
         if (look.Next && style.Level == 0) part.Empty("keepNext");
+        else if (style.Level > 0 && place.InCell && !look.Next) part.Switch("keepNext", false);
         if (look.Whole && style.Level == 0) part.Empty("keepLines");
         if (_newPage) part.Empty("pageBreakBefore");
         _newPage = false;

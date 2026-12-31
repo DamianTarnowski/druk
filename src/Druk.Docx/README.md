@@ -48,4 +48,4 @@ Fonts are not in the file, only their names. On a computer without Liberation Sa
 contract.ToDocx(new() { FontNames = new Dictionary<string, string> { ["Liberation Serif"] = "Times New Roman" } });
 ```
 
-What stays only in the PDF: attached files, a watermark over the text (it goes under it), more than two lines kept together at the end of a page, `MaxLines` (all the text is there), the headings of groups in a table on the pages after the first, and the footers of a table on the pages before its last one, because Word does not count what stands on a page.
+What stays only in the PDF: attached files, a watermark over the text (it goes under it), more than two lines kept together at the end of a page, `MaxLines` (all the text is there), the headings of groups in a table on the pages after the first, a note with two places on the page of the second, and the footers of a table on the pages before its last one, because Word does not count what stands on a page.

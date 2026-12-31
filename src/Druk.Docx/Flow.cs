@@ -22,6 +22,9 @@ internal readonly record struct Place(Builder.Around Around, ParagraphStyle Styl
     /// <summary>Whether all of it has to stay on one page.</summary>
     public bool Together { get; init; }
 
+    /// <summary>Whether it is in a cell, where a paragraph that stays with the next one takes its whole row to the next page.</summary>
+    public bool InCell { get; init; }
+
     /// <summary>For a cell with a number: where the character stands that all numbers of the column have one under another.</summary>
     public double? LineUp { get; init; }
 
@@ -34,7 +37,7 @@ internal readonly record struct Place(Builder.Around Around, ParagraphStyle Styl
     public Place Inside(double left, double right) => this with { Left = Left + left, Right = Right + right, Width = Math.Max(1, Width - left - right) };
 
     /// <summary>A cell of this width inside.</summary>
-    public Place Cell(double width, bool next) => this with { Left = 0, Right = 0, Width = Math.Max(1, width), Together = next, Box = null };
+    public Place Cell(double width, bool next) => this with { Left = 0, Right = 0, Width = Math.Max(1, width), Together = next, InCell = true, Box = null };
 }
 
 /// <summary>Lines and colour around paragraphs. Neighbours with an equal one stand in one frame, which is why there has to be something between two frames.</summary>
