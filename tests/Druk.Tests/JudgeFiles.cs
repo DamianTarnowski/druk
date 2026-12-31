@@ -147,6 +147,21 @@ public class JudgeFiles
                 sections = document.Body.OfType<PageBreak>().Where(one => one.Page is not null).Select(one => one.Page!).Prepend(document.Page).Select(page => new { width = page.Width, height = page.Height }),
             }));
         }
+        // Numbers of headings and notes are not in the text of a Word file: whoever opens it has to come to the same ones.
+        foreach (var (name, formats) in new (string, HeadingNumber[])[] { ("digits", ["{1}.", "{1}.{2}", "{1}.{2}.{3}"]), ("mixed", ["§ {1:I}", "{2:A})", "({1:I}-{2:A}-{3:a})"]), ("legal", ["{1:I}.", "{1}.{2}", new("[{3}]") { Restarts = false }]), ("text", ["{1}%", "{1}%{2}"]) })
+        {
+            var twice = new Footnote("A note that stands in two places.");
+            Block[] chapter(string id) =>
+            [
+                new Heading(1, "Subject ", id) { Id = id }, new Paragraph("Plain words", new Footnote($"The first note of {id}, with ", new Text("bold", TextStyle.Strong), " words."), " and more of them, see ", new NumberOf(id + "b"), " and ", new NumberOf(id), "."),
+                new Heading(2, "Goods"), new Heading(3, "Of iron"), new Heading(3, "Of wood"), new Heading(2, "Services", twice) { Id = id + "b" }, new Heading(3, "Of all kinds"),
+                new MultiColumn(2, "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.", new Paragraph("And the end", new Footnote("Starred.") { Mark = "*" }, "."), new Heading(3, "In a column")) { Gap = 6 },
+                new Heading(1, "Without a number") { Numbered = false },
+                new Table(Width.Share(), Width.Share()) { Rows = [new(new Cell("Group") { Columns = 2 }) { GroupLevel = 1 }, new(new Paragraph("a", new Footnote("In a cell.")), "b"), new(new Heading(2, "Inside"), new Paragraph("c", twice))] },
+            ];
+            Write("text-chapters-" + name, Document([.. chapter("one"), .. chapter("two")]) with { HeadingNumbers = formats, Page = new() { Width = 500, Height = 1300, Margins = 30 } });
+            Write("chapters-" + name, Document([.. chapter("one"), new PageBreak(), .. chapter("two"), new Spacer(300), "end"]) with { HeadingNumbers = formats, Page = new() { Width = 500, Height = 700, Margins = 30, Header = new Paragraph(new RunningTitle(), new Leader(' '), new RunningTitle(2)), Footer = new Paragraph(new PageNumber()) } });
+        }
         // Every picture there is, with the name of its file as its description.
         var pictures = Given("DRUK_PICTURES", ".png", ".jpg").Select(path => (Name: Path.GetFileName(path), Picture: Picture.TryLoad(File.ReadAllBytes(path), out var loaded, out _) ? loaded : null)).Where(one => one.Picture is not null).ToArray();
         if (pictures.Length > 0) Write("pictures", Document([.. pictures.Select(one => (Block)new Image(one.Picture!) { Description = one.Name })]));
@@ -177,6 +192,11 @@ public class JudgeFiles
                     { KeepWithNext = row.KeepWithNext, KeepWithPrevious = row.KeepWithPrevious, Style = row.Style, LineAbove = row.LineAbove, Background = row.Background })],
                 Footer = table.Footer is { } footer ? part => part.IsLast ? footer(part with { First = 0 }) : [] : null,
             },
+            // The words of a drawing are outlines there, and are compared as pictures.
+            Canvas or Barcode => new Spacer(1),
+            Column column => new Column([.. column.Blocks.Select(AsInWord)]) { Gap = column.Gap },
+            Frame frame => frame with { Content = AsInWord(frame.Content) },
+            Row row => new Row([.. row.Items.Select(item => item with { Content = AsInWord(item.Content) })]) { Gap = row.Gap, Align = row.Align },
             _ => block,
         };
 
@@ -359,7 +379,12 @@ public class JudgeFiles
             var file = Path.Combine(folder, $"{number:000}-{standard}");
             File.WriteAllBytes(file + ".pdf", (Document(body) with { Page = Fit(part[0].Drawing) }).Print(new() { Standard = standard }).Bytes);
             File.WriteAllText(file + ".txt", string.Join('\n', part.Select(page => page.Name)));
+            // The same ones in a Word file, on paper as large as Word has it, where some are smaller.
+            var large = new PageSetup { Width = 1500, Height = 1500, Margins = 10 };
+            File.WriteAllBytes(file + ".docx", DocxTests.Word(Document([.. part.Select(page => (Block)(page.Drawing with { Description = page.Name }))]) with { Page = large }).Bytes);
         }
+        // And what has letters in it, whose outlines are read from the fonts. These have nothing but themselves to be compared with.
+        foreach (var (name, document) in FileTests.Samples().Where(sample => sample.Name is "graphics" or "charts")) File.WriteAllBytes(Path.Combine(folder, name + ".docx"), DocxTests.Word(document).Bytes);
         File.WriteAllText(Path.Combine(folder, "said.txt"), said.ToString());
         Done(folder);
 
@@ -402,6 +427,7 @@ public class JudgeFiles
         {
             Block[] blocks = [.. kind.SelectMany((code, i) => (Block[])[.. i == 0 ? (Block[])[] : [new PageBreak()], new Barcode(code.Text, kind.Key) { ModuleWidth = 2, Height = 60, Align = Align.Centre }])];
             File.WriteAllBytes(Path.Combine(folder, $"{kind.Key}-PdfA2u.pdf"), (Document(blocks) with { Page = new() { Width = 1000, Height = 120, Margins = 10 } }).Print(new() { Standard = PdfStandard.PdfA2u }).Bytes);
+            File.WriteAllBytes(Path.Combine(folder, $"{kind.Key}.docx"), DocxTests.Word(Document([.. kind.Select(code => new Barcode(code.Text, kind.Key))]) with { Page = new() { Width = 1000, Height = 1000, Margins = 10 } }).Bytes);
             // And the bars alone, as the numbers of modules, for a reader that does not need a page.
             File.WriteAllLines(Path.Combine(folder, $"{kind.Key}-PdfA2u.txt"), kind.Select(code => JsonSerializer.Serialize(new[] { code.Text, string.Concat(BarPattern.Make(new(code.Text, code.Kind)).Widths.Select(width => (char)('0' + width))) })));
         }

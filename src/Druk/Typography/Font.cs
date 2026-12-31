@@ -81,6 +81,9 @@ public sealed class Font
     /// <summary>Whether the outlines are PostScript ones, which a PDF holds in another way.</summary>
     internal bool IsCompact => _compact is not null;
 
+    /// <summary>The PostScript outlines of an .otf.</summary>
+    internal CompactFont? Compact => _compact;
+
     internal bool IsFixedPitch { get; }
     internal int UnitsPerEm { get; }
     internal int GlyphCount { get; }
@@ -130,6 +133,9 @@ public sealed class Font
     internal Substitution Shapes => _shapes ??= new(_tables.GetValueOrDefault("GSUB"));
 
     internal int Advance(ushort glyph) => _hmtx.U16(4 * Math.Min(glyph, _metrics - 1));
+
+    /// <summary>How far from the pen the outline of a glyph starts.</summary>
+    internal int Bearing(ushort glyph) => _hmtx.S16(glyph < _metrics ? 4 * glyph + 2 : 4 * _metrics + 2 * (glyph - _metrics));
 
     /// <summary>What the font adds to the advance of two neighbours in one script.</summary>
     /// <param name="script">The script they are in.</param>
@@ -277,7 +283,8 @@ public sealed class Font
         return glyph == 0 ? 0u : (ushort)(glyph + delta);
     }
 
-    private ReadOnlySpan<byte> GlyphData(ushort glyph)
+    /// <summary>The outline of a glyph of a .ttf as it is in the file.</summary>
+    internal ReadOnlySpan<byte> GlyphData(ushort glyph)
     {
         long start = _longOffsets ? _loca.U32(4 * glyph) : 2L * _loca.U16(2 * glyph);
         long end = _longOffsets ? _loca.U32(4 * glyph + 4) : 2L * _loca.U16(2 * glyph + 2);

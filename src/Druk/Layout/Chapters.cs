@@ -15,6 +15,7 @@ internal sealed class Chapters(Document document, Effort effort)
     private bool _known;
     private Dictionary<Footnote, int>? _places; // of the notes
     private readonly List<(Footnote Note, string Mark)> _notes = [];
+    private readonly HashSet<Footnote> _repeated = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Whether any heading has a number.</summary>
     public bool Counts { get; } = document.HeadingNumbers.Count > 0;
@@ -30,6 +31,16 @@ internal sealed class Chapters(Document document, Effort effort)
             for (var i = 0; i < _entries.Count; i++)
                 if (_entries[i].Heading is { Bookmark: true } heading && Title(heading, _entries[i].Number) is { Length: > 0 } text) field.Add((i + 1, heading.Level, text));
             return field;
+        }
+    }
+
+    /// <summary>All the headings that are counted among the places, with their numbers.</summary>
+    public IEnumerable<(int Level, string? Number)> All
+    {
+        get
+        {
+            Find();
+            return _entries.Select(entry => (entry.Heading.Level, entry.Number));
         }
     }
 
@@ -57,6 +68,9 @@ internal sealed class Chapters(Document document, Effort effort)
         return _named.GetValueOrDefault(id)?.TrimEnd('.', ' ');
     }
 
+    /// <summary>The same, for a text that cannot do without it.</summary>
+    public string Number(NumberOf asked) => Number(asked.Id) ?? throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{asked.Id}', and no numbered heading has this Id.");
+
     /// <summary>The place of a note among all of them, counted from 1, or 0 when it is not in the body of the document.</summary>
     public int Place(Footnote note)
     {
@@ -68,6 +82,9 @@ internal sealed class Chapters(Document document, Effort effort)
         }
         return _places.GetValueOrDefault(note);
     }
+
+    /// <summary>Whether a note stands in more than one place.</summary>
+    public bool IsRepeated(Footnote note) => Place(note) > 0 && _repeated.Contains(note);
 
     /// <summary>A note and its number.</summary>
     public (Footnote Note, string Mark) Note(int place) => _notes[place - 1];
@@ -102,7 +119,7 @@ internal sealed class Chapters(Document document, Effort effort)
     }
 
     /// <summary>The blocks that stand right in this one, in their order.</summary>
-    private static IEnumerable<Block?> Inside(Block block) => block switch
+    public static IEnumerable<Block?> Inside(Block block) => block switch
     {
         Column column => column.Blocks,
         MultiColumn columns => columns.Blocks,
@@ -139,7 +156,11 @@ internal sealed class Chapters(Document document, Effort effort)
         effort.Add(content.Count);
         for (var i = 0; i < content.Count; i++)
             if (content[i] is Link link && depth < Shaper.Deepest) FindNotes(link.Content, depth + 1, ref counted);
-            else if (content[i] is Footnote note && _places!.TryAdd(note, _places.Count + 1)) _notes.Add((note, string.IsNullOrEmpty(note.Mark) ? (++counted).ToString(CultureInfo.InvariantCulture) : note.Mark));
+            else if (content[i] is Footnote note)
+            {
+                if (_places!.TryAdd(note, _places.Count + 1)) _notes.Add((note, string.IsNullOrEmpty(note.Mark) ? (++counted).ToString(CultureInfo.InvariantCulture) : note.Mark));
+                else _repeated.Add(note);
+            }
     }
 
     /// <summary>Counts one more heading and writes its number, or nothing when headings of its level have none.</summary>
@@ -158,14 +179,21 @@ internal sealed class Chapters(Document document, Effort effort)
                 continue;
             }
             var end = format.IndexOf('}', i);
-            var inside = end < 0 ? "" : format[(i + 1)..end];
-            if (inside is not ([>= '1' and <= '6'] or [>= '1' and <= '6', ':', '1' or 'I' or 'i' or 'A' or 'a']) || inside[0] - '0' > level)
+            if (end < 0 || Place(format.AsSpan((i + 1)..end)) is not var (from, kind) || from > level)
                 throw new RefusedException(PdfRejection.WrongNumber, $"The numbers of headings of level {level} are written as '{format}'. In braces there may be a level from 1 to {level}, and after a colon one of 1, I, i, A and a, as in {{1:I}}.");
-            text.Append(Write(_counts[inside[0] - '1'], inside.Length > 1 ? inside[2] : '1'));
+            text.Append(Write(_counts[from - 1], kind));
             i = end;
         }
         return text.ToString();
     }
+
+    /// <summary>What stands in braces in a format: the level whose number is meant, and how it is written.</summary>
+    public static (int Level, char Kind)? Place(ReadOnlySpan<char> inside) => inside switch
+    {
+        [>= '1' and <= '6' and var level] => (level - '0', '1'),
+        [>= '1' and <= '6' and var level, ':', '1' or 'I' or 'i' or 'A' or 'a'] => (level - '0', inside[2]),
+        _ => null,
+    };
 
     private static string Write(int number, char kind) => (number, kind) switch
     {

@@ -14,7 +14,7 @@ public static class DocxExport
     /// <param name="ct">Stops the work.</param>
     /// <returns>
     /// The file with a list of what it shows otherwise than the document asks, or the reason there is none. What a document says never causes an exception; only a
-    /// <see cref="List.Marker"/> or a <see cref="Table.Footer"/> of yours can.
+    /// <see cref="List.Marker"/>, a <see cref="Table.Footer"/> or a <see cref="Canvas"/> of yours can.
     /// </returns>
     public static DocxResult ToDocx(this Document document, DocxOptions? options = null, CancellationToken ct = default)
     {
@@ -72,6 +72,12 @@ public enum DocxRejection
 
     /// <summary>Far more than fits on <see cref="DocxOptions.MaxPages"/>, as when blocks stand in one another again and again.</summary>
     TooMuchWork,
+
+    /// <summary>The text of a barcode has a character this kind of code does not know, a wrong length or a wrong check digit.</summary>
+    WrongBarcode,
+
+    /// <summary>A block that draws itself cannot: see <see cref="CanvasSpace.Refuse"/>.</summary>
+    CannotDraw,
 }
 
 /// <summary>What a Word file shows otherwise than the document asks.</summary>
@@ -104,7 +110,7 @@ public enum DocxChangeKind
     /// <summary>Widths that do not fit were made smaller.</summary>
     Width,
 
-    /// <summary>The numbers of a list are plain text, because there are more lists than Word can number.</summary>
+    /// <summary>The numbers of a list, of headings or of notes are plain text, because Word would count them otherwise or cannot count so many.</summary>
     Numbering,
 
     /// <summary>A watermark lies under the contents instead of over them.</summary>
@@ -130,6 +136,15 @@ public enum DocxChangeKind
 
     /// <summary>A table has its footer only at its end. On the other pages it is only in the PDF, because Word does not count what stands on a page.</summary>
     TableFooter,
+
+    /// <summary>The heading of a group of rows does not come back at the top of the next page.</summary>
+    GroupHeading,
+
+    /// <summary>Which title of a section stands in a header or a footer is found by the rules of Word, which are a little different.</summary>
+    RunningTitle,
+
+    /// <summary>Blocks that were to run through columns stand in one, or the line between the columns is another.</summary>
+    Columns,
 }
 
 /// <summary>Something the file shows otherwise than the document asks.</summary>

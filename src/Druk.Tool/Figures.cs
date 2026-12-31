@@ -9,6 +9,8 @@ internal sealed class Figures(Colour accent, string language)
 {
     private const int Most = 1000;
 
+    private static readonly string[] Apart = ["cs", "da", "de", "fi", "fr", "nb", "nn", "no", "sk", "sv"]; // languages that write 12 % and not 12%
+
     /// <summary>The block that the text between fences asks for, or null when it is code after all.</summary>
     public Block? Make(string kind, string text, List<string> losses)
     {
@@ -53,7 +55,7 @@ internal sealed class Figures(Colour accent, string language)
         {
             Stacked = Is(root, "stacked"), Sideways = Is(root, "sideways"), Height = Number(root, "height"), Limits = limits, Look = look, Description = description,
             Labels = Text(root, "labels") switch { "all" => Labels.All, "none" => Labels.None, _ => Labels.Key },
-            Format = unit is null ? null : value => Write(value) + (unit == "%" && !language.StartsWith("de", StringComparison.OrdinalIgnoreCase) ? "" : "\u00A0") + unit,
+            Format = unit is null ? null : value => Write(value) + (unit == "%" && !Apart.Contains(language.Split('-')[0].ToLowerInvariant()) ? "" : "\u00A0") + unit,
         };
 
         Series One(JsonElement one, string own)
@@ -68,9 +70,10 @@ internal sealed class Figures(Colour accent, string language)
         }
     }
 
+    /// <summary>A number as it is written in the language.</summary>
     private string Write(double value)
     {
-        var text = value.ToString("#,0.##", CultureInfo.InvariantCulture);
+        var text = value.ToString(Math.Abs(value) < 10_000 ? "0.##" : "#,0.##", CultureInfo.InvariantCulture); // as the axis does
         return language.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? text : text.Replace(",", "\u00A0").Replace('.', ',');
     }
 

@@ -19,21 +19,31 @@ internal sealed class DrawingBox : Box
 /// <summary>Bars with the text under them.</summary>
 internal sealed class BarcodeBox : Box
 {
-    private readonly BarPattern _bars;
-    private readonly Barcode _look;
-    private readonly double _width;
-    private readonly (TextShape Shape, TextShape.Line Line, double X, double Y)[] _texts;
-
     /// <param name="bars">The bars.</param>
     /// <param name="look">How they look.</param>
     /// <param name="width">Width with both quiet zones.</param>
     /// <param name="height">Height with the text.</param>
     /// <param name="texts">Lines of text, from the left top corner.</param>
-    public BarcodeBox(BarPattern bars, Barcode look, double width, double height, (TextShape, TextShape.Line, double, double)[] texts) => (_bars, _look, _width, Height, _texts) = (bars, look, width, height, texts);
+    public BarcodeBox(BarPattern bars, Barcode look, double width, double height, (TextShape, TextShape.Line, double, double)[] texts) => (Bars, Look, Width, Height, Texts) = (bars, look, width, height, texts);
+
+    public BarPattern Bars { get; }
+
+    public Barcode Look { get; }
+
+    public double Width { get; }
+
+    public (TextShape Shape, TextShape.Line Line, double X, double Y)[] Texts { get; }
+
+    /// <summary>The bars: how many modules after the first one each starts, how many it takes, and how long it is.</summary>
+    public IEnumerable<(int At, int Width, double Height)> Shapes()
+    {
+        for (int i = 0, at = 0; i < Bars.Widths.Length; at += Bars.Widths[i], i++)
+            if (i % 2 == 0) yield return (at, Bars.Widths[i], Look.Height + (Look.ShowText && Bars.IsLong(at) ? BarPattern.Longer * Look.ModuleWidth : 0));
+    }
 
     public override int Lines(int most) => 1;
 
-    public override void Draw(Painter painter, double x, double y) => painter.Barcode(_bars, _look, _texts, x, y, _width, Height);
+    public override void Draw(Painter painter, double x, double y) => painter.Barcode(this, x, y);
 }
 
 internal sealed partial class Painter
@@ -48,18 +58,18 @@ internal sealed partial class Painter
         _ops.Text("q ").Matrix(new Transform(scale, 0, 0, -scale, x, pageHeight - y)).Text(" cm /D").Int(resources.Drawing(form)).Text(" Do Q\n");
     }
 
-    public void Barcode(BarPattern bars, Barcode look, ReadOnlySpan<(TextShape Shape, TextShape.Line Line, double X, double Y)> texts, double x, double y, double width, double height)
+    public void Barcode(BarcodeBox box, double x, double y)
     {
+        var (bars, look, width, height) = (box.Bars, box.Look, box.Width, box.Height);
         Mark();
         Locate(x, y, width, height);
         if (look.Background is { } behind) Rectangle(x, y, width, height, behind, ofText: true);
         Fill(look.Colour);
         _ops.Text("q ");
         Matrix(look.ModuleWidth, 0, 0, -1, x + bars.Left * look.ModuleWidth, pageHeight - y).Byte((byte)'\n');
-        for (int i = 0, at = 0; i < bars.Widths.Length; at += bars.Widths[i], i++)
-            if (i % 2 == 0) _ops.Int(at).Text(" 0 ").Int(bars.Widths[i]).Byte((byte)' ').Number(look.Height + (look.ShowText && bars.IsLong(at) ? BarPattern.Longer * look.ModuleWidth : 0)).Text(" re\n");
+        foreach (var (at, wide, high) in box.Shapes()) _ops.Int(at).Text(" 0 ").Int(wide).Byte((byte)' ').Number(high).Text(" re\n");
         _ops.Text("f Q\n");
-        foreach (var (shape, line, left, top) in texts) shape.Draw(this, line, Align.Left, x + left, y + top, line.Width);
+        foreach (var (shape, line, left, top) in box.Texts) shape.Draw(this, line, Align.Left, x + left, y + top, line.Width);
     }
 }
 
@@ -94,11 +104,17 @@ internal sealed partial class Builder
 {
     private Sketcher? _sketcher;
 
-    private DrawingBox MakeDrawing(Drawing drawing, double width, Around around)
+    /// <summary>For files other than PDF: a drawing with nothing wrong in it, which is the same object for the same shapes, and its size on the page.</summary>
+    public (Form Form, double Width, double Height) Checked(Drawing drawing, double room, Around around)
     {
         var form = (_sketcher ??= new(shaper, effort, Way)).Make(drawing, around.Style);
-        var (wide, high) = DrawingSize(drawing, width);
-        Check(high, "The height of a drawing");
+        var (width, height) = DrawingSize(drawing, room);
+        return (form, width, Check(height, "The height of a drawing"));
+    }
+
+    private DrawingBox MakeDrawing(Drawing drawing, double width, Around around)
+    {
+        var (form, wide, high) = Checked(drawing, width, around);
         return new(form, wide / drawing.CanvasWidth, wide, high) { Shift = Shift(drawing.Align ?? around.Align, width - wide), Tag = form.Operations.Length == 0 ? null : Figure(drawing.Description) };
     }
 
@@ -129,7 +145,7 @@ internal sealed partial class Builder
         return (bars, (bars.Left + bars.Modules + bars.Right) * code.ModuleWidth);
     }
 
-    private BarcodeBox MakeBarcode(Barcode code, double room, Around around)
+    public BarcodeBox MakeBarcode(Barcode code, double room, Around around)
     {
         var (bars, width) = ReadBarcode(code);
         effort.Add(bars.Widths.Length);

@@ -14,7 +14,8 @@
     fontTools   outlines and widths of the glyphs in a file against the font they came from
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
-    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them
+    resvg       says how the SVG files in the folder DRUK_DRAWINGS should look; PDFium and Poppler draw what Druk made of them. It also draws the
+                SVG in Word files, for Druk's own pixels to be compared with, and there zxing-cpp reads the barcodes
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
@@ -353,6 +354,74 @@ def barcodes(file):
                 problems.append(f"barcode: {file.stem} {page + 1}{name}: {wanted!r} became {[one.text for one in found]}")
     if len(with_text) != len(lines):
         problems.append(f"barcode: {file.stem}: {len(with_text)} pages")
+    # The same ones as pixels in a Word file, as they are and as a printer of 600 dots would have them.
+    shown = list(sketched(file.with_name(kind + ".docx")))
+    if len(shown) != len(lines):
+        problems.append(f"barcode: {kind} in Word: {len(shown)}")
+    for number, ((_, wide, pixels, _), line) in enumerate(zip(shown, lines), 1):
+        wanted = json.loads(line)[0]
+        if kind.startswith("Ean"):
+            wanted += str(-sum(int(digit) * (3 if i % 2 == 0 else 1) for i, digit in enumerate(reversed(wanted))) % 10)
+        pixels = pixels.convert("L")
+        dots = pixels.resize((round(wide / 72 * 600), round(wide / 72 * 600 * pixels.height / pixels.width)))
+        for name, one in (("", pixels), (" on paper", dots)):
+            found = zxingcpp.read_barcodes(np.asarray(one), formats=kinds[kind], text_mode=zxingcpp.TextMode.HRI if kind == "Gs1128" else zxingcpp.TextMode.Plain)
+            if len(found) != 1 or found[0].text != wanted:
+                problems.append(f"barcode: {kind} {number} in Word{name}: {wanted!r} became {[one.text for one in found]}")
+    return problems
+
+
+def sketched(file):
+    """The drawings in a Word file: the words about each, its width in points, its pixels on white paper and its SVG."""
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    from PIL import Image
+
+    embed = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+    with zipfile.ZipFile(file) as package:
+        links = {one.get("Id"): "word/" + one.get("Target") for one in ElementTree.fromstring(package.read("word/_rels/document.xml.rels"))}
+        for inline in ElementTree.fromstring(package.read("word/document.xml")).iterfind(".//{*}inline"):
+            if (outlines := inline.find(".//{*}svgBlip")) is None:
+                continue
+            with Image.open(io.BytesIO(package.read(links[inline.find(".//{*}blip").get(embed)]))) as image:
+                image = image.convert("RGBA")
+                paper = Image.new("RGBA", image.size, "white")
+                paper.alpha_composite(image)
+            yield inline.find("{*}docPr").get("descr"), int(inline.find("{*}extent").get("cx")) / 12700, paper.convert("RGB"), package.read(links[outlines.get(embed)]).decode("utf-8")
+
+
+def sketches(job):
+    """Drawings in a Word file. The SVG has to look like the one it came from, and the pixels like the SVG, both drawn by resvg."""
+    import io
+
+    import resvg_py
+    from PIL import Image
+
+    file, source = job
+    problems = []
+    known = excused(source)
+
+    def drawn(**what):
+        with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(**what, dpi=96, background="white", skip_system_fonts=True)))) as image:
+            return np.asarray(image.convert("RGB")).astype(float)
+
+    for name, _, pixels, svg in sketched(file):
+        found = np.asarray(pixels).astype(float)
+        high, wide = found.shape[:2]
+        # A picture has whole pixels, and Word pulls both to the same size. By itself resvg would keep the shape.
+        pulled = re.sub(r'^(<svg [^>]*?)width="[^"]*" height="[^"]*"', rf'\1width="{wide}" height="{high}" preserveAspectRatio="none"', svg)
+        compared = {"the pixels and the SVG": (found, drawn(svg_string=pulled))}
+        if name and name not in known and (source / name).is_file():
+            compared["the SVG and the file"] = (drawn(svg_string=svg, width=wide, height=high), drawn(svg_path=str(source / name), width=wide, height=high))
+        for who, (one, other) in compared.items():
+            if one.shape != other.shape:
+                problems.append(f"in Word: {file.stem}: {name}: {who}: {one.shape} and {other.shape}")
+                continue
+            part, most = difference(one, other)
+            if part > 0.0005:
+                problems.append(f"in Word: {file.stem}: {name}: {who} differ in {part:.2%}, at most by {most:.0f}")
     return problems
 
 
@@ -370,6 +439,11 @@ def difference(drawn, wanted):
     return (off > 12).mean(), off.max()
 
 
+def excused(source):
+    """Drawings that need not agree, a line for each: the name, a tab and why."""
+    return {(place.parent / line.split("\t")[0]).relative_to(source).as_posix() for place in (source / "known.txt", *source.glob("*/known.txt")) if place.exists() for line in place.read_text("utf-8").splitlines()}
+
+
 def drawing(job):
     """Pages of one file, drawn by PDFium and by Poppler, against what resvg makes of the SVG files they came from."""
     import io
@@ -382,8 +456,7 @@ def drawing(job):
     problems = []
     pdf = pypdfium2.PdfDocument(file)
     names = file.with_suffix(".txt").read_text("utf-8").split("\n")
-    # Files that need not agree, a line for each: the name, a tab and why.
-    known = {(place.parent / line.split("\t")[0]).relative_to(source).as_posix() for place in (source / "known.txt", *source.glob("*/known.txt")) if place.exists() for line in place.read_text("utf-8").splitlines()}
+    known = excused(source)
     for number, (page, name) in enumerate(zip(pdf, names, strict=True), 1):
         if name in known:
             continue
@@ -575,6 +648,8 @@ def main():
         if os.environ.get("DRUK_DRAWINGS"):
             drawings = sorted((folder / "drawings").glob("*.pdf"))
             jobs.append(("files with fifty drawings each", processes.map(drawing, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in drawings]), len(drawings)))
+            inside = sorted((folder / "drawings").glob("*.docx"))
+            jobs.append(("Word files with drawings", processes.map(sketches, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in inside]), len(inside)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
         closed = sorted((folder / "locked").glob("*.pdf"))

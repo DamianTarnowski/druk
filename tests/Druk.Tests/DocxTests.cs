@@ -70,7 +70,8 @@ public class DocxTests
             var result = document.ToDocx();
             if (result is not DocxResult.Done done)
             {
-                refused.Add($"seed {seed}: {result}");
+                // The PDF looks further once it has found a mistake, and then names another one first.
+                if (document.ToPdf() is not PdfResult.Rejected) refused.Add($"seed {seed}: {result}");
                 return;
             }
             Interlocked.Increment(ref written);
@@ -79,7 +80,8 @@ public class DocxTests
             Assert.All(Body(done).Descendants(W + "hyperlink"), one => Assert.Contains(Value(one, "anchor")!, names));
             Assert.Equal(done.Bytes, Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes);
         });
-        Assert.True(written > 1400, $"Only {written} were written.\n{string.Join('\n', refused.Take(20))}");
+        Assert.True(refused.IsEmpty, $"Printed, but no Word file:\n{string.Join('\n', refused.Take(20))}");
+        Assert.True(written > 1400, $"Only {written} were written.");
     }
 
     [Fact]

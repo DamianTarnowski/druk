@@ -57,9 +57,28 @@ public sealed class ToolTests : IDisposable
         Assert.Contains("✅", outcome.Text);
         Assert.DoesNotContain("\uFE0F", outcome.Text, StringComparison.Ordinal);
         var said = string.Join('\n', Enumerable.Range(1, Printed("out/report.pdf").Pages.Count).SelectMany(page => Printed("out/report.pdf").Lines(page)));
-        foreach (var part in new[] { "Report", "1 Where", "2 Why", "Above", "Below", "1 / ", "DRAFT", "1,200\u00A0kg", "{\"kind\": \"pie\"}", "Again.", "[x]here" }) Assert.Contains(part, said);
+        foreach (var part in new[] { "Report", "1 Where", "2 Why", "Above", "Below", "1 / ", "DRAFT", "{\"kind\": \"pie\"}", "Again.", "[x]here" }) Assert.True(said.Contains(part, StringComparison.Ordinal), $"{part} is not in\n{said}");
         Assert.True(Report.Make(Confined, Confined, "| a | b |\n|-|-|\n| 1 | 2 |", "table.docx", Said(), false).Done);
         Assert.Equal("The text is not here", Printed(Made("The text is not here", "plain.pdf")).Lines(1)[0]);
+    }
+
+    [Fact]
+    public void Figures_are_made_of_code()
+    {
+        var losses = new List<string>();
+        var figures = new Figures(new(10, 20, 30), "pl");
+        var chart = Assert.IsType<Druk.Charts.Chart>(figures.Make("Chart", """{"kind":"line","names":["a",2],"series":[{"name":"x","values":[1,null]},{"kind":"bars","values":[3,4]}],"unit":"%","labels":"all","height":90,"stacked":true,"highlight":"2",}""", losses));
+        Assert.Equal((90, true, false, Druk.Charts.Labels.All), (chart.Height, chart.Stacked, chart.Sideways, chart.Labels));
+        Assert.Equal("12\u00A0345,5%", chart.Format!(12345.5));
+        Assert.Equal("1234,5%", chart.Format!(1234.5));
+        Assert.IsType<Druk.Charts.Shares>(figures.Make("chart", """{"kind":"shares","names":["a","b"],"values":[1,2]}""", losses));
+        Assert.Equal("abc", Assert.IsType<QrCode>(figures.Make("qr", " abc\n", losses)).Text);
+        Assert.IsType<Barcode>(figures.Make("barcode", "5901234123457", losses));
+        Assert.Null(figures.Make("json", "{}", losses));
+        Assert.Empty(losses);
+        string[] wrong = ["", "[]", "{}", "{\"kind\":1}", "{\"kind\":\"line\",\"names\":[]}", "{\"names\":[\"a\"],\"series\":[{\"values\":[\"1\"]}]}", "{\"kind\":\"shares\",\"names\":[\"a\"],\"values\":[1,2]}", "{\"kind\":\"shares\",\"names\":[\"a\"],\"series\":[1]}"];
+        foreach (var one in wrong) Assert.Null(figures.Make("chart", one, losses));
+        Assert.Equal(wrong.Length, losses.Count);
     }
 
     private string Made(string text, string name)

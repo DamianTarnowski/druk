@@ -32,11 +32,13 @@ internal sealed class DocxPress
         var measuring = new Effort(pages, ct);
         var shaper = new Shaper(document, new Resources(), new(), measuring, tagged: false) { Lenient = true, Plainly = true };
         var effort = new Effort(pages, ct);
-        _shared = new(document, new Builder(document, shaper, measuring), shaper, effort, notes, new Faces(document, options, notes), new Styles(), new Numbers(), _path, () => Press.PagesOf(document, pages, ct))
+        _shared = new(document, new Builder(document, shaper, measuring), shaper, effort, notes, new Faces(document, options, notes), new Styles(), new Numbers(document.HeadingNumbers.Count > 0 ? 1 : 0), _path, () => Press.PagesOf(document, pages, ct))
         {
             Language = string.IsNullOrEmpty(document.Language) ? null : Words.Language(document.Language),
+            Footnotes = null!, // it needs the rest
             Lists = document.Body.Any(block => HasContents(block, 0, effort)) || Setups(document).Any(setup => new[] { setup.Header, setup.FirstHeader, setup.Footer, setup.FirstFooter }.Any(block => HasContents(block, 0, effort))),
         };
+        _shared.Footnotes = new(_shared, () => Reach(_parts[0], "footnotes", "footnotes"));
         var style = document.Style ?? new();
         var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
         _around = new(Shaper.Combine(style with { Font = font }, Press.Plain), Align.Left);
@@ -55,6 +57,8 @@ internal sealed class DocxPress
                 return true;
             case Column column:
                 return Any(column.Blocks);
+            case MultiColumn columns:
+                return Any(columns.Blocks);
             case List list:
                 return Any(list.Items);
             case FirstThatFits choice:
@@ -100,6 +104,8 @@ internal sealed class DocxPress
                 PdfRejection.WrongNumber => DocxRejection.WrongNumber,
                 PdfRejection.TooMuchForQrCode => DocxRejection.TooMuchForQrCode,
                 PdfRejection.TooMuchWork => DocxRejection.TooMuchWork,
+                PdfRejection.WrongBarcode => DocxRejection.WrongBarcode,
+                PdfRejection.CannotDraw => DocxRejection.CannotDraw,
                 _ => DocxRejection.Misplaced,
             }, refusal.Message) { Where = where };
         }
@@ -135,21 +141,34 @@ internal sealed class DocxPress
             var (from, to, setup, _) = sections[i];
             var (width, height) = Paper(setup);
             var references = Edges(main, sections, i, width);
-            void Settings() => WriteSection(main, setup, references, i == 0 && HasFirst(setup));
-            body.Section(_document.Body, from, to, new(_around, styles.Normal, width, height), _document.Gap, i + 1 < sections.Count ? Settings : null);
-            if (i + 1 == sections.Count) Settings();
-            else if (_document.Body[to].Id is { } id) body.Name(id);
+            var runs = Runs(from, to);
+            for (var j = 0; j < runs.Count; j++)
+            {
+                var (start, end, columns) = runs[j];
+                var room = columns is null ? width : ColumnWidth(columns, start, width);
+                _shared.NoteWidth = room;
+                void Settings() => WriteSection(main, setup, j == 0 ? references : [], j == 0 && i == 0 && HasFirst(setup), j > 0, columns, room);
+                var final = i + 1 == sections.Count && j + 1 == runs.Count;
+                // The room between what stands in columns and the rest belongs to the rest, so that all columns start and end at one height.
+                var before = j > 0 && columns is null ? _document.Gap + _document.Body[start - 1].SpaceAfter + (First(start, end)?.SpaceBefore ?? 0) : 0;
+                var after = j + 1 < runs.Count && columns is null ? start == end ? _document.Body[end].SpaceBefore : _document.Gap + (_document.Body[end - 1]?.SpaceAfter ?? 0) + _document.Body[end].SpaceBefore : 0;
+                if (start == end && j + 1 == runs.Count) (before, after) = (j > 0 ? 1 : 0, 0); // only there because Word makes columns equally high when something comes after them
+                body.Section(_document.Body, start, end, new(_around, styles.Normal, room, height), _document.Gap, final ? null : Settings, before, after, columns is not null);
+                if (final) Settings();
+            }
+            if (i + 1 < sections.Count && _document.Body[to].Id is { } id) body.Name(id);
         }
+        _shared.Footnotes.Finish();
         main.End();
         main.End();
         _shared.CheckLinks();
 
         var divides = _shared.Divides || styles.Normal.Divides;
-        styles.Write(Reach(main, "styles", "styles"), divides);
+        styles.Write(Reach(main, "styles", "styles"), divides, _shared.Outline, _shared.Footnotes.Any);
         _shared.Faces.Write(Reach(main, "fontTable", "fontTable"));
-        if (_shared.Numbers.Any) _shared.Numbers.Write(Reach(main, "numbering", "numbering"));
-        Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses);
-        return new(Pack(main), notes.All);
+        if (_shared.Numbers.Any || _shared.Outline is not null) _shared.Numbers.Write(Reach(main, "numbering", "numbering"), _shared.Outline, styles);
+        Settings(Reach(main, "settings", "settings"), divides, _shared.Guesses, _shared.Footnotes.Any);
+        return new(Pack(main, ct), notes.All);
     }
 
     private Part Reach(Part main, string name, string kind)
@@ -170,6 +189,43 @@ internal sealed class DocxPress
         }
         sections.Add(new(from, _document.Body.Count, setup, where));
         return sections;
+    }
+
+    /// <summary>
+    /// Divides a section where blocks run through columns, because in Word that is what a section is for: such a block has one of its own that goes on on the same page,
+    /// and something always comes after it. Where nothing stands between two of them there is an empty one.
+    /// </summary>
+    private List<(int From, int To, MultiColumn? Columns)> Runs(int from, int to)
+    {
+        var runs = new List<(int, int, MultiColumn?)>();
+        var at = from;
+        for (var i = from; i < to; i++)
+        {
+            if (_document.Body[i] is not MultiColumn { Count: > 1 } columns) continue;
+            if (i > at || runs.Count > 0) runs.Add((at, i, null));
+            runs.Add((i, i + 1, columns));
+            at = i + 1;
+        }
+        runs.Add((at, to, null));
+        return runs;
+    }
+
+    private Block? First(int from, int to)
+    {
+        for (var i = from; i < to; i++) if (_document.Body[i] is { } block) return block;
+        return null;
+    }
+
+    /// <summary>How wide each of the columns is.</summary>
+    private double ColumnWidth(MultiColumn columns, int at, double width)
+    {
+        _path.Add(new(nameof(Document.Body), at));
+        var count = Builder.CheckCount(columns);
+        var gap = Math.Min(columns.ColumnGap, width / count / 2);
+        if (gap < columns.ColumnGap) _shared.Notes.Add(DocxChangeKind.Width, "There is less room between columns than there was to be, because the page is too narrow for it.");
+        if (columns.Line is { Width: > 0 } line && (line.Width is < 0.4 or > 1 || line.Colour != Colour.Black)) _shared.Notes.Add(DocxChangeKind.Columns, "The line between columns is thin and black. Word has no other there.");
+        _path.Clear();
+        return (width + gap) / count - gap;
     }
 
     /// <summary>Whether the first page of the document has a header or a footer of its own.</summary>
@@ -228,7 +284,14 @@ internal sealed class DocxPress
         }
     }
 
-    private void WriteSection(Part part, PageSetup setup, List<(string Element, string Kind, string Id)> references, bool first)
+    /// <param name="part">Where to write.</param>
+    /// <param name="setup">The paper.</param>
+    /// <param name="references">Its headers and footers. Without any it has those of the section before.</param>
+    /// <param name="first">Whether the first page has its own.</param>
+    /// <param name="goesOn">Whether it starts on the page on which the section before ends.</param>
+    /// <param name="columns">The columns, if it has them.</param>
+    /// <param name="each">How wide each of them is.</param>
+    private void WriteSection(Part part, PageSetup setup, List<(string Element, string Kind, string Id)> references, bool first, bool goesOn, MultiColumn? columns, double each)
     {
         if (setup.Width > Lengths.Most || setup.Height > Lengths.Most) _shared.Notes.Add(DocxChangeKind.Size, "The paper is larger than 22 inches, the most that Word can have.");
         part.Start("sectPr");
@@ -239,7 +302,7 @@ internal sealed class DocxPress
             part.Xml.WriteAttributeString("r", "id", Names.Relation, id);
             part.End();
         }
-        part.Value("type", "nextPage");
+        part.Value("type", goesOn ? "continuous" : "nextPage");
         part.Start("pgSz");
         part.With("w", Lengths.Twips(setup.Width)).With("h", Lengths.Twips(setup.Height));
         if (setup.Width > setup.Height) part.With("orient", "landscape");
@@ -249,6 +312,13 @@ internal sealed class DocxPress
         int top = Lengths.Twips(setup.Margins.Top), bottom = Lengths.Twips(setup.Margins.Bottom);
         part.With("top", top).With("right", Lengths.Twips(setup.Margins.Right)).With("bottom", bottom).With("left", Lengths.Twips(setup.Margins.Left)).With("header", top).With("footer", bottom).With("gutter", 0);
         part.End();
+        if (columns is not null)
+        {
+            part.Start("cols");
+            part.With("num", columns.Count).With("space", Lengths.Twips((setup.Width - setup.Margins.Across - each * columns.Count) / (columns.Count - 1)));
+            if (columns.Line is { Width: > 0 }) part.With("sep", 1);
+            part.End();
+        }
         if (first) part.Empty("titlePg");
         part.End();
     }
@@ -256,7 +326,8 @@ internal sealed class DocxPress
     /// <param name="part">Where to write.</param>
     /// <param name="divides">Whether long words are divided at the ends of lines, except in paragraphs that say otherwise.</param>
     /// <param name="guesses">Whether Word has to find the numbers of pages when it opens the file. It asks whoever opens it, so this is for when they are not known.</param>
-    private static void Settings(Part part, bool divides, bool guesses)
+    /// <param name="notes">Whether there are notes at the bottom of pages.</param>
+    private static void Settings(Part part, bool divides, bool guesses, bool notes)
     {
         part.Root("settings");
         part.Value("defaultTabStop", 720);
@@ -267,6 +338,17 @@ internal sealed class DocxPress
         }
         part.Value("characterSpacingControl", "doNotCompress");
         if (guesses) part.Empty("updateFields");
+        if (notes)
+        {
+            part.Start("footnotePr");
+            for (var id = -1; id < 1; id++)
+            {
+                part.Start("footnote");
+                part.With("id", id);
+                part.End();
+            }
+            part.End();
+        }
         part.Start("compat");
         part.Empty("doNotExpandShiftReturn"); // the line before a forced end is not stretched from edge to edge
         part.Start("compatSetting"); // without it Word opens the file as one from 2007 and lays tables out by the rules of that time
@@ -276,7 +358,7 @@ internal sealed class DocxPress
         part.End();
     }
 
-    private byte[] Pack(Part main)
+    private byte[] Pack(Part main, CancellationToken ct)
     {
         var core = Add("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml");
         Properties(core);
@@ -287,7 +369,8 @@ internal sealed class DocxPress
 
         var types = new Part("[Content_Types].xml", "", _allowance);
         types.Xml.WriteStartElement("Types", Names.Types);
-        foreach (var (ending, type) in (ReadOnlySpan<(string, string)>)[("rels", "application/vnd.openxmlformats-package.relationships+xml"), ("xml", "application/xml"), ("png", "image/png"), ("jpeg", "image/jpeg")])
+        var kinds = _shared.Pictures.Exists(one => one.Sketch is not null) ? (ReadOnlySpan<(string, string)>)[("svg", "image/svg+xml")] : [];
+        foreach (var (ending, type) in (ReadOnlySpan<(string, string)>)[("rels", "application/vnd.openxmlformats-package.relationships+xml"), ("xml", "application/xml"), ("png", "image/png"), ("jpeg", "image/jpeg"), .. kinds])
         {
             types.Xml.WriteStartElement("Default", Names.Types);
             types.Xml.WriteAttributeString("Extension", ending);
@@ -311,7 +394,19 @@ internal sealed class DocxPress
             zip.Add(part.Path, part.Finish());
             if (part.Relations.Count > 0) zip.Add(part.Path.Replace("word/", "word/_rels/") + ".rels", Relations(part.Relations));
         }
-        foreach (var (path, bytes) in _shared.Pictures) zip.Add("word/" + path, bytes, pack: false); // packed already
+        foreach (var (path, bytes, sketch) in _shared.Pictures)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (sketch is null)
+            {
+                zip.Add("word/" + path, bytes, pack: false); // packed already
+                continue;
+            }
+            var (outlines, pixels) = sketch.Make(_shared);
+            _allowance.Take(outlines.Length);
+            zip.Add($"word/{path}.svg", outlines);
+            zip.Add($"word/{path}.png", pixels, pack: false);
+        }
         return zip.Finish();
     }
 

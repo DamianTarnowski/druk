@@ -19,6 +19,7 @@ internal static class Names
         Office = "urn:schemas-microsoft-com:office:office",
         Relations = "http://schemas.openxmlformats.org/package/2006/relationships",
         Types = "http://schemas.openxmlformats.org/package/2006/content-types",
+        SvgPicture = "http://schemas.microsoft.com/office/drawing/2016/SVG/main",
         CoreProperties = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
 }
 

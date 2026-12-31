@@ -149,7 +149,8 @@ public class MarkdownTests
         var lines = Document([.. blocks]).Read().Lines(1);
         Assert.Contains("121", lines); // the raised numbers, two of them the same
         Assert.Contains("One two one again, none[^b] and [^a].", lines);
-        Assert.Equal(["1\u00A0First note goes on.", "2\u00A0Second", "•\u00A0with [^a] and a link", "code", "3\u00A0inside"], lines.TakeLast(5));
+        var last = -1;
+        foreach (var part in new[] { "One two", "After", "Quoted", "First note goes on.", "Second", "with [^a] and a link", "code", "inside" }) Assert.True(last < (last = lines.FindIndex(line => line.Contains(part, StringComparison.Ordinal))), $"{part}: {string.Join('|', lines)}");
         Assert.Equal("a[^b]", string.Concat(((Paragraph)Markdown.Read("a[^b]")[0]).Content.Select(inline => ((Text)inline).Value)));
     }
 

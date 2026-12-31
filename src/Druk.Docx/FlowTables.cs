@@ -32,6 +32,7 @@ internal sealed partial class Flow
         if (others) _notes.Add(DocxChangeKind.TableFooter, "The footer of a table stands only at its end, and speaks of the whole table as of one page. Those of the pages before are only in the PDF, because Word does not count what stands on a page.");
         var line = body.Length + footer.Length > 0 ? table.HeaderLine : null;
         var lower = foot.FirstOrDefault()?.LineAbove ?? (footer.Length > 0 ? table.FooterLine : null);
+        if (table.Rows.Any(row => row.GroupLevel > 0)) _notes.Add(DocxChangeKind.GroupHeading, "The heading of a group of rows stands only where the group starts. In the PDF it comes back at the top of every page that the group goes on to.");
         builder.LineUp(body);
         Rows(table, builder, TableBuilder.Zone.Header, table.Header, header, grid, place.With(table.HeaderStyle), null, table.Rows.FirstOrDefault()?.LineAbove ?? (body.Length == 0 ? lower : null) ?? line, body.Length + footer.Length > 0 || next);
         Rows(table, builder, TableBuilder.Zone.Body, table.Rows, body, grid, place, header.Length > 0 ? line : null, lower, footer.Length > 0 || next);
@@ -64,11 +65,14 @@ internal sealed partial class Flow
         var taken = new Taken[grid.Length];
         var columns = header ? [] : table.Columns.Select(column => column.Style is null ? place : place.With(column.Style)).ToArray();
         var group = 0; // the row after the last one that a cell reaches into from here
+        var reached = 0; // the same for the rows above
         for (var row = 0; row < rows.Count; row++)
         {
             foreach (var one in places[row]) group = Math.Max(group, row + one.Cell.Rows);
+            if (zone == TableBuilder.Zone.Body && rows[row].GroupLevel != 0) TableBuilder.CheckGroup(rows, row, group > row + 1 || reached > row);
+            reached = group;
             var end = row == rows.Count - 1;
-            var keep = end ? next : place.Together || group > row + 1 || rows[row].KeepWithNext || rows[row + 1].KeepWithPrevious || header;
+            var keep = end ? next : place.Together || group > row + 1 || rows[row].KeepWithNext || rows[row].GroupLevel > 0 || rows[row + 1].KeepWithPrevious || header;
             var look = place.With(rows[row].Style);
             var behind = rows[row].Background ?? zone switch { TableBuilder.Zone.Header => table.HeaderBackground, TableBuilder.Zone.Footer => table.FooterBackground, _ => row % 2 == 1 ? table.Stripe : null };
             var fill = behind is { } colour ? _notes.Solid(colour) : (int?)null;

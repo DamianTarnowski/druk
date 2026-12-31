@@ -36,9 +36,9 @@ internal readonly record struct Marks(string Format, string Before, string After
     }
 
     /// <summary>In such a text a per cent sign stands before the level whose number is meant, and there is no way to write one that means itself.</summary>
-    private static bool Fits(string text) => text.Length <= Longest && !text.Contains('%') && text.EnumerateRunes().All(rune => Words.IsAllowed(rune) && rune != System.Text.Rune.ReplacementChar);
+    public static bool Fits(string text) => text.Length <= Longest && !text.Contains('%') && text.EnumerateRunes().All(rune => Words.IsAllowed(rune) && rune != System.Text.Rune.ReplacementChar);
 
-    private static string? Write(string format, int number) => format switch
+    public static string? Write(string format, int number) => format switch
     {
         "decimal" => number.ToString(CultureInfo.InvariantCulture),
         "lowerLetter" => number is >= 1 and <= 26 ? ((char)('a' + number - 1)).ToString() : null, // after z Word goes on with aa, bb
@@ -58,7 +58,8 @@ internal readonly record struct Marks(string Format, string Before, string After
 }
 
 /// <summary>The lists of the file. Each has numbers of its own; lists with the same bullets are one.</summary>
-internal sealed class Numbers
+/// <param name="taken">How many of the first numbers of lists are taken, because headings may need them.</param>
+internal sealed class Numbers(int taken)
 {
     /// <summary>Versions of Word differ in how many lists they take. This many are safe.</summary>
     private const int Most = 2000;
@@ -84,15 +85,18 @@ internal sealed class Numbers
     {
         var shape = new Shape(marks, Math.Min(depth, Levels - 1), left, hanging, look, under);
         var known = _shapes.TryGetValue(shape, out var number);
-        if (known && marks.Format == "bullet") return _bullets[number];
+        if (known && marks.Format == "bullet") return _bullets[number] + taken;
         if (_lists.Count == Most) return null;
         if (!known) _shapes[shape] = number = _shapes.Count;
         _lists.Add((number, shape.Level, start));
         if (marks.Format == "bullet") _bullets[number] = _lists.Count;
-        return _lists.Count;
+        return _lists.Count + taken;
     }
 
-    public void Write(Part part)
+    /// <param name="part">Where to write.</param>
+    /// <param name="outline">The numbers of headings, if Word counts them.</param>
+    /// <param name="styles">The styles of the headings.</param>
+    public void Write(Part part, Outline? outline, Styles styles)
     {
         part.Root("numbering");
         foreach (var (shape, number) in _shapes.OrderBy(pair => pair.Value))
@@ -119,10 +123,21 @@ internal sealed class Numbers
             }
             part.End();
         }
+        if (outline is not null)
+        {
+            part.Start("abstractNum");
+            part.With("abstractNumId", _shapes.Count);
+            outline.Write(part, styles);
+            part.End();
+            part.Start("num");
+            part.With("numId", Outline.List);
+            part.Value("abstractNumId", _shapes.Count);
+            part.End();
+        }
         for (var i = 0; i < _lists.Count; i++)
         {
             part.Start("num");
-            part.With("numId", i + 1);
+            part.With("numId", i + 1 + taken);
             part.Value("abstractNumId", _lists[i].Shape);
             part.Start("lvlOverride");
             part.With("ilvl", _lists[i].Level);

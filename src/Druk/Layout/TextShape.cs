@@ -758,21 +758,19 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     pieces.Add(new(known.Page.ToString(CultureInfo.InvariantCulture).PadLeft(known.Length, '\u2007'), Checked(place.Style, style), lead));
                     break;
                 case NumberOf number:
-                    var said = Chapters.Number(number.Id) ?? throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{number.Id}', and no numbered heading has this Id.");
-                    pieces.Add(new(said, Checked(number.Style, style), lead));
+                    pieces.Add(new(Chapters.Number(number), Checked(number.Style, style), lead));
                     break;
                 case Footnote note:
                     if (InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
-                    if (Page is not null || Chapters.Place(note) is not (> 0 and var its)) throw new RefusedException(PdfRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
+                    if (Page is not null || Chapters.Place(note) is not (> 0 and var its)) throw NoPlaceForNote();
                     Notes.Add(its);
                     HasNotes = true;
                     pieces.Add(new(Accents.Compose(Chapters.Note(its).Mark), Raised(style), new("#" + Builder.NameOfNote(its), tagged ? Builder.Plain(note.Content) : "", its)));
                     break;
                 case RunningTitle title:
-                    if (title.Level is < 1 or > 6) throw new RefusedException(PdfRejection.WrongNumber, $"There are no headings of level {title.Level}. The levels are 1 to 6.");
-                    if (Page is null) throw new RefusedException(PdfRejection.Misplaced, "Titles of sections work only in headers and footers.");
+                    CheckTitle(title, Page is not null);
                     SaidTitle = true;
-                    if (Page.Titles[title.Level - 1] is { Length: > 0 } words) pieces.Add(new(Accents.Compose(words), Checked(title.Style, style), lead));
+                    if (Page!.Titles[title.Level - 1] is { Length: > 0 } words) pieces.Add(new(Accents.Compose(words), Checked(title.Style, style), lead));
                     break;
                 case Leader leader:
                     effort.Add(Effort.Block); // it can fill a line with more than it says
@@ -784,6 +782,14 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
             }
         }
+    }
+
+    public static RefusedException NoPlaceForNote() => new(PdfRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
+
+    public static void CheckTitle(RunningTitle title, bool edge)
+    {
+        if (title.Level is < 1 or > 6) throw new RefusedException(PdfRejection.WrongNumber, $"There are no headings of level {title.Level}. The levels are 1 to 6.");
+        if (!edge) throw new RefusedException(PdfRejection.Misplaced, "Titles of sections work only in headers and footers.");
     }
 
     /// <summary>The look of the number of a note.</summary>
