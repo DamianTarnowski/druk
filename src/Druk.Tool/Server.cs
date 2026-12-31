@@ -17,7 +17,7 @@ internal sealed class Server(Files files, string folder, string version)
 
     private bool _greeted; // by a client of an older version
 
-    private string Instructions => $"Makes PDF and Word files from Markdown and works on the pages of PDF files. All files are in {folder}; names are given from there. Nothing is fetched from a network.";
+    private string Instructions => $"Makes PDF, Word and PNG files from Markdown, shows how their pages look, and works on the pages of PDF files. All files are in {folder}; names are given from there. Nothing is fetched from a network.";
 
     /// <summary>Answers until the input ends.</summary>
     public void Run(Stream input, Stream output)
@@ -147,6 +147,14 @@ internal sealed class Server(Files files, string folder, string version)
                     json.WriteString("type", "text");
                     json.WriteString("text", outcome.Text);
                     json.WriteEndObject();
+                    foreach (var picture in outcome.Pictures)
+                    {
+                        json.WriteStartObject();
+                        json.WriteString("type", "image");
+                        json.WriteBase64String("data", picture);
+                        json.WriteString("mimeType", "image/png");
+                        json.WriteEndObject();
+                    }
                     json.WriteEndArray();
                     json.WriteBoolean("isError", !outcome.Done);
                 });

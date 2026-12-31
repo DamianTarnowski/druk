@@ -970,6 +970,47 @@ static class Druk.Hyphenations
   static Hyphenation Ukrainian { get; }
   static Hyphenation? For(string? language)
 
+# Druk.Images
+
+static class Druk.ImageExport
+  static ImageResult ToImages(this Document document, ImageOptions? options = default, CancellationToken ct = default)
+  static ImageResult ToThumbnail(this Document document, ImageOptions options, CancellationToken ct = default)
+  static ImageResult ToThumbnail(this Document document, int width = 300, CancellationToken ct = default)
+
+sealed class Druk.ImageOptions
+  Colour? Paper { get; init; }
+  Range Pages { get; init; }
+  Rune? Replacement { get; init; }
+  bool KeepPixels { get; init; }
+  double Dpi { get; init; }
+  int MaxPages { get; init; }
+  int MaxPixelsPerPage { get; init; }
+  int? Width { get; init; }
+  long MaxPixels { get; init; }
+  new()
+
+abstract class Druk.ImageResult
+
+sealed class Druk.ImageResult.Done : ImageResult, IEquatable<ImageResult>
+  IReadOnlyList<PageImage> Pages { get; init; }
+  IReadOnlyList<Rune> Replaced { get; init; }
+  int? Count { get; init; }
+  new(IReadOnlyList<PageImage> Pages, int? Count, IReadOnlyList<Rune> Replaced)
+
+sealed class Druk.ImageResult.Rejected : ImageResult, IEquatable<ImageResult>
+  IReadOnlyList<ImageResult.Rejected> Others { get; init; }
+  PdfRejection Reason { get; init; }
+  new(PdfRejection Reason, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+sealed class Druk.PageImage
+  ReadOnlyMemory<byte> Pixels { get; }
+  byte[] Png { get; }
+  int Height { get; }
+  int Number { get; }
+  int Width { get; }
+
 # Druk.Invoices
 
 sealed class Druk.EarlierInvoice

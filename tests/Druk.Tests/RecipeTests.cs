@@ -428,6 +428,19 @@ public partial class RecipeTests
         }
     }
 
+    [Fact]
+    public void Pictures_of_pages()
+    {
+        var document = Printing.Document("a", new PageBreak(), "b");
+        // guide: pages as PNG pictures
+        if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Done drawn) return; // refused for the same reasons as by ToPdf
+        foreach (var page in drawn.Pages) File.WriteAllBytes($"page-{page.Number}.png", page.Png);
+
+        if (document.ToThumbnail(300) is ImageResult.Done { Pages: [var first] }) File.WriteAllBytes("small.png", first.Png); // the first page alone, quickly
+        // end
+        Assert.Equal(2, drawn.Pages.Count);
+    }
+
     /// <summary>A disk for the recipes: only what a program writes on purpose is really written.</summary>
     private static class File
     {

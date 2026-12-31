@@ -31,11 +31,12 @@ internal sealed class Report
     /// <param name="output">The file to write. How it ends says what it is.</param>
     /// <param name="settings">What was said, by the names of <see cref="Setting.OfDocuments"/>.</param>
     /// <param name="replace">Whether a file of that name may be replaced.</param>
-    public static Outcome Make(Files files, Files pictures, string markdown, string output, IReadOnlyDictionary<string, string> settings, bool replace)
+    /// <param name="look">Which pages to show besides, as pictures. Then there may be no file at all.</param>
+    public static Outcome Make(Files files, Files pictures, string markdown, string? output, IReadOnlyDictionary<string, string> settings, bool replace, string? look = null)
     {
         try
         {
-            return new Report(files, pictures, settings).Make(markdown, output, replace);
+            return new Report(files, pictures, settings).Make(markdown, output, replace, look);
         }
         catch (WrongException wrong)
         {
@@ -43,18 +44,90 @@ internal sealed class Report
         }
     }
 
-    private Outcome Make(string markdown, string output, bool replace)
+    private Outcome Make(string markdown, string? output, bool replace, string? look)
     {
-        var kind = Path.GetExtension(output).ToLowerInvariant();
-        if (kind is not (".pdf" or ".docx")) throw new WrongException($"The name of the new file must end with .pdf or .docx, and '{output}' does not.");
-        if (_files.Refuses(output, replace) is { } refusal) throw new WrongException(refusal);
+        var kind = Path.GetExtension(output)?.ToLowerInvariant();
+        if (kind is not (null or ".pdf" or ".docx" or ".png")) throw new WrongException($"The name of the new file must end with .pdf, .docx or .png, and '{output}' does not.");
+        if (output is not null && _files.Refuses(output, replace) is { } refusal) throw new WrongException(refusal);
+        if (look is not null && Joining.Pick(look, MostPages) is null) throw new WrongException($"'{look}' does not say which pages to look at. They are written like 1-3,7.");
         var document = Document(markdown);
-        var (bytes, about) = kind == ".pdf" ? Pdf(document) : Docx(document);
-        if (_files.Write(output, bytes, replace) is { } problem) throw new WrongException(problem);
-        var said = new StringBuilder().Append(CultureInfo.InvariantCulture, $"{output}: {about}{bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
+        var said = new StringBuilder();
+        if (kind == ".png") Pictures(document, output!, replace, said);
+        else if (output is not null)
+        {
+            var (bytes, about) = kind == ".pdf" ? Pdf(document) : Docx(document);
+            if (_files.Write(output, bytes, replace) is { } problem) throw new WrongException(problem);
+            said.Append(CultureInfo.InvariantCulture, $"{output}: {about}{bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
+        }
+        IReadOnlyList<byte[]> shown = look is null ? [] : Look(document, look, kind, said);
         foreach (var loss in _losses.Take(40)) said.Append("\n- ").Append(loss);
         if (_losses.Count > 40) said.Append(CultureInfo.InvariantCulture, $"\n- and {_losses.Count - 40} more");
-        return new(true, said.ToString());
+        return new(true, said.ToString()) { Pictures = shown };
+    }
+
+    private const int MostPages = 10_000; // of a document, the same as the library allows
+
+    /// <summary>Writes every page as a picture: <c>report.png</c>, or <c>report-1.png</c> and so on when there are more.</summary>
+    private void Pictures(Document document, string output, bool replace, StringBuilder said)
+    {
+        const int Most = 200;
+        if (Said("letterhead") is not null) throw new WrongException("Only PDF files can be drawn on a letterhead.");
+        if (Is("archive")) throw new WrongException("Only PDF files can be made for archives.");
+        var width = Said("width") is not { } wanted ? 1200 : int.TryParse(wanted, NumberStyles.None, CultureInfo.InvariantCulture, out var pixels) && pixels is >= 100 and <= 4000 ? pixels : throw new WrongException("The width of the pictures is a number of pixels from 100 to 4000.");
+        var pages = Drawn(document, new() { Width = width, MaxPages = Most, MaxPixels = long.MaxValue }).Pages;
+        var name = output[..^4];
+        string Name(PageImage page) => pages.Count == 1 ? output : FormattableString.Invariant($"{name}-{page.Number}{output[^4..]}");
+        foreach (var page in pages) if (_files.Refuses(Name(page), replace) is { } refusal) throw new WrongException(refusal); // all of them or none
+        foreach (var page in pages) if (_files.Write(Name(page), page.Png, replace) is { } problem) throw new WrongException(problem);
+        said.Append(pages.Count == 1 ? output : $"{Name(pages[0])} to {Name(pages[^1])}").Append(CultureInfo.InvariantCulture, $": {(pages.Count == 1 ? "1 page" : $"{pages.Count} pages")}, {pages.Sum(page => (long)page.Png.Length).ToString("N0", CultureInfo.InvariantCulture)} bytes.");
+    }
+
+    /// <summary>Draws a few pages for a model to look at: as large as it can see, and no more of them than its memory takes without harm.</summary>
+    private List<byte[]> Look(Document document, string look, string? kind, StringBuilder said)
+    {
+        const int Most = 4, Widest = 1000, Highest = 1500, MostBytes = 4_000_000;
+        var paper = document.Page ?? new();
+        var options = new ImageOptions { Dpi = 72 * Math.Min(Widest / paper.Width, Highest / paper.Height), MaxPages = MostPages };
+        var wanted = Joining.Pick(look, MostPages)!.Distinct().Order().ToList();
+        var (shown, numbers, count, tooLarge) = (new List<byte[]>(), new List<int>(), 0, false);
+        for (var at = 0; at < wanted.Count && shown.Count < Most && !tooLarge;)
+        {
+            var next = 1; // pages that follow one another are drawn together
+            while (at + next < wanted.Count && wanted[at + next] == wanted[at] + next && shown.Count + next < Most) next++;
+            var drawn = Drawn(document, options with { Pages = wanted[at]..(wanted[at] + next) });
+            count = drawn.Count ?? 0;
+            foreach (var page in drawn.Pages)
+            {
+                if (tooLarge = shown.Count > 0 && shown.Sum(one => (long)one.Length) + page.Png.Length > MostBytes) break;
+                shown.Add(page.Png);
+                numbers.Add(page.Number);
+            }
+            at += next;
+            if (drawn.Pages.Count < next) break; // there are no more
+        }
+        if (said.Length > 0) said.Append('\n');
+        if (shown.Count == 0)
+        {
+            said.Append(CultureInfo.InvariantCulture, $"There is nothing to look at: the document has {(count == 1 ? "1 page" : $"{count} pages")}.");
+            return shown;
+        }
+        said.Append(CultureInfo.InvariantCulture, $"Pictures of {(numbers.Count == 1 ? "page" : "pages")} {string.Join(", ", numbers)} of {count} follow.");
+        if (wanted.Any(page => page < count && page > numbers[^1] - 1)) said.Append(CultureInfo.InvariantCulture, $" No more than {Most} are shown at once, and fewer when they are large; ask for the others by their numbers.");
+        if (Said("letterhead") is not null) said.Append(" They are without the letterhead.");
+        if (kind == ".docx") said.Append(" They show the document as a PDF file has it. Word may divide lines and pages in other places.");
+        return shown;
+    }
+
+    private ImageResult.Done Drawn(Document document, ImageOptions options)
+    {
+        var result = document.ToImages(options with { Replacement = new(Mark(document)) });
+        if (result is not ImageResult.Done done)
+        {
+            var rejected = (ImageResult.Rejected)result;
+            throw new WrongException(string.Join('\n', rejected.Others.Prepend(rejected).Select(one => one.Where is null ? one.Message : $"{one.Message} ({one.Where})")));
+        }
+        Missing(done.Replaced);
+        return done;
     }
 
     private (byte[], string) Pdf(Document document)
@@ -105,7 +178,9 @@ internal sealed class Report
 
     private void Missing(IReadOnlyList<Rune> replaced)
     {
-        if (replaced.Count > 0) _losses.Add($"No font has these characters, so a mark stands for them: {string.Join(' ', replaced.Take(30))}. A font for them can be given as the fallback.");
+        if (replaced.Count == 0) return;
+        var loss = $"No font has these characters, so a mark stands for them: {string.Join(' ', replaced.Take(30))}. A font for them can be given as the fallback.";
+        if (!_losses.Contains(loss)) _losses.Add(loss); // the file and the pictures of it say the same
     }
 
     private Document Document(string markdown)

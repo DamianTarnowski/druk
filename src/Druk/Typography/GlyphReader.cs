@@ -26,6 +26,9 @@ internal sealed class GlyphReader(Font font)
     private OutlineWriter? _writer;
     private int _parts;
 
+    /// <summary>How many glyphs have been read.</summary>
+    public int Count => _known.Count;
+
     public Step[] Outline(ushort glyph) => _known.TryGetValue(glyph, out var known) ? known : _known[glyph] = font.Compact is { } compact ? OfCompact(compact, glyph) : OfTrueType(glyph);
 
     /// <summary>The frame around all points of a TrueType outline, and how many there are.</summary>

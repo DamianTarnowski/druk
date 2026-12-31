@@ -17,6 +17,9 @@ internal sealed class Drawn
 
     /// <summary>The page, counted from 0, on which stands what a link leads to.</summary>
     public Dictionary<string, int> Targets { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a page may say something that is known only when all are laid out: how many there are, or on which one something stands.</summary>
+    public bool NeedsAll { get; set; }
 }
 
 internal sealed partial class Resources

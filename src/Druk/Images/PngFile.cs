@@ -285,7 +285,7 @@ internal static class PngFile
         return ($"/Width {width} /Height {height} /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms <</Predictor 15 /Colors {channels} /Columns {width}>>", Deflate.Zlib(filtered.Written));
     }
 
-    private static long Filter(int filter, ReadOnlySpan<byte> line, ReadOnlySpan<byte> above, int step, byte[] to)
+    public static long Filter(int filter, ReadOnlySpan<byte> line, ReadOnlySpan<byte> above, int step, byte[] to)
     {
         long sum = 0;
         for (var i = 0; i < line.Length; i++)

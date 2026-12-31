@@ -18,6 +18,12 @@ Three new packages:
 
 - `Druk.Ksef` reads structured invoices of KSeF, the Polish national system, FA(3) and FA(2), and the official receipt (UPO), and sets everything in them as a document, with the QR codes that KSeF asks for, in Polish, English or both. What it cannot show is listed in `Unshown`.
 - `Druk.AI` makes a document of the answer of a language model. The model says as JSON what stands there, by a schema that the strict modes of OpenAI, Anthropic and Google all take, and Druk decides how it looks and adds up the columns. Mistakes come back as sentences written for the model, each with its place in the JSON. `ToMarkdown()` writes any document as text, and `WithMarkdown()` puts that text into the PDF. The package calls no model.
+- `Druk.Images` draws the pages of a document as PNG pictures that look as the PDF does: text, charts, drawings, photos and emoji, in plain C# and with the same bytes on every machine. `ToThumbnail` draws the first page of a long document without laying out the rest.
+
+In `Druk.Tool`:
+
+- A model can look at what it has made: with `look`, `make_document` answers with pictures of up to four pages, with or without writing a file.
+- `druk make report.md report.png` writes every page as a picture.
 
 For language models that write C#:
 

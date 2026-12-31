@@ -187,7 +187,7 @@ internal sealed class Press
         root.Append(" /Metadata ").Append(file.AddStream("/Type /Metadata /Subtype /XML", Metadata.Xmp(_document, _options), pack: false)).Append(" 0 R>>");
         file.Set(catalogue, root.ToString());
         var info = file.Add(Metadata.Info(_document));
-        if (_drawn is not null) _drawn.Resources = _resources;
+        if (_drawn is not null) (_drawn.Resources, _drawn.NeedsAll) = (_resources, _counted || _shaper.Places.Count > 0);
         return new(_drawn is null ? file.Finish(catalogue, info) : [], pages.Count, places, [.. _shaper.Replaced])
         {
             Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal),

@@ -23,12 +23,13 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
 
     public static readonly Tools[] All =
     [
-        new("make_document", "Make a PDF or Word file", "Makes a finished PDF or Word (.docx) file from Markdown.\n" + Language, false,
+        new("make_document", "Make a PDF or Word file", "Makes a finished PDF or Word (.docx) file from Markdown, or pictures of its pages. With look you see the pages yourself: use it to check a document with tables, charts, pictures or formulas, and mend the text if something looks wrong.\n" + Language, false,
         [
-            new("output", "string", "Name of the new file. It ends with .pdf or .docx.") { IsNeeded = true },
+            new("output", "string", "Name of the new file. It ends with .pdf, .docx or .png; several pages become name-1.png, name-2.png and so on. Only with look may it be left out: then nothing is written."),
             new("markdown", "string", "The text. Give either this or source."),
             new("source", "string", "Name of a file with the text."),
-            .. Setting.OfDocuments.Select(setting => new Input(setting.Name, setting.IsFlag ? "boolean" : setting.Name == "size" ? "number" : "string", setting.About) { Choices = setting.Choices }),
+            .. Setting.OfDocuments.Select(setting => new Input(setting.Name, setting.IsFlag ? "boolean" : setting.Name is "size" or "width" ? "number" : "string", setting.About) { Choices = setting.Choices }),
+            new("look", "string", "Pages to show you as pictures, such as 1 or 2-4. At most four come at once, and each takes about as much room as 1,500 words."),
             new("replace", "boolean", "Whether a file of that name may be replaced."),
         ], Make),
         new("join_pdf", "Join, split and stamp PDF files", "Makes a PDF file of pages of others: joins whole files, takes pages out, puts them in another order, turns them, draws a stamp over them or a letterhead under them. Pages stay as they are.", false,
@@ -76,7 +77,9 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
 
     private static Outcome Make(Files files, JsonElement said)
     {
-        if (Text(said, "output") is not { } output) return new(false, "The name of the new file, output, is missing.");
+        var look = said.ValueKind == JsonValueKind.Object && said.TryGetProperty("look", out var pages) && pages.ValueKind == JsonValueKind.Number ? pages.ToString() : Text(said, "look");
+        var output = Text(said, "output");
+        if (output is null && look is null) return new(false, "The name of the new file, output, is missing.");
         if (Unknown(said, "make_document") is { } unknown) return unknown;
         var (text, source, pictures) = (Text(said, "markdown"), Text(said, "source"), files);
         if (text is null == source is null) return new(false, "Give the text either as markdown or as the name of a file, source.");
@@ -85,7 +88,7 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
             if (files.Read(source, out var problem) is not { } bytes) return new(false, problem);
             (text, pictures) = (Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), files.Beside(source));
         }
-        return Settings(said, Setting.OfDocuments, out var settings) ?? Report.Make(files, pictures, text!, output, settings, Is(said, "replace"));
+        return Settings(said, Setting.OfDocuments, out var settings) ?? Report.Make(files, pictures, text!, output, settings, Is(said, "replace"), look);
     }
 
     private static Outcome Join(Files files, JsonElement said)

@@ -355,7 +355,7 @@ var draft = document with
 
 ## What you have there and not here
 
-- **RTF**, and drawing with the same code on the screen or a printer. Druk writes PDF, Word files with `Druk.Docx` and SVG with `Druk.Preview`.
+- **RTF**, and drawing with the same code on the screen or a printer. Druk writes PDF, Word files with `Druk.Docx` SVG with `Druk.Preview` and PNG with `Druk.Images`.
 - **Drawing on the pages of an existing file** at any place. The nearest thing is to make a page with Druk and lay it over the other.
 - **A chapter that starts on an odd page**, and the number of pages of a section.
 - **Text frames at a fixed place among the text**, and whole paragraphs or tables turned by 90 degrees. What stands at a fixed place of every page goes into its `Background`. Single lines can be turned in a `Drawing`.

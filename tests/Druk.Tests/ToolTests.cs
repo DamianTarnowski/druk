@@ -63,6 +63,55 @@ public sealed class ToolTests : IDisposable
     }
 
     [Fact]
+    public void Pages_become_pictures()
+    {
+        const string text = "# One\n\n<!-- pagebreak -->\n\n# Two 𒀀\n\n<!-- pagebreak -->\n\n# Three\n\n<!-- pagebreak -->\n\n# Four\n\n<!-- pagebreak -->\n\n# Five";
+        var outcome = Report.Make(Confined, Confined, "# One", "one.png", Said(("width", "300")), false);
+        Assert.True(outcome.Done && outcome.Text.StartsWith("one.png: 1 page, ", StringComparison.Ordinal), outcome.Text);
+        Assert.Equal(300, Picture.Load(File.ReadAllBytes(Path.Combine(_folder, "one.png"))).Width);
+        outcome = Report.Make(Confined, Confined, text, "out/more.png", Said(), false);
+        Assert.StartsWith("out/more-1.png to out/more-5.png: 5 pages, ", outcome.Text);
+        Assert.Contains("𒀀", outcome.Text);
+        Assert.Equal(5, Directory.GetFiles(Path.Combine(_folder, "out"), "more-*.png").Length);
+        // One of them is there already, so none is written.
+        File.Delete(Path.Combine(_folder, "out/more-1.png"));
+        Assert.False(Report.Make(Confined, Confined, text, "out/more.png", Said(), false).Done);
+        Assert.False(File.Exists(Path.Combine(_folder, "out/more-1.png")));
+
+        // A model looks at some of them, with a file or without.
+        outcome = Report.Make(Confined, Confined, text, "looked.pdf", Said(), false, "1,3-9");
+        Assert.True(File.Exists(Path.Combine(_folder, "looked.pdf")));
+        Assert.Contains("Pictures of pages 1, 3, 4, 5 of 5 follow.", outcome.Text);
+        Assert.Equal(4, outcome.Pictures.Count);
+        Assert.All(outcome.Pictures, picture => Assert.True(Picture.Load(picture) is { Width: <= 1000, Height: <= 1500 }));
+        outcome = Report.Make(Confined, Confined, text, null, Said(("landscape", "")), false, "1-");
+        Assert.Equal(4, outcome.Pictures.Count);
+        Assert.Contains("ask for the others by their numbers", outcome.Text);
+        Assert.Contains("the document has 5 pages", Report.Make(Confined, Confined, text, null, Said(), false, "8").Text);
+        Assert.False(Report.Make(Confined, Confined, text, "wrong.pdf", Said(), false, "all").Done);
+        Assert.False(File.Exists(Path.Combine(_folder, "wrong.pdf")));
+        foreach (var (name, value) in new[] { ("width", "99"), ("width", "wide"), ("letterhead", "looked.pdf"), ("archive", "") }) Assert.False(Report.Make(Confined, Confined, text, "no.png", Said((name, value)), false).Done);
+    }
+
+    [Fact]
+    public void A_model_sees_pages()
+    {
+        var answers = Talk(
+            $$$"""{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"make_document","arguments":{"markdown":"# Hello","look":"1"},{{{Meta}}}}}""",
+            $$$"""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"make_document","arguments":{"markdown":"# Hello","look":1,"output":"b.png","width":200},{{{Meta}}}}}""",
+            $$$"""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"make_document","arguments":{"markdown":"# Hello"},{{{Meta}}}}}""");
+        foreach (var answer in answers.Take(2))
+        {
+            var content = answer.GetProperty("result").GetProperty("content");
+            Assert.Equal(["text", "image"], content.EnumerateArray().Select(one => one.GetProperty("type").GetString()));
+            Assert.Equal("image/png", content[1].GetProperty("mimeType").GetString());
+            Assert.Equal(1000, Picture.Load(content[1].GetProperty("data").GetBytesFromBase64()).Width);
+        }
+        Assert.Equal(200, Picture.Load(File.ReadAllBytes(Path.Combine(_folder, "b.png"))).Width);
+        Assert.True(answers[2].GetProperty("result").GetProperty("isError").GetBoolean());
+    }
+
+    [Fact]
     public void Formulas_are_set_and_what_cannot_be_is_said()
     {
         var sum = string.Join("+", Enumerable.Range(1, 60).Select(i => $"x_{{{i}}}"));
@@ -116,7 +165,7 @@ public sealed class ToolTests : IDisposable
     }
 
     [Theory]
-    [InlineData("a.txt", "", "", "must end with .pdf or .docx")]
+    [InlineData("a.txt", "", "", "must end with .pdf, .docx or .png")]
     [InlineData("a.pdf", "size", "50", "from 6 to 20")]
     [InlineData("a.pdf", "size", "NaN", "from 6 to 20")]
     [InlineData("a.pdf", "accent", "red", "#1B5FAA")]

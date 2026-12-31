@@ -15,6 +15,7 @@
     <None Include="UNICODE-LICENSE.txt" Pack="true" PackagePath="/" />
     <InternalsVisibleTo Include="Druk.AI" />
     <InternalsVisibleTo Include="Druk.Docx" />
+    <InternalsVisibleTo Include="Druk.Images" />
     <InternalsVisibleTo Include="Druk.Math" />
     <InternalsVisibleTo Include="Druk.Signing" />
     <InternalsVisibleTo Include="Druk.Tests" />

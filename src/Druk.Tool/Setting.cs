@@ -30,6 +30,7 @@ internal sealed record Setting(string Name, string About)
         new("unnumbered", "Leaves out the page numbers.") { IsFlag = true },
         new("watermark", "Large pale text across every page, such as DRAFT."),
         new("letterhead", "A PDF file drawn under the pages: its first page under the first, its last one under all that are left. Only for PDF."),
+        new("width", "How wide the pictures of a .png file are, in pixels, from 100 to 4000. Left out, it is 1200."),
         new("archive", "Writes PDF/A-2a, for archives that keep files for decades. Every picture then needs a description.") { IsFlag = true },
     ];
 

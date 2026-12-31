@@ -2,7 +2,7 @@
 
 > A library for .NET 10 and 11 that lays out documents and writes them as PDF, PDF/A and PDF/UA, and with `Druk.Docx` as Word files. This page is for language models that write C# with it. The code below is compiled and run by the tests of Druk, and the list of types is made from the library itself, so what stands here exists and what is missing here does not.
 
-Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Ksef`, `Druk.AI`, `Druk.Preview`. Namespaces: `Druk` for the core, `Druk.Ksef` and `Druk.AI`, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
+Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Ksef`, `Druk.AI`, `Druk.Images`, `Druk.Preview`. Namespaces: `Druk` for the core, `Druk.Ksef`, `Druk.AI` and `Druk.Images`, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
 
 Every file starts with these lines, and with `using Druk.Charts;` or `using Druk.Docx;` when they are needed:
 
@@ -334,6 +334,14 @@ for (var turn = 0; turn < 3; turn++)
     }
 }
 return null;
+```
+
+<!-- pages as PNG pictures -->
+```csharp
+if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Done drawn) return; // refused for the same reasons as by ToPdf
+foreach (var page in drawn.Pages) File.WriteAllBytes($"page-{page.Number}.png", page.Png);
+
+if (document.ToThumbnail(300) is ImageResult.Done { Pages: [var first] }) File.WriteAllBytes("small.png", first.Png); // the first page alone, quickly
 ```
 
 ## All types

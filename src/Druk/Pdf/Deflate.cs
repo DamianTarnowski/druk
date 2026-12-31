@@ -43,11 +43,13 @@ internal static class Deflate
     private static int Slot(int distance) => distance <= 256 ? distance - 1 : 256 + ((distance - 1) >> 7);
 
     /// <summary>The data as a zlib stream, which is what /FlateDecode reads.</summary>
-    public static byte[] Zlib(ReadOnlySpan<byte> data)
+    /// <param name="data">The data.</param>
+    /// <param name="tries">How many earlier places are looked at for a match. With fewer than usual the inside of long matches is passed over as well.</param>
+    public static byte[] Zlib(ReadOnlySpan<byte> data, int tries = Chain)
     {
         var bits = new Bits(data.Length / 3 + 64);
         bits.Output.Byte(0x78).Byte(0xDA);
-        Compress(data, bits);
+        Compress(data, bits, tries);
         bits.Align();
         bits.Output.U32(Adler(data));
         return bits.Output.ToArray();
@@ -71,7 +73,7 @@ internal static class Deflate
         return (b << 16) | a;
     }
 
-    private static void Compress(ReadOnlySpan<byte> data, Bits bits)
+    private static void Compress(ReadOnlySpan<byte> data, Bits bits, int tries)
     {
         var tables = ArrayPool<int>.Shared.Rent(HashSize + ShortHashSize + Window);
         var symbols = ArrayPool<uint>.Shared.Rent(BlockSymbols + 1);
@@ -84,11 +86,12 @@ internal static class Deflate
             var held = false; // the byte before this one is waiting to see whether a longer match starts here
             while (at < data.Length)
             {
-                var (length, distance) = places.Longest(at, heldLength, heldLength >= Good ? Chain / 4 : Chain);
+                var (length, distance) = places.Longest(at, heldLength, heldLength >= Good ? tries / 4 : tries);
                 if (held && heldLength >= MinMatch && length <= heldLength)
                 {
                     block.Match(heldLength, heldDistance);
                     var end = at - 1 + heldLength;
+                    if (tries < Chain && heldLength > 40) at = end - 8;
                     for (at++; at < end; at++) places.Enter(at);
                     held = false;
                     heldLength = 0;
