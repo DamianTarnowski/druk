@@ -6,10 +6,10 @@ namespace Druk.Marked;
 /// <summary>Finds emphasis, links and code in the text of a paragraph. Every part of the text is read a fixed number of times, whatever it says.</summary>
 internal sealed class InlineReader
 {
-    private static readonly SearchValues<char> Special = SearchValues.Create("\n\\`*_[]!<&"), SpecialExtended = SearchValues.Create("\n\\`*_[]!<&~hw");
+    private static readonly SearchValues<char> Special = SearchValues.Create("\n\\`*_[]!<&"), SpecialExtended = SearchValues.Create("\n\\`*_[]!<&~hw"), SpecialFormulas = SearchValues.Create("\n\\`*_[]!<&~hw$");
 
     private readonly string _text;
-    private readonly bool _extended;
+    private readonly bool _extended, _formulas;
     private readonly Dictionary<string, (string Target, string? Title)> _links;
     private readonly Dictionary<string, Node>? _notes;
     private readonly List<Slot> _slots = [];
@@ -21,11 +21,11 @@ internal sealed class InlineReader
     private Run? _last; // of the runs of asterisks and the like that may still pair
     private Dictionary<int, Queue<int>>? _ticks;
 
-    private InlineReader(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended) => (_text, _links, _notes, _extended) = (text, links, notes, extended);
+    private InlineReader(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended, bool formulas) => (_text, _links, _notes, _extended, _formulas) = (text, links, notes, extended, formulas);
 
-    public static List<Piece> Read(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended)
+    public static List<Piece> Read(string text, Dictionary<string, (string Target, string? Title)> links, Dictionary<string, Node>? notes, bool extended, bool formulas = false)
     {
-        var reader = new InlineReader(text, links, notes, extended);
+        var reader = new InlineReader(text, links, notes, extended, formulas);
         reader.ReadAll();
         reader.Pair(null);
         return reader.Flat();
@@ -54,7 +54,7 @@ internal sealed class InlineReader
 
     private void ReadAll()
     {
-        var special = _extended ? SpecialExtended : Special;
+        var special = _formulas ? SpecialFormulas : _extended ? SpecialExtended : Special;
         for (var at = 0; at < _text.Length;)
         {
             var next = _text.AsSpan(at).IndexOfAny(special);
@@ -76,6 +76,7 @@ internal sealed class InlineReader
                 '<' => Angle(at),
                 '&' when Characters.Entity(_text, at, out var length) is { } said => Say(said, at + length),
                 'h' or 'w' => Address(at),
+                '$' => Dollar(at),
                 _ => Say(_text[at].ToString(), at + 1),
             };
         }
@@ -118,10 +119,65 @@ internal sealed class InlineReader
     private int Backslash(int at)
     {
         if (at + 1 == _text.Length) return Say("\\", at + 1);
+        if (_formulas && _text[at + 1] == '(' && Find("\\)", at + 2) is > 0 and var end && Formula(at, end)) return end + 2;
+        if (_formulas && _text[at + 1] == '[' && _text.AsSpan(0, at).TrimEnd(" \t") is [] or [.., '\n'] && Find("\\]", at + 2) is > 0 and var last && Behind(last + 2) is > 0 and var next && Formula(at, last, next)) return next;
         if (Characters.IsAsciiPunctuation(_text[at + 1])) return Say(_text[at + 1].ToString(), at + 2);
         if (_text[at + 1] != '\n') return Say("\\", at + 1);
         Put(new(Mark.HardBreak));
         return at + 2;
+    }
+
+    /// <summary>
+    /// A formula between dollars. One dollar is mostly money, so what stands in a formula begins and ends without a space, and neither a letter nor a digit stands right in
+    /// front of it or behind it.
+    /// </summary>
+    private int Dollar(int at)
+    {
+        var count = 1;
+        while (at + count < _text.Length && _text[at + count] == '$') count++;
+        if (count == 2 && _text.IndexOf("$$", at + 2, StringComparison.Ordinal) is > 0 and var both)
+        {
+            var next = Math.Max(both + 2, Behind(both + 2));
+            return Formula(at, both, next) ? next : Say(_text[at..(both + 2)], both + 2);
+        }
+        if (count > 1 || at + 1 == _text.Length || char.IsWhiteSpace(_text[at + 1]) || at > 0 && char.IsLetterOrDigit(_text[at - 1])) return Say(_text.Substring(at, count), at + count);
+        if (_text[at + 1] == '`' && Find("`$", at + 2) is > 0 and var ticked && Formula(at, ticked)) return ticked + 2;
+        var end = at + 1;
+        while (end < _text.Length && _text[end] != '$')
+        {
+            var skip = _text.AsSpan(end).IndexOfAny('$', '\\');
+            end = skip < 0 ? _text.Length : _text[end + skip] == '$' ? end + skip : end + skip + 2;
+        }
+        if (end >= _text.Length || char.IsWhiteSpace(_text[end - 1]) || end + 1 < _text.Length && char.IsLetterOrDigit(_text[end + 1])) return Say("$", at + 1);
+        Put(new(Mark.Formula, _text[(at + 1)..end], "$"));
+        return end + 1;
+    }
+
+    /// <summary>Puts the formula there that stands between two marks of two characters each, unless there is nothing in it.</summary>
+    private bool Formula(int at, int end, int next = 0)
+    {
+        var said = _text.AsSpan(at + 2, end - at - 2).Trim();
+        if (said.IsEmpty) return false;
+        var mark = _text.Substring(at, 2);
+        Put(new(mark is "$$" or "\\[" ? Mark.AloneFormula : Mark.Formula, next > end + 2 ? string.Concat(said, _text.AsSpan(end + 2, next - end - 2).Trim()) : said.ToString(), mark));
+        return true;
+    }
+
+    /// <summary>Where a line goes on behind a formula of its own: after the full stop or comma that belongs to it. 0 when something else stands there.</summary>
+    private int Behind(int end)
+    {
+        var next = end < _text.Length && _text[end] is '.' or ',' or ';' or ':' ? end + 1 : end;
+        while (next < _text.Length && _text[next] is ' ' or '\t') next++;
+        return next == _text.Length || _text[next] == '\n' ? next : 0;
+    }
+
+    /// <summary>The place of a mark, which is not looked for again once it does not come any more.</summary>
+    private int Find(string mark, int from)
+    {
+        if (_missing.Contains(mark)) return -1;
+        var place = _text.IndexOf(mark, from, StringComparison.Ordinal);
+        if (place < 0) _missing.Add(mark);
+        return place;
     }
 
     private int Code(int at)

@@ -82,9 +82,30 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         public void Turn(Transform transform)
         {
             var here = transform.Then(_state.Here);
-            foreach (var number in (ReadOnlySpan<double>)[here.A, here.B, here.C, here.D, here.E, here.F]) Check(number, "A number in all the transforms together", -1e9, 1e9);
+            CheckNumbers(here);
+            if (here.Then(outside).IsFlat) throw new RefusedException(PdfRejection.WrongNumber, "The transforms together make everything flat, so nothing of it could be seen.");
             _state = _state with { Here = here, Decimals = Decimals(here.Then(outside), canvas) };
             Ops.Matrix(transform).Text(" cm\n");
+        }
+
+        private static void CheckNumbers(Transform transform)
+        {
+            foreach (var number in (ReadOnlySpan<double>)[transform.A, transform.B, transform.C, transform.D, transform.E, transform.F]) Check(number, "A number in all the transforms together", -1e9, 1e9);
+        }
+
+        /// <summary>How the places of a paint lie in the form.</summary>
+        private Transform Lying(Paint paint)
+        {
+            var own = Own(paint).Then(Here);
+            CheckNumbers(own);
+            return own;
+        }
+
+        /// <summary>A part of the canvas as something that lies in another way sees it. PDF has no numbers for what is made too small.</summary>
+        public static Bounds Checked(Bounds box)
+        {
+            foreach (var number in (ReadOnlySpan<double>)[box.Left, box.Top, box.Right, box.Bottom]) Check(number, "The room for something made smaller", -2e9, 2e9);
+            return box;
         }
 
         private ByteWriter Point(Shape.Point place) => Ops.Real(place.X, _state.Decimals).Byte((byte)' ').Real(place.Y, _state.Decimals).Byte((byte)' ');
@@ -151,7 +172,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
                 _state = _state with { Fill = colour };
                 return;
             }
-            Ops.Text("/Pattern cs /P").Int(form.Gradient(paint, Own(paint).Then(Here))).Text(" scn\n");
+            Ops.Text("/Pattern cs /P").Int(form.Gradient(paint, Lying(paint))).Text(" scn\n");
             _state = _state with { Fill = null };
         }
 
@@ -166,7 +187,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
             }
             else
             {
-                Ops.Text("/Pattern CS /P").Int(form.Gradient(paint, Own(paint).Then(Here))).Text(" SCN\n");
+                Ops.Text("/Pattern CS /P").Int(form.Gradient(paint, Lying(paint))).Text(" SCN\n");
                 _state = _state with { Stroke = null };
             }
             if (_state.Width != pen.Width) Ops.Exact(pen.Width).Text(" w\n");
@@ -186,7 +207,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
                     foreach (var dash in pen.Dashes) Ops.Exact(dash).Text(" ");
                 // PDF has no place for a start below zero: it goes on by whole rounds.
                 var round = pen.Dashes.Sum() * times;
-                Ops.Text("] ").Exact(pen.DashStart < 0 && round > 0 ? pen.DashStart - Math.Floor(pen.DashStart / round) * round : pen.DashStart).Text(" d\n");
+                Ops.Text("] ").Exact(round == 0 ? 0 : pen.DashStart < 0 ? pen.DashStart - Math.Floor(pen.DashStart / round) * round : pen.DashStart).Text(" d\n");
             }
             _state = _state with { Width = pen.Width, Cap = pen.Cap, Join = pen.Join, Dashes = pen.Dashes, DashStart = pen.DashStart };
         }
@@ -212,7 +233,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         {
             whole.Transparent = true;
             Opacity(1);
-            Ops.Text("/M").Int(form.Mask(paint, Own(paint), area)).Text(" gs\n");
+            Ops.Text("/M").Int(form.Mask(paint, Own(paint), Checked(area))).Text(" gs\n");
         }
     }
 
@@ -291,7 +312,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         else
         {
             // It is as large as the canvas, seen from where the group is.
-            var box = sheet.Canvas.Under(sheet.ToCanvas.Back());
+            var box = Sheet.Checked(sheet.Canvas.Under(sheet.ToCanvas.Back()));
             var part = new Form(box, together);
             Draw(group.Shapes, nameof(Shape.Group.Shapes), new(part, sheet.Whole, sheet.Canvas, sheet.ToCanvas) { Numbers = shaper.Resources }, around, depth + 1);
             sheet.Opacity(opacity);
@@ -448,6 +469,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
             var opacity = Rounding.To(Check(stop.Colour.Opacity, "The opacity of a colour", 0, 1), 3);
             (least, most) = (Math.Min(least, opacity), Math.Max(most, opacity));
         }
+        foreach (var number in (ReadOnlySpan<double>)[transform.A, transform.B, transform.C, transform.D, transform.E, transform.F]) Check(number, "A number in the transform of a gradient", -Scanner.Most, Scanner.Most);
         var flat = transform.IsFlat;
         switch (paint)
         {
@@ -488,10 +510,12 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         sheet.Turn(new(1, 0, 0, -1, left, baseline)); // letters stand upright only where places are counted from the bottom
         shape.Draw(new Painter(shaper.Resources, 0, sheet.Ops), line, Align.Left, 0, -line.Above, line.Width);
         sheet.Restore();
+        var pictures = false;
         foreach (var glyph in shape.Glyphs)
         {
             var run = shape.Runs[glyph.Run];
             if (!run.Font.Font.IsColoured || glyph.Slot == 0 || run.Font.InColours(glyph.Slot, run.Colour) is not { Form: { Operations.Length: > 0 } emblem }) continue;
+            pictures = true;
             sheet.Form.Uses(emblem);
             sheet.Whole.Transparent |= emblem.Transparent;
         }
@@ -501,6 +525,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
             var opacity = Rounding.To(one.Colour.Opacity, 3);
             if (opacity == 1) continue;
             sheet.Form.Uses(opacity);
+            if (pictures) sheet.Form.Uses(1); // for them it was set back
             sheet.Whole.Transparent = true;
         }
     }

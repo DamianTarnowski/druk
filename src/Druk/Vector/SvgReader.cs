@@ -65,7 +65,7 @@ internal sealed class SvgReader
                 if (SvgColour.TryRead(behind, out var colour)) inside.Add(new Rectangle(0, 0, width, height) { Fill = colour });
                 else _gaps.Add($"{_root}: background");
             if (_root["systemLanguage"] is not null) _gaps.Add($"{_root}: systemLanguage");
-            if (_root["transform"] is { Length: > 0 } || Look(_root, "transform") is not null) _gaps.Add($"{_root}: transform");
+            if (_root["transform"] is not (null or "" or "none") || Look(_root, "transform") is not (null or "none")) _gaps.Add($"{_root}: transform");
             else if (Look(_root, "display") != "none") Container(_root, new(), port, inside, 0, fit, null);
             Add(shapes, new Group(inside) { Transform = Transform.Scale(Pixel) });
         }
@@ -428,7 +428,19 @@ internal sealed class SvgReader
     }
 
     /// <summary>What an element would get from the ones around it where it stands, for those that are drawn elsewhere.</summary>
-    private SvgLook Handed(SvgNode node, Port port) => node.Parent is null ? Apply(new(), node, port) : Apply(Handed(node.Parent, port), node, port);
+    private SvgLook Handed(SvgNode node, Port port)
+    {
+        if (_handed.TryGetValue((node, port), out var known)) return known;
+        var above = new Stack<SvgNode>();
+        for (var one = node; one is not null; one = one.Parent) above.Push(one);
+        if ((_worked += above.Sum(one => 1L + _styles.Of(one).Count)) > 20L * MostSteps) throw new WrongSvgException("The SVG file has too many gradients and clips that ask what stands around them.");
+        var look = new SvgLook();
+        foreach (var one in above) look = Apply(look, one, port);
+        return _handed[(node, port)] = look;
+    }
+
+    private readonly Dictionary<(SvgNode, Port), SvgLook> _handed = [];
+    private long _worked;
 
     private static SvgPaint? ReadPaint(string value)
     {
@@ -500,8 +512,8 @@ internal sealed class SvgReader
             }
             chain.Add(next);
         }
-        string? Said(string name) => chain.Select(one => one[name]).FirstOrDefault(value => value is not (null or "none"));
-        Handed(node, port); // says so if colours are to be mixed in another way
+        string? Said(string name) => chain.Select(one => one[name]).FirstOrDefault(value => value is not null && (value != "none" || name == "gradientTransform"));
+        _ = Handed(node, port); // says so if colours are to be mixed in another way
         var stops = Stops(chain.FirstOrDefault(one => one.Children.Any(child => child.Name == "stop")), port);
         if (stops.Count == 0) return null;
         if (stops.Count == 1) return stops[0].Colour;
@@ -524,6 +536,7 @@ internal sealed class SvgReader
         }
         double x = Place("cx", Way.X, "50%"), y = Place("cy", Way.Y, "50%"), radius = Place("r", Way.Both, "50%");
         if (Said("fr") is not null && Place("fr", Way.Both, "0") > 0) _gaps.Add($"{node}: fr");
+        if (radius < 0) _gaps.Wrong(FormattableString.Invariant($"{node} has the r {radius}"));
         if (radius <= 0) return stops[^1].Colour;
         double focusX = Said("fx") is null ? x : Place("fx", Way.X, "0"), focusY = Said("fy") is null ? y : Place("fy", Way.Y, "0");
         return new Paint.Radial(x, y, radius, stops) { Transform = transform, Focus = focusX == x && focusY == y ? null : new(focusX, focusY) };
@@ -533,6 +546,7 @@ internal sealed class SvgReader
     {
         var stops = new List<Paint.Stop>();
         double least = 0;
+        SvgLook? handed = null;
         foreach (var child in node?.Children ?? [])
         {
             if (child.Name != "stop") continue;
@@ -542,8 +556,8 @@ internal sealed class SvgReader
             {
                 var scan = new Scanner(said);
                 if (!scan.Number(out offset)) _gaps.Wrong($"a stop of {node} has the offset '{SvgStyles.Short(said)}'");
-                if (scan.Rest is "%") offset /= 100;
-                else if (!scan.Ended)
+                if (scan.Rest.Trim() is "%") offset /= 100;
+                else if (scan.Rest.Trim().Length > 0)
                 {
                     _gaps.Wrong($"a stop of {node} has the offset '{SvgStyles.Short(said)}'");
                     offset = 0;
@@ -551,9 +565,9 @@ internal sealed class SvgReader
             }
             least = Math.Max(least, Math.Clamp(offset, 0, 1));
             var colour = Colour.Black;
-            if (Look(child, "stop-color") is { } text)
+            if (Look(child, "stop-color") is { } text && (text != "inherit" || (text = Look(node!, "stop-color")) is not (null or "inherit")))
             {
-                if (text.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) colour = Handed(child, port).Color;
+                if (text.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) colour = Apply(handed ??= Handed(node!, port), child, port).Color;
                 else if (!SvgColour.TryRead(text, out colour))
                 {
                     _gaps.Wrong($"a stop of {node} has the colour '{SvgStyles.Short(text)}'");
@@ -585,6 +599,7 @@ internal sealed class SvgReader
         if (clip["clipPathUnits"] == "objectBoundingBox")
         {
             var box = size();
+
             if (box.Width <= 0 || box.Height <= 0) return null;
             transform = new Transform(box.Width, 0, 0, box.Height, box.Left, box.Top).Then(transform);
         }
@@ -640,7 +655,7 @@ internal sealed class SvgReader
         foreach (var shape in shapes)
             if (shape is Group group)
             {
-                if (Around(group.Shapes, Transform.None) is { IsNothing: false } inside) bounds = bounds.With(inside.Under(group.Transform).Under(transform));
+                if (Around(group.Shapes, group.Transform.Then(transform)) is { IsNothing: false } inside) bounds = bounds.With(inside);
             }
             else if (shape is Figure figure && Outline.Of(figure) is var steps)
             {
@@ -662,7 +677,7 @@ internal sealed class SvgReader
         var scan = new Scanner(said);
         if (scan.Number(out var number))
         {
-            double? unit = scan.Rest.Trim() switch
+            double? unit = scan.Rest.Trim().ToString().ToLowerInvariant() switch
             {
                 "" or "px" => 1,
                 "%" => (way switch { Way.X => port.Width, Way.Y => port.Height, _ => port.Across }) / 100,
@@ -671,7 +686,7 @@ internal sealed class SvgReader
                 "mm" => 96 / 25.4,
                 "cm" => 960 / 25.4,
                 "in" => 96,
-                "Q" => 96 / 101.6,
+                "q" => 96 / 101.6,
                 _ => null,
             };
             if (unit is { } size) return number * size;
@@ -683,11 +698,12 @@ internal sealed class SvgReader
     /// <summary>A number from 0 to 1, or a percentage.</summary>
     private double Share(SvgNode node, string name, double otherwise)
     {
-        if (Look(node, name) is not { } said || said is "inherit" or "") return otherwise;
+        if (Look(node, name) is not { } said || said is "") return otherwise;
+        if (said is "inherit") return name is "opacity" or "stop-opacity" && node.Parent is { } above ? Share(above, name, otherwise) : otherwise;
         var scan = new Scanner(said);
         if (scan.Number(out var number))
         {
-            if (scan.Rest is "%") return Math.Clamp(number / 100, 0, 1);
+            if (scan.Rest.Trim() is "%") return Math.Clamp(number / 100, 0, 1);
             if (scan.Ended) return Math.Clamp(number, 0, 1);
         }
         _gaps.Wrong($"{node} has the {name} '{SvgStyles.Short(said)}'");

@@ -101,7 +101,14 @@ public sealed record RunningTitle(int Level = 1, TextStyle? Style = null) : Inli
 /// </summary>
 /// <param name="Drawing">The drawing. Its <see cref="Drawing.Align"/> says nothing here.</param>
 /// <param name="Depth">How far it reaches below the line on which the letters stand, in points. With 0 it stands on that line.</param>
-public sealed record InlineDrawing(Drawing Drawing, double Depth = 0) : Inline;
+public sealed record InlineDrawing(Drawing Drawing, double Depth = 0) : Inline
+{
+    /// <summary>
+    /// The size of the text it was drawn for, in points. In text of another size, such as a heading or a note, it is made larger or smaller together with that text.
+    /// Unless given, it is always as large as it was drawn.
+    /// </summary>
+    public double? TextSize { get; init; }
+}
 
 /// <summary>
 /// Takes all the room that is left in its line and fills it with a character: dots up to a page number, or a line to sign on. What stands after it ends at the right

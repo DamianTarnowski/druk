@@ -14,8 +14,8 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
 {
     private const string Language = """
         The text is Markdown as on GitHub: headings, lists, things to do, tables, code, quotes, links and pictures (PNG, JPEG or SVG files beside the text). Besides:
-        notes at the foot of the page are written [^name] with [^name]: text below; <!-- pagebreak --> begins a new page; a block of code with the language qr or barcode
-        prints its text as a code to scan; a block with the language chart is a chart written in JSON, such as
+        notes at the foot of the page are written [^name] with [^name]: text below; <!-- pagebreak --> begins a new page; formulas are written in LaTeX between $ and $ in a line and
+        between $$ and $$ on lines of their own, without commands of your own; a block of code with the language qr or barcode prints its text as a code to scan; a block with the language chart is a chart written in JSON, such as
         {"kind":"bars","names":["May","June"],"series":[{"name":"Sold","values":[12,15.5]}],"unit":"kg","description":"Sales rose in June"}.
         kind is bars, line, area or shares (parts of a whole: names and values, and middle, a text in the middle of the ring). A series may have a kind of its own, such as a
         line over bars. Also: stacked, sideways, labels (key, all, none), highlight (a name), target {"name","value"}, height in points. Colours, sizes and page numbers are chosen well without asking. The answer lists what could not be printed as written.

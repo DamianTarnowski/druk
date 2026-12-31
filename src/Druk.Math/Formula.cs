@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Druk.Formulas;
+using Druk.Pdf;
 using Druk.Typography;
 
 namespace Druk;
@@ -28,6 +29,16 @@ public sealed record FormulaOptions
     /// and no italic letters with accents.
     /// </summary>
     public FontFamily? Words { get; init; }
+
+    /// <summary>
+    /// Sets a formula for a place in a text, where it grows and shrinks together with that text. This is what Druk.Markdown asks for:
+    /// <c>new MarkdownLook { Formulas = new FormulaOptions { Size = 10.5 }.Read }</c>.
+    /// </summary>
+    /// <param name="source">The formula without the dollars around it.</param>
+    /// <param name="alone">Whether it has a line of its own, instead of what <see cref="InText"/> says.</param>
+    /// <param name="problem">What is wrong with it, when there is no answer.</param>
+    public InlineDrawing? Read(string source, bool alone, out string? problem) =>
+        Formula.TryRead(source, this with { InText = !alone }, out var formula, out problem) ? new(formula.Drawing, formula.Depth) { TextSize = Size } : null;
 }
 
 /// <summary>
@@ -129,7 +140,7 @@ public sealed class Formula
             return (new(Rounded(width), Rounded(height), _shapes), Rounded(_low + Margin));
         }
 
-        private static double Rounded(double value) => Math.Round(value, 4);
+        private static double Rounded(double value) => Rounding.To(value, 4);
 
         private void Reach(Box box, double x, double y)
         {

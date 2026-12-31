@@ -43,6 +43,24 @@ public class DrawingTests
         Assert.Contains(wanted, Operators(new Shape.Line(0, 0, 90, 0) { Stroke = new Pen(1, Colour.Black) { Dashes = [29], DashStart = start } }), StringComparison.Ordinal);
 
     [Fact]
+    public void What_sets_how_much_is_seen_through_is_among_the_resources()
+    {
+        // The picture of an emoji sets it back to 1 in the middle of a label.
+        var drawing = new Drawing(200, 40, new Label("A😀B😀", 5, 20) { Style = new() { Colour = Colour.Black with { Opacity = 0.5 }, Size = 20 } });
+        var file = (Document(drawing) with { Fallback = [Noto.Emoji] }).Read();
+        var forms = file.Numbers.Where(number => file.Object(number).Contains("/Subtype /Form", StringComparison.Ordinal)).ToList();
+        Assert.True(forms.Count >= 2);
+        var all = 0;
+        foreach (var form in forms)
+            foreach (System.Text.RegularExpressions.Match used in System.Text.RegularExpressions.Regex.Matches(Encoding.Latin1.GetString(file.Stream(form)), @"/(G\d+) gs"))
+            {
+                Assert.Matches($"/{used.Groups[1].Value}\\b", file.Object(form));
+                all++;
+            }
+        Assert.True(all >= 2, $"{all}");
+    }
+
+    [Fact]
     public void A_point_with_square_ends_is_a_square()
     {
         var point = new Shape.Path(Step.Move(20, 30), Step.Close, Step.Move(5, 5), Step.Line(9, 5));

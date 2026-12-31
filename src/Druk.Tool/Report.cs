@@ -117,6 +117,16 @@ internal sealed class Report
         var margin = Units.Mm(paper.Width < 450 ? 15 : 22);
         // One chart that cannot be drawn should not cost the whole document, so each is tried by itself.
         var figures = new Figures(_accent, _language, block => new Document { Font = font, Language = _language, Page = paper with { Margins = margin }, Body = [block] }.ToPdf() is PdfResult.Rejected rejected ? rejected.Message : null);
+        var formulas = new FormulaOptions { Size = size, Words = font };
+        var room = paper.Width - 2 * margin;
+        InlineDrawing? Set(string source, bool alone, out string? problem)
+        {
+            var formula = formulas.Read(source, alone, out problem);
+            if (formula is null || alone || formula.Drawing.CanvasWidth <= room * 0.6) return formula;
+            // A line is not broken in a formula, and there may be less room than that of the whole page.
+            _losses.Add($"The formula '{(source.Length > 60 ? source[..60] + "…" : source)}' is made smaller, because it is long for a line of text. Between $$ it has a line of its own.");
+            return formula with { Drawing = formula.Drawing with { Width = room * 0.6 }, Depth = formula.Depth * room * 0.6 / formula.Drawing.CanvasWidth };
+        }
         var look = new MarkdownLook
         {
             Code = new() { Font = Liberation.Mono, Size = size - 1.5, Colour = Colour.Grey(50) },
@@ -126,6 +136,7 @@ internal sealed class Report
             Table = table => table with { HeaderBackground = Pale(), HeaderLine = new(0.8, _accent), RowLine = new(0.4, Colour.Grey(215)) },
             Picture = Picture,
             Fenced = (language, code) => figures.Make(language, code, _losses),
+            Formulas = Set,
         };
         var body = Markdown.Read(markdown, look, out var losses).ToList();
         _losses.InsertRange(0, losses);

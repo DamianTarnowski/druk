@@ -60,6 +60,32 @@ public class SvgTests
         Assert.Contains(leftOut, one => one.Contains(what, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("<g style='display: NONE'><rect width='5' height='5'/></g><rect width='10PX' height='10' style='fill-rule:EvenOdd'/>", "<rect width='10' height='10' fill-rule='evenodd'/>")]
+    [InlineData("<g opacity='0.5'><g opacity='inherit'><path d='M0 0H9V9z' stroke='red'/></g></g>", "<g opacity='0.5'><g opacity='0.5'><path d='M0 0H9V9z' stroke='red'/></g></g>")]
+    [InlineData("<linearGradient id='g'><stop stop-color='red'/><stop offset='50% ' stop-color='blue'/></linearGradient><rect width='9' height='9' fill='url(#g)'/>", "<linearGradient id='g'><stop stop-color='red'/><stop offset='.5' stop-color='blue'/></linearGradient><rect width='9' height='9' fill='url(#g)'/>")]
+    [InlineData("<linearGradient id='b' gradientTransform='rotate(45)'><stop/><stop offset='1' stop-color='red'/></linearGradient><linearGradient id='g' href='#b' gradientTransform='none'/><rect width='9' height='9' fill='url(#g)'/>", "<linearGradient id='g'><stop/><stop offset='1' stop-color='red'/></linearGradient><rect width='9' height='9' fill='url(#g)'/>")]
+    [InlineData("<style>#a#a{fill:red} #a{fill:blue} #a#b{fill:green}</style><rect id='a' width='9' height='9'/>", "<rect width='9' height='9' fill='red'/>")]
+    [InlineData("<clipPath id='c' clipPathUnits='objectBoundingBox'><rect width='.5' height='.5'/></clipPath><g clip-path='url(#c)'><g transform='rotate(45)'><g transform='rotate(-45)'><rect width='40' height='40'/></g></g></g>", "<clipPath id='c'><rect width='20' height='20'/></clipPath><g clip-path='url(#c)'><g transform='rotate(45)'><g transform='rotate(-45)'><rect width='40' height='40'/></g></g></g>")]
+    [InlineData("<g color='red'><linearGradient id='g'><stop stop-color='currentColor'/><stop offset='1' stop-color='currentColor' color='blue'/></linearGradient></g><rect width='9' height='9' fill='url(#g)'/>", "<linearGradient id='g'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient><rect width='9' height='9' fill='url(#g)'/>")]
+    public void The_same_picture_can_be_written_in_two_ways(string one, string other)
+    {
+        Assert.Equal(Drawn(other), Drawn(one));
+
+        static string Drawn(string inside) => Encoding.Latin1.GetString(Document(Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"))).Print().Bytes);
+    }
+
+    [Theory]
+    [InlineData("<linearGradient id='g' gradientTransform='translate(9e6) translate(9e6)'><stop/><stop offset='1' stop-color='red'/></linearGradient><rect width='9' height='9' fill='url(#g)'/>")]
+    [InlineData("<g transform='scale(.0001)'><g transform='scale(.0001)' opacity='.5'><path d='M0 0H9V9z' stroke='red'/></g></g>")]
+    [InlineData("<g transform='scale(1000 .001)'><g transform='scale(1000 .001)'><g transform='scale(1000 .001)'><path d='M0 0H9V9z' stroke='red'/></g></g></g>")]
+    public void Transforms_that_go_too_far_are_refused_where_they_stand(string inside)
+    {
+        var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
+        var refused = Assert.IsType<PdfResult.Rejected>(Document(drawing).ToPdf());
+        Assert.StartsWith("Body[0].Shapes[0]", refused.Where);
+    }
+
     [Fact]
     public void What_cannot_be_an_svg_file_is_refused_whatever_is_left_out()
     {
@@ -92,6 +118,11 @@ public class SvgTests
         Problem(clips.Append(string.Concat(Enumerable.Repeat("</g>", 50))).ToString());
         // Many rules for many elements.
         Assert.NotNull(Problem($"<style>{string.Concat(Enumerable.Repeat(".a{fill:red}", 20_000))}</style>{string.Concat(Enumerable.Repeat("<rect class='a' width='5' height='5'/>", 20_000))}"));
+        // Many rules for nothing, and many colours that ask the elements around them.
+        Assert.Contains("100,000 rules", Problem($"<style>{string.Concat(Enumerable.Repeat("a,", 3_000_000))}a{{fill:red}}</style>"));
+        Assert.Contains("100,000 rules", Problem($"<style>{string.Concat(Enumerable.Repeat("a{}", 3_000_000))}</style>"));
+        var deep = string.Concat(Enumerable.Range(0, 80).Select(i => $"<g color='red' fill='red' stroke='red' stroke-width='{i}' fill-opacity='1' stroke-opacity='1' stroke-linecap='round'>"));
+        Problem($"{deep}<linearGradient id='g'>{string.Concat(Enumerable.Repeat("<stop stop-color='currentColor'/>", 1000))}</linearGradient>{string.Concat(Enumerable.Repeat("</g>", 80))}{string.Concat(Enumerable.Repeat("<rect width='5' height='5' fill='url(#g)'/>", 1000))}");
         Assert.True(clock.Elapsed < Patience(180), clock.Elapsed.ToString()); // Under two seconds on a free machine. The room is for a crowded one.
     }
 

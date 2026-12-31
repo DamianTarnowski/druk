@@ -215,7 +215,7 @@ internal static class OneLine
             var line = shape.Break(double.PositiveInfinity, 0, false)[0];
             if (most is not { } room || line.Width <= room) return (shape, line);
             var share = room / line.Width;
-            style = Shaper.Combine(new() { Size = Math.Floor(style.Size!.Value * share * 100) / 100, LetterSpacing = style.LetterSpacing!.Value * share }, style);
+            style = Shaper.Combine(new() { Size = Math.Max(0.01, Math.Floor(style.Size!.Value * share * 100) / 100), LetterSpacing = style.LetterSpacing!.Value * share }, style);
             shape = shaper.Shape([new Text(text)], style);
             return (shape, shape.Break(double.PositiveInfinity, 0, false)[0]);
         }

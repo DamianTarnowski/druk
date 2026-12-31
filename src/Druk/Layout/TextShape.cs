@@ -856,10 +856,15 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         effort.Add(Effort.Block);
         var form = Sketcher.Make(drawing, style);
         var (width, height) = Builder.DrawingSize(drawing, double.PositiveInfinity);
-        RefusedException.Check(height, "The height of a drawing");
         RefusedException.Check(shown.Depth, "How far a drawing reaches below its line", -2000, 2000);
-        return new(Fonts(style)[0], style.Size!.Value, style.Colour!.Value, style.Rise!.Value, false, false, lead, height - shown.Depth, shown.Depth, false, null) { Drawing = new(form, width / drawing.CanvasWidth, width, height, drawing.Description) };
+        var (larger, depth) = (Larger(shown, style), shown.Depth);
+        (width, height, depth) = (width * larger, height * larger, depth * larger);
+        RefusedException.Check(height, "The height of a drawing");
+        return new(Fonts(style)[0], style.Size!.Value, style.Colour!.Value, style.Rise!.Value, false, false, lead, height - depth, depth, false, null) { Drawing = new(form, width / drawing.CanvasWidth, width, height, drawing.Description) };
     }
+
+    /// <summary>How many times larger than it was drawn a drawing in a line of text is.</summary>
+    public static double Larger(InlineDrawing shown, TextStyle style) => shown.TextSize is { } made ? style.Size!.Value / RefusedException.Check(made, "The size of the text a drawing was made for", 0.5, 2000) : 1;
 
     public static RefusedException NoPlaceForNote() => new(PdfRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
 

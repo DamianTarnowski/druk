@@ -23,8 +23,8 @@ WANTED = {
     "Druk.Markdown": COMMON | {f"lib/{net}/Druk.Markdown.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Math": COMMON | {"OFL.txt"} | {f"lib/{net}/Druk.Math.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Charts": COMMON | {f"lib/{net}/Druk.Charts.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
-    "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "OFL-emoji.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
-                 | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Emoji", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
+    "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "OFL-emoji.txt", "OFL-math.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
+                 | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Emoji", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Math", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
 }
 EXACTLY = {"Druk.Docx", "Druk.Math", "Druk.Pages", "Druk.Preview", "Druk.Signing"}  # they use parts of Druk that are not public, so no other version will do
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt",

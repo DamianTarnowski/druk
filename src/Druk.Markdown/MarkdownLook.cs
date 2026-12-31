@@ -56,4 +56,17 @@ public sealed record MarkdownLook
     /// the middle of a line, is only its description.
     /// </summary>
     public Func<string, string, Block?>? Picture { get; init; }
+
+    /// <summary>
+    /// Sets the formulas of the text: <c>$x^2$</c> and <c>\(x^2\)</c> in a line, <c>$$x^2$$</c> and <c>\[x^2\]</c> on lines of their own, as language models write them.
+    /// Druk.Math has it ready: <c>Formulas = new FormulaOptions { Size = 10.5 }.Read</c>. Without it a dollar is only a dollar.
+    /// </summary>
+    public FormulaReader? Formulas { get; init; }
 }
+
+/// <summary>Sets a formula that stands in a text.</summary>
+/// <param name="source">The formula without the marks around it.</param>
+/// <param name="alone">Whether it has a line of its own.</param>
+/// <param name="problem">What is wrong with it, when there is no answer. It is then printed as it was written, and told among what was lost.</param>
+/// <returns>The formula, or null when it cannot be set.</returns>
+public delegate InlineDrawing? FormulaReader(string source, bool alone, out string? problem);

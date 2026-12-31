@@ -47,6 +47,77 @@ public class MarkdownTests
         Assert.True(wrong.Count == 0, $"{wrong.Count} of {examples.Count}\n" + string.Join("\n----\n", wrong));
     }
 
+    private static string Formulas(string text, out IReadOnlyList<string> losses)
+    {
+        static InlineDrawing? Set(string source, bool alone, out string? problem)
+        {
+            problem = source.Contains("bad", StringComparison.Ordinal) ? "It is bad." : null;
+            return problem is null ? new(new(10, 10, new Shape.Rectangle(0, 0, 10, 10) { Fill = Colour.Black }) { Description = (alone ? "A:" : "") + source.Replace('\n', '~') }) : null;
+        }
+        return Say(Markdown.Read(text, new() { Formulas = Set }, out losses));
+
+        static string Say(IEnumerable<Block> blocks) => string.Join(" / ", blocks.Select(block => block switch
+        {
+            Paragraph paragraph => Words(paragraph.Content),
+            Heading heading => "# " + Words(heading.Content),
+            Drawing drawing => $"<{drawing.Description}>",
+            Column column => $"({Say(column.Blocks)})",
+            List list => $"[{string.Join(" | ", list.Items.Select(item => item is Column many ? Say(many.Blocks) : Say([item])))}]",
+            Frame frame => $"{{{Say([frame.Content])}}}",
+            Table => "table",
+            _ => block.GetType().Name,
+        }));
+
+        static string Words(IReadOnlyList<Inline> content) => string.Concat(content.Select(inline => inline switch { Text words => words.Value, InlineDrawing shown => $"<{shown.Drawing.Description}>", Link link => $"({Words(link.Content)})", _ => "?" }));
+    }
+
+    [Theory]
+    [InlineData("Let $x^2$ be, and $a_1*b*c_2$.", "Let <x^2> be, and <a_1*b*c_2>.")]
+    [InlineData("It costs $5 and $10, or US$5 to US$7, $ 5 $ or $5-$10.", "It costs $5 and $10, or US$5 to US$7, $ 5 $ or $5-$10.")]
+    [InlineData(@"\$5 and \$6, $\$5$, `$x$`, $`a$b`$", @"$5 and $6, <\$5>, $x$, <a$b>")]
+    [InlineData(@"Let \(x\) be \(y", "Let <x> be (y")]
+    [InlineData(@"See \[1\] and [$x$](https://example.com) **$y$**", "See [1] and (<x>) <y>")]
+    [InlineData("$$x$$", "<A:x>")]
+    [InlineData("so that\n$$x$$.\nwhere", "(so that / <A:x.> / where)")]
+    [InlineData("so $$x$$ that", "(so / <A:x> / that)")]
+    [InlineData("**so $$x$$ that**", "so <A:x> that")]
+    [InlineData("so\n$$\na\n= b\n- c\n$$ ,\nwhere", "so / <A:a~= b~- c~,> / where")]
+    [InlineData("\\[\n\\frac12\n\\]\nand \\[ x \\]", "<A:\\frac12> / and [ x ]")]
+    [InlineData("\\[ x \\].", "<A:x.>")]
+    [InlineData("1. one\n   $$\n   x\n   $$\n2. two", "[one / <A:x> | two]")]
+    [InlineData("> $$\n> x\n> $$\n> y", "{(<A:x> / y)}")]
+    [InlineData("$$\nx\n\ny\n$$", "$$ x / y $$")]
+    [InlineData("$$\nx\n$$ y", "(<A:x> / y)")]
+    [InlineData("# On $x$", "# On <x>")]
+    [InlineData("$$ $$ and $$$x$$$", "$$ $$ and $$$x$$$")]
+    [InlineData("![a $x$ b](p.png)", "a x b")]
+    public void Formulas_are_told_from_money(string text, string wanted) => Assert.Equal(wanted.Replace("\r", ""), Formulas(text, out _));
+
+    [Fact]
+    public void Formulas_that_cannot_be_set_stand_as_they_were_written()
+    {
+        Assert.Equal("one $bad$ \\(bad\\) / $$\nbad\n$$ / (two $$bad$$ / <A:x>) / \\[bad\\]", Formulas("one $bad$ \\(bad\\)\n\n$$\nbad\n$$\n\ntwo $$bad$$\n$$x$$\n\n\\[bad\\]", out var losses));
+        Assert.Equal(["Line 1: The formula '$bad$' is printed as it was written. It is bad.", "Line 1: The formula '\\(bad\\)' is printed as it was written. It is bad.", "Line 3: The formula '$$bad$$' is printed as it was written. It is bad.", "Line 7: The formula '$$bad$$' is printed as it was written. It is bad.", "Line 10: The formula '\\[bad\\]' is printed as it was written. It is bad."], losses);
+        Assert.Equal("a $x$ \\(", ((Text)((Paragraph)Markdown.Read("a $x$ \\\\(")[0]).Content[0]).Value);
+    }
+
+    [Theory]
+    [InlineData("$$\n")]
+    [InlineData("\\[\n")]
+    [InlineData("$`")]
+    [InlineData("\\(")]
+    [InlineData("$a ")]
+    [InlineData("$$ $")]
+    [InlineData("$$\n$$ x\n")]
+    [InlineData("\\[\n\\] x\n")]
+    [InlineData("> $$\n")]
+    public void Dollars_without_an_end_are_read_quickly(string part)
+    {
+        var time = Stopwatch.StartNew();
+        Formulas(string.Concat(Enumerable.Repeat(part, 100_000)), out _);
+        Assert.True(time.Elapsed < Patience(3), $"{time.Elapsed}");
+    }
+
     private const string Answer = """
         # Summary
 

@@ -116,17 +116,19 @@ internal static class SvgFile
 /// <summary>What Druk does not draw: a reason to refuse the file, or an entry in the list the program gave.</summary>
 internal sealed class Gaps(ICollection<string>? list)
 {
+    private const int Most = 1000; // nobody reads more of them
+
     private readonly HashSet<string> _said = []; // the same thing may be come across many times
 
     public void Add(string what)
     {
         if (list is null) throw new WrongSvgException($"The SVG file has {what}, which Druk does not draw.");
-        if (_said.Add(what)) list.Add(what);
+        if (_said.Count < Most && _said.Add(what)) list.Add(what);
     }
 
     public void Wrong(string what)
     {
         if (list is null) throw new WrongSvgException($"The SVG file has a mistake: {what}.");
-        if (_said.Add(what)) list.Add(what);
+        if (_said.Count < Most && _said.Add(what)) list.Add(what);
     }
 }

@@ -9,7 +9,13 @@ else
     Console.WriteLine(problem); // for example: Druk does not know \foo (character 12).
 ```
 
-`Formula.Drawing` is a drawing like any other. It stands in a PDF, in SVG and in a Word file. `Formula.Depth` says how far it reaches under the line on which its letters stand, for a place in the middle of a line of text; then ask for `InText = true`, and sums and fractions are set smaller. Letters are text in the file. The source is the description of the drawing for those who cannot see it; give a better one with `formula.Drawing with { Description = "..." }`.
+`Formula.Drawing` is a drawing like any other. It stands in a PDF, in SVG and in a Word file. `Formula.Depth` says how far it reaches under the line on which its letters stand, for a place in the middle of a line of text; then ask for `InText = true`, and sums and fractions are set smaller: `new Paragraph("Here ", new InlineDrawing(formula.Drawing, formula.Depth), " is small.")`. Letters are text in the file. The source is the description of the drawing for those who cannot see it; give a better one with `formula.Drawing with { Description = "..." }`.
+
+In Markdown, with [Druk.Markdown](https://www.nuget.org/packages/Druk.Markdown), formulas stand between dollars or as `\( \)` and `\[ \]`, as language models write them:
+
+```csharp
+var blocks = Markdown.Read(answer, new() { Formulas = new FormulaOptions { Size = 11 }.Read }, out var losses);
+```
 
 ## What can be written
 

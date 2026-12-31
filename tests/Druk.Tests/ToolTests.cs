@@ -63,6 +63,18 @@ public sealed class ToolTests : IDisposable
     }
 
     [Fact]
+    public void Formulas_are_set_and_what_cannot_be_is_said()
+    {
+        var sum = string.Join("+", Enumerable.Range(1, 60).Select(i => $"x_{{{i}}}"));
+        var outcome = Report.Make(Confined, Confined, $"# On $a^2$\n\nLet \\(x\\) be ${sum}$.\n\n$$\n\\frac{{a}}{{b}} \\text{{ if }} b\n$$\n\nand $\\foo$ for $5 or $6.", "formulas.pdf", Said(("archive", "")), false);
+        Assert.True(outcome.Done, outcome.Text);
+        Assert.Contains("Line 9: The formula '$\\foo$' is printed as it was written. Druk does not know \\foo", outcome.Text);
+        Assert.Contains("is made smaller, because it is long for a line of text", outcome.Text);
+        Assert.Contains("for $5 or $6.", string.Join('\n', Printed("formulas.pdf").Lines(1)));
+        Assert.True(Report.Make(Confined, Confined, "Let $x$ be\n$$y$$", "formulas.docx", Said(), false).Done);
+    }
+
+    [Fact]
     public void Figures_are_made_of_code()
     {
         var losses = new List<string>();

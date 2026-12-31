@@ -8,7 +8,7 @@ namespace Druk.Vector;
 /// </summary>
 internal sealed partial class SvgStyles
 {
-    private const int MostWork = 20_000_000;
+    private const int MostWork = 20_000_000, MostRules = 100_000;
 
     private sealed record Rule(string? Element, string? Id, string[] Classes, (int Ids, int Classes, int Elements, int Order) Weight, List<(string Name, string Value, bool Important)> Says);
 
@@ -38,7 +38,7 @@ internal sealed partial class SvgStyles
         if (node.Looks is { } known) return known;
         var looks = new Dictionary<string, string>();
         foreach (var (name, value) in node.Attributes)
-            if (SvgLook.Names.Contains(name) && name is not ("transform" or "d")) looks[name] = value.Trim();
+            if (SvgLook.Names.Contains(name) && name is not ("transform" or "d")) looks[name] = Usual(name, value.Trim());
         var important = new List<(string, string)>();
         if (_rules.Count > 0)
         {
@@ -109,7 +109,13 @@ internal sealed partial class SvgStyles
             else
             {
                 var says = Declarations(text[(open + 1)..close]);
-                foreach (var selector in head.Split(',')) Add(selector.Trim(), says);
+                for (var from = 0; from <= head.Length;)
+                {
+                    var comma = head.IndexOf(',', from);
+                    if (comma < 0) comma = head.Length;
+                    Add(head[from..comma].Trim(), says);
+                    from = comma + 1;
+                }
             }
         }
     }
@@ -125,8 +131,9 @@ internal sealed partial class SvgStyles
 
     private void Add(string selector, List<(string, string, bool)> says)
     {
-        var match = Simple().Match(selector);
-        if (selector.Length == 0 || !match.Success)
+        if (++_count > MostRules) throw new WrongSvgException("The style sheets of the SVG file have over 100,000 rules.");
+        var match = Simple().Match(selector.Length > 1000 ? "" : selector);
+        if (selector.Length is 0 or > 1000 || !match.Success)
         {
             _gaps.Add($"the selector \"{Short(selector)}\" in a style sheet");
             return;
@@ -134,10 +141,10 @@ internal sealed partial class SvgStyles
         var element = match.Groups["element"] is { Success: true, Value: not "*" } named ? named.Value : null;
         var ids = match.Groups["id"].Captures.Select(id => id.Value).ToArray();
         string[] classes = [.. match.Groups["class"].Captures.Select(one => one.Value)];
-        if (ids.Length > 1) return; // no element has two
-        var key = ids is [var id] ? "#" + id : classes.Length > 0 ? "." + classes[0] : element ?? "*";
+        if (ids.Distinct().Count() > 1) return; // no element has two
+        var key = ids is [var id, ..] ? "#" + id : classes.Length > 0 ? "." + classes[0] : element ?? "*";
         if (!_rules.TryGetValue(key, out var rules)) _rules[key] = rules = [];
-        rules.Add(new(element, ids.FirstOrDefault(), classes, (ids.Length, classes.Length, element is null ? 0 : 1, _count++), says));
+        rules.Add(new(element, ids.FirstOrDefault(), classes, (ids.Length, classes.Length, element is null ? 0 : 1, _count), says));
     }
 
     private List<(string Name, string Value, bool Important)> Declarations(string text)
@@ -151,10 +158,14 @@ internal sealed partial class SvgStyles
             var important = value.EndsWith("!important", StringComparison.OrdinalIgnoreCase);
             if (important) value = value[..^10].TrimEnd();
             Work(1);
-            if (SvgLook.Names.Contains(name)) says.Add((name, value, important));
+            if (SvgLook.Names.Contains(name)) says.Add((name, Usual(name, value), important));
         }
         return says;
     }
+
+    /// <summary>Words that stand for a value are the same in capitals and in small letters.</summary>
+    private static string Usual(string name, string value) =>
+        name is "display" or "visibility" or "overflow" or "fill-rule" or "clip-rule" or "stroke-linecap" or "stroke-linejoin" || value.Length is 4 or 7 && value.ToLowerInvariant() is "none" or "inherit" ? value.ToLowerInvariant() : value;
 
     public static string Short(string text) => text.Length <= 60 ? text : text[..60] + "...";
 

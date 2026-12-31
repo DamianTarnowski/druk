@@ -22,11 +22,11 @@ public static class Markdown
     /// <param name="text">The text.</param>
     /// <param name="look">How the blocks look.</param>
     /// <param name="losses">One sentence for every link that is only text, every picture of which there is only its description, every row of a table with cells that were
-    /// left out and every note that nothing refers to, with the number of the line. Whoever or whatever wrote the text can mend it.</param>
+    /// left out, every formula that could not be set and every note that nothing refers to, with the number of the line. Whoever or whatever wrote the text can mend it.</param>
     public static IReadOnlyList<Block> Read(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var (root, links, notes) = BlockReader.Read(text, extended: true);
+        var (root, links, notes) = BlockReader.Read(text, extended: true, look?.Formulas is not null);
         var writer = new Writer(look ?? new(), links, notes);
         writer.Prepare(root);
         losses = writer.Losses;
@@ -68,7 +68,7 @@ public static class Markdown
 
         private List<Piece> Pieces(string text)
         {
-            var pieces = InlineReader.Read(text, links, notes, extended: true);
+            var pieces = InlineReader.Read(text, links, notes, extended: true, look.Formulas is not null);
             foreach (var piece in pieces) if (piece.Mark == Mark.OpenLink && piece.Value.StartsWith('#')) _wanted.Add(Uri.UnescapeDataString(piece.Value[1..]).ToLowerInvariant());
             return pieces;
         }
@@ -78,7 +78,7 @@ public static class Markdown
         {
             var name = new StringBuilder();
             foreach (var piece in pieces)
-                if (piece.Mark is Mark.Text or Mark.Code)
+                if (piece.Mark is Mark.Text or Mark.Code or Mark.Formula or Mark.AloneFormula)
                 {
                     foreach (var c in piece.Value) if (char.IsLetterOrDigit(c) || c is '-' or '_' || char.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark) name.Append(char.ToLowerInvariant(c)); else if (c == ' ') name.Append('-');
                 }
@@ -112,7 +112,12 @@ public static class Markdown
             {
                 case Kind.Paragraph:
                     if (node.Pieces.Count == 0) return null;
-                    return Picture(node.Pieces) ?? new Paragraph(Inlines(node.Pieces));
+                    return Picture(node.Pieces) ?? (node.Pieces.Exists(piece => piece.Mark == Mark.AloneFormula) ? Apart(node.Pieces) : new Paragraph(Inlines(node.Pieces)));
+                case Kind.Formula:
+                    var source = node.Text.ToString().Trim();
+                    var opening = node.Info == "$$" ? "$$" : "\\[";
+                    if (node.Done == true && source.Length > 0 && Formula(source, opening, alone: true) is { } set) return set.Drawing with { Align = Align.Centre };
+                    return new Paragraph(opening + "\n" + source + (node.Done == true ? "\n" + node.Info : ""));
                 case Kind.Heading:
                     var level = Math.Clamp(look.FirstLevel, 1, 6) + node.Number - 1;
                     var words = Inlines(node.Pieces);
@@ -141,6 +146,46 @@ public static class Markdown
                     return Table(node);
                 default:
                     return null;
+            }
+        }
+
+        /// <summary>A formula, or null when it has to stay as it was written.</summary>
+        private InlineDrawing? Formula(string source, string opening, bool alone)
+        {
+            if (look.Formulas!(source, alone, out var problem) is { } formula) return formula;
+            Lose($"The formula '{opening}{(source.Length > 60 ? source[..60] + "…" : source)}{Closing(opening)}' is printed as it was written. {problem}".TrimEnd());
+            return null;
+        }
+
+        private static string Closing(string opening) => opening switch { "\\(" => "\\)", "\\[" => "\\]", "$`" => "`$", _ => opening };
+
+        /// <summary>A paragraph in which formulas have lines of their own: they stand between its parts.</summary>
+        private Block? Apart(List<Piece> pieces)
+        {
+            var (blocks, part, depth) = (new List<Block>(), new List<Piece>(), 0);
+            foreach (var piece in pieces)
+            {
+                if (piece.Mark is Mark.OpenEmphasis or Mark.OpenStrong or Mark.OpenStrike or Mark.OpenLink or Mark.OpenImage) depth++;
+                else if (piece.Mark is Mark.CloseEmphasis or Mark.CloseStrong or Mark.CloseStrike or Mark.CloseLink or Mark.CloseImage) depth--;
+                if (piece.Mark != Mark.AloneFormula || depth > 0) part.Add(piece);
+                else if (Formula(piece.Value, piece.Title!, alone: true) is not { } formula) part.Add(new(Mark.Text, piece.Title + piece.Value + Closing(piece.Title!)));
+                else
+                {
+                    Say();
+                    blocks.Add(formula.Drawing with { Align = Align.Centre });
+                }
+            }
+            Say();
+            return blocks.Count == 1 ? blocks[0] : new Column([.. blocks]) { Gap = look.Gap };
+
+            void Say()
+            {
+                while (part.Count > 0 && part[0].Mark is Mark.SoftBreak or Mark.HardBreak) part.RemoveAt(0);
+                while (part.Count > 0 && part[^1].Mark is Mark.SoftBreak or Mark.HardBreak) part.RemoveAt(part.Count - 1);
+                if (part.Count > 0 && part[0].Mark == Mark.Text) part[0] = part[0] with { Value = part[0].Value.TrimStart(' ') };
+                if (part.Count > 0 && part[^1].Mark == Mark.Text) part[^1] = part[^1] with { Value = part[^1].Value.TrimEnd(' ') };
+                if (part.Count > 0 && Inlines(part) is { Count: > 0 } words) blocks.Add(new Paragraph(words));
+                part.Clear();
             }
         }
 
@@ -221,6 +266,15 @@ public static class Markdown
                     case Mark.Code:
                         Say();
                         if (piece.Value.Length > 0) into.Add(new Text(piece.Value, Letters(look.Code, bold > 0, italic > 0, struck > 0) with { Script = script }));
+                        break;
+                    case Mark.Formula or Mark.AloneFormula:
+                        if (pictures > 0) text.Append(piece.Value);
+                        else if (Formula(piece.Value, piece.Title!, piece.Mark == Mark.AloneFormula) is not { } formula) text.Append(piece.Title).Append(piece.Value).Append(Closing(piece.Title!));
+                        else
+                        {
+                            Say();
+                            into.Add(formula);
+                        }
                         break;
                     case Mark.OpenStrong: Say(); bold++; break;
                     case Mark.CloseStrong: Say(); bold--; break;

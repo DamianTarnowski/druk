@@ -145,7 +145,9 @@ internal sealed partial class Flow
         Check(shown.Depth, "How far a drawing reaches below its line", -2000, 2000);
         try
         {
-            return _builder.Checked(drawing, Lengths.Most, new(style, Align.Left));
+            var (form, width, height) = _builder.Checked(drawing, Lengths.Most, new(style, Align.Left));
+            var larger = Shaper.Larger(shown, style);
+            return (form, Check(width * larger, "The width of a drawing"), Check(height * larger, "The height of a drawing"));
         }
         catch (RefusedException refused) when (refused.In(_builder.Way.ToString())) { throw; }
     }
@@ -180,7 +182,7 @@ internal sealed partial class Flow
     private void Drawing(InlineDrawing shown, TextStyle style)
     {
         var (form, width, height) = Measure(shown, style);
-        var (drawing, lower) = (shown.Drawing, shown.Depth - style.Rise!.Value);
+        var (drawing, lower) = (shown.Drawing, shown.Depth * Shaper.Larger(shown, style) - style.Rise!.Value);
         var file = shared.File(form, width, height, tracer => tracer.Trace(drawing, style));
         Picture(file.Name + ".png", width, height, drawing.Description, 1, file.Name + ".svg", (int)Math.Round(-2 * lower));
     }

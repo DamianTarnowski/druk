@@ -34,6 +34,7 @@ Markdown as on GitHub: headings, lists, things to do, tables, code, quotes, link
 - Notes at the foot of the page: `[^name]` in the text and `[^name]: what it says` below.
 - `<!-- pagebreak -->` begins a new page.
 - `H<sub>2</sub>O` and `m<sup>2</sup>`.
+- Formulas as in LaTeX: `$E = mc^2$` or `\(E = mc^2\)` in a line, and between `$$` or `\[` and `\]` on lines of their own. A formula that cannot be set is printed as it was written, and the answer says why.
 - A block of code with the language `qr` or `barcode` prints its text as a code to scan.
 - A block of code with the language `chart` is a chart:
 

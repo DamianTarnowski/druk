@@ -10,7 +10,10 @@ internal sealed class BlockReader
 
     private const int MostColumns = 100;
 
-    private readonly bool _extended; // with what GitHub adds
+    private readonly bool _extended, _formulas; // with what GitHub adds, and with formulas
+    private readonly string _text;
+    private int _rest; // where the next line begins in the text
+    private readonly int[] _unended = new int[2]; // up to which line no formula ends, for the two ways to begin one
     private readonly Node _root = new(Kind.Document, null);
     private Node _tip;
     private string _line = "";
@@ -22,7 +25,7 @@ internal sealed class BlockReader
     private int _depth;
     private int _number; // of the line
 
-    private BlockReader(bool extended) => (_extended, _tip) = (extended, _root);
+    private BlockReader(string text, bool extended, bool formulas) => (_text, _extended, _formulas, _tip) = (text, extended, formulas, _root);
 
     /// <summary>What the names of links stand for.</summary>
     public Dictionary<string, (string Target, string? Title)> Links { get; } = new(StringComparer.Ordinal);
@@ -30,14 +33,15 @@ internal sealed class BlockReader
     /// <summary>The notes by their names.</summary>
     public Dictionary<string, Node> Notes { get; } = new(StringComparer.Ordinal);
 
-    public static (Node Root, Dictionary<string, (string Target, string? Title)> Links, Dictionary<string, Node> Notes) Read(string text, bool extended)
+    public static (Node Root, Dictionary<string, (string Target, string? Title)> Links, Dictionary<string, Node> Notes) Read(string text, bool extended, bool formulas = false)
     {
-        var reader = new BlockReader(extended);
+        var reader = new BlockReader(text, extended, formulas);
         for (var start = 0; start < text.Length;)
         {
             var end = text.AsSpan(start).IndexOfAny('\r', '\n');
             var line = end < 0 ? text[start..] : text.Substring(start, end);
             start = end < 0 ? text.Length : start + end + (text[start + end] == '\r' && start + end + 1 < text.Length && text[start + end + 1] == '\n' ? 2 : 1);
+            reader._rest = start;
             reader.Take(line.Replace('\0', '�'));
         }
         while (reader._tip != reader._root) reader.Close(reader._tip);
@@ -116,7 +120,7 @@ internal sealed class BlockReader
         }
         var matched = container;
         // Then, which blocks begin in it.
-        var leaf = container.Kind is Kind.Code or Kind.Html;
+        var leaf = container.Kind is Kind.Code or Kind.Html or Kind.Formula;
         while (!leaf)
         {
             Look();
@@ -133,7 +137,7 @@ internal sealed class BlockReader
             return;
         }
         CloseBelow(matched);
-        if (container.Kind is Kind.Code or Kind.Html)
+        if (container.Kind is Kind.Code or Kind.Html or Kind.Formula)
         {
             AddLine(container);
             if (container.Kind == Kind.Html && container.HtmlKind is >= 1 and <= 5 && HtmlRules.Ends(container.HtmlKind, _line.AsSpan(Math.Min(_at, _line.Length)))) Close(container);
@@ -194,6 +198,17 @@ internal sealed class BlockReader
                 if (_indent >= 4) Skip(4, columns: true);
                 else if (_blank) SkipSpaces();
                 else return false;
+                return true;
+            case Kind.Formula:
+                if (_blank) return false;
+                if (_line.IndexOf(node.Info, _next, StringComparison.Ordinal) is >= 0 and var ends)
+                {
+                    // A full stop after a formula belongs to it.
+                    node.Text.Append(_line, _next, ends - _next).Append(_line.AsSpan(ends + 2).Trim());
+                    (node.End, node.Done) = (_number, true);
+                    Close(node);
+                    return null;
+                }
                 return true;
             case Kind.Html: return !_blank || node.HtmlKind < 6;
             case Kind.Paragraph: return !_blank;
@@ -267,6 +282,14 @@ internal sealed class BlockReader
             code.Info = Characters.Plain(_line[(_next + fence)..].Trim(' ', '\t'));
             return new(true, true, true);
         }
+        if (_formulas && first is '$' or '\\' && FormulaEnd() is { } ending)
+        {
+            CloseBelow(matched);
+            var formula = Add(Kind.Formula, container);
+            formula.Info = ending;
+            formula.Text.Append(_line, _next + 2, _line.Length - _next - 2).Append('\n');
+            return new(true, true, true);
+        }
         if (first == '<' && HtmlRules.Begins(_line.AsSpan(_next), container.Kind != Kind.Paragraph && !(_tip.Kind == Kind.Paragraph && _tip != container)) is > 0 and var html)
         {
             CloseBelow(matched);
@@ -333,6 +356,35 @@ internal sealed class BlockReader
             return new(true, false, false);
         }
         return null;
+    }
+
+    /// <summary>
+    /// What ends the formula that begins here and goes on in other lines, when it does end before the next empty line and nothing but a full stop or a comma stands behind.
+    /// Lines are looked at once, however many formulas seem to begin in them.
+    /// </summary>
+    private string? FormulaEnd()
+    {
+        var rest = _line.AsSpan(_next);
+        var (end, which) = rest.StartsWith("$$") && !rest.StartsWith("$$$") ? ("$$", 0) : rest.StartsWith("\\[") ? ("\\]", 1) : ("", 0);
+        if (end.Length == 0 || rest[2..].Contains(end, StringComparison.Ordinal) || _number < _unended[which]) return null;
+        var number = _number;
+        for (var from = _rest; from < _text.Length;)
+        {
+            var length = _text.AsSpan(from).IndexOfAny('\r', '\n');
+            var line = length < 0 ? _text.AsSpan(from) : _text.AsSpan(from, length);
+            number++;
+            if (line.TrimStart(" \t>").IsEmpty) break;
+            if (line.IndexOf(end, StringComparison.Ordinal) is >= 0 and var at)
+            {
+                if (IsMark(line[(at + 2)..].Trim())) return end;
+                break;
+            }
+            from += length < 0 ? line.Length : length + (_text[from + length] == '\r' && from + length + 1 < _text.Length && _text[from + length + 1] == '\n' ? 2 : 1);
+        }
+        _unended[which] = number;
+        return null;
+
+        static bool IsMark(ReadOnlySpan<char> tail) => tail.IsEmpty || tail is ['.' or ',' or ';' or ':'];
     }
 
     /// <summary>The name of the note that begins here: <c>[^name]: text</c>.</summary>
