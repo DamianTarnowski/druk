@@ -24,7 +24,7 @@ public class DocxTests
         return done;
     }
 
-    private static void Validate(byte[] bytes, string about)
+    internal static void Validate(byte[] bytes, string about)
     {
         using var file = WordprocessingDocument.Open(new MemoryStream(bytes), false);
         var problems = new OpenXmlValidator(FileFormatVersions.Office2019).Validate(file).Take(5).Select(one => $"{one.Part?.Uri} {one.Path?.XPath}: {one.Description}").ToArray();

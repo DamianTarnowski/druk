@@ -32,7 +32,7 @@ internal sealed class WordCompare(WordFile before, WordFile after, CancellationT
     {
         if (old.Select(one => one.Text).SequenceEqual(now.Select(one => one.Text), StringComparer.Ordinal)) return;
         // The words of a cell belong to a cell, and those of a heading to a heading, so neither goes with a plain paragraph.
-        var pairs = _comparer.Texts([.. old.Select(Kind)], [.. now.Select(Kind)]);
+        var pairs = WordTables.Paired([.. _comparer.Texts([.. old.Select(Kind)], [.. now.Select(Kind)])], old, now);
         var partner = new Dictionary<int, int>(); // of a new one: the old one
         foreach (var (one, other) in pairs) if (one >= 0 && other >= 0) partner[other] = one;
         var last = -1; // the old paragraph that stands before the place where we are
