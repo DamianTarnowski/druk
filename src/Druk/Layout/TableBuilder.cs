@@ -276,14 +276,11 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
 
     /// <summary>
     /// Sees to it that some columns are together as wide as a cell over them must have it, and no wider. What is lacking goes to those made for their
-    /// contents, if there are any. Shares cannot grow one by one, only in proportion.
+    /// contents, if there are any, and otherwise to the shares, which keep their proportions if they can.
     /// </summary>
     private void Widen(Need[] found, int[] columns, double must)
     {
-        double one = 0, have = 0; // how wide a share of 1 is already, and all of these columns
-        for (var i = 0; i < found.Length; i++)
-            if (table.Columns[i].Width is { Kind: WidthKind.Share } width && found[i].Must > width.Floor) one = Math.Max(one, found[i].Must / width.Value);
-        foreach (var i in columns) have += Has(i);
+        var have = columns.Sum(Has);
         if (have >= must) return;
         var free = Array.FindAll(columns, i => table.Columns[i].Width.Kind == WidthKind.Auto);
         if (free.Length > 0)
@@ -291,19 +288,20 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
             foreach (var i in free) Raise(i, Has(i) + (must - have) / free.Length);
             return;
         }
-        // Those whose own least width is more than their part leave the others less to divide.
+        // Those that must have more than their part leave the others less to divide.
+        var one = 0.0; // how wide a share of 1 becomes
         for (var (count, rest) = (0, must); columns.Length != count;)
         {
             count = columns.Length;
             one = rest / columns.Sum(i => table.Columns[i].Width.Value);
-            rest -= columns.Sum(i => Small(i) ? table.Columns[i].Width.Floor : 0);
+            rest -= columns.Sum(i => Small(i) ? Has(i) : 0);
             columns = Array.FindAll(columns, i => !Small(i));
         }
         foreach (var i in columns) Raise(i, one * table.Columns[i].Width.Value);
 
-        bool Small(int i) => one * table.Columns[i].Width.Value < table.Columns[i].Width.Floor;
+        bool Small(int i) => one * table.Columns[i].Width.Value < Has(i);
 
-        double Has(int i) => Math.Max(table.Columns[i].Width.Floor, table.Columns[i].Width is { Kind: WidthKind.Share } width ? one * width.Value : found[i].Must);
+        double Has(int i) => Math.Max(table.Columns[i].Width.Floor, found[i].Must);
 
         void Raise(int i, double to) => found[i] = found[i].Or(new(to, 0, 0));
     }

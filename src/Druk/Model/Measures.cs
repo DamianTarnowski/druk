@@ -127,7 +127,10 @@ public readonly record struct Width
     /// <summary>As wide as its contents ask for, narrower when there is no room.</summary>
     public static Width Auto => new(WidthKind.Auto, 0);
 
-    /// <summary>A share of the width that the others leave: with 1 and 3 the second is three times as wide as the first.</summary>
+    /// <summary>
+    /// A share of the width that the others leave: with 1 and 3 the second is three times as wide as the first. One with a word or a number that does not fit takes a little
+    /// from the other shares, as long as those have room for their own.
+    /// </summary>
     public static Width Share(double parts = 1) => new(WidthKind.Share, parts);
 
     /// <summary>Exactly this many points.</summary>

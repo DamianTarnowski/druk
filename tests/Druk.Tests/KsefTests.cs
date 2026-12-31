@@ -78,8 +78,8 @@ public class KsefTests
     }
 
     [Theory]
-    [InlineData(KsefEnvironment.Production, "qr"), InlineData(KsefEnvironment.Demo, "qr-demo"), InlineData(KsefEnvironment.Test, "qr-test")]
-    public void The_link_holds_the_hash_of_the_very_bytes(KsefEnvironment environment, string host)
+    [InlineData(KsefSystem.Production, "qr"), InlineData(KsefSystem.Demo, "qr-demo"), InlineData(KsefSystem.Test, "qr-test")]
+    public void The_link_holds_the_hash_of_the_very_bytes(KsefSystem environment, string host)
     {
         var xml = File("vat");
         var hash = Convert.ToBase64String(SHA256.HashData(xml)).TrimEnd('=').Replace('+', '-').Replace('/', '_');

@@ -11,7 +11,7 @@ public static class StructuredInvoice
         var xml = new byte[file.Length];
         file.ReadExactly(xml);
         return KsefFile.Read(xml) is KsefResult.Done done
-            ? done.ToDocument(Liberation.Sans, new() { KsefNumber = "1234563218-20260216-0A1B2C3D4E5F-6A", Accepted = new(2026, 2, 16), Environment = KsefEnvironment.Test, Accent = Colour.Hex("#0f766e") })
+            ? done.ToDocument(Liberation.Sans, new() { KsefNumber = "1234563218-20260216-0A1B2C3D4E5F-6A", Accepted = new(2026, 2, 16), Environment = KsefSystem.Test, Accent = Colour.Hex("#0f766e") })
             : throw new InvalidDataException("The sample is no invoice.");
     }
 }

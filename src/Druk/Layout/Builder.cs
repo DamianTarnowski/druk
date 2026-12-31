@@ -670,26 +670,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public static Need Together(ReadOnlySpan<Width> wanted, Func<int, Need> measure)
     {
         Need sum = default;
-        double must = 0;
-        var musts = new double[wanted.Length];
-        for (var i = 0; i < wanted.Length; i++)
-        {
-            var contents = wanted[i].Kind == WidthKind.Points ? default : measure(i);
-            var part = wanted[i].Of(contents);
-            sum += part;
-            if (wanted[i].Kind == WidthKind.Share) musts[i] = wanted[i].Below(contents).Must;
-            else must += part.Must;
-        }
-        return new(must + ForShares(wanted, musts), sum.Least, sum.Most);
-    }
-
-    /// <summary>The least room in which every share, keeping to its proportion or to its own least width, has what it must have.</summary>
-    private static double ForShares(ReadOnlySpan<Width> wanted, ReadOnlySpan<double> musts)
-    {
-        double one = 0, sum = 0;
-        for (var i = 0; i < wanted.Length; i++)
-            if (wanted[i].Kind == WidthKind.Share && Check(wanted[i].Value, "A share of the width", 0.001, 1_000_000) is var value && musts[i] > wanted[i].Floor) one = Math.Max(one, musts[i] / value);
-        foreach (var width in wanted) if (width.Kind == WidthKind.Share) sum += width.Nearest(one * width.Value);
+        for (var i = 0; i < wanted.Length; i++) sum += wanted[i].Of(wanted[i].Kind == WidthKind.Points ? default : measure(i));
         return sum;
     }
 
@@ -701,7 +682,8 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         var widths = new double[wanted.Length];
         double[] least = new double[wanted.Length], must = new double[wanted.Length];
-        double floors = 0, musts = 0, leasts = 0, mosts = 0, shares = 0, shareFloors = 0, one = 0, rest = room;
+        var several = 0; // shares
+        double floors = 0, musts = 0, leasts = 0, mosts = 0, shares = 0, shareFloors = 0, shareMusts = 0, one = 0, rest = room;
         for (var i = 0; i < widths.Length; i++)
         {
             var floor = Check(wanted[i].Floor, "The least width");
@@ -714,6 +696,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 case WidthKind.Share:
                     shares += Check(wanted[i].Value, "A share of the width", 0.001, 1_000_000);
                     shareFloors += floor;
+                    several++;
                     break;
                 default:
                     var need = wanted[i].Of(measure(i));
@@ -726,24 +709,26 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             }
         }
         if (rest - floors - shareFloors < -0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Fixed widths add up to {room - rest + floors + shareFloors:0.#} points, and there is room for {room:0.#}."));
-        if (mosts > 0)
-        {
-            // The parts that share the rest must still have room for their longest words, and they keep their proportions.
+        if (mosts > 0 || several > 1)
             for (var i = 0; i < widths.Length; i++)
             {
                 if (wanted[i].Kind != WidthKind.Share) continue;
                 var contents = measure(i);
-                must[i] = wanted[i].Below(contents).Must;
-                one = Math.Max(one, wanted[i].Of(contents).Least / wanted[i].Value);
+                (must[i], least[i]) = (wanted[i].Of(contents).Must, wanted[i].Of(contents).Least);
+                shareMusts += must[i];
+                one = Math.Max(one, least[i] / wanted[i].Value);
             }
+        // When not even this fits, something will be refused in its place, where it can be said what.
+        if (musts + shareMusts > rest + 0.01)
+        {
+            for (var i = 0; i < widths.Length; i++) must[i] = wanted[i].Floor;
+            (musts, shareMusts) = (floors, shareFloors);
+        }
+        if (mosts > 0)
+        {
+            // The parts that share the rest must still have room for their longest words, and they keep their proportions if they can.
             var shareLeasts = one * shares;
             foreach (var width in wanted) if (width is { Kind: WidthKind.Share, Ceiling: not null }) shareLeasts -= Math.Max(0, one * width.Value - width.Nearest(one * width.Value)); // what it may not take
-            var shareMusts = ForShares(wanted, must);
-            if (musts + shareMusts > rest + 0.01) // something will be refused in its place, where it can be said what
-            {
-                for (var i = 0; i < widths.Length; i++) must[i] = wanted[i].Floor;
-                (musts, shareMusts) = (floors, shareFloors);
-            }
             // When not all words fit whatever is done, those of the shares are the ones to be cut: the others are mostly numbers.
             var forAuto = Math.Clamp(Math.Max(rest - shareLeasts, Math.Min(leasts, rest * 0.9)), musts, Math.Max(musts, rest - shareMusts));
             var growth = shares == 0 && mosts <= forAuto ? Growth(wanted, widths, forAuto, mosts) : 1;
@@ -757,17 +742,30 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             }
             for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Auto) rest -= widths[i];
         }
+        // A share grows for a word or a number that does not fit, as long as the others have room for theirs. When there is not enough for all, the longest are cut.
+        var low = new double[widths.Length];
+        double lows = 0;
+        for (var i = 0; i < widths.Length; i++) if (wanted[i].Kind == WidthKind.Share) lows += low[i] = several > 1 ? least[i] : wanted[i].Floor;
+        for (var cut = 0; lows > rest + 0.001 && cut < widths.Length; cut++)
+        {
+            var longest = -1;
+            for (var i = 0; i < widths.Length; i++)
+                if (wanted[i].Kind == WidthKind.Share && low[i] > must[i] && (longest < 0 || low[i] > low[longest])) longest = i;
+            if (longest < 0) break;
+            lows += must[longest] - low[longest];
+            low[longest] = must[longest];
+        }
         // A share smaller or larger than it may be takes what it may, and the others divide what is left. When both happen, those go first that together change
         // more, because what they take or leave can bring the others back to where they may be.
         var settled = new bool[widths.Length];
         for (var again = shares > 0; again;)
         {
             double change = 0, left = rest, parts = shares;
-            for (var i = 0; i < widths.Length; i++) if (Open(i, wanted)) change += wanted[i].Nearest(Part(i, wanted)) - Part(i, wanted);
+            for (var i = 0; i < widths.Length; i++) if (Open(i, wanted)) change += Nearest(i, wanted) - Part(i, wanted);
             again = false;
             for (var i = 0; i < widths.Length; i++)
             {
-                if (!Open(i, wanted) || Part(i, wanted) is var part && wanted[i].Nearest(part) is var nearest && (change >= 0 ? nearest <= part : nearest >= part)) continue;
+                if (!Open(i, wanted) || Part(i, wanted) is var part && Nearest(i, wanted) is var nearest && (change >= 0 ? nearest <= part : nearest >= part)) continue;
                 (widths[i], settled[i], again) = (nearest, true, true);
                 (left, parts) = (left - nearest, parts - wanted[i].Value);
             }
@@ -778,6 +776,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
 
         bool Open(int i, ReadOnlySpan<Width> wanted) => wanted[i].Kind == WidthKind.Share && !settled[i];
         double Part(int i, ReadOnlySpan<Width> wanted) => rest * wanted[i].Value / shares;
+        double Nearest(int i, ReadOnlySpan<Width> wanted) => Math.Max(low[i], wanted[i].Nearest(Part(i, wanted)));
     }
 
     /// <summary>How many times wider parts become that follow their contents when there is more room than they ask for. Those that may not leave it to the others.</summary>

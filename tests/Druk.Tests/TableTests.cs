@@ -207,6 +207,24 @@ public class TableTests
     }
 
     [Fact]
+    public void A_share_makes_room_for_an_amount_while_the_others_can_give_some()
+    {
+        const string Amount = "1\u00A0234\u00A0567,89\u00A0zł";
+        foreach (var share in new[] { Width.Share(), Width.Share(0.001) })
+        {
+            Block words = new Paragraph("a description that may be divided wherever it has a space"), amount = new Paragraph(Amount);
+            foreach (var block in new Block[] { new Table(Width.Share(8), share) { Rows = [new(new Cell(words), new Cell(amount))] }, new Row(new RowItem(words, Width.Share(8)), new RowItem(amount, share)) })
+                Assert.Contains(Amount, (Document(block) with { Page = new() { Width = 200, Height = 400, Margins = 0 } }).Read().Text(1).Select(piece => piece.Text));
+        }
+
+        static double[] Widths(double[] shares, double[] words) => Layout.Builder.Widths([.. shares.Select(share => Width.Share(share))], 300, i => new(5, words[i], 1000));
+        Assert.Equal([200, 100], Widths([2, 1], [40, 80])); // what fits keeps its proportions
+        Assert.Equal([220, 80], Widths([8, 1], [40, 80]));
+        Assert.Equal([180, 60, 60], Widths([8, 1, 1], [250, 60, 60])); // there is no room for all, so the longest word is cut
+        Assert.Equal([5, 295], Widths([1, 1000], [900, 295]));
+    }
+
+    [Fact]
     public void Columns_are_never_narrower_than_they_were_asked_to_be()
     {
         double[] Edges(params Width[] widths) => [.. (Document(new Table([.. widths.Select(width => new TableColumn(width))]) { Padding = 0, Rows = [new([.. widths.Select((_, i) => (Cell)$"{i}")])] })
@@ -318,7 +336,7 @@ public class TableTests
                 PdfResult Print(Block block) => (Document(block) with { Page = new() { Width = width, Height = 14_000, Margins = 0 } }).ToPdf();
                 if (Print(few) is not PdfResult.Done) continue;
                 printed++;
-                Assert.False(Print(many) is PdfResult.Rejected refused, $"{seed} at {width}");
+                Assert.False(Print(many) is PdfResult.Rejected, $"{seed} at {width}: {Print(many)}");
             }
         }
         Assert.InRange(printed, 1000, 10_000);

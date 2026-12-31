@@ -47,7 +47,7 @@ public abstract record KsefResult
         /// The link of KOD I, under which KSeF shows whether it has this invoice, or null for a receipt: the NIP of the seller, the day of issue and <see cref="Hash"/>.
         /// </summary>
         /// <param name="environment">Which KSeF the invoice was sent to.</param>
-        public string? InvoiceLink(KsefEnvironment environment = KsefEnvironment.Production) =>
+        public string? InvoiceLink(KsefSystem environment = KsefSystem.Production) =>
             Invoice is null ? null : FormattableString.Invariant($"https://{KsefLook.Host(environment)}/invoice/{Invoice.Seller.Nip}/{Invoice.Issued:dd-MM-yyyy}/{Hash}");
 
         /// <summary>

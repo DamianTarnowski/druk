@@ -45,7 +45,7 @@ switch (document.ToPdf())
 | [`page.Header()`, `page.Footer()`](https://www.questpdf.com/api-reference/page/slots.html), `ShowOnce`, `SkipOnce` | `Header`, `Footer`, `FirstHeader`, `FirstFooter` |
 | `page.Background()`, `page.Foreground()` | `Background` and `FirstBackground` of a `PageSetup`; `Watermark` for a word, also over the text |
 | `Column`, `Spacing` | `Column`, `Gap`; the body itself is one |
-| `Row`, `RelativeItem(2)`, `ConstantItem(80)`, `AutoItem()` | `Row`, `new RowItem(block, Width.Share(2))`, `80`, `Width.Auto`, also with bounds: `Width.Auto.AtMost(200)` |
+| `Row`, `RelativeItem(2)`, `ConstantItem(80)`, `AutoItem()` | `Row`, `new RowItem(block, Width.Share(2))`, `80`, `Width.Auto`, also with bounds: `Width.Auto.AtMost(200)`. A share is wider than its part when a word in it needs that and the others have room |
 | `Background`, `Border` of an item of a `Row`, as high as the row | a `Frame` in a `Row` with `Align = VerticalAlign.Stretch`. Without it each frame ends where its text does |
 | `Padding`, `Background`, `Border`, `CornerRadius` | `Frame` around a block. A table has its own `Padding` and lines, and rows and cells may have another |
 | `AlignRight()`, `AlignCenter()`, `Justify()` | `Align = Align.Right`, `Align.Centre`, `Align.Justify` |

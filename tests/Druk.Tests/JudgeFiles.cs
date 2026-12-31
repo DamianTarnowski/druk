@@ -181,7 +181,7 @@ public class JudgeFiles
             var done = Assert.IsType<KsefResult.Done>(KsefFile.Read(one.Xml));
             var look = new KsefLook
             {
-                Language = one.Number % 5 == 4 ? KsefLanguage.PolishAndEnglish : KsefLanguage.Polish, Environment = (KsefEnvironment)(one.Number % 3), AttachXml = true,
+                Language = one.Number % 5 == 4 ? KsefLanguage.PolishAndEnglish : KsefLanguage.Polish, Environment = (KsefSystem)(one.Number % 3), AttachXml = true,
                 KsefNumber = one.Number % 3 == 1 ? null : "5265877635-20260215-0100001AF629-AF",
                 CertificateLink = one.Number % 3 == 1 ? "https://qr-demo.ksef.mf.gov.pl/certificate/Nip/5265877635/5265877635/01F20A5D352AE590/" + string.Concat(Enumerable.Repeat("UoQqP8bn3e4gVyxW_", 5 + one.Number % 2 * 17)) : null,
             };

@@ -13,7 +13,7 @@ public sealed record KsefLook
     public DateOnly? Accepted { get; init; }
 
     /// <summary>Which KSeF the links lead to.</summary>
-    public KsefEnvironment Environment { get; init; }
+    public KsefSystem Environment { get; init; }
 
     /// <summary>
     /// The link of KOD II for an invoice issued offline, which proves who issued it. Your program makes it, because it is signed with the key of a KSeF certificate.
@@ -39,11 +39,11 @@ public sealed record KsefLook
     /// <summary>Puts the XML itself into the document as an attached file. It then has to be written as plain PDF or as PDF/A-3.</summary>
     public bool AttachXml { get; init; }
 
-    internal static string Host(KsefEnvironment environment) => environment switch { KsefEnvironment.Demo => "qr-demo.ksef.mf.gov.pl", KsefEnvironment.Test => "qr-test.ksef.mf.gov.pl", _ => "qr.ksef.mf.gov.pl" };
+    internal static string Host(KsefSystem environment) => environment switch { KsefSystem.Demo => "qr-demo.ksef.mf.gov.pl", KsefSystem.Test => "qr-test.ksef.mf.gov.pl", _ => "qr.ksef.mf.gov.pl" };
 }
 
 /// <summary>One of the three systems that the ministry runs.</summary>
-public enum KsefEnvironment
+public enum KsefSystem
 {
     /// <summary>The real one.</summary>
     Production,
