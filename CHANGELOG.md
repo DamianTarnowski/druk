@@ -9,10 +9,15 @@ For rows, tables and text:
 - `TableRow.Padding` and `Cell.Padding`: other room than in the rest of the table, for a taller header, a total that breathes or a picture that fills its cell.
 - A paragraph with `MaxLines = 1` asks for no more room than its first word and the ellipsis need, so a long subject no longer pushes a short name beside it onto three lines. When the first word that does not fit is so long that half of the line would stay empty, such as an address, it is cut inside.
 - `Paragraph.StyleName` names the style of a paragraph for Word files.
+- One `Text`, `PageNumber` or other inline works where a block, a cell or a part of a row is wanted, just as a string does.
+- `Document.Origin` and `AISystem` say in the file, in the words of IPTC, that an AI wrote it or had a part in it. Nothing is printed unless you ask for it.
+- `Markdown.ReadInline` reads the words of a heading or a cell, and `MarkdownLook.Note` says what stands for `[^name]` when the text has no such note.
+- `Shares.OnlyAmounts` leaves the percentages out, for amounts that are percentages themselves.
 
 Three new packages:
 
 - `Druk.Ksef` reads structured invoices of KSeF, the Polish national system, FA(3) and FA(2), and the official receipt (UPO), and sets everything in them as a document, with the QR codes that KSeF asks for, in Polish, English or both. What it cannot show is listed in `Unshown`.
+- `Druk.AI` makes a document of the answer of a language model. The model says as JSON what stands there, by a schema that the strict modes of OpenAI, Anthropic and Google all take, and Druk decides how it looks and adds up the columns. Mistakes come back as sentences written for the model, each with its place in the JSON. `ToMarkdown()` writes any document as text, and `WithMarkdown()` puts that text into the PDF. The package calls no model.
 
 For language models that write C#:
 

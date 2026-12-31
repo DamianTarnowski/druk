@@ -116,6 +116,7 @@ It does not turn HTML into PDF or make forms. Text that runs from right to left 
 - **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk in 9000 tokens, with tested recipes and all types.
 - **A model that writes documents** in your program answers with JSON by the schema of `Druk.AI`, or with Markdown for `Druk.Markdown`. It says what stands in the document. Druk adds up the columns, writes numbers and dates as the language has them and decides how it looks. What cannot be printed comes back as sentences that the model understands, each with its place.
 - **An assistant**, such as Claude, makes PDF and Word files by itself through the MCP server in `Druk.Tool`, and sees small pictures of the pages to check its work.
+- **A model that reads documents** gets them as text: `ToMarkdown()` of `Druk.AI` writes any document of Druk as Markdown, and `WithMarkdown()` puts that text into the PDF beside the pages.
 - **What an AI wrote can say so.** `Document.Origin` puts the mark for machines into the metadata, and one option prints a line for people.
 
 ```csharp
