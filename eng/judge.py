@@ -1041,54 +1041,71 @@ def pages(file):
 
 
 def painted(file):
-    """Pages as PNG against the PDF of the same document drawn by PDFium, and the first of them, as large as programs show it, against Poppler's drawing as well."""
+    """Pages as PNG against the PDF of the same document drawn by PDFium and, where the two differ, by Poppler. The first one is there as large as programs show it, too."""
     import ctypes
 
     import pypdfium2
-    from PIL import Image
+    from PIL import Image, ImageChops
 
-    def by_pdfium(page, size):
+    pdf = pypdfium2.PdfDocument(file)
+
+    def by_pdfium(number, size):
         bitmap = pypdfium2.raw.FPDFBitmap_Create(*size, 0)
         pypdfium2.raw.FPDFBitmap_FillRect(bitmap, 0, 0, *size, 0xFFFFFFFF)
+        page = pdf[number - 1]
         pypdfium2.raw.FPDF_RenderPageBitmap(bitmap, page, 0, 0, *size, 0, 0)
         row = pypdfium2.raw.FPDFBitmap_GetStride(bitmap)
         image = Image.frombuffer("RGB", size, ctypes.string_at(pypdfium2.raw.FPDFBitmap_GetBuffer(bitmap), row * size[1]), "raw", "BGRX", row, 1)
         pypdfium2.raw.FPDFBitmap_Destroy(bitmap)
         return image
 
+    def by_poppler(number, size):
+        with tempfile.TemporaryDirectory() as folder:
+            run("pdftoppm", "-scale-to-x", size[0], "-scale-to-y", size[1], "-singlefile", "-f", number, "-l", number, file, Path(folder) / "page")
+            return opened(Path(folder) / "page.ppm")
+
     def opened(path):
-        with Image.open(path) as image:
-            image.verify()  # the sums of its parts
+        if path.suffix == ".png":
+            with Image.open(path) as image:
+                image.verify()  # the sums of its parts
         with Image.open(path) as image:
             return image.convert("RGB")
 
+    def far(drawn, wanted):
+        """How far a place in one is from the same in the other. An edge half a pixel off makes little of it, and a letter that is missing or a line that is 1 pt lower all there is."""
+        return np.asarray(ImageChops.difference(*(image.reduce(2) for image in (drawn, wanted)))).max(-1)
+
     problems, worst = [], (0, 0, "")
-    pdf = pypdfium2.PdfDocument(file)
     drawings = sorted((one for one in file.parent.glob(glob.escape(file.stem) + ".*.png") if one.stem.rsplit(".", 1)[1].isdigit()), key=lambda one: int(one.stem.rsplit(".", 1)[1]))
     if not drawings or len(drawings) < min(12, len(pdf)):
         problems.append(f"images: {file.name}: {len(drawings)} pages of {len(pdf)}")
     for one in drawings:
-        drawn = opened(one)
-        wanted = by_pdfium(pdf[int(one.stem.rsplit(".", 1)[1]) - 1], drawn.size)
+        drawn, number, most_off = opened(one), int(one.stem.rsplit(".", 1)[1]), 0
+        wanted = by_pdfium(number, drawn.size)
         if one.name.startswith("picture-"):
             part, most = difference(np.asarray(drawn).astype(float), np.asarray(wanted).astype(float))
+        elif one.name.startswith("drawing-"):
+            (part, most), most_off = nearly(drawn, wanted, 1), 0.012
         else:
-            # Drawings are about colours. Those of other pages are compared on the small picture, and here only how dark they are, which takes a third of the time.
-            part, most = nearly(drawn, wanted, 1) if one.name.startswith("drawing-") else nearly(drawn.convert("L"), wanted.convert("L"), 1)
-            # Letters stand on whole rows of pixels in ours, so a row of dots may lie half a pixel off. One letter less is a much larger difference in a much smaller place.
-            part = part if part > 0.0003 or most > 135 else 0
+            # PDFium takes the widths of letters for whole numbers, so in a long line it ends up to a pixel away, and Poppler puts letters on whole rows in its own way.
+            off = far(drawn, wanted)
+            if (off > 205).sum() > 3:
+                off = np.minimum(off, far(drawn, by_poppler(number, drawn.size)))
+            part, most, most_off = (off > 205).mean(), off.max(), 3 / off.size
         worst = max(worst, (part, most, one.name))
-        if part > (0.012 if one.name.startswith("drawing-") else 0):
-            problems.append(f"images: {one.name}: differs in {part:.3%}, at most by {most:.0f}")
+        if part > most_off:
+            problems.append(f"images: {one.name}: differs in {part:.4%}, at most by {most:.0f}")
     small = file.with_name(file.stem + ".small.png")
-    if small.exists():
+    if small.exists():  # with its colours, but a letter may lie a pixel off
         drawn = opened(small)
-        with tempfile.TemporaryDirectory() as folder:
-            run("pdftoppm", "-scale-to-x", drawn.width, "-scale-to-y", drawn.height, "-png", "-singlefile", "-f", 1, "-l", 1, file, Path(folder) / "page")
-            poppler = opened(Path(folder) / "page.png")
-        parts = [(part if part > 0.0003 or most > 135 else 0, most) for part, most in (nearly(drawn, wanted, 1, 1) for wanted in (by_pdfium(pdf[0], drawn.size), poppler))]
-        if min(parts)[0] > (0.012 if small.name.startswith("drawing-") else 0):
-            problems.append(f"images: {small.name}: " + ", ".join(f"{who} differs in {part:.2%}, at most by {most:.0f}" for who, (part, most) in zip(("PDFium", "Poppler"), parts)))
+        answers = []
+        for who, draw in (("PDFium", by_pdfium), ("Poppler", by_poppler)):
+            part, most = nearly(drawn, draw(1, drawn.size), 1, 1)
+            if part <= 0.0003 and most <= 135:
+                break
+            answers.append(f"{who} differs in {part:.3%}, at most by {most:.0f}")
+        else:
+            problems.append(f"images: {small.name}: {', '.join(answers)}")
     return problems, worst, len(drawings)
 
 
