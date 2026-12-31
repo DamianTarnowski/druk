@@ -25,6 +25,17 @@ with Reserved Font Name Liberation.
 They are licensed under the SIL Open Font License, Version 1.1, which is in
 src/Druk.Fonts.Liberation/Fonts/OFL.txt and in the package as OFL.txt.
 
+Noto Color Emoji
+----------------
+src/Druk.Fonts.Emoji contains Noto Color Emoji 2.055 without the table SVG, which
+holds the same pictures once more, and without the names of glyphs.
+
+Copyright 2021 Google Inc. All Rights Reserved.
+
+It is licensed under the SIL Open Font License, Version 1.1, which is in
+src/Druk.Fonts.Emoji/Fonts/OFL.txt and in the package as OFL.txt. In the package
+Druk.Tool the file is called OFL-emoji.txt.
+
 Hyphenation patterns
 --------------------
 src/Druk.Hyphenation/Patterns contains patterns made from files of the hyph-utf8

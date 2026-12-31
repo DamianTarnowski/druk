@@ -2,6 +2,7 @@
   <Project Path="src/Druk/Druk.csproj" />
   <Project Path="src/Druk.Charts/Druk.Charts.csproj" />
   <Project Path="src/Druk.Docx/Druk.Docx.csproj" />
+  <Project Path="src/Druk.Fonts.Emoji/Druk.Fonts.Emoji.csproj" />
   <Project Path="src/Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
   <Project Path="src/Druk.Hyphenation/Druk.Hyphenation.csproj" />
   <Project Path="src/Druk.Markdown/Druk.Markdown.csproj" />

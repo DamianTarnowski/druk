@@ -16,16 +16,17 @@ WANTED = {
     "Druk.Hyphenation": COMMON | {"LICENSES.txt"} | {f"lib/net10.0/Druk.Hyphenation.{kind}" for kind in ("dll", "xml")},
     "Druk.Docx": COMMON | {f"lib/{net}/Druk.Docx.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Signing": COMMON | {f"lib/{net}/Druk.Signing.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Fonts.Emoji": COMMON | {"OFL.txt"} | {f"lib/net10.0/Druk.Fonts.Emoji.{kind}" for kind in ("dll", "xml")},
     "Druk.Fonts.Liberation": COMMON | {"OFL.txt"} | {f"lib/net10.0/Druk.Fonts.Liberation.{kind}" for kind in ("dll", "xml")},
     "Druk.Pages": COMMON | {f"lib/{net}/Druk.Pages.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Markdown": COMMON | {f"lib/{net}/Druk.Markdown.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Charts": COMMON | {f"lib/{net}/Druk.Charts.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
-    "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
-                 | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
+    "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "OFL-emoji.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
+                 | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Emoji", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
 }
 EXACTLY = {"Druk.Docx", "Druk.Pages", "Druk.Signing"}  # they use parts of Druk that are not public, so no other version will do
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt",
-        "LICENSES.txt": "src/Druk.Hyphenation/Patterns/LICENSES.txt"}
+        "OFL-emoji.txt": "src/Druk.Fonts.Emoji/Fonts/OFL.txt", "LICENSES.txt": "src/Druk.Hyphenation/Patterns/LICENSES.txt"}
 
 
 def lines(data):
@@ -41,7 +42,8 @@ def check(folder, name):
         files = {file for file in package.namelist() if not file.endswith((".nuspec", ".rels", ".psmdcp", "[Content_Types].xml"))}
         if files != WANTED[name]:
             problems.append(f"missing {sorted(WANTED[name] - files)}, not expected {sorted(files - WANTED[name])}")
-        problems += [f"{file} is not the one in the repository" for file in files & SAME.keys() if lines(package.read(file)) != lines((ROOT / SAME[file]).read_bytes())]
+        same = SAME | ({"OFL.txt": SAME["OFL-emoji.txt"]} if name == "Druk.Fonts.Emoji" else {})
+        problems += [f"{file} is not the one in the repository" for file in files & same.keys() if lines(package.read(file)) != lines((ROOT / same[file]).read_bytes())]
         about = package.read(f"{name}.nuspec").decode("utf-8-sig")
         version = re.search(r"<version>(.*?)</version>", about)[1]
         commit = re.search(r'<repository type="git" url="https://github.com/[^"]+"[^>]* commit="([0-9a-f]{40})"', about)

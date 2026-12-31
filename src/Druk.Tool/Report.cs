@@ -100,7 +100,7 @@ internal sealed class Report
         }
     }
 
-    /// <summary>What is printed for characters that no font has. Models like pictures of ticks and rockets, and a small square looks better than a question mark.</summary>
+    /// <summary>What is printed for characters that no font has. A small square looks better than a question mark.</summary>
     private static char Mark(Document document) => ReferenceEquals(document.Font, Liberation.Sans) || ReferenceEquals(document.Font, Liberation.Serif) ? '▪' : '?';
 
     private void Missing(IReadOnlyList<Rune> replaced)
@@ -147,7 +147,7 @@ internal sealed class Report
         return new()
         {
             Font = font,
-            Fallback = Said("fallback") is { } fallback ? [new(Font(fallback))] : [],
+            Fallback = Said("fallback") is { } fallback ? [new(Font(fallback)), Noto.Emoji] : [Noto.Emoji],
             Title = title,
             Author = Said("author"),
             Language = _language,
