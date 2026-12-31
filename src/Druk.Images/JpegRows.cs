@@ -320,7 +320,7 @@ internal sealed class JpegRows : PictureRows
                             for (var across = 0; across < part.Across; across++) Block(ref bits, part, x * part.Across + across, y * part.Down + down, block, ref run);
                 if (!bits.Ended) continue;
                 if (_restart == 0) return;
-                _effort.Add(10 * blocks); // work that no byte of the file pays for, and a file can ask for it again and again
+                _effort.Add(30 * blocks); // work that no byte of the file pays for, and a file can ask for it again and again
             }
         }
 

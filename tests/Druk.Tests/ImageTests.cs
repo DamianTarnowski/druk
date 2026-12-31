@@ -342,7 +342,8 @@ public class ImageTests
         var watch = Stopwatch.StartNew();
         foreach (var block in new Block[] { shapes, new Drawing(600, 600, group) })
         {
-            var result = Document(block).ToImages(new() { Width = 2000 });
+            // Few pages, so that the time is that of the paint and not of the layout, which may take as long as the most pages do.
+            var result = Document(block).ToImages(new() { Width = 2000, MaxPages = 100 });
             Assert.True(result is ImageResult.Rejected { Reason: PdfRejection.TooMuchWork or PdfRejection.TooLarge }, result.ToString());
         }
         // A photo that says it is as large as Druk takes any, in a file of a few hundred bytes.
@@ -360,7 +361,7 @@ public class ImageTests
         }
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(allocated < 200_000_000, $"{allocated:N0} bytes");
-        Assert.True(watch.Elapsed < Patience(60), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < Patience(20), $"took {watch.Elapsed}");
     }
 
     [Fact]
@@ -378,7 +379,7 @@ public class ImageTests
         byte[] many = [.. file.AsSpan(0, at), 0xFF, 0xDD, 0, 4, 0xFF, 0xFF, .. Enumerable.Repeat((byte[])[.. scan, 0], 5000).SelectMany(one => one), 0xFF, 0xD9];
         var watch = Stopwatch.StartNew();
         Document(new Image(Picture.Load(many)) { Width = 200 }).ToImages(new() { Width = 200 });
-        Assert.True(watch.Elapsed < Patience(15), $"took {watch.Elapsed}");
+        Assert.True(watch.Elapsed < Patience(20), $"took {watch.Elapsed}");
     }
 
     [Fact]
