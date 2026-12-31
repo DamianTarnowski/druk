@@ -14,36 +14,42 @@ internal sealed record Piece(string File, string? Pages = null, int Turn = 0, st
 /// <summary>Makes files of the pages of others, and says what is in a file.</summary>
 internal static class Joining
 {
+    public const long MostBytes = 512L * 1024 * 1024; // of all files of one command
+
     public static Outcome Join(Files files, IReadOnlyList<Piece> pieces, string output, IReadOnlyDictionary<string, string> settings, bool replace)
     {
         if (pieces.Count == 0) return new(false, "There are no files to take pages from.");
         if (!output.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return new(false, $"The name of the new file must end with .pdf, and '{output}' does not.");
+        if (files.Refuses(output, replace) is { } refusal) return new(false, refusal);
         var all = new List<PdfPage>();
+        var losses = new List<string>();
+        long read = 0;
         var opened = new Dictionary<(string, string?), PdfPages>();
         string problem;
         foreach (var piece in pieces)
         {
-            if (!opened.TryGetValue((piece.File, piece.Password), out var pages))
+            var key = (files.Key(piece.File), piece.Password);
+            if (!opened.TryGetValue(key, out var pages))
             {
-                if (Open(files, piece.File, piece.Password, out problem) is not { } read) return new(false, problem);
-                opened[(piece.File, piece.Password)] = pages = read;
+                if (Open(files, piece.File, piece.Password, losses, out problem, size => (read += size) <= MostBytes) is not { } found) return new(false, problem);
+                opened[key] = pages = found;
             }
-            if (piece.Turn % 90 != 0) return new(false, $"Pages are turned by 90, 180 or 270 degrees, not by {piece.Turn}.");
-            if (Pick(piece.Pages, pages.Count) is not { } picked) return new(false, $"'{piece.Pages}' does not say which pages of '{piece.File}' are wanted. It has {pages.Count}, and they are written as in 1-3,7,9-.");
+            if (piece.Turn % 90 != 0 || Math.Abs(piece.Turn) > 270) return new(false, $"Pages are turned by 90, 180 or 270 degrees, not by {piece.Turn}.");
+            if (Pick(piece.Pages, pages.Count) is not { } picked) return new(false, $"'{piece.Pages}' does not say which pages of '{piece.File}' are wanted. It has {pages.Count}, and they are written as in 1-3,7,9-. One file may give up to 100,000.");
             foreach (var index in picked) all.Add(piece.Turn == 0 ? pages[index] : pages[index].Turned(piece.Turn));
             if (all.Count > 100_000) return new(false, "That would be more than 100,000 pages.");
         }
         PdfPages made = [.. all];
         PdfPages? over = null, under = null;
-        if (settings.TryGetValue("stamp", out var stamp) && (over = Open(files, stamp, null, out problem)) is null) return new(false, problem);
-        if (settings.TryGetValue("letterhead", out var paper) && (under = Open(files, paper, null, out problem)) is null) return new(false, problem);
+        if (settings.TryGetValue("stamp", out var stamp) && (over = Open(files, stamp, null, losses, out problem)) is null) return new(false, problem);
+        if (settings.TryGetValue("letterhead", out var paper) && (under = Open(files, paper, null, losses, out problem)) is null) return new(false, problem);
         if (over is not null || under is not null) made = made.With(over, under);
         switch (made.ToPdf(new() { Title = settings.GetValueOrDefault("title") }))
         {
             case PagesResult.Done done:
                 if (files.Write(output, done.Bytes, replace) is { } wrong) return new(false, wrong);
                 var said = new StringBuilder().Append(CultureInfo.InvariantCulture, $"{output}: {Count(done.Pages)}, {done.Bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes.");
-                foreach (var loss in done.Lost) said.Append("\n- ").Append(About(loss));
+                foreach (var loss in losses.Concat(done.Lost.Select(About))) said.Append("\n- ").Append(loss);
                 return new(true, said.ToString());
             case PagesResult.Rejected rejected: return new(false, rejected.Message);
             default: return new(false, "The file cannot be written.");
@@ -72,19 +78,32 @@ internal static class Joining
                     from = i;
                 }
                 if (opened.Encrypted) said.Append("\n- It is locked with a password, perhaps an empty one.");
-                if (opened.Restricted) said.Append("\n- Its author asked those without the password of the owner not to change it or take it apart.");
-                if (opened.Repaired) said.Append("\n- It is damaged. What could be found is there, but something may be missing.");
+                if (opened.Restricted) said.Append("\n- ").Append(Asked);
+                if (opened.Repaired) said.Append("\n- ").Append(Damaged);
                 return new(true, said.ToString());
             case OpenResult.Rejected rejected: return new(false, $"'{name}' cannot be opened: {rejected.Message}");
             default: return new(false, $"'{name}' cannot be opened.");
         }
     }
 
-    public static PdfPages? Open(Files files, string name, string? password, out string problem)
+    private const string Asked = "Its author asked those without the password of the owner not to change it or take it apart.", Damaged = "It is damaged. What could be found is there, but something may be missing.";
+
+    /// <summary>Opens a file, and adds what should be known about it.</summary>
+    public static PdfPages? Open(Files files, string name, string? password, List<string> losses, out string problem, Func<long, bool>? fits = null)
     {
         if (files.Read(name, out problem) is not { } bytes) return null;
+        if (fits?.Invoke(bytes.Length) == false)
+        {
+            problem = "The files take more than 512 MB together.";
+            return null;
+        }
         var result = PdfPages.Open(bytes, new() { Password = password });
-        if (result is OpenResult.Opened opened) return opened.Pages;
+        if (result is OpenResult.Opened opened)
+        {
+            if (opened.Repaired) losses.Add($"'{name}': {Damaged}");
+            if (opened.Restricted) losses.Add($"'{name}': {Asked}");
+            return opened.Pages;
+        }
         problem = $"'{name}' cannot be opened: {(result as OpenResult.Rejected)?.Message}";
         return null;
     }
@@ -96,7 +115,7 @@ internal static class Joining
         var picked = new List<int>();
         foreach (var part in pages.Split(','))
         {
-            var ends = part.Trim().Split('-');
+            var ends = part.Split('-', StringSplitOptions.TrimEntries);
             if (ends.Length > 2 || Number(ends[0], 1) is not { } first || (ends.Length == 1 ? first : Number(ends[1], count)) is not { } last || ends is [""] or ["", ""]) return null;
             if (picked.Count + Math.Abs(last - first) >= 100_000) return null;
             for (var page = first; ; page += Math.Sign(last - first))

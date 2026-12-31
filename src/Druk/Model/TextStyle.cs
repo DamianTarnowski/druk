@@ -13,6 +13,25 @@ public sealed record FontFamily(Font Regular)
     /// <summary>The bold italic font.</summary>
     public Font? BoldItalic { get; init; }
 
+    /// <summary>
+    /// The four fonts of a typeface out of one variable font, or of two where the italic is a file of its own. Every call makes them anew, which takes some time; keep
+    /// what it gives. For other weights or widths make the fonts with <see cref="Font.At"/>.
+    /// </summary>
+    /// <param name="upright">The variable font.</param>
+    /// <param name="italic">The variable font of the italic. Without it the family has none.</param>
+    /// <exception cref="ArgumentException">A font has no axis of weight, or it does not reach 400 and 700.</exception>
+    /// <exception cref="InvalidDataException">What a font says about its axes is damaged.</exception>
+    public static FontFamily Of(Font upright, Font? italic = null)
+    {
+        ArgumentNullException.ThrowIfNull(upright);
+        return new(upright.At(("wght", 400)))
+        {
+            Bold = upright.At(("wght", 700)),
+            Italic = italic?.At(("wght", 400)),
+            BoldItalic = italic?.At(("wght", 700)),
+        };
+    }
+
     internal Font? Pick(bool bold, bool italic) => (bold, italic) switch
     {
         (false, false) => Regular,

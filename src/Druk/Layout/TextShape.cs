@@ -586,7 +586,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     continue;
                 }
                 if (!words.IsEmpty && words[here] && !unbroken && glyphs.Count > 0 && glyphs[^1].Kind == GlyphKind.Visible) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.SoftHyphen, 0, 0, Seam: true));
-                if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF) continue; // say nothing in the scripts Druk sets
+                if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF or (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF)) continue; // say nothing in the scripts Druk sets, or ask for another shape of the character before
                 var holds = held[here] || unbroken;
                 var (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD, features);
                 if (ligatures && kind == GlyphKind.Visible && slot != 0 && font.Ligature(Together(text.AsSpan(here - offset), words.IsEmpty ? default : words[here..]), features) is var (joined, count)) (slot, skip) = (joined, count - 1);

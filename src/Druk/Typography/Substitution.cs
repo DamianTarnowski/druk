@@ -14,9 +14,15 @@ internal sealed class Substitution
     private readonly List<Dictionary<ushort, List<(ushort[] After, ushort Glyph)>>> _ligatures = []; // of every lookup in their order, by the first letter
     private int _steps;
 
-    public Substitution(FontTable gsub)
+    /// <param name="gsub">The table.</param>
+    /// <param name="at">Which of the fonts of a variable font it is.</param>
+    public Substitution(FontTable gsub, Variation? at = null) : this(gsub, at, Tags) { }
+
+    private Substitution(FontTable gsub, Variation? at, uint[] tags)
     {
         if (gsub.Length < 10) return;
+        var others = at?.Features(gsub) ?? [];
+        if (tags != Tags && others.Count == 0) return;
         var scripts = gsub.From(gsub.U16(4));
         for (var i = 0; i < scripts.U16(0); i++)
         {
@@ -29,10 +35,11 @@ internal sealed class Substitution
             for (var j = 0; j < language.U16(4); j++)
             {
                 Step();
-                var record = 2 + 6 * language.U16(6 + 2 * j);
-                var which = Array.IndexOf(Tags, features.U32(record));
+                var number = language.U16(6 + 2 * j);
+                var record = 2 + 6 * number;
+                var which = Array.IndexOf(tags, features.U32(record));
                 if (which < 0) continue;
-                var feature = features.From(features.U16(record + 4));
+                var feature = others.TryGetValue(number, out var other) ? other : features.From(features.U16(record + 4));
                 for (var k = 0; k < feature.U16(2); k++)
                 {
                     Step();
@@ -41,6 +48,23 @@ internal sealed class Substitution
             }
         }
         foreach (var index in _lookups.SelectMany(lookups => lookups).Distinct().Order()) Read(gsub, index);
+    }
+
+    /// <summary>
+    /// Glyphs that others stand for without being asked, because a variable font draws some letters otherwise when they are heavy or narrow, such as a dollar sign
+    /// whose line would fill it. Null when there are none.
+    /// </summary>
+    public static Dictionary<ushort, ushort>? Always(FontTable gsub, Variation at)
+    {
+        var all = new Substitution(gsub, at, [0, 0x7276726E, 0x72636C74]); // rvrn and rclt, after the place of the ligatures
+        var always = new Dictionary<ushort, ushort>();
+        foreach (var lookup in all._lookups.SelectMany(lookups => lookups).Distinct().Order())
+        {
+            if (!all._singles.TryGetValue(lookup, out var found)) continue;
+            foreach (var (from, to) in always) if (found.TryGetValue(to, out var next)) always[from] = next;
+            foreach (var (from, to) in found) always.TryAdd(from, to);
+        }
+        return always.Count > 0 ? always : null;
     }
 
     /// <summary>Whether the font has any shapes for one feature.</summary>

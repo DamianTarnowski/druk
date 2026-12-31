@@ -35,13 +35,20 @@ internal sealed class Server(Files files, string folder, string version)
                 if (end < 0) break;
                 rest = rest[(end + 1)..];
                 var answer = tooLong ? Wrong(null, -32600, "The message is too long.") : line.ToString().Trim() is { Length: > 0 } message ? Answer(message) : null;
+                if (line.Capacity > 1 << 20) line = new();
                 line.Clear();
                 tooLong = false;
-                if (answer is null) continue;
-                output.Write(answer);
-                output.WriteByte((byte)'\n');
-                output.Flush();
+                Send(answer);
             }
+        if (!tooLong && line.ToString().Trim() is { Length: > 0 } last) Send(Answer(last)); // without an end of the line
+
+        void Send(byte[]? answer)
+        {
+            if (answer is null) return;
+            output.Write(answer);
+            output.WriteByte((byte)'\n');
+            output.Flush();
+        }
     }
 
     /// <summary>The answer to a message, or null when it wants none.</summary>
@@ -62,7 +69,7 @@ internal sealed class Server(Files files, string folder, string version)
             if (root.ValueKind != JsonValueKind.Object) return Wrong(null, -32600, "The message is not a request.");
             JsonElement? id = root.TryGetProperty("id", out var number) && number.ValueKind is JsonValueKind.String or JsonValueKind.Number ? number : null;
             if (!root.TryGetProperty("method", out var said) || said.ValueKind != JsonValueKind.String) return root.TryGetProperty("result", out _) || root.TryGetProperty("error", out _) ? null : Wrong(id, -32600, "The message has no method.");
-            if (id is null) return null; // it only tells something
+            if (id is null) return number.ValueKind == JsonValueKind.Undefined ? null : Wrong(null, -32600, "The id of a request is a text or a number."); // without one it only tells something
             var parameters = root.TryGetProperty("params", out var given) && given.ValueKind == JsonValueKind.Object ? given : default;
             try
             {
@@ -92,6 +99,7 @@ internal sealed class Server(Files files, string folder, string version)
         }
         var meta = parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("_meta", out var about) && about.ValueKind == JsonValueKind.Object ? about : default;
         var spoken = Text(meta, Meta + "protocolVersion");
+        if (method == "ping" && spoken is null) return Right(id, false, _ => { });
         if (spoken is null && !_greeted) return Wrong(id, -32602, $"The request has no _meta with {Meta}protocolVersion, and there was no initialize before it.");
         if (spoken is not null && spoken != Newest)
             return Wrong(id, -32022, "Unsupported protocol version", json =>
@@ -105,10 +113,9 @@ internal sealed class Server(Files files, string folder, string version)
                 json.WriteEndObject();
             });
         var isNew = spoken is not null;
-        if (isNew && !meta.TryGetProperty(Meta + "clientCapabilities", out _)) return Wrong(id, -32602, $"The request has no _meta with {Meta}clientCapabilities.");
+        if (isNew && (!meta.TryGetProperty(Meta + "clientCapabilities", out var able) || able.ValueKind != JsonValueKind.Object)) return Wrong(id, -32602, $"The request has no _meta with {Meta}clientCapabilities.");
         switch (method)
         {
-            case "ping" when !isNew: return Right(id, false, _ => { });
             case "server/discover" when isNew:
                 return Right(id, true, json =>
                 {
@@ -118,7 +125,7 @@ internal sealed class Server(Files files, string folder, string version)
                     json.WriteEndArray();
                     Capabilities(json);
                     json.WriteString("instructions", Instructions);
-                    Fresh(json);
+                    Fresh(json, "private"); // it names the folder
                 });
             case "tools/list":
                 return Right(id, isNew, json =>
@@ -126,7 +133,7 @@ internal sealed class Server(Files files, string folder, string version)
                     json.WriteStartArray("tools");
                     foreach (var tool in Tools.All) tool.Write(json);
                     json.WriteEndArray();
-                    if (isNew) Fresh(json);
+                    if (isNew) Fresh(json, "public");
                 });
             case "tools/call":
                 var name = Text(parameters, "name");
@@ -158,10 +165,10 @@ internal sealed class Server(Files files, string folder, string version)
     }
 
     /// <summary>For how long an answer stays true. What this server can do never changes while it runs.</summary>
-    private static void Fresh(Utf8JsonWriter json)
+    private static void Fresh(Utf8JsonWriter json, string scope)
     {
         json.WriteNumber("ttlMs", 3_600_000);
-        json.WriteString("cacheScope", "public");
+        json.WriteString("cacheScope", scope);
     }
 
     private void Who(Utf8JsonWriter json)

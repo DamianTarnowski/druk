@@ -28,6 +28,21 @@ internal sealed class GlyphReader(Font font)
 
     public Step[] Outline(ushort glyph) => _known.TryGetValue(glyph, out var known) ? known : _known[glyph] = font.Compact is { } compact ? OfCompact(compact, glyph) : OfTrueType(glyph);
 
+    /// <summary>The frame around all points of a TrueType outline, and how many there are.</summary>
+    public (int[] Box, int Points) Frame(ushort glyph)
+    {
+        _dots.Clear();
+        _parts = 0;
+        double aside = 0;
+        Collect(glyph, 0, ref aside);
+        if (_dots.Count == 0) return ([0, 0, 0, 0], _parts);
+        double left = double.MaxValue, bottom = double.MaxValue, right = double.MinValue, top = double.MinValue;
+        foreach (var dot in _dots) (left, bottom, right, top) = (Math.Min(left, dot.X), Math.Min(bottom, dot.Y), Math.Max(right, dot.X), Math.Max(top, dot.Y));
+        return ([Whole(left), Whole(bottom), Whole(right), Whole(top)], _parts + _dots.Count);
+
+        static int Whole(double value) => Variation.Round(Math.Clamp(value, -1e6, 1e6));
+    }
+
     private Step[] OfTrueType(ushort glyph)
     {
         _dots.Clear();

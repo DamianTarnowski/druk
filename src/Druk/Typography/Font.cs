@@ -17,13 +17,24 @@ public sealed class Font
     private readonly Dictionary<string, FontTable> _tables;
     private readonly CompactFont? _compact; // outlines of an .otf; those of a .ttf are in the two tables above
     private readonly Kerning _kerning;
+    private readonly Dictionary<ushort, ushort>? _always; // glyphs that others stand for at this place of a variable font
     private Substitution? _shapes; // two threads may both make it, and it comes out the same
+    private readonly Variation? _at;
+    private readonly string? _family;
     private readonly bool _longOffsets, _wideMap;
     private readonly int _metrics;
 
-    private Font(byte[] data)
+    private Font(byte[] data) : this(Directory(data), null, null, null) { }
+
+    /// <param name="tables">Its tables.</param>
+    /// <param name="at">Which of the fonts of a variable font it is; null for an ordinary font and for a variable one as it was drawn.</param>
+    /// <param name="name">What it is called, when not as its tables say.</param>
+    /// <param name="family">What its family is called, when not as its tables say.</param>
+    private Font(Dictionary<string, FontTable> tables, Variation? at, string? name, string? family)
     {
-        _tables = Directory(data);
+        _tables = tables;
+        _at = at;
+        _family = family;
         var head = Table("head");
         if (head.Length < 54) throw new DamagedFontException("The font has a 'head' table that is cut short.");
         UnitsPerEm = head.U16(18);
@@ -62,9 +73,11 @@ public sealed class Font
             IsFixedPitch = post.U32(12) != 0;
             if (post.S16(10) > 0) (UnderlinePosition, UnderlineThickness) = (post.S16(8), post.S16(10));
         }
-        Name = ReadName() ?? "Font";
+        Name = name ?? ReadName() ?? "Font";
         (_cmap, _wideMap) = ReadMap();
-        _kerning = new(_tables.GetValueOrDefault("GPOS"), _tables.GetValueOrDefault("kern"));
+        _kerning = new(_tables.GetValueOrDefault("GPOS"), _tables.GetValueOrDefault("kern"), at);
+        if (_tables.TryGetValue("fvar", out var fvar)) Axes = Array.AsReadOnly(Variation.Axes(fvar, Called));
+        if (at is not null) _always = Substitution.Always(_tables.GetValueOrDefault("GSUB"), at);
         if (_compact is null)
             for (var glyph = 0; glyph < GlyphCount; glyph++) GlyphData((ushort)glyph); // every outline has to lie inside the file
     }
@@ -77,6 +90,150 @@ public sealed class Font
 
     /// <summary>Whether the font calls itself italic.</summary>
     public bool IsItalic { get; }
+
+    /// <summary>In which ways the letters of a variable font can change. Empty for an ordinary font, and for one that <see cref="At"/> gave.</summary>
+    public IReadOnlyList<FontAxis> Axes { get; } = [];
+
+    /// <summary>
+    /// One of the many fonts that a variable font holds, such as <c>font.At(("wght", 650))</c>. A variable font by itself is printed as it was drawn, which can be the
+    /// thinnest it has. Making a font takes some time, up to a second for Chinese: make it once and keep it.
+    /// </summary>
+    /// <param name="places">Names of axes and the values on them, as in <see cref="Axes"/>. The others stay as they were drawn.</param>
+    /// <exception cref="ArgumentException">The font has no such axis, or it does not go that far.</exception>
+    /// <exception cref="InvalidDataException">What the font says about its axes is damaged.</exception>
+    public Font At(params IReadOnlyList<(string Axis, double Value)> places)
+    {
+        ArgumentNullException.ThrowIfNull(places);
+        var values = Axes.Select(axis => axis.Usual).ToArray();
+        foreach (var (tag, value) in places)
+        {
+            var i = 0;
+            while (i < values.Length && Axes[i].Tag != tag) i++;
+            if (i == values.Length) throw new ArgumentException(Axes.Count == 0 ? $"{Name} is not a variable font, so it has no axis '{tag}'." : $"{Name} has no axis '{tag}'. It has: {string.Join(", ", Axes.Select(axis => axis.Tag))}.", nameof(places));
+            if (!(value >= Axes[i].Least && value <= Axes[i].Most)) throw new ArgumentOutOfRangeException(nameof(places), value, FormattableString.Invariant($"The axis '{tag}' of {Name} goes from {Axes[i].Least:0.##} to {Axes[i].Most:0.##}."));
+            values[i] = value;
+        }
+        try
+        {
+            return Made(values);
+        }
+        catch (DamagedFontException damage)
+        {
+            throw new InvalidDataException(damage.Message);
+        }
+    }
+
+    /// <summary>Draws the letters of a variable font for other places on its axes.</summary>
+    private Font Made(double[] values)
+    {
+        if (Axes.Count == 0) return this;
+        var at = Variation.At(Axes, values, _tables.GetValueOrDefault("avar"), _tables.GetValueOrDefault("GDEF"));
+        var tables = new Dictionary<string, FontTable>(_tables, StringComparer.Ordinal);
+        foreach (var used in (string[])["fvar", "gvar", "avar", "cvar", "HVAR", "MVAR", "STAT", "cvt ", "fpgm", "prep"]) tables.Remove(used); // hints are for the letters as they were
+        var (glyf, loca, hmtx) = (new ByteWriter(_glyf.Length + 1024), new ByteWriter(4 * GlyphCount + 4), new byte[4 * GlyphCount]);
+        var outlines = _tables.TryGetValue("gvar", out var gvar) && gvar.Length >= 20 ? new Variation.Outlines(at, gvar) : throw new DamagedFontException("The variable font does not say how its outlines vary.");
+        var starts = new int[GlyphCount];
+        loca.U32(0);
+        for (var glyph = 0; glyph < GlyphCount; glyph++)
+        {
+            (var advance, starts[glyph]) = outlines.Write(glyf, glyph, GlyphData((ushort)glyph), Advance((ushort)glyph), Bearing((ushort)glyph));
+            BinaryPrimitives.WriteUInt16BigEndian(hmtx.AsSpan(4 * glyph), (ushort)advance);
+            while (glyf.Length % 4 != 0) glyf.Byte(0);
+            if (glyf.Length > MostBytes) throw new DamagedFontException("The outlines of the font take over 64 MB.");
+            loca.U32((uint)glyf.Length);
+        }
+        if (glyf.Length == 0) glyf.U32(0);
+
+        var changes = at.Metrics(_tables.GetValueOrDefault("MVAR")).GroupBy(one => one.Tag).ToDictionary(group => group.Key, group => group.First().Change);
+        var (weight, slant) = (Value("wght"), Value("slnt"));
+        var head = Copy("head", 54);
+        BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(50), 1);
+        var hhea = Copy("hhea", 36);
+        BinaryPrimitives.WriteUInt16BigEndian(hhea.AsSpan(34), (ushort)GlyphCount);
+        if (tables.TryGetValue("OS/2", out var old) && old.Length >= 78)
+        {
+            var os2 = Copy("OS/2", 0);
+            foreach (var (tag, place) in new[] { ("hasc", 68), ("hdsc", 70), ("hlgp", 72), ("xhgt", 86), ("cpht", 88) }) Change(os2, place, tag);
+            if (weight is { } heavy)
+            {
+                BinaryPrimitives.WriteUInt16BigEndian(os2.AsSpan(4), (ushort)Math.Clamp(Math.Round(heavy), 1, 1000));
+                BinaryPrimitives.WriteUInt16BigEndian(os2.AsSpan(62), (ushort)(old.U16(62) & ~0x60 | (heavy >= 700 ? 0x20 : 0)));
+            }
+            if (Value("ital") >= 0.5 || slant is not null and not 0) os2[63] |= 1;
+        }
+        if (tables.TryGetValue("post", out var post) && post.Length >= 16)
+        {
+            var copy = Copy("post", 0);
+            Change(copy, 8, "undo");
+            Change(copy, 10, "unds");
+            if (slant is { } degrees) BinaryPrimitives.WriteInt32BigEndian(copy.AsSpan(4), (int)Math.Round(Math.Clamp(degrees, -89, 89) * 65_536));
+        }
+        var outlineBytes = glyf.ToArray();
+        tables["glyf"] = new(outlineBytes, 0, outlineBytes.Length);
+        tables["loca"] = new(loca.ToArray(), 0, loca.Length);
+        tables["hmtx"] = new(hmtx, 0, hmtx.Length);
+        var (name, family) = Names(values);
+        // The frames are part of the tables, and those of composed glyphs need the font to be there. The first one only measures.
+        var measured = new Font(tables, at, name, family);
+        var reader = new GlyphReader(measured);
+        int left = int.MaxValue, bottom = int.MaxValue, right = int.MinValue, top = int.MinValue;
+        for (var glyph = 0; glyph < GlyphCount; glyph++)
+        {
+            var place = (int)measured._loca.U32(4 * glyph);
+            if (measured._loca.U32(4 * glyph + 4) == place) continue;
+            var frame = outlineBytes.AsSpan(place, 10);
+            if (BinaryPrimitives.ReadInt16BigEndian(frame) < 0)
+            {
+                var (box, points) = reader.Frame((ushort)glyph);
+                outlines.Work(points);
+                for (var i = 0; i < 4; i++) BinaryPrimitives.WriteInt16BigEndian(frame[(2 + 2 * i)..], (short)Math.Clamp(box[i], short.MinValue, short.MaxValue));
+            }
+            int x = BinaryPrimitives.ReadInt16BigEndian(frame[2..]);
+            BinaryPrimitives.WriteInt16BigEndian(hmtx.AsSpan(4 * glyph + 2), (short)Math.Clamp(x - starts[glyph], short.MinValue, short.MaxValue));
+            (left, bottom) = (Math.Min(left, x), Math.Min(bottom, BinaryPrimitives.ReadInt16BigEndian(frame[4..])));
+            (right, top) = (Math.Max(right, BinaryPrimitives.ReadInt16BigEndian(frame[6..])), Math.Max(top, BinaryPrimitives.ReadInt16BigEndian(frame[8..])));
+        }
+        if (left <= right)
+            foreach (var (place, value) in new[] { (36, left), (38, bottom), (40, right), (42, top) }) BinaryPrimitives.WriteInt16BigEndian(head.AsSpan(place), (short)value);
+        return new(tables, at, name, family);
+
+        double? Value(string tag)
+        {
+            for (var i = 0; i < values.Length; i++) if (Axes[i].Tag == tag) return values[i];
+            return null;
+        }
+
+        byte[] Copy(string tag, int least)
+        {
+            var copy = tables[tag].Bytes.ToArray();
+            if (copy.Length < least) throw new DamagedFontException($"The font has a '{tag}' table that is cut short.");
+            tables[tag] = new(copy, 0, copy.Length);
+            return copy;
+        }
+
+        void Change(byte[] table, int place, string tag)
+        {
+            if (changes.TryGetValue(tag, out var change) && place + 2 <= table.Length)
+                BinaryPrimitives.WriteInt16BigEndian(table.AsSpan(place), (short)Math.Clamp(BinaryPrimitives.ReadInt16BigEndian(table.AsSpan(place)) + change, short.MinValue, short.MaxValue));
+        }
+    }
+
+    /// <summary>What a font made of a variable one is called in a PDF, such as <c>Inter-SemiBold</c> or <c>Inter_650wght</c>, and what its family is called in other programs.</summary>
+    private (string Name, string? Family) Names(double[] values)
+    {
+        var family = Called(16) ?? Family;
+        var plain = Clean(Called(25) ?? family ?? Name);
+        if (_tables.TryGetValue("fvar", out var fvar) && Variation.Named(fvar, values) is { } number && Called(number) is { } style)
+        {
+            // Regular, bold and their italics are one family for other programs, and every other weight is one of its own.
+            var own = string.Join(' ', style.Split(' ').Where(word => word is not ("Regular" or "Bold" or "Italic")));
+            return (Clean($"{plain}-{style}"), own.Length == 0 || family is null ? family : $"{family} {own}");
+        }
+        for (var i = 0; i < values.Length; i++) if (values[i] != Axes[i].Usual) plain += FormattableString.Invariant($"_{values[i]:0.##}{Axes[i].Tag}").Replace('.', '-');
+        return (Clean(plain), family);
+
+        static string Clean(string text) => string.Concat(text.Where(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_').Take(63)) is { Length: > 0 } clean ? clean : "Font";
+    }
 
     /// <summary>Whether the outlines are PostScript ones, which a PDF holds in another way.</summary>
     internal bool IsCompact => _compact is not null;
@@ -126,11 +283,11 @@ public sealed class Font
     internal ushort Glyph(int character)
     {
         var glyph = _wideMap ? InWideMap(character) : InNarrowMap(character);
-        return glyph < GlyphCount ? (ushort)glyph : (ushort)0;
+        return glyph >= GlyphCount ? (ushort)0 : _always is not null && _always.TryGetValue((ushort)glyph, out var other) ? other : (ushort)glyph;
     }
 
     /// <summary>Other shapes of its letters. They are read when a document first asks for one, so their mistakes are found only then.</summary>
-    internal Substitution Shapes => _shapes ??= new(_tables.GetValueOrDefault("GSUB"));
+    internal Substitution Shapes => _shapes ??= new(_tables.GetValueOrDefault("GSUB"), _at);
 
     internal int Advance(ushort glyph) => _hmtx.U16(4 * Math.Min(glyph, _metrics - 1));
 
@@ -174,30 +331,30 @@ public sealed class Font
     /// The family as programs list it, such as <c>Liberation Sans</c>: the name in English on Windows, or the first one there is. A bold font of the four usual
     /// ones has the name of its family here, a heavier or a lighter one has a name of its own. Read again each time.
     /// </summary>
-    internal string? Family
+    internal string? Family => _family ?? Called(1);
+
+    /// <summary>A name by its number, in English on Windows, or the first one there is.</summary>
+    private string? Called(int number)
     {
-        get
+        const int Longest = 64;
+        if (!_tables.TryGetValue("name", out var names) || names.Length < 6) return null;
+        string? any = null;
+        try
         {
-            const int Longest = 64;
-            if (!_tables.TryGetValue("name", out var names) || names.Length < 6) return null;
-            string? any = null;
-            try
+            var strings = names.From(names.U16(4));
+            for (var i = 0; i < names.U16(2); i++)
             {
-                var strings = names.From(names.U16(4));
-                for (var i = 0; i < names.U16(2); i++)
-                {
-                    var record = 6 + 12 * i;
-                    if (names.U16(record + 6) != 1 || names.U16(record + 8) > 4 * Longest) continue;
-                    var bytes = strings.Slice(names.U16(record + 10), names.U16(record + 8));
-                    var text = (names.U16(record) == 1 ? Encoding.Latin1.GetString(bytes) : Encoding.BigEndianUnicode.GetString(bytes)).Trim();
-                    if (text.Length is 0 or > Longest || text.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch) || ch is ',' or ';' or '"' or '\uFFFE' or '\uFFFF')) continue;
-                    if (names.U16(record) == 3 && names.U16(record + 4) == 0x409) return text;
-                    any ??= text;
-                }
+                var record = 6 + 12 * i;
+                if (names.U16(record + 6) != number || names.U16(record + 8) > 4 * Longest) continue;
+                var bytes = strings.Slice(names.U16(record + 10), names.U16(record + 8));
+                var text = (names.U16(record) == 1 ? Encoding.Latin1.GetString(bytes) : Encoding.BigEndianUnicode.GetString(bytes)).Trim();
+                if (text.Length is 0 or > Longest || text.Any(ch => char.IsControl(ch) || char.IsSurrogate(ch) || ch is ',' or ';' or '"' or '\uFFFE' or '\uFFFF')) continue;
+                if (names.U16(record) == 3 && names.U16(record + 4) == 0x409) return text;
+                any ??= text;
             }
-            catch (DamagedFontException) { } // names are not needed for printing, so nobody has checked them
-            return any;
         }
+        catch (DamagedFontException) { } // names are not needed for printing, so nobody has checked them
+        return any;
     }
 
     /// <summary>Ten numbers that say what kind of letters these are, by which another program can choose similar ones. Empty when the font does not say.</summary>

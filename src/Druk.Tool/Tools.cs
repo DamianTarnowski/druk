@@ -17,8 +17,8 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
         notes at the foot of the page are written [^name] with [^name]: text below; <!-- pagebreak --> begins a new page; a block of code with the language qr or barcode
         prints its text as a code to scan; a block with the language chart is a chart written in JSON, such as
         {"kind":"bars","names":["May","June"],"series":[{"name":"Sold","values":[12,15.5]}],"unit":"kg","description":"Sales rose in June"}.
-        kind is bars, line, area or shares (parts of a whole: names and values). Also: stacked, sideways, labels (key, all, none), highlight (a name),
-        target {"name","value"}, height. Colours, sizes and page numbers are chosen well without asking. The answer lists what could not be printed as written.
+        kind is bars, line, area or shares (parts of a whole: names and values, and middle, a text in the middle of the ring). A series may have a kind of its own, such as a
+        line over bars. Also: stacked, sideways, labels (key, all, none), highlight (a name), target {"name","value"}, height in points. Colours, sizes and page numbers are chosen well without asking. The answer lists what could not be printed as written.
         """;
 
     public static readonly Tools[] All =
@@ -42,7 +42,11 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
         [
             new("file", "string", "Name of the file.") { IsNeeded = true },
             new("password", "string", "What opens it, if it is locked."),
-        ], (files, said) => Text(said, "file") is { } file ? Joining.Describe(files, file, Text(said, "password")) : new(false, "The name of the file is missing.")),
+        ], (files, said) => Unknown(said, "describe_pdf") ?? (Text(said, "file") is { } file ? Joining.Describe(files, file, Text(said, "password")) : new(false, "The name of the file is missing."))),
+        new("list_files", "List the files", "Lists the files in the folder and below it, with their sizes: pictures, fonts, texts and PDF files that the other tools can use.", true,
+        [
+            new("folder", "string", "Only what is in this folder. Left out, everything."),
+        ], (files, said) => Unknown(said, "list_files") ?? files.List(Text(said, "folder"))),
     ];
 
     public void Write(Utf8JsonWriter json)
@@ -63,8 +67,8 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
         json.WriteEndObject();
         json.WriteStartObject("annotations");
         json.WriteBoolean("readOnlyHint", ReadsOnly);
-        if (!ReadsOnly) json.WriteBoolean("destructiveHint", false);
-        json.WriteBoolean("idempotentHint", true);
+        if (!ReadsOnly) json.WriteBoolean("destructiveHint", true); // when told to, it replaces a file
+        json.WriteBoolean("idempotentHint", ReadsOnly);
         json.WriteBoolean("openWorldHint", false);
         json.WriteEndObject();
         json.WriteEndObject();
@@ -93,8 +97,15 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
             foreach (var one in list.EnumerateArray())
             {
                 if (one.ValueKind == JsonValueKind.String) pieces.Add(new(one.GetString()!));
-                else if (Text(one, "file") is { } file) pieces.Add(new(file, Text(one, "pages"), one.TryGetProperty("turn", out var turn) && turn.TryGetInt32(out var degrees) ? degrees : 0, Text(one, "password")));
-                else return new(false, "Every one of the files needs a name, file.");
+                else if (Text(one, "file") is not { } file) return new(false, "Every one of the files needs a name, file.");
+                else
+                {
+                    foreach (var part in one.EnumerateObject())
+                        if (part.Name is not ("file" or "pages" or "turn" or "password") || part.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) return new(false, $"'{part.Name}' of '{file}' is not understood. A file has file, pages, turn and password, all of them texts or numbers.");
+                    var degrees = 0;
+                    if (one.TryGetProperty("turn", out var turn) && !int.TryParse(turn.ToString(), out degrees)) return new(false, $"'{file}' cannot be turned by '{turn}'. It is 90, 180 or 270 degrees.");
+                    pieces.Add(new(file, one.TryGetProperty("pages", out var pages) ? pages.ToString() : null, degrees, Text(one, "password")));
+                }
                 if (pieces.Count > 10_000) return new(false, "There are more than 10,000 files.");
             }
         return Settings(said, Setting.OfPages, out var settings) ?? Joining.Join(files, pieces, output, settings, Is(said, "replace"));
@@ -103,9 +114,11 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
     /// <summary>A model that makes up a setting should hear about it, or it believes that it worked.</summary>
     private static Outcome? Unknown(JsonElement said, string tool)
     {
+        if (said.ValueKind != JsonValueKind.Object) return null;
         var known = Array.Find(All, one => one.Name == tool)!.Inputs;
         foreach (var one in said.EnumerateObject())
             if (!Array.Exists(known, input => input.Name == one.Name)) return new(false, $"There is no setting called '{one.Name}'. There are: {string.Join(", ", known.Select(input => input.Name))}.");
+        if (said.TryGetProperty("replace", out var replace) && replace.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return new(false, "'replace' is either true or false.");
         return null;
     }
 
@@ -162,6 +175,7 @@ internal sealed record Input(string Name, string Kind, string About)
             json.WriteStartArray("required");
             json.WriteStringValue("file");
             json.WriteEndArray();
+            json.WriteBoolean("additionalProperties", false);
             json.WriteEndObject();
         }
         json.WriteEndObject();

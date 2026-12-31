@@ -17,29 +17,32 @@ internal sealed class Kerning
     private readonly int[][][] _lookups = []; // for each script the lookups in the order they apply, for each lookup its subtables
     private readonly List<(FontTable Pairs, int Count, bool Instead)> _older = [];
 
-    public Kerning(FontTable gpos, FontTable kern)
+    private readonly Variation? _at;
+
+    public Kerning(FontTable gpos, FontTable kern, Variation? at = null)
     {
+        _at = at;
         if (gpos.Length >= 10)
         {
             _gpos = gpos;
             _lookups = ReadLookups(gpos);
         }
         if (_lookups.Any(script => script.Length > 0) || kern.Length < 4 || kern.U16(0) != 0) return;
-        var at = 4;
-        for (var i = 0; i < kern.U16(2) && at + 14 <= kern.Length; i++)
+        var place = 4;
+        for (var i = 0; i < kern.U16(2) && place + 14 <= kern.Length; i++)
         {
-            int length = kern.U16(at + 2), coverage = kern.U16(at + 4);
+            int length = kern.U16(place + 2), coverage = kern.U16(place + 4);
             if (coverage >> 8 == 0)
             {
-                var pairs = kern.From(at + 14);
+                var pairs = kern.From(place + 14);
                 // The length has only 16 bits and overflows in large fonts, so the count is held to what is really there.
-                var count = Math.Min(kern.U16(at + 6), pairs.Length / 6);
+                var count = Math.Min(kern.U16(place + 6), pairs.Length / 6);
                 length = Math.Max(length, 14 + 6 * count);
                 if ((coverage & 7) == 1) _older.Add((pairs, count, (coverage & 8) != 0)); // along the line, and not the least a pair may have
                 if (_older.Count > 100) throw new DamagedFontException("The font has far too many kerning tables.");
             }
             if (length < 6) return;
-            at += length;
+            place += length;
         }
     }
 
@@ -158,7 +161,7 @@ internal sealed class Kerning
     }
 
     /// <summary>What a pair adds to the first and to the second advance, and whether the second glyph is used up by it.</summary>
-    private static (int Left, int Right, bool Both)? InSubtable(FontTable table, ushort left, ushort right)
+    private (int Left, int Right, bool Both)? InSubtable(FontTable table, ushort left, ushort right)
     {
         var covered = Coverage(table.From(table.U16(2)), left);
         if (covered < 0) return null;
@@ -189,8 +192,12 @@ internal sealed class Kerning
 
         (int, int, bool) Values(FontTable from, int at) => (Advance(from, at, first), Advance(from, at + firstSize, second), second != 0);
 
-        // The horizontal advance comes after two values that may be missing.
-        static int Advance(FontTable from, int at, int format) => (format & 4) == 0 ? 0 : from.S16(at + 2 * BitOperations.PopCount((uint)format & 3));
+        // The horizontal advance comes after two values that may be missing, and what it gains in a variable font after four and two more.
+        int Advance(FontTable from, int at, int format)
+        {
+            var value = (format & 4) == 0 ? 0 : from.S16(at + 2 * BitOperations.PopCount((uint)format & 3));
+            return _at is not null && (format & 0x40) != 0 && from.U16(at + 2 * BitOperations.PopCount((uint)format & 0x3F)) is > 0 and var device ? value + _at.Change(from.From(device)) : value;
+        }
     }
 
     private static int Coverage(FontTable table, ushort glyph)

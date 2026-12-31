@@ -35,11 +35,12 @@ namespace Druk.Tool
             }
             var files = new Files(".", confined: false);
             var names = new List<string>();
-            var known = args[0] switch { "make" => Setting.OfDocuments, "join" => [.. Setting.OfPages, new("password", ""), new("turn", "")], "info" => [new("password", "")], _ => null };
+            var known = args[0] switch { "make" => Setting.OfDocuments, "join" => [.. Setting.OfPages, new("password", ""), new("turn", ""), new("replace", "") { IsFlag = true }], "info" => [new("password", "")], _ => null };
             if (known is null) return Say(new(false, $"There is no command '{args[0]}'. 'druk help' lists them."), 2);
             var settings = new Dictionary<string, string>();
             for (var i = 1; i < args.Length; i++)
             {
+                if (args[i].StartsWith('-') && args[i] != "-" && !args[i].StartsWith("--", StringComparison.Ordinal)) return Say(new(false, $"There is no setting '{args[i]}'. 'druk help' lists them."), 2);
                 if (!args[i].StartsWith("--", StringComparison.Ordinal))
                 {
                     names.Add(args[i]);
@@ -60,7 +61,7 @@ namespace Druk.Tool
                     return Say(Report.Make(files, files.Beside(names[0]), Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), output, settings, true));
                 case "join" when names.Count > 1:
                     if (settings.GetValueOrDefault("turn", "0") is var said && !int.TryParse(said, out var turn)) return Say(new(false, $"'{said}' is not a number of degrees."), 2);
-                    return Say(Joining.Join(files, [.. names.Skip(1).Select(name => Piece(name) with { Turn = turn, Password = settings.GetValueOrDefault("password") })], names[0], settings, true));
+                    return Say(Joining.Join(files, [.. names.Skip(1).Select(name => Piece(name) with { Turn = turn, Password = settings.GetValueOrDefault("password") })], names[0], settings, settings.ContainsKey("replace")));
                 case "info" when names.Count > 0: return names.Max(name => Say(Joining.Describe(files, name, settings.GetValueOrDefault("password"))));
                 default: return Say(new(false, "The names of the files are missing. 'druk help' tells more."), 2);
             }
@@ -97,6 +98,7 @@ namespace Druk.Tool
             foreach (var setting in Setting.OfPages) Line(setting);
             Line(new("password", "What opens the files, if they are locked."));
             Line(new("turn", "By how many degrees the pages are turned to the right: 90, 180 or 270."));
+            Line(new("replace", "The new file, which comes first, may replace one that is there.") { IsFlag = true });
             return text.ToString().ReplaceLineEndings();
 
             void Line(Setting setting) => text.Append("  --").Append((setting.Name + (setting.IsFlag ? "" : setting.Choices is null ? " text" : " " + string.Join('|', setting.Choices))).PadRight(24)).Append(setting.About).Append('\n');

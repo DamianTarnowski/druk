@@ -66,7 +66,7 @@ public sealed class ToolTests : IDisposable
     public void Figures_are_made_of_code()
     {
         var losses = new List<string>();
-        var figures = new Figures(new(10, 20, 30), "pl");
+        var figures = new Figures(new(10, 20, 30), "pl", block => new Document { Font = Liberation.Sans, Body = [block] }.ToPdf() is PdfResult.Rejected rejected ? rejected.Message : null);
         var chart = Assert.IsType<Druk.Charts.Chart>(figures.Make("Chart", """{"kind":"line","names":["a",2],"series":[{"name":"x","values":[1,null]},{"kind":"bars","values":[3,4]}],"unit":"%","labels":"all","height":90,"stacked":true,"highlight":"2",}""", losses));
         Assert.Equal((90, true, false, Druk.Charts.Labels.All), (chart.Height, chart.Stacked, chart.Sideways, chart.Labels));
         Assert.Equal("12\u00A0345,5%", chart.Format!(12345.5));
@@ -79,6 +79,21 @@ public sealed class ToolTests : IDisposable
         string[] wrong = ["", "[]", "{}", "{\"kind\":1}", "{\"kind\":\"line\",\"names\":[]}", "{\"names\":[\"a\"],\"series\":[{\"values\":[\"1\"]}]}", "{\"kind\":\"shares\",\"names\":[\"a\"],\"values\":[1,2]}", "{\"kind\":\"shares\",\"names\":[\"a\"],\"series\":[1]}"];
         foreach (var one in wrong) Assert.Null(figures.Make("chart", one, losses));
         Assert.Equal(wrong.Length, losses.Count);
+        // Nothing is passed over quietly.
+        losses.Clear();
+        const string Good = "\"names\":[\"a\",\"b\"],\"series\":[{\"name\":\"x\",\"values\":[1,2]}]";
+        Assert.NotNull(figures.Make("chart", $"{{{Good}}}", losses));
+        foreach (var (more, problem) in new[]
+        {
+            ("\"title\":\"A\"", "'title' is not known"), ("\"labels\":\"auto\"", "not 'auto'"), ("\"highlight\":\"c\"", "'c'"), ("\"target\":{\"name\":\"P\",\"value\":\"1\"}", "target"), ("\"height\":-5", "height"),
+        }) Assert.True(figures.Make("chart", $"{{{Good},{more}}}", losses) is null && losses[^1].Contains(problem, StringComparison.Ordinal), $"{more}: {losses.LastOrDefault()}");
+        foreach (var (whole, problem) in new[]
+        {
+            ("""{"names":["a","b"],"series":[{"name":"x","values":[1]}]}""", "2 names and 1 values"), ("""{"names":["a"],"series":[{"name":"x","kind":"lines","values":[1]}]}""", "'lines'"),
+            ("""{"kind":"shares","names":["a"],"values":[null]}""", "has no value"), ("""{"kind":"shares","names":["a"],"values":[1],"height":9}""", "'height'"),
+        }) Assert.True(figures.Make("chart", whole, losses) is null && losses[^1].Contains(problem, StringComparison.Ordinal), $"{whole}: {losses.LastOrDefault()}");
+        Assert.Null(figures.Make("barcode", "zażółć", losses));
+        Assert.StartsWith("The barcode of 'zażółć' is printed as the text", losses[^1]);
     }
 
     private string Made(string text, string name)
@@ -100,6 +115,7 @@ public sealed class ToolTests : IDisposable
     [InlineData("a.docx", "letterhead", "text.md", "Only PDF")]
     [InlineData("a.docx", "archive", "", "Only PDF")]
     [InlineData("../a.pdf", "", "", "is outside the folder")]
+    [InlineData("a.pdf", "accent", "###1B5FAA", "#1B5FAA")]
     public void What_cannot_be_is_said_and_nothing_is_written(string output, string setting, string value, string problem)
     {
         File.WriteAllText(Path.Combine(_folder, "text.md"), "# Text");
@@ -117,7 +133,7 @@ public sealed class ToolTests : IDisposable
         File.WriteAllBytes(Path.Combine(_folder, "One-Bold.ttf"), Fonts("LiberationMono-Bold"));
         var outcome = Report.Make(Confined, Confined, "a **b** *c*", "a.pdf", Said(("font", "One-Regular.ttf")), false);
         Assert.True(outcome.Done, outcome.Text);
-        Assert.Contains("there is no italic one", outcome.Text);
+        Assert.Contains("there is no italic and no bold italic one", outcome.Text);
         Assert.Equal(2, Printed("a.pdf").Text(1).Where(piece => piece.Text is "a" or "b" or "c").Select(piece => piece.Font).Distinct().Count());
 
         static byte[] Fonts(string name)
@@ -152,6 +168,7 @@ public sealed class ToolTests : IDisposable
             try
             {
                 Directory.CreateSymbolicLink(Path.Combine(_folder, "link"), outside);
+                File.CreateSymbolicLink(Path.Combine(_folder, "nowhere.pdf"), Path.Combine(outside, "new.pdf"));
                 File.CreateSymbolicLink(Path.Combine(_folder, "file.txt"), Path.Combine(outside, "secret.txt"));
             }
             catch (IOException)
@@ -163,7 +180,11 @@ public sealed class ToolTests : IDisposable
             Assert.Contains("goes through a link", problem);
             Assert.NotNull(Confined.Write("link/new.txt", [1], replace: true));
             Assert.NotNull(Confined.Write("file.txt", [1], replace: true));
+            Assert.NotNull(Confined.Write("nowhere.pdf", [1], replace: true));
             Assert.Equal("secret", File.ReadAllText(Path.Combine(outside, "secret.txt")));
+            Assert.Single(Directory.GetFiles(outside));
+            Assert.DoesNotContain("link", Confined.List(null).Text);
+            Assert.DoesNotContain("file.txt", Confined.List(null).Text);
             Directory.Delete(Path.Combine(_folder, "link"));
         }
         finally
@@ -173,12 +194,42 @@ public sealed class ToolTests : IDisposable
     }
 
     [Fact]
+    public void Files_are_listed_and_written_whole()
+    {
+        Assert.Equal("There are no files yet.", Confined.List(null).Text);
+        Assert.Null(Confined.Write("in/b.txt", [1, 2], replace: false));
+        Assert.Null(Confined.Write("a.txt", new byte[1234], replace: false));
+        Assert.Equal("a.txt (1,234 bytes)\nin/b.txt (2 bytes)", Confined.List(null).Text);
+        Assert.Equal("in/b.txt (2 bytes)", Confined.List("in").Text);
+        Assert.False(Confined.List("..").Done);
+        Assert.False(Confined.List("none").Done);
+        Assert.Equal(2, Directory.GetFileSystemEntries(_folder).Length); // nothing is left behind
+        Assert.Contains("already", Confined.Refuses("a.txt", replace: false));
+        Assert.Contains("is a folder", Confined.Refuses("in", replace: true));
+        Assert.Null(Confined.Refuses("a.txt", replace: true));
+        File.WriteAllBytes(Path.Combine(_folder, "empty.pdf"), []);
+        Assert.Null(Confined.Read("empty.pdf", out var problem));
+        Assert.Contains("is empty", problem);
+    }
+
+    [Fact]
+    public void Pictures_come_only_from_files_beside_the_text()
+    {
+        File.WriteAllText(Path.Combine(_folder, "a.svg"), """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0H10V10Z"/></svg>""");
+        var outcome = Report.Make(Confined, Confined, "![a](a%2esvg) and\n\n![a](a.svg)\n\n![b](//server/share/a.png)\n\n![c](%5c%5cserver%5cshare%5ca.png)\n\n![d](https://example.com/a.png)\n\n![e](data:image/png;base64,AAAA)", "a.pdf", Said(), false);
+        Assert.True(outcome.Done, outcome.Text);
+        Assert.Equal(4, outcome.Text.Split("Pictures are read only from files beside the text").Length - 1);
+        Assert.Contains("a.svg", string.Join(' ', Confined.List(null).Text));
+    }
+
+    [Fact]
     public void Pages_are_picked()
     {
         Assert.Equal([0, 1, 2, 6, 8, 9], Joining.Pick("1-3, 7,9-", 10));
         Assert.Equal([4, 3, 2, 0, 0], Joining.Pick("5-3,1,1", 5));
         Assert.Equal([0, 1], Joining.Pick(null, 2));
         Assert.Equal([0, 1], Joining.Pick("-2", 5));
+        Assert.Equal([0, 1, 2], Joining.Pick(" 1 - 3 ", 5));
         foreach (var wrong in new[] { "0", "6", "-", "a", "1-2-3", "1,,2", ",", "1.5", "99999999999", "+1" }) Assert.Null(Joining.Pick(wrong, 5));
         Assert.Equal(new Piece("a.pdf", "2-5,8"), Commands.Piece("a.pdf:2-5,8"));
         Assert.Equal(new Piece(@"C:\a.pdf"), Commands.Piece(@"C:\a.pdf"));
@@ -207,7 +258,7 @@ public sealed class ToolTests : IDisposable
     private JsonElement[] Talk(params string[] messages)
     {
         using var output = new MemoryStream();
-        new Server(Confined, _folder, "1.0").Run(new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\r\n", messages) + "\n")), output);
+        new Server(Confined, _folder, "1.0").Run(new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\r\n", messages))), output);
         return [.. Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonDocument.Parse(line).RootElement)];
     }
 
@@ -230,7 +281,7 @@ public sealed class ToolTests : IDisposable
             Assert.Equal("complete", answer.GetProperty("result").GetProperty("resultType").GetString());
             Assert.Equal("druk", answer.GetProperty("result").GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo").GetProperty("name").GetString());
         }
-        Assert.Equal(["make_document", "join_pdf", "describe_pdf"], answers[1].GetProperty("result").GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("name").GetString()!));
+        Assert.Equal(["make_document", "join_pdf", "describe_pdf", "list_files"], answers[1].GetProperty("result").GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("name").GetString()!));
         Assert.True(answers[1].GetProperty("result").GetProperty("ttlMs").GetInt32() > 0);
         Assert.False(answers[2].GetProperty("result").GetProperty("isError").GetBoolean());
         Assert.Equal("Hello", Printed("a.pdf").Lines(1)[0]);
@@ -254,7 +305,12 @@ public sealed class ToolTests : IDisposable
             """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"make_document","arguments":{"output":"c.pdf","markdown":"x","colour":"red"}}}""",
             """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"make_document","arguments":{"output":"c.pdf"}}}""",
             """{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"2030-01-01"}}""",
-            "nonsense", "[]", "{}", "", """{"id":null,"method":"x"}""", """{"id":1,"result":{}}""");
+            "nonsense", "[]", "{}", "", """{"id":null,"method":"x"}""", """{"id":1,"result":{}}""",
+            """{"id":20,"method":"tools/call","params":{"name":"join_pdf","arguments":{"output":"d.pdf","files":[{"file":"a.pdf","pages":1,"turn":"90"}]}}}""",
+            """{"id":21,"method":"tools/call","params":{"name":"join_pdf","arguments":{"output":"e.pdf","files":[{"file":"a.pdf","rotate":90}]}}}""",
+            """{"id":22,"method":"tools/call","params":{"name":"describe_pdf","arguments":{"file":"a.pdf","text":true}}}""",
+            """{"id":23,"method":"tools/call","params":{"name":"join_pdf","arguments":{"output":"e.pdf","files":["a.pdf"],"replace":"yes"}}}""",
+            """{"id":24,"method":"tools/call","params":{"name":"list_files","arguments":{}}}""");
         Assert.Equal("2025-06-18", answers[0].GetProperty("result").GetProperty("protocolVersion").GetString());
         Assert.Equal("{}", answers[1].GetProperty("result").ToString());
         Assert.False(answers[2].GetProperty("result").TryGetProperty("resultType", out _));
@@ -263,7 +319,10 @@ public sealed class ToolTests : IDisposable
         Assert.Contains("already", answers[6].GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
         Assert.Contains("no setting called 'colour'", answers[7].GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
         Assert.Equal("2025-11-25", answers[9].GetProperty("result").GetProperty("protocolVersion").GetString());
-        Assert.Equal([-32700, -32600, -32600], answers.Skip(10).Select(answer => answer.GetProperty("error").GetProperty("code").GetInt32()));
+        Assert.Equal([-32700, -32600, -32600, -32600], answers.Skip(10).Take(4).Select(answer => answer.GetProperty("error").GetProperty("code").GetInt32()));
+        Assert.Equal([false, true, true, true, false], answers.Skip(14).Select(answer => answer.GetProperty("result").GetProperty("isError").GetBoolean()));
+        Assert.Contains("'rotate'", answers[15].GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
+        Assert.Contains("d.pdf (", answers[18].GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
         Assert.Equal("From a file", Printed("a.pdf").Lines(1)[0]);
     }
 
@@ -277,7 +336,7 @@ public sealed class ToolTests : IDisposable
         var messages = Enumerable.Range(0, 1500).Select(i =>
         {
             var said = string.Join(',', Enumerable.Range(0, random.Next(5)).Select(_ => names[random.Next(names.Length)]).Distinct().Where(name => name != "output").Select(name => $"\"{name}\":{values[random.Next(values.Length)]}").Append("\"output\":\"x.pdf\"").Append("\"replace\":true").DistinctBy(one => one.Split(':')[0]));
-            return $$$"""{"jsonrpc":"2.0","id":{{{i}}},"method":"tools/call","params":{"name":"{{{Tools.All[random.Next(3)].Name}}}","arguments":{{{(random.Next(20) == 0 ? values[random.Next(values.Length)] : "{" + said + "}")}}},{{{Meta}}}}}""";
+            return $$$"""{"jsonrpc":"2.0","id":{{{i}}},"method":"tools/call","params":{"name":"{{{Tools.All[random.Next(Tools.All.Length)].Name}}}","arguments":{{{(random.Next(20) == 0 ? values[random.Next(values.Length)] : "{" + said + "}")}}},{{{Meta}}}}}""";
         }).ToArray();
         var answers = Talk(messages);
         Assert.Equal(1500, answers.Length);
