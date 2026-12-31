@@ -55,7 +55,7 @@ public sealed class ToolTests : IDisposable
         Assert.StartsWith("out/report.pdf: ", outcome.Text);
         Assert.Contains("There is no chart called 'pie'", outcome.Text);
         Assert.Contains("✅", outcome.Text);
-        Assert.DoesNotContain("\uFE0F", outcome.Text);
+        Assert.DoesNotContain("\uFE0F", outcome.Text, StringComparison.Ordinal);
         var said = string.Join('\n', Enumerable.Range(1, Printed("out/report.pdf").Pages.Count).SelectMany(page => Printed("out/report.pdf").Lines(page)));
         foreach (var part in new[] { "Report", "1 Where", "2 Why", "Above", "Below", "1 / ", "DRAFT", "1,200\u00A0kg", "{\"kind\": \"pie\"}", "Again.", "[x]here" }) Assert.Contains(part, said);
         Assert.True(Report.Make(Confined, Confined, "| a | b |\n|-|-|\n| 1 | 2 |", "table.docx", Said(), false).Done);
