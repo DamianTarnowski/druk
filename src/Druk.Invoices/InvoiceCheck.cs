@@ -148,7 +148,7 @@ internal sealed class InvoiceCheck(Invoice invoice, FacturXProfile profile)
             else if (Text($"{address}.{nameof(electronic.Value)}", electronic.Value, "An electronic address is empty.") && electronic.Scheme == "EM" && !electronic.Value.Contains('@'))
                 Wrong($"{address}.{nameof(electronic.Value)}", $"'{electronic.Value}' is not an e-mail address.");
         }
-        else if (IsGerman) Wrong(address, sells ? "XRechnung needs the electronic address of the seller, such as an e-mail address." : "XRechnung needs the electronic address of the buyer, such as an e-mail address or the Leitweg-ID.", sells ? "BT-34" : "BT-49");
+        else if (IsGerman) Wrong(address, sells ? "XRechnung needs the electronic address of the seller, such as an e-mail address." : "XRechnung needs the electronic address of the buyer, such as an e-mail address or the Leitweg-ID.", sells ? "PEPPOL-EN16931-R020" : "PEPPOL-EN16931-R010");
     }
 
     private void Address(string where, InvoiceAddress? address, string rule, string city, string postCode)
