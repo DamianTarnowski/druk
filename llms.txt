@@ -2,7 +2,7 @@
 
 > A library for .NET 10 and 11 that lays out documents and writes them as PDF, PDF/A and PDF/UA, and with `Druk.Docx` as Word files. This page is for language models that write C# with it. The code below is compiled and run by the tests of Druk, and the list of types is made from the library itself, so what stands here exists and what is missing here does not.
 
-Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Preview`. Namespaces: `Druk` for the core, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
+Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Ksef`, `Druk.Preview`. Namespaces: `Druk` for the core and `Druk.Ksef`, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
 
 Every file starts with these lines, and with `using Druk.Charts;` or `using Druk.Docx;` when they are needed:
 
@@ -296,6 +296,23 @@ var body = new MultiColumn(2, new Table(Width.Share(), new(Width.Auto, Align.Rig
 }) { ColumnGap = 20, Line = new(0.5, Colour.Grey(200)) };
 ```
 
+<!-- a structured invoice of KSeF -->
+```csharp
+switch (KsefFile.Read(xml)) // the bytes of the file as they are, because the link in the QR code holds their hash
+{
+    case KsefResult.Done done:
+        foreach (var part in done.Unshown) log($"Not on the pages: {part}"); // none for a file that keeps to its schema
+        log($"{done.Invoice?.Seller.Name}, {done.Invoice?.Number}: {done.Invoice?.ToPay} {done.Invoice?.Currency}");
+        var invoice = done.ToDocument(Liberation.Sans, new() { KsefNumber = number, Language = KsefLanguage.PolishAndEnglish, Accent = Colour.Hex("#1F4E79"), AttachXml = true });
+        return invoice.ToPdf(new() { Standard = PdfStandard.PdfA3b }); // PDF/A-3, because the XML is attached
+    case KsefResult.Rejected wrong:
+        log($"{wrong.Reason} at {wrong.Where}: {wrong.Message}");
+        return null;
+    default:
+        return null; // never happens, but the compiler does not know it
+}
+```
+
 ## All types
 
 What can be set stands as `type name`. `?` means that it may be left out, and everything not marked `required` has a sensible value anyway. `T[]` stands for `IReadOnlyList<T>`, which takes `[a, b, .. more]`; `params` ones take their entries one after another as well. "Made from" means that such a value may stand where this type is wanted.
@@ -310,10 +327,10 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `AttachmentRole`: Unspecified; Source; Data; Alternative; Supplement
 - `Barcode : Block`: Barcode(string Text, BarcodeKind Kind = Code128); Align? Align; BarcodeKind Kind; Colour Colour; Colour? Background; TextStyle? Style; bool ShowText; double Height; double ModuleWidth; int? QuietZone; string Text; string? Description
 - `BarcodeKind`: Code128; Gs1128; Ean13; Ean8
-- `Block`: bool KeepTogether; bool KeepWithNext; double SpaceAfter; double SpaceBefore; int LinesBefore; made from string; string? Id
+- `Block`: bool KeepTogether; bool KeepWithNext; double SpaceAfter; double SpaceBefore; int LinesBefore; made from Inline; made from string; string? Id
 - `Canvas : Block`: Align? Align; double? Width; protected abstract Drawing Draw(CanvasSpace space); string? Description
 - `CanvasSpace`: Exception Refuse(string message); TextStyle Style { get; }; double CapHeight(TextStyle? style = default); double Depth(TextStyle? style = default); double Measure(string text, TextStyle? style = default); double Width { get; }; string? Language { get; }
-- `Cell`: Cell(Block? Content); Align? Align; Block? Content; Colour? Background; Sides? Padding; TextStyle? Style; VerticalAlign Vertical; int Columns; int Rows; made from Block; made from string?
+- `Cell`: Cell(Block? Content); Align? Align; Block? Content; Colour? Background; Sides? Padding; TextStyle? Style; VerticalAlign Vertical; int Columns; int Rows; made from Block; made from Inline; made from string?
 - `Colour`: Colour(byte Red, byte Green, byte Blue, double Opacity = 1); byte Blue; byte Green; byte Red; double Opacity; static Colour Black { get; }; static Colour Grey(byte shade); static Colour Hex(string text); static Colour White { get; }
 - `Column : Block`: Column(params Block[] blocks); Block[] Blocks { get; }; TextStyle? Style; double Gap
 - `Contents : Block`: TextStyle[] Styles; double[] LevelGaps; char Leader; double Gap; double Indent; int Levels
@@ -366,7 +383,7 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `QrCode : Block`: QrCode(string Text); Align? Align; Colour Colour; Colour? Background; QrCorrection Correction; double Size; int QuietZone; string Text; string? Description
 - `QrCorrection`: Low; Medium; Quartile; High
 - `Row : Block`: Row(params RowItem[] items); RowItem[] Items { get; }; VerticalAlign Align; double Gap
-- `RowItem`: RowItem(Block Content, Width Width); Block Content; Width Width; made from Block; made from string
+- `RowItem`: RowItem(Block Content, Width Width); Block Content; Width Width; made from Block; made from Inline; made from string
 - `Rule : Block`: Rule(Line Line); Align? Align; Line Line; double? Width
 - `RunningTitle : Inline`: RunningTitle(int Level = 1, TextStyle? Style = default); TextStyle? Style; bool Last; int Level
 - `Shape`: 

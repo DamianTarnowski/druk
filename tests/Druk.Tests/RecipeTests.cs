@@ -367,6 +367,32 @@ public partial class RecipeTests
         Print(Printing.Document(body));
     }
 
+    [Fact]
+    public void A_structured_invoice()
+    {
+        Assert.IsType<PdfResult.Done>(Printed(PictureTests.File("ksef-vat.xml"), "1234563218-20260216-0A1B2C3D4E5F-6A", _ => { }));
+        Assert.Null(Printed([1, 2, 3], null, _ => { }));
+
+        static PdfResult? Printed(byte[] xml, string? number, Action<string> log)
+        {
+            // guide: a structured invoice of KSeF
+            switch (KsefFile.Read(xml)) // the bytes of the file as they are, because the link in the QR code holds their hash
+            {
+                case KsefResult.Done done:
+                    foreach (var part in done.Unshown) log($"Not on the pages: {part}"); // none for a file that keeps to its schema
+                    log($"{done.Invoice?.Seller.Name}, {done.Invoice?.Number}: {done.Invoice?.ToPay} {done.Invoice?.Currency}");
+                    var invoice = done.ToDocument(Liberation.Sans, new() { KsefNumber = number, Language = KsefLanguage.PolishAndEnglish, Accent = Colour.Hex("#1F4E79"), AttachXml = true });
+                    return invoice.ToPdf(new() { Standard = PdfStandard.PdfA3b }); // PDF/A-3, because the XML is attached
+                case KsefResult.Rejected wrong:
+                    log($"{wrong.Reason} at {wrong.Where}: {wrong.Message}");
+                    return null;
+                default:
+                    return null; // never happens, but the compiler does not know it
+            }
+            // end
+        }
+    }
+
     /// <summary>A disk for the recipes: only what a program writes on purpose is really written.</summary>
     private static class File
     {
