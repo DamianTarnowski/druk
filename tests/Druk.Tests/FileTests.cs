@@ -18,8 +18,8 @@ public class FileTests
             var (file, _) = PngMaker.Make(kind, depth, interlaced, 24, 24, false, new(kind + depth));
             pictures.Add(Picture.Load(file));
         }
-        yield return ("invoice", Invoice.Make());
-        yield return ("invoice-long", Invoice.Make(90));
+        yield return ("invoice", Druk.Samples.Invoice.Make());
+        yield return ("invoice-long", Druk.Samples.Invoice.Make(90));
         yield return ("letter", Letter.Make());
         yield return ("report", Report.Make(3, 80));
         yield return ("specimen", Specimen.Make([.. pictures]));
@@ -59,14 +59,14 @@ public class FileTests
     [Fact]
     public void The_culture_of_the_machine_changes_nothing()
     {
-        var expected = Invoice.Make().Print().Bytes;
+        var expected = Druk.Samples.Invoice.Make().Print().Bytes;
         var before = Thread.CurrentThread.CurrentCulture;
         try
         {
             foreach (var culture in new[] { "ar-SA", "tr-TR", "pl-PL", "fa-IR" })
             {
                 Thread.CurrentThread.CurrentCulture = new(culture);
-                Assert.Equal(expected, Invoice.Make().Print().Bytes);
+                Assert.Equal(expected, Druk.Samples.Invoice.Make().Print().Bytes);
             }
         }
         finally

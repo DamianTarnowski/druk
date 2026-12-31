@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Druk;
 using Druk.Pages;
 using Druk.Samples;
+using Invoice = Druk.Samples.Invoice; // and not the one of Druk.Invoices
 
 // Shows one of the samples in the browser and follows the changes in its code: dotnet watch --project samples/Druk.Samples -f net11.0 -- --preview [invoice]
 if (args is ["--preview", .. var wanted])
