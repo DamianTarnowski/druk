@@ -520,21 +520,24 @@ internal sealed partial class AnswerReader(DocumentLook look)
         if (rows.Count == 0) _findings.Wrong(fields.Path + ".rows", "The table has no rows. Add some, or leave the table out.");
 
         var label = fields.Text("total_label");
-        TableRow? total = null; // as it is printed
+        TableRow? total = null; // with words that go over several columns
+        var (words, after) = (0, 0); // where they stand
         if (columns.Exists(column => column.Sum))
         {
             // Models like to add the sums themselves as well, and then they would be there twice, the second time doubled.
             if ((rows.Count > 1 && Total().IsMatch(lastWords) || rows.Count > 2 && lastWords.Trim().Equals(label.Trim(), StringComparison.OrdinalIgnoreCase)) && columns.Index().All(one => !one.Item.Sum || last[one.Index] is { } said && sums[one.Index] == 2 * said))
                 _findings.Wrong(lastPath, "The last row is the sum of the others. Leave it out: the program adds a row with the sums itself.");
-            var words = columns.FindIndex(column => !column.Sum);
+            words = columns.FindIndex(column => !column.Sum);
             if (words < 0 && label.Trim().Length > 0) _findings.Notice(fields.Path + ".total_label", "Every column has a sum, so there is no place for these words, and they are left out.");
             // The words go on to the next sum, so that a narrow column of numbers in front of the names stays narrow.
-            var after = words < 0 ? 0 : columns.FindIndex(words, column => column.Sum) is >= 0 and var next ? next : columns.Count;
-            var said = words >= 0 && label.Trim().Length > 0 ? new Cell(new Paragraph(Words(label, fields.Path + ".total_label"))) { Align = Align.Left, Columns = after - words } : null;
+            after = words < 0 ? 0 : columns.FindIndex(words, column => column.Sum) is >= 0 and var next ? next : columns.Count;
+            var said = words >= 0 && label.Trim().Length > 0 ? new Cell(new Paragraph(Words(label, fields.Path + ".total_label"))) { Align = Align.Left } : null;
             var cells = new Cell[columns.Count];
-            for (var i = 0; i < cells.Length; i++) cells[i] = columns[i].Sum ? Write(sums[i], columns[i]) : i == words && said is { Columns: 1 } ? said : new Cell(null);
-            total = new([.. cells.Index().Where(one => said is null || one.Index <= words || one.Index >= after).Select(one => said is not null && one.Index == words ? said : one.Item)]) { Style = TextStyle.Strong, LineAbove = new(0.8, look.Accent), KeepWithPrevious = true };
-            rows.Add(new(cells) { Style = TextStyle.Strong }); // with a cell for every column, to find their widths
+            for (var i = 0; i < cells.Length; i++) cells[i] = columns[i].Sum ? Write(sums[i], columns[i]) : i == words && said is not null ? said : new Cell(null);
+            rows.Add(Sums(cells));
+            if (said is not null && after - words > 1) total = Sums([.. cells[..words], said with { Columns = after - words }, .. cells[after..]]);
+
+            TableRow Sums(Cell[] inside) => new(inside) { Style = TextStyle.Strong, LineAbove = new(0.8, look.Accent), KeepWithPrevious = true };
         }
         else if (label.Trim().Length > 0) _findings.Wrong(fields.Path + ".total_label", "There are words for a row of sums, and no column has sum set to true. Set it where the numbers are to be added up, or leave the words empty.");
 
@@ -545,10 +548,18 @@ internal sealed partial class AnswerReader(DocumentLook look)
         var small = rows.Count <= MostTogether;
         if (!small) for (var i = 0; i < 2; i++) rows[i] = rows[i] with { KeepWithNext = true };
         var mark = Values.Mark(_language);
-        List<TableRow> printed = total is null ? rows : [.. rows[..^1], total with { KeepWithNext = rows[^1].KeepWithNext }];
         Block table(double size)
         {
-            var widths = Divided(columns, headers, rows, size, Side);
+            var printed = rows;
+            Width[]? widths = null;
+            if (total is not null)
+            {
+                // Only where one of the columns below the words can take what they need. Among columns as narrow as their contents they would push the others together.
+                widths = Divided(columns, headers, [.. rows[..^1], new([.. rows[^1].Cells.Select((cell, i) => i == words ? new Cell(null) : cell)]) { Style = TextStyle.Strong }], size, Side);
+                if (widths[words..after].Any(width => width.Kind == WidthKind.Share)) printed = [.. rows[..^1], total with { KeepWithNext = rows[^1].KeepWithNext }];
+                else widths = null;
+            }
+            widths ??= Divided(columns, headers, rows, size, Side);
             return new Table([.. columns.Select((column, i) => new TableColumn(widths[i], column.Align) { LineUpAt = column.Kind is "number" or "amount" && column.Align == Align.Right ? mark : null, NamesRows = i == 0 && column.Kind == "text" && columns.Count > 1 })])
             {
                 Header = [new(headers)],

@@ -337,6 +337,17 @@ public class TableTests
         Assert.Equal(Name("All", Width.Auto, Width.Share(), Width.Auto), Name(Long, Width.Auto, Width.Share(), Width.Auto), 0.01);
         Assert.True(Name(Long, Width.Auto, Width.Auto, Width.Share()) > Name("All", Width.Auto, Width.Auto, Width.Share()) + 20); // nobody else has the room
         Assert.True(Name(Long, Width.Auto, Width.Share().AtMost(30), Width.Auto) > Name("All", Width.Auto, Width.Share().AtMost(30), Width.Auto) + 20);
+
+        // A column with a least width has it already, so the share beside it asks only for the rest.
+        string word = new('i', 45), other = new('i', 27); // in Liberation Sans 10 points each letter is 2.22 wide
+        var narrow = new Table(Width.Auto.AtLeast(50), Width.Share(), Width.Share(3)) { Padding = 0, Rows = [new("1", "2", other), new(new Cell(word) { Columns = 2 }, "5")] };
+        var lines = (Document(narrow) with { Page = new() { Width = 161, Height = 200, Margins = 0 }, Style = new() { Size = 10 } }).Read().Lines(1);
+        Assert.Contains(lines, line => line.Contains(word, StringComparison.Ordinal));
+        Assert.Contains(lines, line => line.Contains(other, StringComparison.Ordinal));
+
+        // What a code over two columns must have is not asked for twice, so the word in the second of them still fits.
+        var coded = new Table(Width.Auto, Width.Share(), Width.Share(3)) { Padding = 0, Rows = [new("1", other, other), new(new Cell(new QrCode("OK") { Size = 100 }) { Columns = 2 }, "5")] };
+        Assert.Contains((Document(coded) with { Page = new() { Width = 235, Height = 300, Margins = 0 }, Style = new() { Size = 10 } }).Read().Lines(1), line => line.Contains(other + other, StringComparison.Ordinal));
     }
 
     [Fact]

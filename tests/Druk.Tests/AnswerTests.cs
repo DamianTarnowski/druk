@@ -141,6 +141,11 @@ public class AnswerTests
         Assert.True(X("Signs") - X("1") < 40, $"{X("1")} {X("Signs")}");
         Assert.Equal(X("1"), pieces.First(piece => piece.Text.StartsWith("Everything", StringComparison.Ordinal)).X, 0.01);
         Assert.Contains("Everything taken together3011", string.Concat(pieces.Select(piece => piece.Text)).Replace("\u00A0", " "));
+
+        // Where no column below the words can give way, they stand in the first one and leave the room to the long text beside the sums.
+        var story = "It says at some length what has been done, by whom, and why it could not wait until the spring.";
+        file = Read(Table($"{Column("text")}, {Column("text")}, {Column("number", "", true)}, {Column("text")}", $"""["1", "A", "10", "{story}"], ["2", "B", "20", "{story}"]""", "Everything that was done in the whole year taken together")).Document.Read();
+        Assert.True(file.Lines(1).Count < 16, string.Join('\n', file.Lines(1)));
     }
 
     [Theory]
