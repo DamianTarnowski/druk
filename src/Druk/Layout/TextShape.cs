@@ -631,7 +631,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     continue;
                 }
                 if (!words.IsEmpty && words[here] && !unbroken && glyphs.Count > 0 && glyphs[^1].Kind == GlyphKind.Visible) glyphs.Add(new(0, (ushort)(runs.Count - 1), GlyphKind.SoftHyphen, 0, 0, Seam: true));
-                if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF or (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF)) continue; // say nothing in the scripts Druk sets, or ask for another shape of the character before
+                if (rune.Value is '\r' or (>= 0xFE00 and <= 0xFE0F) or (>= 0xE0100 and <= 0xE01EF) || Scripts.IsSilent(rune.Value)) continue; // the ones in the middle ask for another shape of the character before
                 var holds = held[here] || unbroken;
                 FontUse font;
                 ushort slot;
@@ -975,7 +975,9 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             foreach (var use in fonts) if (use.Slot(replacement.Value) is var slot and not 0) return (use, slot, GlyphKind.Visible);
         }
         if (strange)
-            throw new RefusedException(PdfRejection.UnknownScript, $"Druk cannot set the character U+{rune.Value:X4} ({rune}). Its script runs from right to left, or its letters change beside one another. Show such text as a picture with a {nameof(Image.Description)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
+            throw new RefusedException(PdfRejection.UnknownScript, Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format
+                ? $"The text has the character U+{rune.Value:X4}, which nobody sees. It makes what stands by it run from right to left, and Druk cannot do that. Leave it out, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}."
+                : $"Druk cannot set the character U+{rune.Value:X4} ({rune}). Its script runs from right to left, or its letters change beside one another. Show such text as a picture with a {nameof(Image.Description)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
         if (half) throw new RefusedException(PdfRejection.MissingCharacter, $"The text has half of a character in it: one of two UTF-16 surrogates. Mend the text, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
         throw new RefusedException(PdfRejection.MissingCharacter,
             $"No font has the character U+{rune.Value:X4}{(Rune.IsControl(rune) ? "" : $" ({rune})")}. Add a typeface that has it to {nameof(Document)}.{nameof(Document.Fallback)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");

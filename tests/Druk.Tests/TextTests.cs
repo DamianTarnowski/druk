@@ -376,6 +376,8 @@ public class TextTests
     [InlineData("\u200D")]
     [InlineData("\u2060")]
     [InlineData("\uFEFF")]
+    [InlineData("\u200E")] // Windows puts it into what is copied from its windows
+    [InlineData("\u2068\u2069\u202A\u202C")]
     public void A_piece_that_begins_with_nothing_to_see_still_has_its_own_look_and_link(string nothing)
     {
         const string First = "https://a.example/", Second = "https://b.example/";

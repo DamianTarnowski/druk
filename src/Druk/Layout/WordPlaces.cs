@@ -1,3 +1,4 @@
+using System.Text;
 using Druk.Typography;
 using Druk.Vector;
 
@@ -21,9 +22,11 @@ internal static class WordPlaces
         /// <summary>That line as a shape. Pictures of a font with colours have none.</summary>
         public Shape.Path Outline(Dictionary<Font, GlyphReader> fonts, Effort effort)
         {
-            var (steps, left) = (new List<Shape.Step>(), Left);
-            foreach (ref readonly var glyph in Shape.Glyphs)
+            var (steps, left, start) = (new List<Shape.Step>(), Left, Left);
+            var glyphs = Shape.Glyphs;
+            for (var i = 0; i < glyphs.Length; i++)
             {
+                ref readonly var glyph = ref glyphs[i];
                 var run = Shape.Runs[glyph.Run];
                 var font = run.Font.Font;
                 if (glyph.Slot != 0 && !font.IsColoured)
@@ -36,6 +39,11 @@ internal static class WordPlaces
                     foreach (var step in outline) steps.Add(place.Of(step));
                 }
                 left += glyph.Advance + glyph.Kern;
+                if (i + 1 < glyphs.Length && glyphs[i + 1].Run == glyph.Run) continue;
+                double size = run.Size / font.UnitsPerEm, foot = Baseline - run.Rise, end = left - glyph.Kern;
+                if (run.Underline) steps.AddRange(Vector.Outline.Box(start, foot - size * font.UnderlinePosition, end - start, size * font.UnderlineThickness, 0, 0));
+                if (run.Strike) steps.AddRange(Vector.Outline.Box(start, foot - size * font.CapHeight * 0.38, end - start, size * font.UnderlineThickness, 0, 0));
+                start = left;
             }
             return new(steps) { Stroke = Edge };
         }
@@ -87,7 +95,7 @@ internal static class WordPlaces
         for (var i = from; i < to; i++)
         {
             var part = parts[i];
-            if (i > from) (x, y) = (x + part.Right * share, y + part.Down * share);
+            if (i > from) (x, y) = (x + (part.Right + Kern(parts, i, around, shaper)) * share, y + part.Down * share);
             var (shape, line) = Shaped(part, share, around, shaper);
             var run = shape.Runs[0];
             var font = run.Font.Font;
@@ -114,6 +122,21 @@ internal static class WordPlaces
             box = box.With(new Bounds(one.Left, one.Baseline - high, one.Left + line.Width, one.Baseline));
         }
         return (placed, box, new(start + x, origin.Y + y));
+    }
+
+    /// <summary>
+    /// How much closer the first letter of a part stands to the last one of the part before. Two letters of one font stand as close as in one word, whatever their
+    /// colours.
+    /// </summary>
+    private static double Kern(Fixed<Shape.WordPart> parts, int at, TextStyle around, Shaper shaper)
+    {
+        var (before, part) = (parts[at - 1], parts[at]);
+        if ((before.Style.Size, before.Style.Bold, before.Style.Italic, before.Style.LetterSpacing, before.Rise, before.Line) != (part.Style.Size, part.Style.Bold, part.Style.Italic, part.Style.LetterSpacing, part.Rise, part.Line)) return 0;
+        Rune.DecodeLastFromUtf16(before.Text, out var last, out _);
+        Rune.DecodeFromUtf16(part.Text, out var first, out _);
+        if (Rune.IsWhiteSpace(last) || Rune.IsWhiteSpace(first)) return 0;
+        var look = part.Style with { LetterSpacing = 1 }; // so that they are not joined
+        return Shaped(new($"{last}{first}", look), 1, around, shaper).Line.Width - Shaped(new(last.ToString(), look), 1, around, shaper).Line.Width - Shaped(new(first.ToString(), look), 1, around, shaper).Line.Width;
     }
 
     private static (TextShape Shape, TextShape.Line Line) Shaped(Shape.WordPart part, double share, TextStyle around, Shaper shaper)

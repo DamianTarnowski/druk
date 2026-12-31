@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0-preview.2 (2026-12-31)
 
 - `Drawing.LoadSvg` and `TryLoadSvg` read words as well: `text` and `tspan` with places, anchors, base lines, letter spacing, `textLength` and a line around the letters. They are set in the font of the text around the drawing and stay text, which can be found and read aloud. Before, a file with words was refused.
 - They read `paint-order`.
+- Characters that nobody sees no longer leave a mark or stop a document: U+200E, which Windows adds to what is copied from its windows, U+2066, U+2068, U+2069 and their like. The four that make text run from right to left are refused, because Druk cannot do that.
 
 ## 0.2.0-preview.1 (2026-12-31)
 

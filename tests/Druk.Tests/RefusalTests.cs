@@ -56,6 +56,8 @@ public class RefusalTests
     [InlineData("नमस्ते")]
     [InlineData("สวัสดี")]
     [InlineData("\uFE8D")]
+    [InlineData("a\u202Eb")]
+    [InlineData("\u200F1-2")]
     public void Scripts_that_would_come_out_wrong_are_refused(string text)
     {
         Assert.Equal(PdfRejection.UnknownScript, Document($"So: {text}").Refuse());

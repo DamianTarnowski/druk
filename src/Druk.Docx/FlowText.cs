@@ -632,7 +632,7 @@ internal sealed partial class Flow
         {
             var here = at;
             at += rune.Utf16SequenceLength;
-            if (rune.Value is '\r' or 0x200C or 0x200D or 0x2060 or 0xFEFF) continue; // say nothing in the scripts Druk sets
+            if (rune.Value == '\r' || Scripts.IsSilent(rune.Value)) continue;
             if (whole && rune.Value is 0xAD or 0x200B) continue; // places to end a line at, and there is to be none
             var said = rune;
             if (rune.Value is '\n' or 0x2028 or 0x2029) said = new('\n');

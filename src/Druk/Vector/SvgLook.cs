@@ -53,7 +53,7 @@ internal sealed record SvgLook
 
     public double Size { get; init; } = 16;
 
-    public bool Bold { get; init; }
+    public int Weight { get; init; } = 400;
 
     public bool Italic { get; init; }
 
@@ -64,6 +64,9 @@ internal sealed record SvgLook
     public bool Underline { get; init; }
 
     public bool Strike { get; init; }
+
+    /// <summary>The colours of the element that asked for the last of these two lines, which are theirs as well.</summary>
+    public (SvgPaint Fill, SvgPaint Stroke) Lined { get; init; }
 
     public Shape.WordLine Line { get; init; }
 

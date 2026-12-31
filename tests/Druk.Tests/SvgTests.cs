@@ -25,6 +25,7 @@ public class SvgTests
     [InlineData("<text x='5' y='50' fill='none' stroke='red'>a</text>", "<text>: stroke without a fill")]
     [InlineData("<text x='5' y='50' fill-opacity='0' stroke='red'>a</text>", "<text>: stroke without a fill")]
     [InlineData("<text x='5' y='50' stroke='red' stroke-dasharray='1'>a</text>", "<text>: stroke with dashes")]
+    [InlineData("<text x='5' y='50' text-decoration='underline'>a<tspan fill='red'>b</tspan></text>", "<tspan>: text-decoration of another colour")]
     [InlineData("<linearGradient id='g'><stop/></linearGradient><text id='a' x='5' y='50'>b<tspan fill='url(#g)'>a</tspan></text>", "<tspan>: fill g")]
     [InlineData("<g style='writing-mode:tb;word-spacing:3px'><text x='5' y='50' style='word-spacing:0'>a</text></g>", "<text>: writing-mode")]
     [InlineData("<text x='5' y='50' textLength='30'>a<tspan dy='3'>b</tspan></text>", "<text>: textLength")]
@@ -148,6 +149,21 @@ public class SvgTests
 
     private static IEnumerable<Shape> All(IEnumerable<Shape> shapes) => shapes.SelectMany(shape => shape is Shape.Group group ? All(group.Shapes) : [shape]);
 
+    /// <summary>The room that all letters take up, on a canvas of 1 by 1.</summary>
+    private static Bounds Room(string inside)
+    {
+        var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
+        static Bounds Around(IEnumerable<Layer> layers, Transform to) => layers.Aggregate(Bounds.Nothing, (box, layer) => box.With(layer switch
+        {
+            Layer.Group group => Around(group.Layers, group.Transform.Then(to)),
+            Layer.Ink ink => Outline.Around(ink.Steps, to),
+            _ => Bounds.Nothing,
+        }));
+        var style = new TextStyle { Font = Fonts.Liberation.Sans, Size = 10, Bold = true, Italic = true, Colour = Colour.White, LineHeight = 1, LetterSpacing = 3, Underline = false, Strike = false, Rise = 5, Unbroken = false, Features = FontFeatures.None };
+        var tracer = new Tracer(new Shaper(new() { Body = [], Font = Fonts.Liberation.Sans }, new Resources(), new(), new Effort(100, default), tagged: false), new Effort(100, default));
+        return Around(tracer.Trace(drawing, style).Layers, Transform.Scale(1 / 75.0));
+    }
+
     private static List<Shape.WordPart> Words(string inside)
     {
         var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
@@ -191,23 +207,33 @@ public class SvgTests
     [InlineData("<text x='20' y='50' font-size='1000'><tspan font-size='.9'>.</tspan><tspan font-size='16'>Sizes</tspan></text>", ".Sizes", 0.4)]
     public void Words_stand_where_they_should(string inside, string said, double middle)
     {
-        var drawing = Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>{inside}</svg>"));
-        static Bounds Around(IEnumerable<Layer> layers, Transform to) => layers.Aggregate(Bounds.Nothing, (box, layer) => box.With(layer switch
-        {
-            Layer.Group group => Around(group.Layers, group.Transform.Then(to)),
-            Layer.Ink ink => Outline.Around(ink.Steps, to),
-            _ => Bounds.Nothing,
-        }));
-        var style = new TextStyle { Font = Fonts.Liberation.Sans, Size = 10, Bold = true, Italic = true, Colour = Colour.White, LineHeight = 1, LetterSpacing = 3, Underline = false, Strike = false, Rise = 5, Unbroken = false, Features = FontFeatures.None };
-        var tracer = new Tracer(new Shaper(new() { Body = [], Font = Fonts.Liberation.Sans }, new Resources(), new(), new Effort(100, default), tagged: false), new Effort(100, default));
-        var all = Around(tracer.Trace(drawing, style).Layers, Transform.Scale(1 / 75.0));
+        var all = Room(inside);
         Assert.True(all.Left >= 0 && all.Right <= 1.001, $"{all}");
         if (middle == 1) Assert.InRange(all.Right, 0.97, 1);
         else Assert.InRange((all.Left + all.Right) / 2, middle - 0.1, middle + 0.1);
         Assert.InRange(all.Bottom, 0.49, 0.56);
-        Assert.IsType<PdfResult.Done>(Document(drawing).ToPdf());
+        Assert.Null(Problem(inside));
         Assert.Equal(said, string.Concat(Words(inside).Select(part => part.Text)));
     }
+
+    [Theory]
+    [InlineData("A<tspan fill='red'>V</tspan>A", "AVA")] // a colour does not part letters
+    [InlineData("A<tspan dx='5' dy='0'>V</tspan>", "AV", 0.05)]
+    [InlineData("AV\u200EA\u2068V", "AVAV")]
+    public void Letters_of_one_font_stand_as_in_one_word(string inside, string whole, double more = 0)
+    {
+        var (one, other) = (Room($"<text x='5' y='50'>{inside}</text>"), Room($"<text x='5' y='50'>{whole}</text>"));
+        Assert.Equal(other.Left, one.Left, 0.0001);
+        Assert.Equal(other.Right + more, one.Right, 0.0001);
+        Assert.NotEqual(Room($"<text x='5' y='50'>{whole[0]}<tspan font-weight='bold' visibility='hidden'>i</tspan>{whole[1..]}</text>").Right, one.Right, 0.0001);
+    }
+
+    [Theory]
+    [InlineData("<g font-weight='800'><text y='9' font-weight='lighter'>a</text></g>", true)]
+    [InlineData("<g font-weight='bold'><text y='9' font-weight='lighter'>a</text></g>", false)]
+    [InlineData("<text y='9' font-weight='bolder'>a</text>", true)]
+    [InlineData("<text y='9' font-weight='500'>a</text>", false)]
+    public void Weights_are_counted_from_those_around(string inside, bool bold) => Assert.Equal(bold, Assert.Single(Words(inside)).Style.Bold);
 
     [Fact]
     public void Words_past_the_edge_are_left_out_or_refused()
