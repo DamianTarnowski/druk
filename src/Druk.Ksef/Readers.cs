@@ -48,14 +48,23 @@ internal sealed class Values
         return text.Length >= 10 && IsOffset(offset) && DateOnly.TryParseExact(text.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
     }
 
-    public static bool IsOffset(string text) => text is "" or "Z" || text is ['+' or '-', >= '0' and <= '1', >= '0' and <= '9', ':', >= '0' and <= '5', >= '0' and <= '9'];
+    public static bool IsOffset(string text) => text is "" or "Z" || text is ['+' or '-', '0', >= '0' and <= '9', ':', >= '0' and <= '5', >= '0' and <= '9'] or ['+' or '-', '1', >= '0' and <= '3', ':', >= '0' and <= '5', >= '0' and <= '9'] or ['+' or '-', '1', '4', ':', '0', '0'];
 
     public DateTimeOffset Time(Node at, string name, Func<string> where)
     {
         if (at.Say(name) is not { } said) Missing($"{where()}/{name}");
-        else if (DateTimeOffset.TryParseExact(said, "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)) return time;
+        else if (DateTimeOffset.TryParseExact(Tenths(said), "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time)) return time;
         else Bad($"{where()}/{name}", said, "time");
         return default;
+    }
+
+    /// <summary>With no more than the seven digits after the point that a time can hold here. XML allows any number.</summary>
+    private static string Tenths(string time)
+    {
+        var first = time.IndexOf('.') + 1;
+        var end = first;
+        while (first > 0 && end < time.Length && char.IsAsciiDigit(time[end])) end++;
+        return end - first > 7 ? time.Remove(first + 7, end - first - 7) : time;
     }
 }
 
@@ -134,7 +143,7 @@ internal static class InvoiceReader
 
     private static decimal? Amount(Values values, Node fa, string name) => values.Number(fa, name, () => "Fa");
 
-    private static KsefRole Role(Node party) => party.Say("Rola") is { Length: 1 or 2 } said && int.TryParse(said, NumberStyles.None, CultureInfo.InvariantCulture, out var role) && role is >= 1 and <= 11
+    private static KsefRole Role(Node party) => party.Say("Rola") is { Length: 1 or 2 } said && said[0] != '0' && int.TryParse(said, NumberStyles.None, CultureInfo.InvariantCulture, out var role) && role is >= 1 and <= 11
         ? KsefRole.Factor + role - 1
         : KsefRole.Other;
 

@@ -144,14 +144,9 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
     /// <summary>An element with others in it. Those have to be taken one by one. One that has text where they belong is left, and so listed as not shown.</summary>
     protected Node? In(Node? at, string name)
     {
-        if (at is not null)
-            foreach (var part in at.Parts)
-                if (part.Name == name && !_shown[part.Number] && !part.IsOnlyText)
-                {
-                    _shown[part.Number] = true;
-                    return part;
-                }
-        return null;
+        if (Next(at, name) is not { IsOnlyText: false } found) return null;
+        _shown[found.Number] = true;
+        return found;
     }
 
     /// <summary>All elements of this name with others in them.</summary>

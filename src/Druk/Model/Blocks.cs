@@ -31,6 +31,9 @@ public abstract record Block
 
     /// <summary>A paragraph in the style around it.</summary>
     public static implicit operator Block(string text) => new Paragraph(text);
+
+    /// <summary>A paragraph with nothing but this.</summary>
+    public static implicit operator Block(Inline content) => new Paragraph(content);
 }
 
 /// <summary>Text broken into lines.</summary>
@@ -228,6 +231,9 @@ public sealed record RowItem(Block Content, Width Width)
 
     /// <summary>A paragraph with an equal share of the width.</summary>
     public static implicit operator RowItem(string text) => new(text, Width.Share());
+
+    /// <summary>A paragraph with nothing but this and an equal share of the width.</summary>
+    public static implicit operator RowItem(Inline content) => new(content, Width.Share());
 }
 
 /// <summary>A block with padding, a background and a border.</summary>

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Xml;
 
 namespace Druk;
@@ -71,6 +72,7 @@ public static class KsefFile
         var made = 0;
         count = 0;
         var open = new Stack<Node>();
+        var names = new Names();
         Node? root = null;
         do
         {
@@ -78,25 +80,29 @@ public static class KsefFile
             {
                 case XmlNodeType.Element:
                     if (open.Count == MaxDepth || made >= MaxNodes) return null;
-                    var node = new Node(Name(reader, space), made++);
+                    var node = new Node(reader.NamespaceURI == space ? reader.LocalName : names[reader], made++);
                     if (open.TryPeek(out var parent)) parent.Add(node);
                     root ??= node;
                     var closed = reader.IsEmptyElement;
                     while (reader.MoveToNextAttribute())
                     {
-                        if (reader.NamespaceURI is "http://www.w3.org/2000/xmlns/" or "http://www.w3.org/2001/XMLSchema-instance") continue; // they speak of the schema, not of the invoice
+                        // These speak of the schema, not of the invoice.
+                        if (reader.NamespaceURI == "http://www.w3.org/2000/xmlns/" || reader.NamespaceURI == "http://www.w3.org/2001/XMLSchema-instance" && reader.LocalName is "schemaLocation" or "noNamespaceSchemaLocation" or "type" or "nil") continue;
                         if (made >= MaxNodes) return null;
-                        var attribute = new Node("@" + (reader.NamespaceURI.Length == 0 ? reader.LocalName : Name(reader, space)), made++);
+                        var attribute = new Node("@" + (reader.NamespaceURI.Length == 0 ? reader.LocalName : names[reader]), made++);
                         attribute.Write(reader.Value);
                         node.Add(attribute);
                     }
                     if (!closed) open.Push(node);
                     break;
                 case XmlNodeType.EndElement:
-                    open.Pop();
+                    open.Pop().Close();
                     break;
                 case XmlNodeType.Text or XmlNodeType.CDATA:
                     open.Peek().Write(reader.Value);
+                    break;
+                case XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace:
+                    if (open.TryPeek(out var around)) around.Space(reader.Value);
                     break;
             }
         }
@@ -105,5 +111,28 @@ public static class KsefFile
         return root;
     }
 
-    private static string Name(XmlReader reader, string space) => reader.NamespaceURI == space ? reader.LocalName : $"{{{reader.NamespaceURI}}}{reader.LocalName}";
+    /// <summary>
+    /// The names of elements and attributes of foreign namespaces, each made once: a namespace may be very long, and it stands in the file once for any number of elements.
+    /// The reader gives the same object for the same name, so nothing long is ever compared.
+    /// </summary>
+    private sealed class Names : IEqualityComparer<(string Space, string Name)>
+    {
+        private readonly Dictionary<(string Space, string Name), string> _made;
+
+        public Names() => _made = new(this);
+
+        public string this[XmlReader reader]
+        {
+            get
+            {
+                var key = (reader.NamespaceURI, reader.LocalName);
+                if (!_made.TryGetValue(key, out var name)) _made[key] = name = $"{{{(key.NamespaceURI.Length > 100 ? key.NamespaceURI[..100] + "…" : key.NamespaceURI)}}}{key.LocalName}";
+                return name;
+            }
+        }
+
+        public bool Equals((string Space, string Name) one, (string Space, string Name) other) => ReferenceEquals(one.Space, other.Space) && ReferenceEquals(one.Name, other.Name);
+
+        public int GetHashCode((string Space, string Name) one) => HashCode.Combine(RuntimeHelpers.GetHashCode(one.Space), RuntimeHelpers.GetHashCode(one.Name));
+    }
 }

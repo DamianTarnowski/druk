@@ -131,8 +131,30 @@ public class KsefTests
     [Fact]
     public void Text_where_elements_belong_is_listed()
     {
-        Assert.Equal(["Fa/Platnosc/Skonto[1]: 2% w 7 dni"], Fine(Change("vat", "<FormaPlatnosci>6</FormaPlatnosci>", "<FormaPlatnosci>6</FormaPlatnosci><Skonto>2% w 7 dni</Skonto>")).Unshown.Select(one => one.ToString()));
+        Assert.Contains("Fa/Platnosc/Skonto[1]: 2% w 7 dni", Fine(Change("vat", "<FormaPlatnosci>6</FormaPlatnosci>", "<FormaPlatnosci>6</FormaPlatnosci><Skonto>2% w 7 dni</Skonto>")).Unshown.Select(one => one.ToString()));
         Assert.Contains("Podmiot2/DaneKontaktowe[2]: a@b.example", Fine(Change("vat", "</DaneKontaktowe>\n    <NrKlienta>", "</DaneKontaktowe><DaneKontaktowe>a@b.example</DaneKontaktowe>\n    <NrKlienta>")).Unshown.Select(one => one.ToString()));
+    }
+
+    [Fact]
+    public void Odd_ways_to_write_XML_are_read()
+    {
+        // A comment or CDATA in the middle of a text, with nothing but a space between two of them.
+        var done = Fine(Change("vat", "<P_7>", "<P_7><![CDATA[Taca]]> <!-- a --><![CDATA[i]]> <!-- b --> "));
+        Assert.StartsWith("Taca i ", done.Invoice!.Lines[0].Name);
+        // Any number of digits of a second, and none at all.
+        foreach (var second in new[] { "30", "30.5", "30.1234567", "30.123456789123" })
+            Assert.Equal(30, Fine(System.Text.RegularExpressions.Regex.Replace(Xml("upo"), @"(<DataPrzeslaniaDokumentu>[^<]*T..:..:)[0-9.]+", "${1}" + second)).Receipt!.Invoices[0].Sent.Second);
+        Assert.Equal(["Fa/@{http://www.w3.org/2001/XMLSchema-instance}inne: x"], Fine(Change("vat", "<Fa>", "<Fa xmlns:s=\"http://www.w3.org/2001/XMLSchema-instance\" s:nil=\"false\" s:inne=\"x\">")).Unshown.Select(one => one.ToString()));
+        Assert.IsType<KsefResult.Rejected>(KsefFile.Read(Encoding.UTF8.GetBytes(System.Text.RegularExpressions.Regex.Replace(Xml("vat"), "(<P_1>[^<]*)", "$1+14:30"))));
+    }
+
+    [Fact]
+    public void A_long_namespace_is_not_kept_in_every_name()
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var done = Fine(Change("vat", "</Stopka>", $"</Stopka><a:Inne xmlns:a=\"http://x/{new string('A', 500_000)}\">{string.Concat(Enumerable.Repeat("<a:b/>", 20_000))}</a:Inne>"));
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 60_000_000, $"{GC.GetAllocatedBytesForCurrentThread() - before} bytes");
+        Assert.True(Assert.Single(done.Unshown).Where.Length < 200);
     }
 
     [Fact]

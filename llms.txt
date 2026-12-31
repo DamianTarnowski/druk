@@ -16,7 +16,7 @@ using static Druk.Units; // Mm, Cm, Inches
 
 1. A document is a tree of immutable records: `Document` has a `Body` of blocks, and blocks contain blocks or, in paragraphs and headings, inlines. There are no containers, builders or callbacks, and no order of calls. What a block looks like are its properties, set with `{ … }` and changed with `with`.
 2. Units are points (1/72 inch). `Units.Mm(20)`, `Units.Cm(2)` and `Units.Inches(1)` give points. `Sides` is `(all)`, `(horizontal, vertical)` or `(left, top, right, bottom)`, and a plain number works as one.
-3. A string works as a block, as an inline and as a cell. `new Paragraph("a ", new Text("b", TextStyle.Strong))` mixes looks in a line; `\n` in a text breaks the line.
+3. A string works as a block, as an inline and as a cell, and so does one inline such as `new Text("b", TextStyle.Strong)` or `new PageNumber()`. `new Paragraph("a ", new Text("b", TextStyle.Strong))` mixes looks in a line; `\n` in a text breaks the line.
 4. Room between the blocks of the body is `Document.Gap`; `Column`, `Row`, `List` and `MultiColumn` have their own `Gap`. `SpaceBefore` and `SpaceAfter` add to it.
 5. `TextStyle` says only what differs from the text around it. Styles go down from `Document.Style` through frames, columns, tables, rows and cells to a `Text`. The `Style` of a paragraph is an object, so write `Style = new() { Size = 9 }`; there is no `FontSize` or `Bold` on a paragraph.
 6. The typeface is a `FontFamily`: `Liberation.Sans`, or `new FontFamily(Font.Load(bytes)) { Bold = Font.Load(…) }`. Fonts of the system are never used, and there are no names of fonts as strings. Set `Fallback = [Noto.Emoji]` where text may have emoji.

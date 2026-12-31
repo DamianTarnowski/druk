@@ -169,4 +169,7 @@ public sealed record Cell(Block? Content)
 
     /// <summary>A cell with this block.</summary>
     public static implicit operator Cell(Block content) => new(content);
+
+    /// <summary>A cell with a paragraph that has nothing but this in it.</summary>
+    public static implicit operator Cell(Inline content) => new(content);
 }

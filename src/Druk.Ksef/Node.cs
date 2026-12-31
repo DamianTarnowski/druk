@@ -15,20 +15,27 @@ internal sealed class Node(string name, int number)
     private string _text = "";
     private StringBuilder? _more;
 
-    public string Text => _more is null ? _text : _text = Joined();
+    public string Text => _text;
 
-    /// <summary>Adds text. A file may have it in very many pieces, so they are not put together one by one.</summary>
+    /// <summary>Adds text. A file may have it in very many pieces, so they are not put together one by one but by <see cref="Close"/>.</summary>
     public void Write(string piece)
     {
         if (_text.Length == 0 && _more is null) _text = piece;
         else (_more ??= new(_text)).Append(piece);
     }
 
-    private string Joined()
+    /// <summary>Adds the room between two pieces of text, which is no room between elements.</summary>
+    public void Space(string room)
     {
-        var all = _more!.ToString();
+        if (_text.Length > 0 && !HasElements) Write(room);
+    }
+
+    /// <summary>Nothing is added after this, so that any number of threads can read it.</summary>
+    public void Close()
+    {
+        if (_more is null) return;
+        _text = _more.ToString();
         _more = null;
-        return all;
     }
 
     public List<Node> Parts { get; private set; } = None;

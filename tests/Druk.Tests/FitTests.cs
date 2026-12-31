@@ -266,4 +266,14 @@ public class FitTests
         Assert.InRange(Document(new MultiColumn(2, blocks) { ColumnGap = 10 }).Print().Pages, pages * 0.9, pages * 1.3);
         Assert.True(watch.Elapsed < plain * 4 + TimeSpan.FromSeconds(1), $"{watch.Elapsed} against {plain}");
     }
+
+    [Fact]
+    public void One_inline_works_where_a_block_a_cell_or_a_part_of_a_row_is_wanted()
+    {
+        var strong = new Text("ab", TextStyle.Strong);
+        var short_ = new Document { Font = Liberation.Sans, Body = [strong, new Row(strong, new RowItem(strong, 50)), new Table(50, 50) { Rows = [new(strong, new Cell(strong))] }, new Column(strong, "c")] };
+        var long_ = short_ with { Body = [new Paragraph(strong), new Row(new Paragraph(strong), new RowItem(new Paragraph(strong), 50)), new Table(50, 50) { Rows = [new(new Paragraph(strong), new Cell(new Paragraph(strong)))] }, new Column(new Paragraph(strong), "c")] };
+        Assert.Equal(Assert.IsType<PdfResult.Done>(long_.ToPdf()).Bytes, Assert.IsType<PdfResult.Done>(short_.ToPdf()).Bytes);
+        Assert.IsType<PdfResult.Done>((short_ with { Body = [(Inline)null!, "c"] }).ToPdf());
+    }
 }
