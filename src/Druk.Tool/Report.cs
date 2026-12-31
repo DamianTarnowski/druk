@@ -133,7 +133,6 @@ internal sealed class Report
         var first = body.FindIndex(block => block is Heading { Level: 1 });
         var title = Said("title") ?? (body.Find(block => block is Heading) is Heading heading ? Plain(heading.Content) : null) ?? "Document";
         var titled = first == 0 && body.Count(block => block is Heading { Level: 1 }) == 1; // the only heading of its level is that of the whole
-        for (var i = body.Count - 1; i > 0; i--) if (body[i] is Heading { Level: < 4 } && body[i - 1] is not PageBreak) body.Insert(i, new Spacer(size * 0.5));
         if (Is("contents"))
         {
             if (titled) body[0] = (Heading)body[0] with { Bookmark = false };
@@ -158,6 +157,7 @@ internal sealed class Report
                 new() { Size = size * 2, Bold = true, Colour = _accent }, new() { Size = size * 1.45, Bold = true, Colour = _accent }, new() { Size = size * 1.2, Bold = true, Colour = _accent },
                 new() { Size = size * 1.05, Bold = true }, new() { Bold = true }, new() { Bold = true, Colour = Colour.Grey(90) },
             ],
+            HeadingSpaces = [new(size * 0.75), new(size * 0.75), new(size * 0.6), new(0)],
             HeadingNumbers = Is("numbered") ? titled ? [new(""), "{2}", "{2}.{3}", "{2}.{3}.{4}"] : ["{1}", "{1}.{2}", "{1}.{2}.{3}", "{1}.{2}.{3}.{4}"] : [],
             Gap = Math.Round(size * 0.75),
             Page = paper with
@@ -267,7 +267,7 @@ internal sealed class Report
 
     private static string? Plain(IReadOnlyList<Inline> content)
     {
-        var text = string.Concat(content.Select(inline => inline switch { Text words => words.Value, Link link => Plain(link.Content), _ => "" })).Trim();
+        var text = string.Concat(content.Select(inline => inline switch { Text words => words.Value, Link link => Plain(link.Content), InlineDrawing shown => shown.Drawing.Description, _ => "" })).Trim();
         return text.Length == 0 ? null : text;
     }
 

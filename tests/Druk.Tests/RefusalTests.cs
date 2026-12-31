@@ -207,7 +207,7 @@ public class RefusalTests
         Block block = kind switch
         {
             0 => new Paragraph(new Text(Words(random), new() { Unbroken = random.Next(4) == 0 }), new Leader(random.Next(2) == 0 ? '.' : ' '), new PageOf("end")) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4) },
-            1 => new Paragraph(random.Next(5) == 0 ? [new Text(Words(random)), new Footnote(Words(random))] : [new Text(Words(random))]) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
+            1 => new Paragraph(random.Next(5) == 0 ? [new Text(Words(random)), new Footnote(Words(random))] : random.Next(6) == 0 ? [new Text(Words(random)), new InlineDrawing(new Drawing(random.Next(1, 30), random.Next(1, 40), new Shape.Ellipse(5, 5, 5, 5) { Fill = Colour.Black }) { Description = random.Next(2) == 0 ? "" : "9" }, random.Next(-3, 20))] : [new Text(Words(random))]) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
             2 => new Rule(new(random.Next(1, 4), Colour.Black)),
             3 => new Spacer(random.Next(0, 60)),
             4 => new Image(picture) { Width = random.Next(1, 90), Description = random.Next(2) == 0 ? "" : "7" },
@@ -289,7 +289,7 @@ public class RefusalTests
     {
         // What a reader of JSON may leave: any one property, or any one entry of a list, that is null although it should not be.
         var style = new TextStyle { Font = Fonts.Liberation.Serif };
-        var document = Document(new Heading(1, "a"), new Paragraph("b", new Link("#x", "c"), new Text("d", style)) { Id = "x", Style = style }, new Row(new RowItem("e", 30), new Column("f")), new Frame("g"),
+        var document = Document(new Heading(1, "a"), new Paragraph("b", new Link("#x", "c"), new Text("d", style), new InlineDrawing(new(9, 9, new Shape.Ellipse(1, 1, 1, 1) { Fill = Colour.Black }))) { Id = "x", Style = style }, new Row(new RowItem("e", 30), new Column("f")), new Frame("g"),
             new List("h") { Marker = List.Numbers }, new QrCode("i"), new Rule(new(1, Colour.Black)), new Spacer(3), new Barcode("v") { Style = style }, new Drawing(50, 50, new Shape.Label("w", 5, 20) { Style = style }, new Shape.Group(new Shape.Rectangle(1, 1, 9, 9) { Fill = new Paint.Linear(0, 0, 9, 9, new Paint.Stop(0, Colour.Black), new Paint.Stop(1, Colour.White)), Stroke = new Pen(1, Colour.Black) { Dashes = [2, 1] } }, new Shape.Path(Shape.Step.Move(1, 1), Shape.Step.Line(5, 5)) { Stroke = new Pen(1, Colour.Black) }) { Clip = new Shape.Polyline((1, 1), (20, 20), (1, 20)) }), new Image(Picture.Load(PngMaker.Make(2, 8, false, 4, 4, false, new Random(1)).File)),
             new Table(50, Width.Auto) { Header = [new("j", "k")], Rows = [new("l", new Cell("m") { Style = style })] }, new PageBreak(new() { FirstHeader = "n" }), "o") with
         {

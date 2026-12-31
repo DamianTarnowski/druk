@@ -96,6 +96,14 @@ public sealed record RunningTitle(int Level = 1, TextStyle? Style = null) : Inli
 }
 
 /// <summary>
+/// A drawing that stands in a line of text like a letter: an icon, a formula, a small chart. It is as large as <see cref="Drawing.Width"/> and
+/// <see cref="Drawing.Height"/> say, or else as its canvas, and the line makes room for it.
+/// </summary>
+/// <param name="Drawing">The drawing. Its <see cref="Drawing.Align"/> says nothing here.</param>
+/// <param name="Depth">How far it reaches below the line on which the letters stand, in points. With 0 it stands on that line.</param>
+public sealed record InlineDrawing(Drawing Drawing, double Depth = 0) : Inline;
+
+/// <summary>
 /// Takes all the room that is left in its line and fills it with a character: dots up to a page number, or a line to sign on. What stands after it ends at the right
 /// edge. With a space nothing is seen but a gap, or with <see cref="TextStyle.Underline"/> a line.
 /// </summary>

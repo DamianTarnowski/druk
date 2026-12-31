@@ -138,6 +138,27 @@ internal sealed partial class Flow
         Figure(place, look, file.Name + ".png", width, height, drawing.Description, 1, file.Name + ".svg");
     }
 
+    /// <summary>Asks of a drawing in a line of text what is asked for paper.</summary>
+    private (Form Form, double Width, double Height) Measure(InlineDrawing shown, TextStyle style)
+    {
+        var drawing = shown.Drawing ?? throw new RefusedException(PdfRejection.Misplaced, "A drawing in a line of text is missing.");
+        Check(shown.Depth, "How far a drawing reaches below its line", -2000, 2000);
+        try
+        {
+            return _builder.Checked(drawing, Lengths.Most, new(style, Align.Left));
+        }
+        catch (RefusedException refused) when (refused.In(_builder.Way.ToString())) { throw; }
+    }
+
+    /// <summary>A drawing in a line of text.</summary>
+    private void Drawing(InlineDrawing shown, TextStyle style)
+    {
+        var (form, width, height) = Measure(shown, style);
+        var (drawing, lower) = (shown.Drawing, shown.Depth - style.Rise!.Value);
+        var file = shared.File(form, width, height, tracer => tracer.Trace(drawing, style));
+        Picture(file.Name + ".png", width, height, drawing.Description, 1, file.Name + ".svg", (int)Math.Round(-2 * lower));
+    }
+
     private void Code(Barcode code, Place place, Look look)
     {
         // Where there is no room for it a PDF is refused. Here it is made to fit, as columns of tables are, because whoever edits the file can mend it.
@@ -168,7 +189,8 @@ internal sealed partial class Flow
     /// <param name="description">What it shows.</param>
     /// <param name="turn">How it is turned, as in EXIF.</param>
     /// <param name="outlines">The same picture as SVG, for a Word that knows it.</param>
-    private void Picture(string file, double width, double height, string? description, byte turn, string? outlines)
+    /// <param name="rise">How much higher it stands than the letters beside it, in halves of a point.</param>
+    private void Picture(string file, double width, double height, string? description, byte turn, string? outlines, int rise = 0)
     {
         // A picture that lies on its side is given as large as it was before turning, and beside it how much it sticks out of that place once turned.
         var lies = turn >= 5;
@@ -177,6 +199,12 @@ internal sealed partial class Flow
         var number = shared.Next();
         var (xml, words) = (part.Xml, Words.InAttribute(description));
         part.Start("r");
+        if (rise != 0)
+        {
+            part.Start("rPr");
+            part.Value("position", rise);
+            part.End();
+        }
         part.Start("drawing");
         InText("inline");
         foreach (var side in (ReadOnlySpan<string>)["distT", "distB", "distL", "distR"]) Number(side, 0);

@@ -38,7 +38,11 @@ internal enum GlyphKind : byte
 internal readonly record struct Glyph(ushort Slot, ushort Run, GlyphKind Kind, double Advance, double Kern, bool Seam = false);
 
 /// <summary>Text with one font and one look.</summary>
-internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise, bool Underline, bool Strike, Lead? Lead, double Above, double Below, bool IsLeader, string? Language);
+internal sealed record Run(FontUse Font, double Size, Colour Colour, double Rise, bool Underline, bool Strike, Lead? Lead, double Above, double Below, bool IsLeader, string? Language)
+{
+    /// <summary>What stands there instead of letters.</summary>
+    public Within? Drawing { get; init; }
+}
 
 /// <summary>A paragraph as glyphs, not yet broken into lines.</summary>
 /// <param name="glyphs">The glyphs.</param>
@@ -262,7 +266,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
                     if (used + glyph.Advance > room)
                     {
                         if (end > start) break;
-                        throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a letter of {glyph.Advance:0.##}."));
+                        throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a {(runs[glyph.Run].Drawing is null ? "letter" : "drawing")} of {glyph.Advance:0.##}."));
                     }
                     end = at + 1;
                     seen = used + glyph.Advance;
@@ -419,7 +423,12 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
                 glyphsOfRun = (Glyph[])[.. glyphsOfRun, new(space, glyphs[from].Run, GlyphKind.Space, 0, 0)]; // read aloud, two lines are one, and words need the space that the end of a line took
             var around = run.Lead is { } lead ? painter.StartLink(lead, new(start, y, end, y + line.Height)) : null;
             var speaking = run.Language is { } language ? painter.StartLanguage(language) : null;
-            if (glyphs[from].Kind == GlyphKind.Leader) Lead(painter, run, glyphs[from], start, x, baseline - run.Rise, from > line.Start, to < line.End);
+            if (run.Drawing is { } drawing)
+            {
+                painter.Drawing(drawing, start, baseline - run.Above - run.Rise);
+                if (glyphsOfRun.Length > 1) painter.Glyphs(run.Font, run.Size, run.Colour, start + drawing.Width, baseline - run.Rise, glyphsOfRun[1..], perSpace);
+            }
+            else if (glyphs[from].Kind == GlyphKind.Leader) Lead(painter, run, glyphs[from], start, x, baseline - run.Rise, from > line.Start, to < line.End);
             else painter.Glyphs(run.Font, run.Size, run.Colour, start, baseline - run.Rise, glyphsOfRun, perSpace);
             var font = run.Font.Font;
             var thickness = run.Size * font.UnderlineThickness / font.UnitsPerEm;
@@ -483,7 +492,10 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     public Resources Resources => resources;
 
-    private readonly record struct Piece(string Text, TextStyle Style, Lead? Lead, bool IsLeader = false);
+    private readonly record struct Piece(string Text, TextStyle Style, Lead? Lead, bool IsLeader = false, Run? Drawing = null);
+
+    /// <summary>What Unicode has for something in a line of text that is no text.</summary>
+    private const string Object = "\uFFFC";
 
     // Kept from one paragraph to the next, so that a table of ten thousand cells does not make ten thousand of each.
     private readonly List<Glyph> _glyphs = [];
@@ -493,11 +505,18 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private readonly Dictionary<(FontFamily, bool, bool), FontUse[]> _fonts = [];
     private bool[] _held = [], _words = [];
     private Func<Drawing, Form>? _drawn; // makes emoji
+    private Sketcher? _sketcher;
     private readonly (TextStyle Look, Run Run)[] _lastRuns = new (TextStyle, Run)[16];
     private readonly Run[]?[] _only = new Run[]?[16];
 
     /// <summary>What <see cref="PageNumber"/>, <see cref="PageCount"/> and <see cref="RunningTitle"/> say here, or nothing outside headers and footers.</summary>
     public OnPage? Page { get; set; }
+
+    /// <summary>Where in the document the block is that is laid out now.</summary>
+    public Way Way { get; } = new();
+
+    /// <summary>Makes the drawings, each once.</summary>
+    public Sketcher Sketcher => _sketcher ??= new(this, effort, Way);
 
     /// <summary>The headings of the document.</summary>
     public Chapters Chapters { get; } = new(document, effort);
@@ -577,8 +596,17 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         ushort lastGlyph = 0;
         ulong taken = 0;
         Script? script = null;
-        foreach (var (text, look, lead, leads) in pieces)
+        foreach (var (text, look, lead, leads, drawing) in pieces)
         {
+            if (drawing is not null)
+            {
+                var number = Number(runs);
+                runs.Add(drawing);
+                if (divided) hyphens.Add(null);
+                glyphs.Add(new(0, number, GlyphKind.Visible, drawing.Drawing!.Width, look.LetterSpacing!.Value));
+                (current, lastGlyph, seen, place) = (null, 0, true, place + text.Length);
+                continue;
+            }
             var fonts = Fonts(look);
             // Two pieces next to each other are kerned as one word, whatever their colours, as long as the letters are of one font and size.
             var changed = lead != currentLead || look != currentLook || leads || runs.Count > 0 && runs[^1].IsLeader;
@@ -768,7 +796,15 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     if (!string.IsNullOrEmpty(text.Value)) pieces.Add(new(Accents.Compose(text.Value), Checked(text.Style, style), lead));
                     break;
                 case Link link:
-                    Flatten(link.Content, Checked(link.Style, style), new(CheckTarget(link.Target), tagged ? Builder.Plain(link.Content) : ""), pieces, depth + 1);
+                    var (look, to) = (Checked(link.Style, style), CheckTarget(link.Target));
+                    Way.Enter(nameof(Link.Content), i);
+                    Flatten(link.Content, look, new(to, tagged ? Builder.Plain(link.Content) : ""), pieces, depth + 1);
+                    Way.Back(Way.Length - 1);
+                    break;
+                case InlineDrawing drawing:
+                    Way.Enter(nameof(Link.Content), i);
+                    pieces.Add(new(Object, style, lead, Drawing: Stand(drawing, style, lead)));
+                    Way.Back(Way.Length - 1);
                     break;
                 case PageNumber here:
                     SaidNumber = true;
@@ -809,6 +845,19 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
             }
         }
+    }
+
+    /// <summary>Has a drawing stand in a line of text.</summary>
+    private Run Stand(InlineDrawing shown, TextStyle style, Lead? lead)
+    {
+        var drawing = shown.Drawing ?? throw new RefusedException(PdfRejection.Misplaced, "A drawing in a line of text is missing.");
+        if (tagged && Page is null) Builder.CheckDescription(drawing.Description);
+        effort.Add(Effort.Block);
+        var form = Sketcher.Make(drawing, style);
+        var (width, height) = Builder.DrawingSize(drawing, double.PositiveInfinity);
+        RefusedException.Check(height, "The height of a drawing");
+        RefusedException.Check(shown.Depth, "How far a drawing reaches below its line", -2000, 2000);
+        return new(Fonts(style)[0], style.Size!.Value, style.Colour!.Value, style.Rise!.Value, false, false, lead, height - shown.Depth, shown.Depth, false, null) { Drawing = new(form, width / drawing.CanvasWidth, width, height, drawing.Description) };
     }
 
     public static RefusedException NoPlaceForNote() => new(PdfRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");

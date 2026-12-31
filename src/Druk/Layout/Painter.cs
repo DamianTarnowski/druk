@@ -117,10 +117,10 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
     }
 
     /// <summary>Tells where on the page a picture is, once it is known.</summary>
-    private void Locate(double x, double y, double width, double height)
+    private void Locate(double x, double y, double width, double height, bool inLine = false)
     {
         if (_tag is { Kind: "Figure" } tag && IsRead)
-            tag.About += $" /A <</O /Layout /Placement /Block /BBox [{PdfFile.Number(x)} {PdfFile.Number(pageHeight - y - height)} {PdfFile.Number(x + width)} {PdfFile.Number(pageHeight - y)}]>>";
+            tag.About += $" /A <</O /Layout /Placement /{(inLine ? "Inline" : "Block")} /BBox [{PdfFile.Number(x)} {PdfFile.Number(pageHeight - y - height)} {PdfFile.Number(x + width)} {PdfFile.Number(pageHeight - y)}]>>";
     }
 
     /// <summary>One run of glyphs in one line. The place of each is worked out in full, so rounding in the file never adds up along the line.</summary>

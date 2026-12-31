@@ -16,6 +16,14 @@ internal sealed class DrawingBox : Box
     public override void Draw(Painter painter, double x, double y) => painter.Drawing(_form, x, y, _width, Height, _scale);
 }
 
+/// <summary>A drawing that stands in a line of text.</summary>
+/// <param name="Form">What is drawn.</param>
+/// <param name="Scale">How much larger it is than its canvas.</param>
+/// <param name="Width">Its width on the page.</param>
+/// <param name="Height">Its height there.</param>
+/// <param name="Description">What it shows.</param>
+internal sealed record Within(Form Form, double Scale, double Width, double Height, string? Description);
+
 /// <summary>Bars with the text under them.</summary>
 internal sealed class BarcodeBox : Box
 {
@@ -48,14 +56,24 @@ internal sealed class BarcodeBox : Box
 
 internal sealed partial class Painter
 {
-    public void Drawing(Form form, double x, double y, double width, double height, double scale)
+    public void Drawing(Form form, double x, double y, double width, double height, double scale, bool inLine = false)
     {
         if (form.Operations.Length == 0) return;
         Mark();
-        Locate(x, y, width, height);
+        Locate(x, y, width, height, inLine);
         Transparent |= form.Transparent;
         Opacity(1);
         _ops.Text("q ").Matrix(new Transform(scale, 0, 0, -scale, x, pageHeight - y)).Text(" cm /D").Int(resources.Drawing(form)).Text(" Do Q\n");
+    }
+
+    /// <summary>A drawing in a line of text.</summary>
+    public void Drawing(Within shown, double x, double y)
+    {
+        var before = _tag;
+        if (structure is not null && _aside is null && before is not null && before != Tag.Decoration)
+            _tag = string.IsNullOrWhiteSpace(shown.Description) ? Tag.Decoration : new Tag("Figure", before, $" /Alt {PdfFile.TextString(shown.Description)}");
+        Drawing(shown.Form, x, y, shown.Width, shown.Height, shown.Scale, inLine: true);
+        _tag = before;
     }
 
     public void Barcode(BarcodeBox box, double x, double y)
@@ -106,12 +124,10 @@ internal sealed partial class Resources
 
 internal sealed partial class Builder
 {
-    private Sketcher? _sketcher;
-
     /// <summary>For files other than PDF: a drawing with nothing wrong in it, which is the same object for the same shapes, and its size on the page.</summary>
     public (Form Form, double Width, double Height) Checked(Drawing drawing, double room, Around around)
     {
-        var form = (_sketcher ??= new(shaper, effort, Way)).Make(drawing, around.Style);
+        var form = shaper.Sketcher.Make(drawing, around.Style);
         var (width, height) = DrawingSize(drawing, room);
         return (form, width, Check(height, "The height of a drawing"));
     }
@@ -130,7 +146,8 @@ internal sealed partial class Builder
         return drawing with { Align = canvas.Align ?? drawing.Align, Description = canvas.Description ?? drawing.Description };
     }
 
-    private static (double Width, double Height) DrawingSize(Drawing drawing, double room) =>
+    /// <summary>How large a drawing is where there is this much room across.</summary>
+    public static (double Width, double Height) DrawingSize(Drawing drawing, double room) =>
         Fit(Check(drawing.CanvasWidth, "The width of a canvas", 0.01, 1_000_000), Check(drawing.CanvasHeight, "The height of a canvas", 0.01, 1_000_000), drawing.Width, drawing.Height, 1, room, "a drawing");
 
     private static Need MeasureDrawing(Drawing drawing)

@@ -24,7 +24,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public Effort Effort => effort;
 
     /// <summary>Where the block is that is being laid out.</summary>
-    public Way Way { get; } = new();
+    public Way Way => shaper.Way;
 
     /// <summary>
     /// The mistakes found so far. A block with one is left out and the work goes on, so that whoever wrote the document hears of all of them at once. Null when the
@@ -282,14 +282,19 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     private Tag? Figure(string? description)
     {
         if (Parent is null) return null;
+        CheckDescription(description);
+        return string.IsNullOrWhiteSpace(description) ? Tag.Decoration : Under("Figure", $" /Alt {Pdf.PdfFile.TextString(description)}");
+    }
+
+    public static void CheckDescription(string? description)
+    {
         if (description is null)
             throw new RefusedException(PdfRejection.NotAccessible, $"A picture has no {nameof(Image.Description)}, so somebody who cannot see it would not know what it shows. Set it, or make it empty when the picture says nothing.");
-        return string.IsNullOrWhiteSpace(description) ? Tag.Decoration : Under("Figure", $" /Alt {Pdf.PdfFile.TextString(description)}");
     }
 
     /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
     public static string Plain(IReadOnlyList<Inline> content, int depth = 0) => depth > Shaper.Deepest ? "" :
-        string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+        string.Concat(content.Select(inline => inline switch { Text text => text.Value, Link link => Plain(link.Content, depth + 1), InlineDrawing shown => shown.Drawing?.Description, _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
 
     public static void CheckVariants(FirstThatFits choice)
     {

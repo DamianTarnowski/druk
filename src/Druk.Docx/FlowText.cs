@@ -63,6 +63,9 @@ internal sealed partial class Flow
         /// <summary>The note whose number it is.</summary>
         public Footnote? Note { get; init; }
 
+        /// <summary>A drawing that stands there instead of letters, and the look around it.</summary>
+        public InlineDrawing? Drawing { get; init; }
+
         /// <summary>Whether it takes all the room that is left in the line.</summary>
         public bool Leads { get; init; }
 
@@ -364,7 +367,10 @@ internal sealed partial class Flow
                 case Link link:
                     var to = shared.Shaper.CheckTarget(link.Target);
                     if (to[0] == '#') shared.Want(to[1..]);
-                    Flatten(link.Content, Shaper.Combine(link.Style, style), to, depth + 1);
+                    var look = Shaper.Combine(link.Style, style);
+                    _path.Add(new(nameof(Link.Content), i));
+                    Flatten(link.Content, look, to, depth + 1);
+                    _path.RemoveAt(_path.Count - 1);
                     break;
                 case PageNumber number:
                     Field("PAGE", number.Style);
@@ -391,6 +397,12 @@ internal sealed partial class Flow
                     if (shared.Shaper.InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
                     if (footer is not null || shared.Shaper.Chapters.Place(note) is not (> 0 and var its)) throw Shaper.NoPlaceForNote();
                     _pieces.Add(new(Accents.Compose(shared.Shaper.Chapters.Note(its).Mark), Shaper.Combine(new() { Underline = false, Strike = false, LetterSpacing = 0 }, style), null) { Note = note });
+                    break;
+                case InlineDrawing drawing:
+                    _path.Add(new(nameof(Link.Content), i));
+                    Measure(drawing, style);
+                    _path.RemoveAt(_path.Count - 1);
+                    _pieces.Add(new("\uFFFC", style, target) { Drawing = drawing });
                     break;
                 case Leader leader:
                     _pieces.Add(new(char.IsWhiteSpace(leader.Mark) || char.IsControl(leader.Mark) ? " " : leader.Mark.ToString(), Shaper.Combine(leader.Style, style), target) { Leads = true });
@@ -544,6 +556,7 @@ internal sealed partial class Flow
             if (piece.Look.LineHeight != style.LineHeight) _notes.Add(DocxChangeKind.LineHeight, "Part of a paragraph has a height of lines of its own, and in Word all of it has one.");
             if (piece.Look.Hyphenation is not null && style.Hyphenation is null) _notes.Add(DocxChangeKind.Hyphenation, "Only a part of a paragraph was to have its words divided. Word divides those of a whole paragraph or none.");
             if (piece.Note is { } note) Refer(note, piece);
+            else if (piece.Drawing is { } drawing) Drawing(drawing, piece.Look);
             else Write(piece, held.Slice(place, piece.Text.Length), under);
             place += piece.Text.Length;
         }
