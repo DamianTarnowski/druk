@@ -259,6 +259,8 @@ FEATURES = {"Ligatures": "liga", "TabularFigures": "tnum", "LiningFigures": "lnu
 
 def kerning(job):
     listing, fonts = job
+    import io
+
     import pikepdf
     import uharfbuzz as hb
     from fontTools.pens.recordingPen import DecomposingRecordingPen
@@ -303,7 +305,8 @@ def kerning(job):
     original = TTFont(source)
     if place:
         from fontTools.varLib import instancer
-        original = instancer.instantiateVariableFont(original, place)
+        instancer.instantiateVariableFont(original, place).save(whole := io.BytesIO())
+        original = TTFont(whole)  # only what is written is in whole units
     characters = original.getBestCmap()
     if place:  # some letters are others when they are heavy
         for code in characters:
