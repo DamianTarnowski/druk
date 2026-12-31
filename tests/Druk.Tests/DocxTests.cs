@@ -219,6 +219,27 @@ public class DocxTests
     }
 
     [Fact]
+    public void A_long_text_in_a_header_is_cut_as_on_paper()
+    {
+        const string Long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two";
+        (string Said, int Changes) Header(params Inline[] content)
+        {
+            var done = Word(Document("a") with { Page = new() { Header = new Paragraph(content) { MaxLines = 1 } } });
+            return (Said(Part(done, "word/header1.xml")), done.Changes.Count(one => one.Kind == DocxChangeKind.MaxLines));
+        }
+        var (said, changes) = Header(Long);
+        Assert.StartsWith("one two three four five six seven eight nine ten eleven", said);
+        Assert.EndsWith("…", said);
+        Assert.Equal(0, changes);
+        var paper = Assert.Single((Document(new Paragraph(Long) { MaxLines = 1 })).Read().Lines(1));
+        Assert.InRange(said.Length, paper.Length - 1, paper.Length + 6); // letters instead of whole words
+        Assert.Equal(("short", 0), Header("short"));
+        Assert.StartsWith("Page 88 of one", Header("Page ", new PageNumber(), " of ", new Text(Long, TextStyle.Strong)).Said.Replace("Page 1 ", "Page 88 "));
+        Assert.Equal(1, Header(new Link("https://example.com", Long)).Changes); // nothing in it can be left out
+        Assert.EndsWith("…", Header(string.Concat(Enumerable.Repeat("W\U0001D400", 200))).Said);
+    }
+
+    [Fact]
     public void The_last_part_of_a_row_reaches_the_edge()
     {
         string?[] Sides(params RowItem[] items) => [.. Body(Word(Document(new Row(items)))).Descendants(W + "tc").Select(one => Value(one.Descendants(W + "jc").SingleOrDefault()))];

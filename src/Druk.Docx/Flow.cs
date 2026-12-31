@@ -358,10 +358,44 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             _notes.Add(DocxChangeKind.Indent, _mark is not null ? "The first line of an item of a list does not start further in." : "The first line of a paragraph does not start further in, because there is no room for it.");
             look.First = 0;
         }
-        if (paragraph.MaxLines is { } most && Lines(paragraph.Content, around.Style, place.Width, look.First) is var (_, lines)
-            && lines.Count > Check(most, nameof(Druk.Paragraph.MaxLines), 1, int.MaxValue)) _notes.Add(DocxChangeKind.MaxLines, "A paragraph is longer than it may be, and all of it is there. Word does not cut text off.");
+        var content = paragraph.Content;
+        if (paragraph.MaxLines is { } most && Lines(content, around.Style, place.Width, look.First) is var (_, lines) && lines.Count > Check(most, nameof(Druk.Paragraph.MaxLines), 1, int.MaxValue))
+        {
+            // A header that grows pushes the text of every page down, and nobody edits it to read the rest.
+            if (footer is not null && Shortened(content, around.Style, place.Width, look.First, most) is { } cut) content = cut;
+            else _notes.Add(DocxChangeKind.MaxLines, "A paragraph is longer than it may be, and all of it is there. Word does not cut text off.");
+        }
         if (paragraph.StyleName is { Length: > 0 } name && shared.Own(name, around.Style, look, Lengths.Twips(paragraph.SpaceBefore)) is { } own) place = place with { Style = own };
-        Paragraph(place, look, paragraph.Content, around.Style);
+        Paragraph(place, look, content, around.Style);
+    }
+
+    /// <summary>As much of a text as fits in so many lines with an ellipsis behind it, or nothing when that is not even a letter.</summary>
+    private Inline[]? Shortened(IReadOnlyList<Inline> content, TextStyle style, double width, double first, int most)
+    {
+        int fits = 0, over = content.Sum(Length);
+        while (over - fits > 1)
+        {
+            var middle = fits + (over - fits) / 2;
+            if (Lines(Start(middle), style, width, first) is var (_, lines) && lines.Count <= most) fits = middle;
+            else over = middle;
+        }
+        return fits == 0 ? null : Start(fits);
+
+        static int Length(Inline? inline) => inline switch { Text text => text.Value?.Length ?? 0, null => 0, _ => 1 };
+
+        Inline[] Start(int length)
+        {
+            var start = new List<Inline>();
+            foreach (var inline in content)
+            {
+                if (length <= 0) break;
+                if (inline is Text { Value: { } said } text && said.Length >= length) start.Add(text with { Value = said[..(char.IsHighSurrogate(said[length - 1]) ? length - 1 : length)].TrimEnd() });
+                else if (inline is not null) start.Add(inline);
+                length -= Length(inline);
+            }
+            start.Add(new Text("…", (start.LastOrDefault() as Text)?.Style));
+            return [.. start];
+        }
     }
 
     /// <summary>The lines a text has on paper, or nothing when it has no room there.</summary>

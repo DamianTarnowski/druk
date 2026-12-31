@@ -15,6 +15,7 @@ Word files, after a look at 187 of them in Word itself:
 - The room below a paragraph and the room above the next one are both there. Word took only the larger.
 - A line under a row at the end of a frame was missing in Word, and so was empty room there.
 - A frame with a `MinHeight` was higher by its padding.
+- `MaxLines` cuts text in headers and footers as it does in the PDF. In the body all of it stays.
 - A last part of a row that is as wide as its text, such as the number of the page, reaches the right edge.
 - Headings that are not to be listed have styles of their own, `Unlisted Heading 1` to `6`, instead of the one of the title of a list of contents.
 
