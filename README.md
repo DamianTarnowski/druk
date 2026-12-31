@@ -146,6 +146,10 @@ Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NE
 
 Fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids putting a part of them into a document; from a collection (`.ttc`), `Font.Load(file, "Helvetica-Bold")` takes one. A variable one gives all its weights: `font.At(("wght", 650))`.
 
+## The other way round
+
+[Skan](https://github.com/DamianTarnowski/skan) reads files instead of writing them: the text of PDF, Office, HTML and mail files, for search and for language models, also in plain C#.
+
 ## Status
 
 Preview: the API may still change before 1.0. What changed is in [CHANGELOG.md](https://github.com/DamianTarnowski/druk/blob/main/CHANGELOG.md).

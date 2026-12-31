@@ -1,12 +1,13 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.DamianTarnowski/druk",
-  "description": "Makes PDF, Word and PNG files from Markdown and shows how they look; joins, splits and describes PDF files.",
+  "title": "Druk",
+  "description": "Makes PDF, Word and PNG files from Markdown and shows the pages; joins, splits and describes PDFs.",
   "version": "0.2.0-preview.3",
   "packages": [
     {
       "registryType": "nuget",
-      "registryBaseUrl": "https://api.nuget.org",
+      "registryBaseUrl": "https://api.nuget.org/v3/index.json",
       "identifier": "Druk.Tool",
       "version": "0.2.0-preview.3",
       "transport": { "type": "stdio" },

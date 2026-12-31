@@ -65,6 +65,8 @@ def check(folder, name):
         if ".mcp/server.json" in files:
             said = json.loads(package.read(".mcp/server.json"))
             problems += [f".mcp/server.json speaks of {one}" for one in {said["version"], *(package["version"] for package in said["packages"])} if one != version]
+            if f"mcp-name: {said['name']} " not in package.read("README.md").decode():
+                problems.append("the README does not have the mcp-name of .mcp/server.json, by which the registry knows its owner")
     symbols = found[0].with_suffix(".snupkg")
     if symbols.exists():
         with zipfile.ZipFile(symbols) as package:

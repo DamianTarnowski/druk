@@ -16,6 +16,8 @@ druk info scan.pdf
 
 ## For language models
 
+<!-- mcp-name: io.github.DamianTarnowski/druk -->
+
 With the .NET 10 SDK nothing has to be installed first. Give your client this command, and the folder in which the model may work:
 
 ```json

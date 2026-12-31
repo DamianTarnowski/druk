@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `SECURITY.md` says for every package what counts as a security bug, and what does not.
+- `Druk.Tool` has what the MCP Registry asks for: its name in the README, the address of the feed and a description that is short enough.
+- The tests run on GitHub, on Windows, Linux and macOS, with .NET 10 and 11.
+
 ## 0.2.0-preview.3 (2026-12-31)
 
 For rows, tables and text:
