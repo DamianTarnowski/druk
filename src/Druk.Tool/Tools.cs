@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -44,6 +45,30 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
             new("file", "string", "Name of the file.") { IsNeeded = true },
             new("password", "string", "What opens it, if it is locked."),
         ], (files, said) => Unknown(said, "describe_pdf") ?? (Text(said, "file") is { } file ? Joining.Describe(files, file, Text(said, "password")) : new(false, "The name of the file is missing."))),
+        new("read_docx", "Read a Word file", "Shows what a Word file says that somebody else has made, such as a contract that has come from the other side, with a number before every paragraph. revise_docx calls the paragraphs by these numbers. A long file comes in parts.\n" + WordJson.Instructions, true,
+        [
+            new("file", "string", "Name of the file. It ends with .docx.") { IsNeeded = true },
+            new("first", "integer", "The number of the first paragraph to show. Left out, 1."),
+            new("last", "integer", "The number of the last one. Left out, as many as there is room for."),
+        ], (files, said) => Unknown(said, "read_docx") ?? (Text(said, "file") is not { } file ? new(false, "The name of the file is missing.") : Whole(said, "first", out var first) ?? Whole(said, "last", out var last) ?? Wording.Read(files, file, first ?? 1, last, all: false))),
+        new("revise_docx", "Change a Word file", "Puts changes and comments into a Word file that somebody else has made. In Word they are tracked changes: everybody sees them, and accepts or refuses each. All else in the file stays as it is. Read it with read_docx first. Either all changes are made or none, and then the answer says what to mend.", false,
+        [
+            new("file", "string", "Name of the file. It ends with .docx.") { IsNeeded = true },
+            new("output", "string", "Name of the new file. It ends with .docx.") { IsNeeded = true },
+            new("edits", "array", "The changes.") { IsNeeded = true, Items = Edits },
+            new("author", "string", "Whose changes they are, as Word shows it. Left out, Druk."),
+            new("replace", "boolean", "Whether a file of that name may be replaced."),
+        ], (files, said) => Unknown(said, "revise_docx") ?? (Text(said, "file") is { } file && Text(said, "output") is { } output && said.TryGetProperty("edits", out var edits)
+            ? Wording.Revise(files, file, output, $"{{\"edits\":{edits.GetRawText()}}}", Text(said, "author"), Is(said, "replace")) : new(false, "The names of the file and of the new one, output, and the edits are needed."))),
+        new("compare_docx", "Compare two Word files", "Compares two versions of a Word file, such as the contract that was sent and the one that came back, and writes the older one with everything that is different as tracked changes. Words are compared, not how they look.", false,
+        [
+            new("older", "string", "Name of the older file.") { IsNeeded = true },
+            new("newer", "string", "Name of the newer file.") { IsNeeded = true },
+            new("output", "string", "Name of the file with the changes. It ends with .docx.") { IsNeeded = true },
+            new("author", "string", "Whose changes they are, as Word shows it. Left out, Druk."),
+            new("replace", "boolean", "Whether a file of that name may be replaced."),
+        ], (files, said) => Unknown(said, "compare_docx") ?? (Text(said, "older") is { } older && Text(said, "newer") is { } newer && Text(said, "output") is { } output
+            ? Wording.Compare(files, older, newer, output, Text(said, "author"), Is(said, "replace")) : new(false, "The names of the older file, the newer one and the new one, output, are needed."))),
         new("list_files", "List the files", "Lists the files in the folder and below it, with their sizes: pictures, fonts, texts and PDF files that the other tools can use.", true,
         [
             new("folder", "string", "Only what is in this folder. Left out, everything."),
@@ -144,6 +169,25 @@ internal sealed record Tools(string Name, string Title, string About, bool Reads
         return null;
     }
 
+    /// <summary>What a list of changes to a Word file holds, from the schema that programs use.</summary>
+    private static JsonElement Edits
+    {
+        get
+        {
+            using var schema = JsonDocument.Parse(WordJson.Schema);
+            return schema.RootElement.GetProperty("properties").GetProperty("edits").GetProperty("items").Clone();
+        }
+    }
+
+    private static Outcome? Whole(JsonElement said, string name, out int? value)
+    {
+        value = null;
+        if (said.ValueKind != JsonValueKind.Object || !said.TryGetProperty(name, out var its) || its.ValueKind == JsonValueKind.Null) return null;
+        if (!int.TryParse(its.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var number)) return new(false, $"'{name}' is the number of a paragraph.");
+        value = number;
+        return null;
+    }
+
     private static string? Text(JsonElement element, string name) => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
 
     private static bool Is(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
@@ -156,6 +200,9 @@ internal sealed record Input(string Name, string Kind, string About)
 
     public bool IsNeeded { get; init; }
 
+    /// <summary>The schema of what is in an array, when it is no list of files.</summary>
+    public JsonElement? Items { get; init; }
+
     public void Write(Utf8JsonWriter json)
     {
         json.WriteStartObject(Name);
@@ -167,7 +214,12 @@ internal sealed record Input(string Name, string Kind, string About)
             foreach (var choice in Choices) json.WriteStringValue(choice);
             json.WriteEndArray();
         }
-        if (Kind == "array")
+        if (Items is { } items)
+        {
+            json.WritePropertyName("items");
+            items.WriteTo(json); // without the ends of lines, since every message is one line
+        }
+        else if (Kind == "array")
         {
             json.WriteStartObject("items");
             json.WriteString("type", "object");

@@ -396,7 +396,7 @@ public sealed class ToolTests : IDisposable
             Assert.Equal("complete", answer.GetProperty("result").GetProperty("resultType").GetString());
             Assert.Equal("druk", answer.GetProperty("result").GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo").GetProperty("name").GetString());
         }
-        Assert.Equal(["make_document", "join_pdf", "describe_pdf", "list_files"], answers[1].GetProperty("result").GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("name").GetString()!));
+        Assert.Equal(["make_document", "join_pdf", "describe_pdf", "read_docx", "revise_docx", "compare_docx", "list_files"], answers[1].GetProperty("result").GetProperty("tools").EnumerateArray().Select(tool => tool.GetProperty("name").GetString()!));
         Assert.True(answers[1].GetProperty("result").GetProperty("ttlMs").GetInt32() > 0);
         Assert.False(answers[2].GetProperty("result").GetProperty("isError").GetBoolean());
         Assert.Equal("Hello", Printed("a.pdf").Lines(1)[0]);
@@ -457,5 +457,42 @@ public sealed class ToolTests : IDisposable
         Assert.Equal(1500, answers.Length);
         Assert.All(answers.Index(), one => Assert.True(one.Item.TryGetProperty("result", out _), $"{messages[one.Index]}\n{one.Item}"));
         Assert.Contains(answers, answer => !answer.GetProperty("result").GetProperty("isError").GetBoolean());
+    }
+
+    [Fact]
+    public void A_contract_of_others_is_read_changed_and_compared()
+    {
+        Assert.True(Report.Make(Confined, Confined, "# Contract\n\nThe rent is 2,000.\n\n1. First.\n2. Second.\n", "sent.docx", Said(), false).Done);
+        var read = Wording.Read(Confined, "sent.docx", 1, null, all: false);
+        Assert.True(read.Done, read.Text);
+        Assert.Contains("] The rent is 2,000.\n", read.Text, StringComparison.Ordinal);
+        var number = int.Parse(read.Text.Split('\n').Single(line => line.Contains("The rent", StringComparison.Ordinal)).Split(']')[0][1..], System.Globalization.CultureInfo.InvariantCulture);
+
+        string Edits(string old) => $$"""{"edits":[{"type":"words","paragraph":{{number}},"old":"{{old}}","new":"1,800","comment":"Too much."}]}""";
+        Assert.Contains("does not say '3,000'", Wording.Revise(Confined, "sent.docx", "back.docx", Edits("3,000"), null, false).Text, StringComparison.Ordinal);
+        var revised = Wording.Revise(Confined, "sent.docx", "back.docx", Edits("2,000"), "A. Tenant", false);
+        Assert.True(revised.Done, revised.Text);
+        Assert.StartsWith("back.docx: 1 change and 1 comment by A. Tenant.", revised.Text, StringComparison.Ordinal);
+        Assert.False(Wording.Revise(Confined, "sent.docx", "back.docx", Edits("2,000"), null, false).Done); // there is one already
+        Assert.False(Wording.Revise(Confined, "sent.docx", "SENT.docx".ToLowerInvariant(), Edits("2,000"), null, true).Done); // never over the file that is read
+        Assert.Contains("~ comment of A. Tenant on \"1,800\": Too much.", Wording.Read(Confined, "back.docx", 1, null, all: false).Text, StringComparison.Ordinal);
+
+        Assert.StartsWith("marked.docx: 1 change and 0 comments", Wording.Compare(Confined, "sent.docx", "back.docx", "marked.docx", null, false).Text, StringComparison.Ordinal);
+        Assert.StartsWith("Both files say the same", Wording.Compare(Confined, "sent.docx", "sent.docx", "same.docx", null, false).Text, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_folder, "same.docx")));
+        Assert.False(Wording.Read(Confined, "../else.docx", 1, null, all: false).Done);
+
+        // A long one comes in parts, and the next begins where the last one ends.
+        Assert.True(Report.Make(Confined, Confined, string.Join("\n\n", Enumerable.Range(1, 1500).Select(i => $"Clause {i} says that the party pays within {i} days of the day of the invoice.")), "long.docx", Said(), false).Done);
+        var (from, parts) = (1, new StringBuilder());
+        for (var part = Wording.Read(Confined, "long.docx", 1, null, all: false).Text; ; part = Wording.Read(Confined, "long.docx", from, null, all: false).Text)
+        {
+            var end = part.IndexOf("=== The file goes on", StringComparison.Ordinal);
+            parts.Append(end < 0 ? part : part[..end]);
+            if (end < 0) break;
+            Assert.True(part.Length < 61_000);
+            from = int.Parse(part[end..].Split(' ')[^2].TrimEnd('.'), System.Globalization.CultureInfo.InvariantCulture);
+        }
+        Assert.Equal(Wording.Read(Confined, "long.docx", 1, null, all: true).Text, parts.ToString());
     }
 }

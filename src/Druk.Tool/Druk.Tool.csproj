@@ -14,6 +14,7 @@
     <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Druk.AI/Druk.AI.csproj" />
     <ProjectReference Include="../Druk.Charts/Druk.Charts.csproj" />
     <ProjectReference Include="../Druk.Docx/Druk.Docx.csproj" />
     <ProjectReference Include="../Druk.Fonts.Emoji/Druk.Fonts.Emoji.csproj" />

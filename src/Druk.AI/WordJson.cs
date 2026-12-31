@@ -130,7 +130,7 @@ public static partial class WordJson
                     findings.Wrong(path, $"There are more than {MostEdits} changes.");
                     break;
                 }
-                if (Fields.Of(edit, path, findings, ["type", "paragraph", "old", "new", "text", "place", "like", "restart", "quote", "comment"]) is not { } one) continue;
+                if (Fields.Of(edit, path, findings, ["type", "paragraph", "old", "new", "text", "place", "like", "restart", "cells", "quote", "comment"]) is not { } one) continue;
                 if (!one.Has("paragraph"))
                 {
                     findings.Wrong(path + ".paragraph", "Say the number of the paragraph.");
@@ -139,7 +139,7 @@ public static partial class WordJson
                 var number = one.Whole("paragraph", 0, 1, Math.Max(1, file.Paragraphs.Count));
                 var wrong = findings.Problems.Count;
                 WordEdit? made = null;
-                switch (one.Choice("type", "", "words", "text", "delete", "insert", "comment"))
+                switch (one.Choice("type", "", "words", "text", "delete", "insert", "insert_row", "delete_row", "comment"))
                 {
                     case "words":
                         if (one.Text("old").Length == 0) findings.Wrong(path + ".old", "Say which words are to be replaced, or give the paragraph a new text with the type text.");
@@ -160,11 +160,18 @@ public static partial class WordJson
                         }
                         made = new WordEdit.Insert(number, one.Needed("text")) { Before = one.Choice("place", "after", "after", "before") == "before", Like = one.Has("like") && one.Whole("like", 0, 0, file.Paragraphs.Count) is > 0 and var like ? like : null, Restarts = restarts };
                         break;
+                    case "insert_row":
+                        if (!one.Has("cells")) findings.Wrong(path + ".cells", "Say what stands in the cells.");
+                        made = new WordEdit.InsertRow(number, [.. one.List("cells").Select(cell => Fields.Said(cell.Value, cell.Path, findings))]) { Before = one.Choice("place", "below", "below", "above") == "above" };
+                        break;
+                    case "delete_row":
+                        made = new WordEdit.DeleteRow(number);
+                        break;
                     case "comment":
                         made = new WordEdit.Remark(number, one.Needed("text")) { Quote = one.Text("quote") is { Length: > 0 } quote ? quote : null };
                         break;
                     default:
-                        if (!one.Has("type")) findings.Wrong(path + ".type", "Say what kind of change it is: words, text, delete, insert or comment.");
+                        if (!one.Has("type")) findings.Wrong(path + ".type", "Say what kind of change it is: words, text, delete, insert, insert_row, delete_row or comment.");
                         break;
                 }
                 var whole = made switch { WordEdit.Insert its => its.Text, WordEdit.Replace { Old: null } its => its.Text, _ => "" };

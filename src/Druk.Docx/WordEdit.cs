@@ -42,6 +42,22 @@ public abstract record WordEdit
         public bool Restarts { get; init; }
     }
 
+    /// <summary>Puts a new row into a table. It looks like another one of the same table.</summary>
+    /// <param name="Paragraph">The number of any paragraph in the row below which it comes.</param>
+    /// <param name="Cells">What its cells say, from the first to the last: as many as the row it is like has.</param>
+    public sealed record InsertRow(int Paragraph, IReadOnlyList<string> Cells) : WordEdit
+    {
+        /// <summary>Whether it comes above that row, not below it. Several at one place stand in the order of the edits.</summary>
+        public bool Before { get; init; }
+
+        /// <summary>The number of any paragraph in the row whose look it takes. Without it that is the row it stands next to, or below a header the one that follows.</summary>
+        public int? Like { get; init; }
+    }
+
+    /// <summary>Takes a row out of a table, with all that stands in it.</summary>
+    /// <param name="Paragraph">The number of any paragraph in the row.</param>
+    public sealed record DeleteRow(int Paragraph) : WordEdit;
+
     /// <summary>Writes a comment and changes nothing.</summary>
     /// <param name="Paragraph">The number of the paragraph.</param>
     /// <param name="Text">What it says. <c>\n</c> begins a new paragraph in it.</param>
@@ -111,6 +127,9 @@ public enum WordProblemKind
 
     /// <summary>A list is to begin with the new paragraph, and the one that it is like has no number.</summary>
     List,
+
+    /// <summary>A row of a table cannot be put in or taken out there, because there is no table, the cells do not match, or one of them reaches over several rows.</summary>
+    Table,
 
     /// <summary>The place cannot be changed: it is locked, or Word writes it by itself.</summary>
     Locked,

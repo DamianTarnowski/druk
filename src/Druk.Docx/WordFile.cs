@@ -56,7 +56,7 @@ public sealed class WordFile
         _paragraphs = Fixed<WordParagraph>.Of(made);
         if (Related(MainPath, "comments").Select(path => Part(path)).FirstOrDefault() is { } said && said.Root.Name.Namespace == w) Said(said.Root);
         Changes = Fixed<WordChange>.Of(_changes);
-        Comments = Fixed<WordComment>.Of(_comments);
+        Comments = Fixed<WordComment>.Of([.. _comments.OrderBy(one => one.Paragraph == 0 ? int.MaxValue : one.Paragraph)]);
         _starts.Clear();
         _ct = default; // whoever opened it may stop only that
     }
@@ -97,11 +97,10 @@ public sealed class WordFile
     /// <exception cref="ArgumentException">There is no author, or an edit is missing.</exception>
     public WordReviseResult Revise(IReadOnlyList<WordEdit> edits, WordReviseOptions options, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(edits);
+        Given(edits);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.Author);
         if (!Words.IsPlain(options.Author) || !Words.IsPlain(options.Initials ?? "")) throw new ArgumentException("The name of the author holds characters that no file can have.", nameof(options));
-        for (var i = 0; i < edits.Count; i++) if (edits[i] is null) throw new ArgumentException($"Edit {i} is missing.", nameof(edits));
         try
         {
             return new Reviser(this, edits, options, ct).Revise();
@@ -112,14 +111,21 @@ public sealed class WordFile
         }
     }
 
+    private static void Given(IReadOnlyList<WordEdit> edits)
+    {
+        ArgumentNullException.ThrowIfNull(edits);
+        for (var i = 0; i < edits.Count; i++)
+            if (edits[i] is null or WordEdit.Replace { Text: null } or WordEdit.Insert { Text: null } or WordEdit.Remark { Text: null } or WordEdit.InsertRow { Cells: null } || edits[i] is WordEdit.InsertRow { Cells: var cells } && cells.Contains(null!))
+                throw new ArgumentException($"Edit {i} or its text is missing.", nameof(edits));
+    }
+
     /// <summary>What stands in the way of these edits, all at once. When there is nothing, <see cref="Revise"/> makes them.</summary>
     /// <param name="edits">The edits.</param>
     /// <param name="ct">Stops the work.</param>
     /// <exception cref="ArgumentException">An edit is missing.</exception>
     public IReadOnlyList<WordProblem> Check(IReadOnlyList<WordEdit> edits, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(edits);
-        if (edits.Contains(null!)) throw new ArgumentException("An edit is missing.", nameof(edits));
+        Given(edits);
         return new Reviser(this, edits, new() { Author = "Druk" }, ct).Revise(only: true) is WordReviseResult.Rejected(var problems) ? problems : [];
     }
 

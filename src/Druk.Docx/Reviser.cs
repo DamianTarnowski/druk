@@ -9,7 +9,7 @@ namespace Druk.Docx;
 /// Puts edits into somebody else's Word file as changes that Word shows (ISO/IEC 29500-1, 17.13). Only paragraphs that change are written anew. Whoever refuses all the changes has
 /// the words from before, and whoever takes them has those of the edits; every paragraph is read once more to see that this is so.
 /// </summary>
-internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, WordReviseOptions options, CancellationToken ct)
+internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, WordReviseOptions options, CancellationToken ct)
 {
     /// <summary>Words that go and others that come in their place, by where they stand in the paragraph.</summary>
     private sealed class Hunk(int from, int to, string text, List<int> edits)
@@ -44,6 +44,12 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
         public List<int> Before { get; } = [];
 
         public List<int> After { get; } = [];
+
+        /// <summary>Whether it goes with the whole row of a table, so that nothing has to stay in its cell.</summary>
+        public bool IsRow { get; set; }
+
+        /// <summary>Whether what the edit says is written elsewhere.</summary>
+        public bool IsQuiet { get; set; }
     }
 
     private const int LongestText = 1_000_000;
@@ -82,6 +88,7 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
             if (!changed.TryGetValue(spot.Part, out var places)) changed[spot.Part] = places = [];
             places.Add((from, to, text));
         }
+        Rows(changed);
         if (_problems.Count > 0) return Rejected();
         if (only) return new WordReviseResult.Done([], []);
         var made = changed.ToDictionary(one => one.Key.Path, one => one.Key.With(one.Value), StringComparer.OrdinalIgnoreCase);
@@ -110,6 +117,8 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
             WordEdit.Replace one => one.Paragraph,
             WordEdit.Delete one => one.Paragraph,
             WordEdit.Insert one => one.Paragraph,
+            WordEdit.InsertRow one => one.Paragraph,
+            WordEdit.DeleteRow one => one.Paragraph,
             WordEdit.Remark one => one.Paragraph,
             _ => 0,
         };
@@ -124,6 +133,17 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
         if (paragraph.Lock is { } reason && edit is not WordEdit.Remark)
         {
             Wrong(WordProblemKind.Locked, i, $"Paragraph {number} cannot be changed. {reason}");
+            return;
+        }
+        if (edit is WordEdit.InsertRow row)
+        {
+            if (row.Like is { } its && !Known(its) || !row.Cells.All(IsText)) return;
+            Prepare(i, row);
+            return;
+        }
+        if (edit is WordEdit.DeleteRow gone)
+        {
+            Prepare(i, gone);
             return;
         }
         if (!_plans.TryGetValue(number, out var plan)) _plans[number] = plan = new();
@@ -158,6 +178,7 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
                     Wrong(WordProblemKind.Locked, i, $"Paragraph {number} stands in a control that takes only one paragraph.");
                 else if (one.Restarts && file.Counting.ListOf(file.Spots[(one.Like ?? number) - 1].Element) is null)
                     Wrong(WordProblemKind.List, i, $"Paragraph {one.Like ?? number} has no number, so no list can begin with one that is like it.");
+                else if (plan.IsRow) Wrong(WordProblemKind.Clash, i, $"Another edit takes out the row in which paragraph {number} stands.");
                 else (one.Before ? plan.Before : plan.After).Add(i);
                 return;
             case WordEdit.Remark one:
@@ -261,7 +282,7 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
     private string? Write(int number, Plan plan, WordFile.Spot spot)
     {
         var (element, around) = (new XElement(spot.Element), spot.Element.Parent!);
-        var follows = IsFollowed(spot.Element);
+        var follows = plan.IsRow || IsFollowed(spot.Element);
         var (isWhole, stays, touched) = (plan.Gone >= 0, false, false);
         List<int> before = [.. plan.Before], after = [.. plan.After];
         var phrase = new Phrase(element, spot.Open);
@@ -297,7 +318,7 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
         if (IsLocked(phrase, hunks, isWhole, number)) return null;
         var remarks = plan.Remarks.ConvertAll(one => (one.Edit, one.From, one.To, ((WordEdit.Remark)edits[one.Edit]).Text));
         foreach (var edit in hunks.SelectMany(hunk => hunk.Edits).Concat(plan.Whole >= 0 ? [plan.Whole] : plan.Parts.Select(part => part.Edit)).Append(plan.Gone).Distinct())
-            if (edit >= 0 && edits[edit].Comment is { } comment)
+            if (edit >= 0 && !(plan.IsQuiet && edit == plan.Gone) && edits[edit].Comment is { } comment)
             {
                 var its = hunks.FindAll(hunk => hunk.Edits.Contains(edit));
                 remarks.Add(its.Count > 0 ? (edit, its[0].From, its[^1].To, comment) : (edit, 0, phrase.Text.Length, comment));
@@ -743,7 +764,7 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
         var like = edit.Like ?? number;
         var model = file.Spots[like - 1].Element;
         var made = new XElement(_w + "p");
-        var look = Look(model);
+        var look = LookOf(model);
         if (edit.Restarts) list = (like, Begin(model, out var level), level);
         if (list is { } one && one.Like == like)
         {
@@ -776,21 +797,22 @@ internal sealed class Reviser(WordFile file, IReadOnlyList<WordEdit> edits, Word
         if (edit.Comment is { } comment) Speak(made, edit.Text.Length > 0 ? [said] : [], comment);
         return made;
 
-        XElement? Look(XElement paragraph)
-        {
-            if (paragraph.Element(_w + "pPr") is not { } its) return null;
-            its = new(its);
-            its.Elements().Where(one => one.Name.Namespace == _w && (one.Name.LocalName is "sectPr" or "pPrChange" or "pageBreakBefore" || one.Name.LocalName == "framePr" && one.Attribute(_w + "dropCap") is not null)).Remove();
-            if (its.Element(_w + "rPr") is { } end) end.ReplaceWith(Plain(end));
-            return its;
-        }
-
         XElement Bare(XElement? look)
         {
             look = look is null ? new(_w + "pPr") : new(look);
             look.Elements(_w + "rPr").Remove();
             return look;
         }
+    }
+
+    /// <summary>How a paragraph looks, without what belongs only to its place.</summary>
+    private XElement? LookOf(XElement paragraph)
+    {
+        if (paragraph.Element(_w + "pPr") is not { } its) return null;
+        its = new(its);
+        its.Elements().Where(one => one.Name.Namespace == _w && (one.Name.LocalName is "sectPr" or "pPrChange" or "pageBreakBefore" || one.Name.LocalName == "framePr" && one.Attribute(_w + "dropCap") is not null)).Remove();
+        if (its.Element(_w + "rPr") is { } end) end.ReplaceWith(Plain(end));
+        return its;
     }
 
     private XElement Value(string name, int value) => new(_w + name, new XAttribute(_w + "val", value));

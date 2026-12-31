@@ -8,12 +8,20 @@ internal static class WordTables
 {
     private const long MostWork = 5_000_000;
 
+    /// <summary>A row that only one of the files has.</summary>
+    /// <param name="Place">The first paragraph of a row of the old file: the one that goes, or the one next to which the new one comes.</param>
+    /// <param name="Before">Whether the new one comes above it.</param>
+    /// <param name="Like">The first paragraph of the row that the new one looks like.</param>
+    /// <param name="Cells">The paragraphs of the new one, cell by cell, or nothing for one that goes.</param>
+    public readonly record struct Row(int Place, bool Before, int Like, List<List<int>>? Cells);
+
     /// <param name="pairs">What belongs together by its words alone, in the order of both files. Without a partner there is -1.</param>
     /// <param name="old">The paragraphs of the one file.</param>
     /// <param name="now">The paragraphs of the other.</param>
-    public static List<(int Old, int New)> Paired(List<(int Old, int New)> pairs, WordParagraph[] old, WordParagraph[] now)
+    /// <param name="alone">The rows that only one of the files has.</param>
+    public static List<(int Old, int New)> Paired(List<(int Old, int New)> pairs, WordParagraph[] old, WordParagraph[] now, List<Row> alone)
     {
-        if (!Array.Exists(old, one => one.Cell is not null) || !Array.Exists(now, one => one.Cell is not null)) return pairs;
+        if (!Array.Exists(old, one => one.Cell is not null)) return pairs;
         var (before, after) = (Tables(old), Tables(now));
         var same = new List<(int Old, int New)>();
         var alike = new HashSet<(int, int)>(); // cells that go together by their words
@@ -22,14 +30,21 @@ internal static class WordTables
             else if (old[pair.Old].Cell is null && now[pair.New].Cell is null) same.Add(pair);
             else alike.Add(pair);
 
-        foreach (var (one, other) in Together(pairs, old, now, before, after))
+        var partners = Together(pairs, old, now, before, after).ToDictionary(pair => pair.Old, pair => pair.New);
+        foreach (var (table, rows) in before)
         {
-            var (rows, others) = (before[one], after[other]);
-            foreach (var (row, its) in Rows(rows, others, old, now, alike))
-                if (rows[row].Count == others[its].Count)
-                    for (var column = 0; column < rows[row].Count; column++) Cells(rows[row][column], others[its][column]);
-                else
-                    foreach (var pair in alike) if (rows[row].Exists(cell => cell.Contains(pair.Item1)) && others[its].Exists(cell => cell.Contains(pair.Item2))) same.Add(pair);
+            var others = partners.TryGetValue(table, out var partner) ? after[partner] : [];
+            var (i, j) = (0, 0);
+            foreach (var (row, its) in Rows(rows, others, old, now, alike).Order().Append((rows.Count, others.Count)))
+            {
+                for (; i < row; i++) alone.Add(new(rows[i][0][0], false, 0, null));
+                for (; j < its; j++)
+                    if (Enumerable.Range(0, rows.Count).Where(one => rows[one].Count == others[j].Count).OrderBy(one => Math.Abs(one - row)).ThenBy(one => one).Select(one => (int?)one).FirstOrDefault() is { } like)
+                        alone.Add(new(rows[Math.Max(0, row - 1)][0][0], row == 0, rows[like][0][0], others[j]));
+                if (row == rows.Count) break;
+                for (var column = 0; column < rows[row].Count; column++) Cells(rows[row][column], others[its][column]);
+                (i, j) = (row + 1, its + 1);
+            }
         }
 
         // Tables inside of others may have come in another order. What would go against the order stays alone.
@@ -136,7 +151,7 @@ internal static class WordTables
         if (height == 0 || width == 0) return made;
         if ((long)height * width * Math.Max(1, ones[from].Length) > MostWork)
         {
-            for (var i = 0; i < Math.Min(height, width); i++) made.Add((from + i, from + i));
+            for (var i = 0; i < Math.Min(height, width); i++) if (ones[from + i].Length == twos[from + i].Length) made.Add((from + i, from + i));
             return made;
         }
 
@@ -154,7 +169,7 @@ internal static class WordTables
         int Alike(int one, int other)
         {
             var (its, those) = (ones[one], twos[other]);
-            if (its.Length != those.Length) return 1;
+            if (its.Length != those.Length) return int.MinValue / 2;
             var weight = 1;
             for (var i = 0; i < its.Length; i++)
                 if (its[i].Text != 0 && its[i].Text == those[i].Text) weight += 10 + its[i].Length;

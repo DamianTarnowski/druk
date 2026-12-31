@@ -5,8 +5,8 @@ using System.Xml.Linq;
 namespace Druk.Docx;
 
 /// <summary>
-/// An XML file of a Word file that somebody else has made: the text as it stands there, the elements in it, and where in the text every paragraph is. Only paragraphs that
-/// change are written anew, and all around them stays letter by letter.
+/// An XML file of a Word file that somebody else has made: the text as it stands there, the elements in it, and where in the text every paragraph and every row of a table is.
+/// Only what changes is written anew, and all around it stays letter by letter.
 /// </summary>
 internal sealed class OpenPart
 {
@@ -40,7 +40,7 @@ internal sealed class OpenPart
             Root = XElement.Load(reader, LoadOptions.PreserveWhitespace);
             if (places is null) return;
             var at = 0;
-            foreach (var paragraph in Root.Descendants().Where(one => one.Name.LocalName == "p")) _places[paragraph] = places[at++];
+            foreach (var paragraph in Root.Descendants().Where(one => IsPlace(one.Name.LocalName))) _places[paragraph] = places[at++];
         }
         catch (Exception problem) when (problem is XmlException or DecoderFallbackException)
         {
@@ -57,8 +57,22 @@ internal sealed class OpenPart
 
     private XmlReader Reader() => XmlReader.Create(new StringReader(Text), new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = Longest });
 
-    /// <summary>Where a paragraph stands in <see cref="Text"/>.</summary>
-    public (int From, int To) Place(XElement paragraph) => _places[paragraph];
+    private static bool IsPlace(string name) => name is "p" or "tr" or "trPr" or "tblPrEx";
+
+    /// <summary>Where a paragraph, a row or what is said about a row stands in <see cref="Text"/>.</summary>
+    public (int From, int To) Place(XElement element) => _places[element];
+
+    /// <summary>Where what is in it begins.</summary>
+    public int Inside(XElement element) => End(_places[element].From + 1);
+
+    // Behind the bracket that ends a tag. In the value of an attribute there may be others.
+    private int End(int at)
+    {
+        for (var quote = '\0'; ; at++)
+            if (quote != 0) quote = Text[at] == quote ? '\0' : quote;
+            else if (Text[at] is '"' or '\'') quote = Text[at];
+            else if (Text[at] == '>') return at + 1;
+    }
 
     /// <summary>Goes through it once before anything is made of it, because what stands in one another very deeply would be too much for whoever walks through it.</summary>
     private List<(int From, int To)>? Walk(bool paragraphs)
@@ -69,7 +83,7 @@ internal sealed class OpenPart
         while (reader.Read())
         {
             if (reader.Depth > Deepest) throw new UnreadableException(WordRejection.Damaged, $"In '{Path}' over {Deepest} elements stand in one another.");
-            if (places is null || reader.NodeType is not (XmlNodeType.Element or XmlNodeType.EndElement) || reader.LocalName != "p") continue;
+            if (places is null || reader.NodeType is not (XmlNodeType.Element or XmlNodeType.EndElement) || !IsPlace(reader.LocalName)) continue;
             var name = starts![lines.LineNumber - 1] + lines.LinePosition - 1;
             if (reader.NodeType == XmlNodeType.Element)
             {
@@ -87,15 +101,6 @@ internal sealed class OpenPart
         return places;
 
         UnreadableException Lost() => new(WordRejection.Damaged, $"'{Path}' in the file is written in a way that cannot be followed.");
-
-        // Behind the bracket that ends a tag. In the value of an attribute there may be others.
-        int End(int at)
-        {
-            for (var quote = '\0'; ; at++)
-                if (quote != 0) quote = Text[at] == quote ? '\0' : quote;
-                else if (Text[at] is '"' or '\'') quote = Text[at];
-                else if (Text[at] == '>') return at + 1;
-        }
 
         List<int> Lines()
         {

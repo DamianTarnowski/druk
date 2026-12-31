@@ -22,7 +22,13 @@ internal sealed class WordCompare(WordFile before, WordFile after, CancellationT
         // Some places turn out to be closed only when somebody tries.
         for (var round = 0; round < 10 && _edits.Count > 0 && new Reviser(before, _edits, new() { Author = "x" }, ct).Revise(only: true) is WordReviseResult.Rejected { Problems: var problems } && problems.All(one => one.Edit >= 0); round++)
         {
-            foreach (var problem in problems) Note(problem.Message);
+            foreach (var problem in problems)
+                Note(_edits[problem.Edit] switch
+                {
+                    WordEdit.InsertRow row => $"The other file has a row that cannot be put in as a change: '{Short(string.Join(" | ", row.Cells))}'. {problem.Message}",
+                    WordEdit.DeleteRow row => $"The row with paragraph {row.Paragraph} is not in the other file, and it cannot be taken out as a change. {problem.Message}",
+                    _ => problem.Message,
+                });
             foreach (var edit in problems.Select(one => one.Edit).Distinct().OrderDescending()) _edits.RemoveAt(edit);
         }
         return new(Fixed<WordEdit>.Of(_edits), Fixed<string>.Of(_notices));
@@ -32,7 +38,21 @@ internal sealed class WordCompare(WordFile before, WordFile after, CancellationT
     {
         if (old.Select(one => one.Text).SequenceEqual(now.Select(one => one.Text), StringComparer.Ordinal)) return;
         // The words of a cell belong to a cell, and those of a heading to a heading, so neither goes with a plain paragraph.
-        var pairs = WordTables.Paired([.. _comparer.Texts([.. old.Select(Kind)], [.. now.Select(Kind)])], old, now);
+        var alone = new List<WordTables.Row>();
+        var pairs = WordTables.Paired(_comparer.Texts([.. old.Select(Kind)], [.. now.Select(Kind)]), old, now, alone);
+        var (gone, come) = (new HashSet<(int, int)>(), new HashSet<int>()); // rows of the old file and paragraphs of the new one that are dealt with
+        foreach (var row in alone)
+            if (row.Cells is not { } cells)
+            {
+                _edits.Add(new WordEdit.DeleteRow(old[row.Place].Number));
+                gone.Add((old[row.Place].Cell!.Value.Table, old[row.Place].Cell!.Value.Row));
+            }
+            else
+            {
+                _edits.Add(new WordEdit.InsertRow(old[row.Place].Number, [.. cells.Select(cell => string.Join('\n', cell.Select(at => now[at].Text)))]) { Before = row.Before, Like = old[row.Like].Number, IsExact = true });
+                if (cells.Exists(cell => cell.Count > 1)) Note($"The paragraphs in a cell of a new row have become lines of one: '{Short(string.Join(" / ", cells.First(cell => cell.Count > 1).Select(at => now[at].Text)))}'.");
+                foreach (var cell in cells) come.UnionWith(cell);
+            }
         var partner = new Dictionary<int, int>(); // of a new one: the old one
         foreach (var (one, other) in pairs) if (one >= 0 && other >= 0) partner[other] = one;
         var last = -1; // the old paragraph that stands before the place where we are
@@ -40,6 +60,7 @@ internal sealed class WordCompare(WordFile before, WordFile after, CancellationT
         foreach (var (one, other) in pairs)
         {
             if (one >= 0) last = one;
+            if (other >= 0 && come.Contains(other) || one >= 0 && old[one].Cell is { } its && gone.Contains((its.Table, its.Row))) continue;
             if (one >= 0 && other >= 0)
             {
                 placed[other] = (one, false);
@@ -67,7 +88,7 @@ internal sealed class WordCompare(WordFile before, WordFile after, CancellationT
                 var near = Enumerable.Range(Math.Max(0, other - 50), Math.Min(now.Length, other + 51) - Math.Max(0, other - 50)).Where(at => now[at].Cell == cell && partner.ContainsKey(at)).OrderBy(at => Math.Abs(at - other)).Select(at => (int?)at).FirstOrDefault();
                 if (near is not { } its)
                 {
-                    Note($"The other file has a row or a table that this one has not, and it cannot be put in as a change. In it stands: '{Short(fresh.Text)}'.");
+                    Note($"The other file has a table or a cell that this one has not, and it cannot be put in as a change. In it stands: '{Short(fresh.Text)}'.");
                     return;
                 }
                 (behind, next) = its < other ? (Math.Max(partner[its], Same(last, partner[its]) ? last : -1), -1) : (-1, partner[its]);

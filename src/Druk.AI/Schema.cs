@@ -410,6 +410,30 @@ internal static class Schema
                   },
                   {
                     "type": "object",
+                    "description": "Puts one new row into a table.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["insert_row"] },
+                      "paragraph": { "type": "integer", "description": "The number of any paragraph in the row that it stands next to." },
+                      "place": { "type": "string", "enum": ["below", "above"] },
+                      "cells": { "type": "array", "description": "The text of every cell, from the first to the last. As many as that row has.", "items": { "type": "string" } },
+                      "comment": { "type": "string" }
+                    },
+                    "required": ["type", "paragraph", "place", "cells", "comment"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "description": "Takes a whole row out of a table. Amounts that were added up from its rows do not change by themselves.",
+                    "properties": {
+                      "type": { "type": "string", "enum": ["delete_row"] },
+                      "paragraph": { "type": "integer", "description": "The number of any paragraph in the row." },
+                      "comment": { "type": "string" }
+                    },
+                    "required": ["type", "paragraph", "comment"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
                     "description": "Only a comment, and nothing changes: a question, a risk, an answer to somebody's comment.",
                     "properties": {
                       "type": { "type": "string", "enum": ["comment"] },

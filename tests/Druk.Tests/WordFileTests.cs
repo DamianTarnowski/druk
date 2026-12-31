@@ -76,6 +76,7 @@ public class WordFileTests
     {
         var root = XDocument.Parse(Entry(file, "word/document.xml"), LoadOptions.PreserveWhitespace).Root!;
         var gone = isAccepted ? "del" : "ins";
+        root.Descendants(W + "tr").Where(row => row.Element(W + "trPr")?.Element(W + gone) is not null).ToList().ForEach(row => row.Remove());
         var said = new List<string>();
         var line = new StringBuilder();
         foreach (var paragraph in root.Descendants(W + "p"))
@@ -274,11 +275,46 @@ public class WordFileTests
         var marked = Bytes(older, [.. comparison.Edits]);
         Assert.Equal(Open(newer).Paragraphs.Select(one => one.Text), Decided(marked, isAccepted: true));
 
-        // Rows are known by their words, and not by the number before them, which moves when one goes.
-        var shorter = Made(P("Instalments") + Table("No.|Day|Amount", "1|1 April|2,000", "2|1 May|3,000") + P("End.") + Table("Fee|500|") + "<w:sectPr/>");
-        var moved = Open(older).ChangesTo(Open(shorter)).Edits;
-        Assert.Equal([5, 6, 7], moved.OfType<WordEdit.Delete>().Select(one => one.Paragraph));
-        Assert.Equal([(8, "1"), (11, "2")], moved.OfType<WordEdit.Replace>().Select(one => (one.Paragraph, one.Text)));
+        // Rows are known by their words, and not by the number before them, which moves when one comes or goes.
+        var other = Made(P("Instalments") + Table("No.|Day|Amount", "1|1 April|2,000", "2|1 May|3,000", "3|1 June|4,000") + P("End.") + "<w:sectPr/>");
+        var moved = Open(older).ChangesTo(Open(other));
+        Assert.Empty(moved.Notices);
+        Assert.Equal([5, 15], moved.Edits.OfType<WordEdit.DeleteRow>().Select(one => one.Paragraph));
+        Assert.Equal(["3", "1 June", "4,000"], Assert.Single(moved.Edits.OfType<WordEdit.InsertRow>()).Cells);
+        Assert.Equal([(8, "1"), (11, "2")], moved.Edits.OfType<WordEdit.Replace>().Select(one => (one.Paragraph, one.Text)));
+        marked = Bytes(older, [.. moved.Edits]);
+        Assert.Equal(Open(other).Paragraphs.Select(one => one.Text), Decided(marked, isAccepted: true));
+        Assert.Equal(Open(older).Paragraphs.Select(one => one.Text), Decided(marked, isAccepted: false));
+    }
+
+    [Fact]
+    public void Rows_come_and_go_as_changes()
+    {
+        var file = Made(P("Costs") + Table("No.|What|Amount", "1|Rent|2,000", "2|Fee|500").Replace("</w:tblGrid><w:tr>", "</w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr>", StringComparison.Ordinal).Replace("<w:t xml:space=\"preserve\">Rent", "<w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">Rent", StringComparison.Ordinal) + P("End.") + "<w:sectPr/>");
+        var after = Bytes(file, new WordEdit.InsertRow(6, ["2", "Parking", ""]) { Comment = "New." }, new WordEdit.InsertRow(6, ["3", "Water", "90"]), new WordEdit.DeleteRow(9) { Comment = "Not agreed." }, new WordEdit.InsertRow(2, ["0", "First", "1"]) { Before = true, Like = 9 });
+        Assert.Equal(["Costs", "0", "First", "1", "No.", "What", "Amount", "1", "Rent", "2,000", "2", "Parking", "", "3", "Water", "90", "End."], Decided(after, isAccepted: true));
+        Assert.Equal(Open(file).Paragraphs.Select(one => one.Text), Decided(after, isAccepted: false));
+        var rows = XDocument.Parse(Entry(after, "word/document.xml")).Descendants(W + "tr").ToList();
+        // The new row looks like the one it stands next to, but is no header.
+        Assert.NotNull(rows[3].Descendants(W + "b").FirstOrDefault());
+        Assert.Equal([1], Enumerable.Range(0, rows.Count).Where(i => rows[i].Element(W + "trPr")?.Element(W + "tblHeader") is not null));
+        Assert.Equal(["New.", "Not agreed."], Open(after).Comments.Select(one => one.Text));
+        // What is marked as gone is there no more, and nobody can change it.
+        Assert.All(Open(after).Paragraphs.Where(one => one.Cell is { Row: 6 }), one => Assert.Equal(("", true), (one.Text, one.Lock is not null)));
+
+        Assert.Equal(
+            [(0, WordProblemKind.Table), (1, WordProblemKind.Table), (3, WordProblemKind.Clash), (4, WordProblemKind.Clash)],
+            Problems(file, new WordEdit.InsertRow(1, ["a"]), new WordEdit.InsertRow(5, ["a", "b"]), new WordEdit.Replace(9, "x"), new WordEdit.DeleteRow(8), new WordEdit.Insert(10, "x")).Select(one => (one.Edit, one.Kind)));
+    }
+
+    [Fact]
+    public void A_cell_that_reaches_over_rows_keeps_them_together()
+    {
+        static string Cell(string text, string look = "") => $"<w:tc><w:tcPr>{look}</w:tcPr>{P(text)}</w:tc>";
+        var file = Made("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr>" + Cell("Both", "<w:vMerge w:val=\"restart\"/>") + Cell("One") + "</w:tr><w:tr>" + Cell("", "<w:vMerge/>") + Cell("Two") + "</w:tr></w:tbl>" + P("End.") + "<w:sectPr/>");
+        Assert.Equal([WordProblemKind.Table, WordProblemKind.Table], Problems(file, new WordEdit.InsertRow(2, ["Here", "x"]), new WordEdit.DeleteRow(1)).Select(one => one.Kind));
+        var rows = XDocument.Parse(Entry(Bytes(file, new WordEdit.InsertRow(2, ["", "Between"]), new WordEdit.InsertRow(4, ["Below", "Last"])), "word/document.xml")).Descendants(W + "tr").ToList();
+        Assert.Equal(["restart", "", "", null], rows.Select(row => row.Descendants(W + "vMerge").FirstOrDefault() is { } merged ? (string?)merged.Attribute(W + "val") ?? "" : null));
     }
 
     [Fact]
@@ -385,12 +421,16 @@ public class WordFileTests
             new { type = "delete", paragraph = 5, comment = "" },
             new { type = "insert", paragraph = 7, place = "after", like = 0, restart = false, text = "It is paid by the tenth.", comment = "" },
             new { type = "insert", paragraph = 2, place = "before", like = 3, restart = true, text = "The parties", comment = "" },
-            new { type = "comment", paragraph = 4, quote = "the flat", text = "Which one?" }), file));
+            new { type = "comment", paragraph = 4, quote = "the flat", text = "Which one?" },
+            new { type = "insert_row", paragraph = 8, place = "below", cells = new[] { "Deposit", "4,000" }, comment = "" },
+            new { type = "delete_row", paragraph = 8, comment = "" }), file));
         Assert.Empty(done.Notices);
         Assert.Equal(
             [new WordEdit.Replace(7, "1,800") { Old = "2,000", Comment = "Too much for two rooms." }, new WordEdit.Replace(10, "Signed in three copies."), new WordEdit.Delete(5), new WordEdit.Insert(7, "It is paid by the tenth."),
-             new WordEdit.Insert(2, "The parties") { Before = true, Like = 3, Restarts = true }, new WordEdit.Remark(4, "Which one?") { Quote = "the flat" }], done.Edits);
+             new WordEdit.Insert(2, "The parties") { Before = true, Like = 3, Restarts = true }, new WordEdit.Remark(4, "Which one?") { Quote = "the flat" }, new WordEdit.InsertRow(8, ["Deposit", "4,000"]), new WordEdit.DeleteRow(8)], done.Edits, Same);
         Assert.IsType<WordReviseResult.Done>(file.Revise(done.Edits, By));
+
+        static bool Same(WordEdit one, WordEdit other) => one is WordEdit.InsertRow row && other is WordEdit.InsertRow its ? row.Cells.SequenceEqual(its.Cells) && row with { Cells = its.Cells } == its : one == other;
     }
 
     [Fact]
