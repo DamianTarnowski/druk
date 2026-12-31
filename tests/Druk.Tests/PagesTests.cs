@@ -89,6 +89,16 @@ public class PagesTests
     }
 
     [Fact]
+    public void A_page_whose_drawing_is_damaged_keeps_all_it_might_need()
+    {
+        // The drawing says that it is packed, and is not. Other programs read it all the same, and it calls for more than Druk can know.
+        var file = Open(Plain("/Kids [3 0 R 4 0 R] /Count 2 /Resources 5 0 R") + "3 0 obj <</Type /Page /Contents 6 0 R>> endobj 4 0 obj <</Type /Page /Contents 9 0 R>> endobj 5 0 obj <</Font <</F 7 0 R>>>> endobj " +
+            "7 0 obj <</Type /Font>> endobj 6 0 obj <</Length 24 /Filter /FlateDecode>> stream\nBT /#46 9 Tf (a) Tj ET   \nendstream endobj ").Pages;
+        Assert.True(Dictionary(Open(Write(file[0]).Bytes).Pages[0], "Resources", "Font").Has("F"));
+        Assert.False(Dictionary(Open(Write(file[1]).Bytes).Pages[0], "Resources", "Font").Has("F"));
+    }
+
+    [Fact]
     public void Links_and_bookmarks_follow_their_pages()
     {
         var file = Document(new Heading(1, "One"), new Paragraph(new Link("#three", "to three"), " ", new Link("https://example.com/a", "out")), new PageBreak(), new Heading(1, "Two"), new Heading(2, "Below"),

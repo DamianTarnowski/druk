@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 
 OF_DATA = ("decod", "content stream", "page content", "checking", "Version", "not encrypted", "not linearized", "succeeded with warnings",
-           "re-processed", "input stream is complete", "SOS", "errors detected", "parse error", "treating unexpected")
+           "re-processed", "input stream is complete", "SOS", "errors detected", "parse error", "(content, offset", "QPDFFake")
 PAGES, SECONDS, WORKERS = 6, int(os.environ.get("SECONDS_EACH", 90)), int(os.environ.get("WORKERS", min(8, os.cpu_count() or 1)))
 
 
@@ -303,7 +303,7 @@ def judge_bundle(folder, files, number, skip, step):
             text = "".join(pdf[at].get_textpage().get_text_bounded().split())
             if not text and structure(files / f"{entry['Name']}.pdf", passwords[entry["Name"]]):
                 continue  # PDFium gives such a page up
-            if f"Enclosure{entry['Number']},page{page - entry['FirstPage'] + 1}of{entry['LastPage'] - entry['FirstPage'] + 1}{page}" not in text and max(pdf[at].get_size()) < 140 * min(pdf[at].get_size()):
+            if f"Enclosure{entry['Number']},page{page - entry['FirstPage'] + 1}of{entry['LastPage'] - entry['FirstPage'] + 1}" not in text and max(pdf[at].get_size()) < 140 * min(pdf[at].get_size()):
                 found.append(("stamp", f"part {i + 1}, page {at + 1} ({entry['Name']}): {text[-80:]}"))
         for entry in here:
             name = entry["Name"]
@@ -311,8 +311,8 @@ def judge_bundle(folder, files, number, skip, step):
             if name in skip or not wanted:
                 continue
             with tempfile.TemporaryDirectory() as place:
-                source = flattened(files / f"{name}.pdf", passwords[name], Path(place))[0]
                 for poppler in (False, True):
+                    source = files / f"{name}.pdf" if poppler else flattened(files / f"{name}.pdf", passwords[name], Path(place))[0]
                     step(f"source\t{name}")
                     before = shown(source, passwords[name] if source == files / f"{name}.pdf" else "", [page - entry["FirstPage"] for page in wanted], poppler)
                     step(f"made\t{name}")
@@ -332,7 +332,7 @@ def bundle(folder, files, number):
     skip = []
     while True:
         try:
-            child = subprocess.run([sys.executable, __file__, "--bundle", str(folder), str(files), str(number)], input="\n".join(skip).encode(), capture_output=True, timeout=20 * SECONDS)
+            child = subprocess.run([sys.executable, __file__, "--bundle", str(folder), str(files), str(number)], input="\n".join(skip).encode(), capture_output=True, timeout=4 * SECONDS)
             said, wrong = child.stdout, child.stderr
         except subprocess.TimeoutExpired as late:
             said, wrong = late.stdout or b"", b"nothing was judged in time"

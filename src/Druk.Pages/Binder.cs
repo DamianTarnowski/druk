@@ -283,8 +283,9 @@ internal sealed partial class Binder
         foreach (var stream in drawing.Streams)
         {
             if (all.Length > 0) all.Byte((byte)'\n');
+            var mistakes = _work.Mistakes;
             var data = part.Source.Data(part.Source.Get(stream, _work), _work);
-            drawing.IsWhole &= data is not null;
+            drawing.IsWhole &= data is not null && _work.Mistakes == mistakes;
             all.Bytes(data);
         }
         var flow = Flow.Read(all.ToArray(), _work);

@@ -22,6 +22,7 @@ internal ref struct Inflate
     private int _at, _count, _length;
     private ulong _bits;
     private byte[] _output;
+    private bool _isWhole; // the last block was there and in order
 
     private Inflate(ReadOnlySpan<byte> data, Work work)
     {
@@ -37,6 +38,7 @@ internal ref struct Inflate
         if (data.Length < 2) return [];
         var self = new Inflate(data[2..], work);
         while (self.Block()) { }
+        if (!self._isWhole || (data[0] & 15) != 8 || (data[0] << 8 | data[1]) % 31 != 0) work.Mistakes++;
         return self._length == self._output.Length ? self._output : self._output[..self._length];
     }
 
@@ -59,14 +61,19 @@ internal ref struct Inflate
                 _data.Slice(_at, there).CopyTo(_output.AsSpan(_length));
                 _at += there;
                 _length += there;
-                return !last && there == length;
+                if (there < length) return false;
+                break;
             case 1:
-                return Symbols(FixedLiterals, FixedDistances) && !last;
+                if (!Symbols(FixedLiterals, FixedDistances)) return false;
+                break;
             case 2:
-                return ReadCodes(out var literals, out var distances) && Symbols(literals, distances) && !last;
+                if (!ReadCodes(out var literals, out var distances) || !Symbols(literals, distances)) return false;
+                break;
             default:
                 return false;
         }
+        _isWhole = last;
+        return !last;
     }
 
     private bool ReadCodes(out Codes literals, out Codes distances)
