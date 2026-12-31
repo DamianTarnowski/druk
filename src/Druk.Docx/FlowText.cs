@@ -179,7 +179,14 @@ internal sealed partial class Flow
     }
 
     /// <summary>The page on which a block starts, as Word shows it until it counts the pages itself.</summary>
-    private string Number(string id) => shared.PageOf(id) ?? "1";
+    /// <param name="id">The name of the block.</param>
+    /// <param name="target">Its bookmark.</param>
+    /// <returns>The number, and the field that finds it. Not every program writes it as the pages there have it, so that is said as well.</returns>
+    private (string Number, string Field) Number(string id, string target)
+    {
+        var (number, style) = shared.PageOf(id) ?? ("1", NumberStyle.Arabic);
+        return (number, $"PAGEREF {target}" + style switch { NumberStyle.LowerRoman => " \\* roman", NumberStyle.UpperRoman => " \\* ROMAN", NumberStyle.LowerLetter => " \\* alphabetic", NumberStyle.UpperLetter => " \\* ALPHABETIC", _ => "" });
+    }
 
     /// <summary>Starts a field, with everything up to what it shows, or ends one.</summary>
     private void Turn(string step, string? code)
@@ -381,12 +388,13 @@ internal sealed partial class Flow
                     Field("PAGE", number.Style);
                     break;
                 case PageCount count:
-                    Field("NUMPAGES", count.Style);
+                    Field(shared.Lettered ? "NUMPAGES \\* Arabic" : "NUMPAGES", count.Style); // or else some programs write it as the number of the page
                     break;
                 case PageOf place:
                     if (string.IsNullOrEmpty(place.Id)) throw Shaper.LeadsNowhere("#");
                     shared.Want(place.Id);
-                    _pieces.Add(new(Number(place.Id), Shaper.Combine(place.Style, style), target) { Field = "PAGEREF " + shared.Bookmark(place.Id) });
+                    var (page, code) = Number(place.Id, shared.Bookmark(place.Id));
+                    _pieces.Add(new(page, Shaper.Combine(place.Style, style), target) { Field = code });
                     break;
                 case NumberOf number:
                     var said = shared.Shaper.Chapters.Number(number);

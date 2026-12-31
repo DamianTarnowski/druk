@@ -47,6 +47,22 @@ public class DocxTests
     private static DocxRejection Refuse(Document document, DocxOptions? options = null) => Assert.IsType<DocxResult.Rejected>(document.ToDocx(options)).Reason;
 
     [Fact]
+    public void Numbers_of_pages_say_how_they_are_written()
+    {
+        var done = Word(Document(new Paragraph("Start, see ", new PageOf("end"), " and ", new PageOf("start")) { Id = "start" }, new PageBreak(new() { Numbers = NumberStyle.UpperRoman, FirstNumber = 4 }), new Heading(1, "End") { Id = "end" },
+            new PageBreak(new() { Numbers = NumberStyle.LowerLetter }), new Contents()) with { Page = new() { EvenFooter = new Paragraph(new PageNumber(), new PageCount()) } });
+        var body = Body(done).Descendants(W + "instrText").Select(code => code.Value.Trim()).ToList();
+        var starts = Body(done).Descendants(W + "bookmarkStart").Select(one => Value(one, "name")).ToList();
+        Assert.Contains($@"PAGEREF {starts[0]}", body); // figures need no word about them
+        Assert.Contains(body, code => code.StartsWith("PAGEREF") && code.EndsWith(@" \* ROMAN"));
+        Assert.Contains(body, code => code.StartsWith("PAGEREF") && code.EndsWith(@" \* ROMAN \h"));
+        // There is a footer for the other pages too, with nothing in it.
+        var kinds = Body(done).Descendants(W + "footerReference").Select(one => Value(one, "type")).ToList();
+        Assert.Equal(["default", "even"], kinds.Take(2));
+        Assert.Contains(@"NUMPAGES \* Arabic", new[] { "word/footer1.xml", "word/footer2.xml" }.SelectMany(name => Part(done, name).Descendants(W + "instrText")).Select(code => code.Value.Trim()));
+    }
+
+    [Fact]
     public void Every_sample_is_a_Word_file()
     {
         foreach (var (name, document) in FileTests.Samples())

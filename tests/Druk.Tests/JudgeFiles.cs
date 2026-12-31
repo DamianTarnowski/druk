@@ -181,7 +181,8 @@ public class JudgeFiles
             var (document, _) = RefusalTests.Any(seed, picture);
             document = document with { Page = document.Page with { Width = 500, Height = 1200 } }; // and some room to spare, because lines and tables are not quite as high in Word
             if (document.ToPdf() is not PdfResult.Done { Pages: 1 }) continue;
-            Write($"random-{seed}", document with { Page = document.Page with { Height = 1500 } });
+            // LibreOffice shows no number of a page that is greater than how many pages there are.
+            Write($"random-{seed}", document with { Page = document.Page with { Height = 1500, FirstNumber = document.Page.FirstNumber is null ? null : 1 } });
             File.WriteAllText(Path.Combine(folder, $"random-{seed}.repeats"), "H"); // the header of a table comes back in the next column as well, and columns end elsewhere
             written++;
         }

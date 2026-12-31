@@ -429,7 +429,8 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             var target = Shared.BookmarkOf(number);
             _pieces.Add(new(text, style, target) { IsInside = true });
             _pieces.Add(new(" ", style, target) { IsInside = true, Leads = true });
-            _pieces.Add(new(Number(Builder.NameOf(number)), style, target) { IsInside = true, Field = $"PAGEREF {target} \\h" });
+            var (page, code) = Number(Builder.NameOf(number), target);
+            _pieces.Add(new(page, style, target) { IsInside = true, Field = code + " \\h" });
             var last = i == headings.Count - 1;
             Write(line, new() { Before = i == 0 ? look.Before : Builder.LevelGap(contents, level - first), After = last ? 0 : gap, Next = look.Next && last || look.Whole, Whole = look.Whole, Tabs = line.Style.Entry == entry ? [] : [("right", end, leader)] }, style,
                 i == 0 ? () => Turn("begin", $"TOC \\o \"{first}-{Math.Min(9L, (long)first + contents.Levels - 1)}\" \\h \\z \\u") : null);

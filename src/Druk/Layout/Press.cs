@@ -97,13 +97,13 @@ internal sealed class Press
     /// The pages that every <see cref="PageOf"/> and every list of contents speak of, for whoever writes the document as something else than a PDF. A character that
     /// no font has does not stand in the way. Nothing when the document cannot be printed.
     /// </summary>
-    public static Dictionary<string, (int Page, string Number, int Length)>? PagesOf(Document document, int most, CancellationToken ct)
+    public static Dictionary<string, (string Number, NumberStyle Style)>? PagesOf(Document document, int most, CancellationToken ct)
     {
         try
         {
             var press = new Press(document, new() { MaxPages = most, Replacement = new('?') }, ct);
-            press.Settle(ct);
-            return press._shaper.Places;
+            var pages = press.Settle(ct);
+            return press._shaper.Places.Where(place => place.Value.Page > 0).ToDictionary(place => place.Key, place => (place.Value.Number, pages[place.Value.Page - 1].Setup.Numbers), StringComparer.Ordinal);
         }
         catch (Exception problem) when (problem is RefusedException or DamagedFontException)
         {

@@ -41,6 +41,7 @@ internal sealed class DocxPress
         };
         _even = Setups(document).Any(setup => (setup.EvenHeader ?? setup.EvenFooter) is not null);
         _mirrored = Setups(document).Any(setup => setup.Mirrored);
+        _shared.Lettered = Setups(document).Any(setup => setup.Numbers != NumberStyle.Arabic);
         _shared.Footnotes = new(_shared, () => Reach(_parts[0], "footnotes", "footnotes"));
         var style = document.Style ?? new();
         var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
@@ -272,6 +273,9 @@ internal sealed class DocxPress
             if (!Flow.CanLieUnder(block)) _shared.Notes.Add(DocxChangeKind.Background, "What lies under the pages is left out. Word gets it when it is one picture or one drawing.");
             _path.Clear();
         }
+        // Some programs show those of the first page and of even ones only when there are any for the others, so those get empty ones.
+        _headers |= (setup.EvenHeader ?? (first ? setup.FirstHeader ?? setup.FirstBackground : null)) is not null;
+        _footers |= (setup.EvenFooter ?? (first ? setup.FirstFooter : null)) is not null;
         Edge(false, "default", setup.Header, nameof(PageSetup.Header));
         if (_even) Edge(false, "even", setup.EvenHeader ?? setup.Header, setup.EvenHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.EvenHeader));
         if (first) Edge(false, "first", setup.FirstHeader ?? setup.Header, setup.FirstHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.FirstHeader));
