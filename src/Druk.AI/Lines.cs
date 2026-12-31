@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Druk.AI;
@@ -69,7 +70,7 @@ internal sealed class Lines(Func<string, List<Bit>?> read)
     }
 
     /// <summary>Whether something looks the same with a mark and without.</summary>
-    private static bool Follows(Bit bit) => bit.Written is not null && bit.Text[0] is '^' or '$';
+    private static bool Follows(Bit bit) => bit is { Written: not null, Text: ['^' or '$', ..] };
 
     private static List<Bit> Without(List<Bit> bits, Marks kept) => bits.ConvertAll(bit => bit with { Marks = bit.Marks & kept, Inside = bit.Inside is null ? null : Without(bit.Inside, kept) });
 
@@ -136,7 +137,8 @@ internal sealed class Lines(Func<string, List<Bit>?> read)
     private static string Sign(List<Bit> bits)
     {
         var sign = new StringBuilder();
-        var (marks, target, gap) = (Marks.None, "", "");
+        var (marks, target) = (Marks.None, "");
+        var (breaks, space) = (0, false); // since the last sign
         Walk(bits, "");
         return sign.ToString();
 
@@ -147,17 +149,19 @@ internal sealed class Lines(Func<string, List<Bit>?> read)
                 else if (bit.Written is not null) Say(bit.Text, Follows(bit) ? marks : bit.Marks & ~Marks.Code, link);
                 else foreach (var c in bit.Text)
                 {
-                    if (c == '\n') gap = gap.Replace(" ", "", StringComparison.Ordinal) + "\n";
-                    else if (c != ' ') Say(new(c, 1), bit.Marks, link);
-                    else if (gap.Length == 0) gap = " ";
+                    if (c == '\n') breaks++;
+                    else if (c == ' ') space = true;
+                    else Say(new(c, 1), bit.Marks, link);
                 }
         }
 
         void Say(string text, Marks now, string link)
         {
-            if (sign.Length > 0 || gap.Contains('\n', StringComparison.Ordinal)) sign.Append(gap);
-            gap = "";
-            if (now != marks || link != target) sign.Append('\u0002').Append((int)now).Append(link).Append('\u0003');
+            if (breaks > 0) sign.Append('\n', breaks);
+            else if (space && sign.Length > 0) sign.Append(' ');
+            (breaks, space) = (0, false);
+            if (now != marks) sign.Append('\u0002').Append((int)now).Append('\u0003');
+            if (link != target) sign.Append('\u0002').Append(link).Append('\u0003'); // once, for an address can be long
             (marks, target) = (now, link);
             sign.Append(text);
         }
@@ -194,7 +198,7 @@ internal sealed class Lines(Func<string, List<Bit>?> read)
             }
             if (bit.Inside is not null) Link(line, bit, outside | wanted);
             else if (bit.Written is not null) line.Append(_room == Room.Cell ? bit.Written.Replace("|", "\\|", StringComparison.Ordinal) : bit.Written);
-            else if ((bit.Marks & Marks.Code) != 0) Code(line, bit.Text);
+            else if ((bit.Marks & Marks.Code) != 0) Code(line, bit.Text, i == bits.Count - 1);
             else Text(line, bit.Text, i == bits.Count - 1);
         }
         while (open.Count > 0) Close();
@@ -219,9 +223,9 @@ internal sealed class Lines(Func<string, List<Bit>?> read)
     {
         var target = link.Target!;
         var plain = !target.AsSpan().ContainsAny(" <>|\\`\n") && Same(link) && link.Inside!.TrueForAll(bit => (bit.Marks & ~outside) == 0);
-        if (plain && (Words(link.Inside!) == target || target.StartsWith("mailto:", StringComparison.Ordinal)))
+        if (plain && Words(link.Inside!) is var words && (words == target || target.StartsWith("mailto:", StringComparison.Ordinal) && IsMail(words)))
         {
-            line.Append('<').Append(Words(link.Inside!)).Append('>');
+            line.Append('<').Append(words).Append('>');
             return;
         }
         line.Append('[');
@@ -232,18 +236,27 @@ internal sealed class Lines(Func<string, List<Bit>?> read)
         else
         {
             line.Append('<');
-            foreach (var c in target) line.Append(c switch { '<' or '>' or '\\' or '&' when _care != Care.Little || c != '&' => $"\\{c}", '|' => "%7C", '\n' or '\r' => "", _ => c });
+            foreach (var c in target) line.Append(c switch { '<' or '>' or '\\' or '&' when _care != Care.Little || c != '&' => $"\\{c}", '|' when _room == Room.Cell => "\\|", '\n' or '\r' => "", _ => c });
             line.Append('>');
         }
         line.Append(')');
     }
 
+    /// <summary>Whether this is an address of mail that Markdown takes for one, without a subject and the like.</summary>
+    private static bool IsMail(string words) =>
+        words.IndexOf('@', StringComparison.Ordinal) is > 0 and var at && at < words.Length - 1 && words.AsSpan(0, at).IndexOfAnyExcept(MailSigns) < 0
+        && words[(at + 1)..].Split('.').All(part => part.Length is > 0 and < 64 && part[0] != '-' && part[^1] != '-' && part.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'));
+
+    private static readonly SearchValues<char> MailSigns = SearchValues.Create("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.!#$%&'*+/=?^_{}~-");
+
     /// <summary>Code between as many backticks as it has none of. A break of the line cannot stand in it.</summary>
-    private void Code(StringBuilder line, string code)
+    private void Code(StringBuilder line, string code, bool last)
     {
-        foreach (var (i, part) in code.Split('\n').Index())
+        var parts = code.Split('\n');
+        foreach (var (i, part) in parts.Index())
         {
-            if (i > 0) line.Append(_room != Room.Page ? "<br>" : "\\\n");
+            // At the edges and one after another a backslash would be only that.
+            if (i > 0) line.Append(_room != Room.Page || line.Length == 0 || line[^1] == '\n' || part.Length == 0 && (last || i < parts.Length - 1) ? "<br>" : "\\\n");
             if (part.Length == 0) continue;
             var fence = new string('`', Values.Longest(part, '`') + 1);
             var room = part[0] == '`' || part[^1] == '`' || part[0] == ' ' && part[^1] == ' ' && part.AsSpan().Trim(' ').Length > 0 ? " " : "";

@@ -224,6 +224,60 @@ public class ToMarkdownTests
     }
 
     [Fact]
+    public void What_is_hard_to_write_keeps_the_look_of_the_line()
+    {
+        TextStyle bold = new() { Bold = true }, code = Look.Code;
+        string Text(params Block[] blocks) => Printing.Document(blocks).ToMarkdown(Look).TrimEnd('\n');
+
+        // Addresses with signs that count elsewhere, and code that ends with a break.
+        Assert.Equal("**Important** [link](<https://example.com/a|b>)", Text(new Paragraph(new Text("Important", bold), " ", new Link("https://example.com/a|b", "link"))));
+        Assert.Equal("**To** [ann@example.com?subject=hi](mailto:ann@example.com?subject=hi)", Text(new Paragraph(new Text("To", bold), " ", new Link("mailto:ann@example.com?subject=hi", "ann@example.com?subject=hi"))));
+        Assert.Equal("<ann@example.com>", Text(new Paragraph(new Link("mailto:ann@example.com", "ann@example.com"))));
+        Assert.Equal("**Note:** `x`<br>", Text(new Paragraph(new Text("Note: ", bold), new Text("x\n", code))));
+        Assert.Contains("| [link](<https://example.com/a\\|b>) |", Text(new Druk.Table(Width.Share()) { Rows = [new(new Cell(new Paragraph(new Link("https://example.com/a|b", "link"))))] }));
+
+        // A description of nothing is none.
+        var dot = new Drawing(5, 5, new Shape.Rectangle(0, 0, 5, 5) { Fill = Colour.Black });
+        foreach (var nothing in new[] { " ", "\n", "\u00AD", "\u0007" })
+            Assert.Equal("a b", Text(new Paragraph("a ", new InlineDrawing(dot with { Description = nothing }), "b"), dot with { Description = nothing }));
+    }
+
+    [Fact]
+    public void Points_and_lines_of_contents_stay_what_they_are()
+    {
+        string Text(params Block[] blocks) => Printing.Document(blocks).ToMarkdown(Look).TrimEnd('\n');
+
+        // What stands before a point is text, unless it can be the number of one.
+        Assert.Equal("- 1\\. a\n- 2) b", Text(new List("a", "b") { Marker = i => i == 1 ? "1." : "2)", Gap = 0 }).Replace("2\\)", "2)", StringComparison.Ordinal));
+        Assert.StartsWith("- \\###", Text(new List("a") { Marker = _ => "###" }), StringComparison.Ordinal);
+        // A line across the page among the points does not make three lists of them.
+        Assert.Equal("- a\n- ___\n- b", Text(new List("a", new Rule(new(1, Colour.Black)), "b") { Gap = 0 }));
+        // Whether something is done is told even where no words follow at once.
+        Assert.Contains("[x]", Text(new List(new Heading(2, "Done")) { Marker = _ => Look.Tasks.Done }), StringComparison.Ordinal);
+        // A heading without a letter has no name to lead to, and one among variants has.
+        Assert.DoesNotContain("(#)", Text(new Contents(), new Heading(1, "???") { Id = "odd" }, new Paragraph(new Link("#odd", "there"))), StringComparison.Ordinal);
+        Assert.Contains("[there](#title)", Text(new Paragraph(new Link("#h", "there")), new FirstThatFits(new Heading(1, "Title") { Id = "h" })), StringComparison.Ordinal);
+        // Code keeps its tabs beside an emoji, and its ends of lines in a quote.
+        Assert.Equal("```\n\tcmd\n🚀\n```", Text(new Paragraph("\tcmd\n🚀") { Style = Look.Code }));
+        Assert.Equal("> ```\n> a > \n> b\n> ```", Text(new Frame(new Paragraph("a > \nb") { Style = Look.Code }) { LeftBar = new(1, Colour.Black) }));
+        // The last rows of a table inside a table are told too.
+        Assert.Contains("total", Text(new Druk.Table(Width.Share()) { Rows = [new(new Cell(new Druk.Table(Width.Share()) { Rows = [new("a")], Footer = _ => [new("total")] }))] }), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Long_things_take_no_longer_than_they_are()
+    {
+        var clock = Stopwatch.StartNew();
+        Printing.Document(new Paragraph(new string('\n', 500_000) + "a")).ToMarkdown();
+        Printing.Document(new Paragraph(new Link("https://example.com/" + new string('a', 100_000), [.. Enumerable.Range(0, 20_000).Select(i => new Text("a", new() { Bold = i % 2 == 0 }))]))).ToMarkdown();
+        Printing.Document([.. Enumerable.Range(0, 30_000).Select(i => new Paragraph("a", new Footnote("b")))]).ToMarkdown();
+        Block deep = "a";
+        for (var i = 0; i < 3000; i++) deep = new Druk.Table(Width.Share()) { Rows = [new(new Cell(deep))] };
+        Printing.Document(deep).ToMarkdown();
+        Assert.True(clock.Elapsed < Printing.Patience(20), clock.Elapsed.ToString());
+    }
+
+    [Fact]
     public void Damaged_and_endless_documents_have_a_text_too()
     {
         var clock = Stopwatch.StartNew();

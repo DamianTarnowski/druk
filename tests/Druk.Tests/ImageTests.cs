@@ -155,9 +155,9 @@ public class ImageTests
         var document = Document(new Drawing(600, 600, inside)) with { Page = new() { Width = 600, Height = 600, Margins = 0 } };
         Assert.Equal((0, 0, 0, 255), At(Plain(document), 300, 300));
         Assert.Equal(0, At(Plain(document), 2, 2).Opacity);
-        var before = GC.GetTotalAllocatedBytes();
+        var before = GC.GetAllocatedBytesForCurrentThread();
         var result = document.ToImages(new() { Width = 6000, MaxPixelsPerPage = 40_000_000, MaxPixels = 40_000_000 });
-        var allocated = GC.GetTotalAllocatedBytes() - before;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(result is ImageResult.Done or ImageResult.Rejected { Reason: PdfRejection.TooMuchWork or PdfRejection.TooLarge }, result.ToString());
         Assert.True(allocated < 1_500_000_000, $"{allocated:N0} bytes");
     }

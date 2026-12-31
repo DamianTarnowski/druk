@@ -1317,11 +1317,6 @@ sealed class Druk.KsefAccount
   string? Bank { get; init; }
   string? Swift { get; init; }
 
-enum Druk.KsefSystem
-  Production = 0
-  Demo = 1
-  Test = 2
-
 static class Druk.KsefFile
   const int MaxBytes = 10000000
   static KsefResult Read(ReadOnlySpan<byte> xml)
@@ -1385,8 +1380,8 @@ sealed class Druk.KsefLook
   Block? Logo { get; init; }
   Colour Accent { get; init; }
   DateOnly? Accepted { get; init; }
-  KsefSystem Environment { get; init; }
   KsefLanguage Language { get; init; }
+  KsefSystem Environment { get; init; }
   bool AttachXml { get; init; }
   bool ShowCodes { get; init; }
   double LogoWidth { get; init; }
@@ -1471,6 +1466,11 @@ enum Druk.KsefRole
   Bailiff = 14
   TaxRepresentative = 15
   Other = 16
+
+enum Druk.KsefSystem
+  Production = 0
+  Demo = 1
+  Test = 2
 
 sealed class Druk.KsefUnshown
   new(string Where, string Value)

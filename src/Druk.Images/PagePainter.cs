@@ -280,7 +280,7 @@ internal sealed class PagePainter(ImagePress press, Effort effort, long most)
         {
             var part = new Area(Math.Max(whole.Left, state.Area.Left), Math.Max(whole.Top, state.Area.Top), Math.Min(whole.Right, state.Area.Right), Math.Min(whole.Bottom, state.Area.Bottom));
             if (part.IsNothing) return;
-            effort.Add(1 + part.Height + part.Width * part.Height / (state.FillPaint is null ? 32 : 4));
+            effort.Add(1 + part.Height + part.Width * part.Height / Quick(state.FillPaint, null));
             to.Touch(part);
             if (state.FillPaint is { } paint)
             {
@@ -366,15 +366,19 @@ internal sealed class PagePainter(ImagePress press, Effort effort, long most)
         var opacity = Ink.Opacity(state.Opacity);
         var ink = paint is null ? Ink.Of(colour, opacity) : 0;
         var shade = paint is null ? null : new GradientShade(Colours(paint, state.IsMasked), paint, state.Here, opacity);
+        var quick = Quick(paint, mask);
         _edges.Fill(even, (y, from, end, inside) =>
         {
-            effort.Add(1 + (end - from) / (shade is null && mask is null ? 32 : 8));
+            effort.Add(1 + (end - from) / quick);
             var share = Rough(inside);
             if (share == 0) return;
             if (shade is null) Lay(to, y, from, end, ink, share, mask);
             else Lay(to, y, from, end, shade, share, mask);
         });
     }
+
+    /// <summary>How many pixels are painted in about the same time, whatever they are painted with.</summary>
+    private static int Quick(Paint? paint, Mask? mask) => paint switch { null => mask is null ? 32 : 8, Druk.Paint.Radial => 2, _ => 4 };
 
     /// <summary>As few steps as letters have, so that a page has few colours.</summary>
     private static uint Rough(int inside) => (uint)((inside * Letters.Steps + Edges.Full / 2) / Edges.Full * (255 / Letters.Steps));

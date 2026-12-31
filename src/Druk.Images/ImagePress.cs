@@ -112,7 +112,7 @@ internal sealed class ImagePress
         }
 
         // Each pixel may be painted over some two hundred times, on average, and a small picture somewhat more often.
-        var effort = new Effort((int)Math.Min(int.MaxValue, 2000 + all / 1000), ct);
+        var effort = new Effort((int)Math.Min(int.MaxValue, 2000 + all / 2000), ct);
         var press = new ImagePress(drawn, options, effort);
         var made = new PageImage[sizes.Length];
         if (made.Length == 0) return made;

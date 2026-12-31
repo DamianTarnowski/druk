@@ -136,7 +136,7 @@ internal sealed class Edges(Effort effort)
         int from = (int)Math.Ceiling(Math.Clamp(top, first, last) - 0.5), to = (int)Math.Ceiling(Math.Clamp(bottom, first, last) - 0.5);
         if (from >= to) return;
         var slope = (b.X - a.X) / (bottom - top);
-        effort.Add(1 + (to - from) / 16);
+        effort.Add(1 + (to - from) / 4); // each line it meets is sorted among the others
         if (_count == _edges.Length) Array.Resize(ref _edges, 2 * _count);
         _edges[_count++] = new(a.X + (from + 0.5 - top) * slope, slope, from, to, turns);
     }

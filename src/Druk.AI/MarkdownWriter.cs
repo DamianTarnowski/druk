@@ -14,7 +14,7 @@ internal sealed class MarkdownWriter
     private readonly Document _document;
     private readonly MarkdownLook? _look;
     private readonly MarkdownLook _again; // to read what was written
-    private readonly TextStyle _code = new() { Rise = 0.125 }; // only to be known again
+    private readonly TextStyle _code = new() { Rise = -0.0123456789 }; // only to be known again, so nobody else should have it
     private readonly Lines _lines, _cells, _headings;
     private readonly Dictionary<FontFamily, bool> _even = new(ReferenceEqualityComparer.Instance); // whether all letters are of one width
     private readonly Dictionary<string, string> _slugs = new(StringComparer.Ordinal); // of headings, by their names in the document
@@ -22,6 +22,7 @@ internal sealed class MarkdownWriter
     private readonly Dictionary<int, string> _known = []; // and from the first time that the document was written, by their places
     private readonly Dictionary<string, int> _times = new(StringComparer.Ordinal);
     private readonly SortedDictionary<int, (string Name, Footnote Note)> _notes = [];
+    private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase); // of the notes
     private Chapters _chapters = null!;
     private Effort _effort = null!;
     private Dictionary<string, (string Number, NumberStyle Style)>? _pages;
@@ -60,8 +61,8 @@ internal sealed class MarkdownWriter
     {
         var text = Once();
         // A link may lead to a heading that comes later, whose name was not known yet.
-        if (!_unknown || _places.Count == 0) return text;
-        foreach (var (place, slug) in _places.Index()) _known[place + 1] = slug;
+        if (!_unknown || _places.Count + _slugs.Count == 0) return text;
+        foreach (var (place, slug) in _places.Index()) if (slug.Length > 0) _known[place + 1] = slug;
         return Once();
     }
 
@@ -72,6 +73,7 @@ internal sealed class MarkdownWriter
         (_passed, _choices, _left, _unknown) = (0, 0, MostText, false);
         _times.Clear();
         _notes.Clear();
+        _names.Clear();
         _places.Clear();
         var parts = new List<Part>();
         var whole = true;
@@ -134,7 +136,7 @@ internal sealed class MarkdownWriter
         {
             case Paragraph paragraph:
                 var marks = Look(paragraph.Style, around.Marks);
-                if ((marks & Marks.Code) != 0 && paragraph.Content.All(one => one is Text)) Fenced(parts, paragraph);
+                if ((marks & Marks.Code) != 0 && paragraph.Content.Count > 0 && paragraph.Content.All(one => one is Text)) Fenced(parts, paragraph);
                 else Put(parts, _lines.Write(Pieces(paragraph.Content, marks), Room.Page), Kind.Paragraph);
                 break;
             case Heading heading:
@@ -158,12 +160,12 @@ internal sealed class MarkdownWriter
             case Frame { LeftBar: not null } frame:
                 var quoted = new List<Part>();
                 Add(quoted, frame.Content, new Around(Look(frame.Style, around.Marks), around.Depth + 1, true));
-                if (quoted.Count > 0) Put(parts, "> " + Join(quoted, tight: false, out _).Replace("\n", "\n> ", StringComparison.Ordinal).Replace("> \n", ">\n", StringComparison.Ordinal), Kind.Quote);
+                if (quoted.Count > 0) Put(parts, string.Join('\n', Join(quoted, tight: false, out _).Split('\n').Select(line => line.Length == 0 ? ">" : "> " + line)), Kind.Quote);
                 break;
             case Chart or Shares:
                 Numbers(parts, (Canvas)block);
                 break;
-            case Drawing { Description: { Length: > 0 } source, Align: var align } drawing when _look?.Formulas is { } set && set(source, true, out _) is { } formula && drawing.Equals(formula.Drawing with { Align = align }):
+            case Drawing { Description: { Length: > 0 } source, Align: var align } drawing when _look?.Formulas is { } set && set(source, true, out _) is { } formula && !source.Contains("$$", StringComparison.Ordinal) && drawing.Equals(formula.Drawing with { Align = align }):
                 // A paragraph of its own, or the formula stood in the middle of the words around it.
                 Put(parts, "$$\n" + source + "\n$$", Kind.Fence, interrupts: false);
                 break;
@@ -242,12 +244,13 @@ internal sealed class MarkdownWriter
                 case Link link when depth <= Shaper.Deepest:
                     _effort.Add(Effort.Inline * link.Content.Count);
                     var target = again ? link.Target : Reached(link.Target);
+                    if (!again && target is not null) Spend(target.Length);
                     var inside = depth > 0 || target is null ? into : [];
                     foreach (var word in link.Content) Take(inside, word, Look(link.Style, marks), depth + 1);
                     if (inside != into) into.Add(new("", Marks.None) { Target = target, Inside = inside });
                     break;
                 case Footnote note when again:
-                    into.Add(new("^" + ((Text)note.Content[0]).Value, marks) { Written = "" });
+                    into.Add(new("^" + (note.Content is [Text { Value: var called }, ..] ? called : ""), marks) { Written = "" });
                     break;
                 case Footnote note:
                     if (Name(note) is { } name) into.Add(new("^" + name, marks) { Written = $"[^{name}]" });
@@ -256,10 +259,11 @@ internal sealed class MarkdownWriter
                     into.Add(new(Clean(sign), marks & ~Marks.Code));
                     break;
                 case InlineDrawing { Drawing: { Description: { Length: > 0 } said } drawing } shown:
+                    var line = again ? said : said.ReplaceLineEndings(" "); // a formula goes on in the next line as after a space
                     if (_look?.Formulas is not { } set) into.Add(Picture(said, marks));
                     else if (again) into.Add(new("$" + said, marks) { Written = "" });
-                    else if (Same(set(said, false, out _))) into.Add(new("$" + said, marks) { Written = said.StartsWith('`') || said.Contains('$', StringComparison.Ordinal) ? $"\\({said}\\)" : $"${said}$" });
-                    else if (Same(set(said, true, out _))) into.Add(new("$" + said, marks) { Written = $"$${said}$$" });
+                    else if (Same(set(said, false, out _))) into.Add(new("$" + line, marks) { Written = said.StartsWith('`') || said.Contains('$', StringComparison.Ordinal) ? $"\\({line}\\)" : $"${line}$" });
+                    else if (Same(set(said, true, out _))) into.Add(new("$" + line, marks) { Written = $"$${line}$$" });
                     else into.Add(Picture(said, marks));
                     break;
 
@@ -281,6 +285,7 @@ internal sealed class MarkdownWriter
     private static Bit Picture(string description, Marks marks)
     {
         var said = Clean(description).ReplaceLineEndings(" ").Trim();
+        if (said.Length == 0) return new("", Marks.None);
         var safe = new StringBuilder(said.Length + 10);
         foreach (var c in said)
         {
@@ -308,14 +313,14 @@ internal sealed class MarkdownWriter
     }
 
     /// <summary>Text without what only tells how it is laid out, or is no character at all.</summary>
-    private static string Clean(string text)
+    private static string Clean(string text, bool tabs = false)
     {
         var plain = true;
-        foreach (var c in text) if (c < ' ' && c != '\n' || c is '\u007F' or '\u00AD' or '\u2028' or '\u2029' || char.IsSurrogate(c)) plain = false;
+        foreach (var c in text) if (c < ' ' && c != '\n' && !(tabs && c == '\t') || c is '\u007F' or '\u00AD' or '\u2028' or '\u2029' || char.IsSurrogate(c)) plain = false;
         if (plain) return text;
         var clean = new StringBuilder(text.Length);
         foreach (var rune in text.ReplaceLineEndings("\n").EnumerateRunes()) // half of a character becomes U+FFFD here
-            if (rune.Value == '\t') clean.Append(' ');
+            if (rune.Value == '\t') clean.Append(tabs ? '\t' : ' ');
             else if (rune.Value != 0xAD && (rune.Value == '\n' || rune.Value is >= ' ' and not 0x7F)) clean.Append(rune);
         return clean.ToString();
     }
@@ -354,8 +359,9 @@ internal sealed class MarkdownWriter
         if (place == 0) return null;
         if (_notes.TryGetValue(place, out var known)) return known.Name;
         var mark = _chapters.Note(place).Mark;
-        var name = mark.Length is > 0 and < 20 && mark.All(char.IsLetterOrDigit) && !_notes.Values.Any(other => other.Name.Equals(mark, StringComparison.OrdinalIgnoreCase)) ? mark : string.Create(CultureInfo.InvariantCulture, $"note-{place}");
+        var name = mark.Length is > 0 and < 20 && mark.All(char.IsLetterOrDigit) && !_names.Contains(mark) ? mark : string.Create(CultureInfo.InvariantCulture, $"note-{place}");
         _notes[place] = (name, note);
+        _names.Add(name);
         return name;
     }
 
@@ -369,12 +375,12 @@ internal sealed class MarkdownWriter
         }
         var bits = Pieces(heading.Content, Marks.None);
         if (number is { Length: > 0 }) bits.Insert(0, new(number + " ", Marks.None));
-        var hashes = new string('#', heading.Level) + " ";
+        var hashes = new string('#', Math.Clamp(heading.Level, 1, 6)) + " ";
         var text = _headings.Write(bits, Room.Line, hashes);
         var slug = Slug(bits);
         if (_choices == 0) _places.Add(slug);
         if (text.Length == 0) return;
-        if (heading.Id is { } id) _slugs.TryAdd(id, slug);
+        if (heading.Id is { } id && slug.Length > 0) _slugs.TryAdd(id, slug);
         Put(parts, hashes + text, Kind.Heading);
     }
 
@@ -411,8 +417,8 @@ internal sealed class MarkdownWriter
             _effort.Add(Effort.Block);
             while (above.Count > 0 && above.Peek() >= level) above.Pop();
             var slug = _known.GetValueOrDefault(place);
-            var words = new List<Bit> { new(Clean(title), Marks.None) };
-            text.Append(text.Length > 0 ? "\n" : "").Append(' ', 2 * above.Count).Append("- ").Append(_cells.Write(slug is null ? words : [new("", Marks.None) { Target = "#" + slug, Inside = words }], Room.Line));
+            var words = new List<Bit> { new(Clean(title).Replace('\n', ' '), Marks.None) };
+            text.Append(text.Length > 0 ? "\n" : "").Append(' ', 2 * above.Count).Append("- ").Append(_lines.Write(slug is null ? words : [new("", Marks.None) { Target = "#" + slug, Inside = words }], Room.Page));
             above.Push(level);
         }
         Put(parts, text.ToString(), Kind.Bullets);
@@ -421,8 +427,9 @@ internal sealed class MarkdownWriter
     /// <summary>Code between fences, which have more backticks than it has.</summary>
     private void Fenced(List<Part> parts, Paragraph paragraph)
     {
-        var code = string.Concat(paragraph.Content.Select(one => ((Text)one).Value)).ReplaceLineEndings("\n").Replace('\u00A0', ' ').Replace("\0", "", StringComparison.Ordinal);
-        if (code.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF') || code.AsSpan().ContainsAnyInRange('\u0001', '\u0008')) code = Clean(code);
+        _effort.Add(Effort.Inline * paragraph.Content.Count);
+        foreach (var one in paragraph.Content) Spend(((Text)one).Value.Length);
+        var code = Clean(string.Concat(paragraph.Content.Select(one => ((Text)one).Value)).ReplaceLineEndings("\n").Replace('\u00A0', ' '), tabs: true);
         code = string.Join('\n', code.Split('\n').Select(Neat)).TrimEnd('\n');
         var fence = new string('`', Math.Max(3, Values.Longest(code, '`') + 1));
         Put(parts, $"{fence}\n{code}{(code.Length > 0 ? "\n" : "")}{fence}", Kind.Fence);
@@ -443,8 +450,8 @@ internal sealed class MarkdownWriter
         // Numbers are counted by whoever reads them, so either all of them follow one another or none is a number.
         var counted = kinds.TrueForAll(kind => kind.Mark.Length > 1 && kind.Mark[^1] == kinds[0].Mark[^1]) && list.Start is >= 0 and var first && (long)first + list.Items.Count < 1_000_000_000;
         var bullet = parts.Count > 0 && parts[^1] is { Kind: Kind.Bullets, Text: ['-', ..] } ? "*" : "-"; // another one than that of the list before it
-        var items = new List<string>();
-        var empty = false;
+        var items = new List<(string Mark, string Text)>();
+        var (empty, line) = (false, false);
         for (var i = 0; i < list.Items.Count; i++)
         {
             var (mark, said) = kinds[i];
@@ -457,16 +464,17 @@ internal sealed class MarkdownWriter
             if (said is not null)
             {
                 var box = said is "[ ]" or "[x]";
-                var words = box ? said : _cells.Write([new(Clean(said), Marks.None)], Room.Line);
+                var words = box ? said : _lines.Write([new(Clean(said), Marks.None)], Room.Page);
                 if (inside.Count == 0) text = box ? words + " &#32;" : words; // without anything after it a box is no box
                 else if (inside[0].Kind == Kind.Paragraph) text = words + " " + text;
-                else if (!box) text = words + "\n\n" + text;
+                else text = words + (box ? " &#32;" : "") + "\n\n" + text;
             }
             if (i == 0) empty = text.Length == 0;
-            if (mark.Length == 1 && text.AsSpan().IndexOf('\n') is var end && (end < 0 ? text : text.AsSpan(0, end)).IndexOfAnyExcept("-*_ ") < 0 && text.Length > 0) mark = "+"; // three dashes are a line
-            items.Add((mark + " " + text.Replace("\n", "\n" + new string(' ', mark.Length + 1), StringComparison.Ordinal)).TrimEnd(' '));
+            line |= mark.Length == 1 && text.Length > 0 && text.AsSpan().IndexOf('\n') is var end && (end < 0 ? text : text.AsSpan(0, end)).IndexOfAnyExcept(mark[0], ' ') < 0;
+            items.Add((mark, text));
         }
-        var whole = string.Join(tight ? "\n" : "\n\n", items);
+        // Three dashes are a line across the page. All points get another sign then, or they would be several lists.
+        var whole = string.Join(tight ? "\n" : "\n\n", items.Select(item => ((line && !counted ? "+" : item.Mark) + " " + item.Text.Replace("\n", "\n" + new string(' ', item.Mark.Length + 1), StringComparison.Ordinal)).TrimEnd(' ')));
         if (whole.Contains(" \n", StringComparison.Ordinal)) whole = string.Join('\n', whole.Split('\n').Select(Neat));
         Put(parts, whole, counted ? Kind.Numbers : Kind.Bullets, !empty && (!counted || list.Start == 1));
     }
@@ -494,9 +502,9 @@ internal sealed class MarkdownWriter
         var count = table.Columns.Count;
         if (count == 0) return;
         var marks = Look(table.Style, around.Marks);
-        var header = Grid(table, table.Header, marks & ~Marks.Bold, plain: true);
-        var body = Grid(table, table.Rows, marks, plain: false);
-        if (table.Footer is not null) body.AddRange(Grid(table, table.Footer(new(0, table.Rows.Count, true)) ?? [], marks & ~Marks.Bold, plain: true));
+        var header = Grid(table, table.Header, marks & ~Marks.Bold, plain: true, around.Depth);
+        var body = Grid(table, table.Rows, marks, plain: false, around.Depth);
+        if (table.Footer is not null) body.AddRange(Grid(table, table.Footer(new(0, table.Rows.Count, true)) ?? [], marks & ~Marks.Bold, plain: true, around.Depth));
         if (header.Count + body.Count == 0) return;
         // There is only one row of names, so those of several come under one another in it.
         Put(parts, Written([.. Enumerable.Range(0, count).Select(i => string.Join("<br>", header.Select(row => row[i]).Where(cell => cell.Length > 0)))], table.Columns.Select(column => column.Align), body), Kind.Table);
@@ -523,7 +531,7 @@ internal sealed class MarkdownWriter
     }
 
     /// <summary>The cells of some rows, each in its column. One that goes over several stands in the first of them.</summary>
-    private List<string[]> Grid(Table table, IReadOnlyList<TableRow> rows, Marks marks, bool plain)
+    private List<string[]> Grid(Table table, IReadOnlyList<TableRow> rows, Marks marks, bool plain, int depth)
     {
         var count = table.Columns.Count;
         var taken = new int[count]; // how many more rows a cell from above goes down in a column
@@ -538,9 +546,14 @@ internal sealed class MarkdownWriter
             foreach (var cell in row?.Cells ?? [])
             {
                 while (at < count && taken[at] > 0) at++;
-                if (at >= count || cell is null) break;
+                if (at >= count) break;
+                if (cell is null)
+                {
+                    at++;
+                    continue;
+                }
                 var own = Look(cell.Style, Look(table.Columns[at].Style, look));
-                cells[at] = InCell(cell.Content, plain ? own & ~Marks.Bold : own, 0);
+                cells[at] = InCell(cell.Content, plain ? own & ~Marks.Bold : own, depth + 1);
                 Spend(cells[at].Length + 3);
                 for (var i = Math.Clamp(cell.Columns, 1, count - at); i > 0; i--, at++) taken[at] = Math.Max(1, cell.Rows);
             }
@@ -569,7 +582,7 @@ internal sealed class MarkdownWriter
             case List list:
                 return Together(list.Items.Select((item, i) => _cells.Write([new(Clean(list.Marker?.Invoke(list.Start + i) ?? "–"), Marks.None)], Room.Cell) + " " + InCell(item, Look(list.Style, marks), depth + 1)));
             case Table table:
-                var rows = Grid(table, [.. table.Header, .. table.Rows], Look(table.Style, marks), plain: false);
+                var rows = Grid(table, [.. table.Header, .. table.Rows, .. table.Footer?.Invoke(new(0, table.Rows.Count, true)) ?? []], Look(table.Style, marks), plain: false, depth);
                 return Together(rows.Select(row => string.Join(" ", row.Where(cell => cell.Length > 0))));
             case Chart or Shares:
                 var (names, values) = Data((Canvas)block);
@@ -609,7 +622,7 @@ internal sealed class MarkdownWriter
             return (["", ""], [.. shares.Parts.Where(part => part is not null).Select(part => new[] { Say(part.Name), Say(Value(part.Value, shares.Format)) })]);
         }
         var chart = (Chart)canvas;
-        _effort.Add((int)Math.Min(int.MaxValue, Effort.Cell * (long)chart.Series.Count * chart.Names.Count));
+        _effort.Add((int)Math.Min(int.MaxValue, Effort.Cell * (chart.Series.Count + 1L) * (chart.Names.Count + 1L)));
         return (["", .. chart.Series.Select(series => Say(series?.Name))], [.. chart.Names.Select((name, i) => (string[])[Say(name), .. chart.Series.Select(series => series is null || i >= series.Values.Count ? "" : Say(Value(series.Values[i], chart.Format)))])]);
 
         string Say(string? text) => _cells.Write([new(Clean(text ?? ""), Marks.None)], Room.Cell);
