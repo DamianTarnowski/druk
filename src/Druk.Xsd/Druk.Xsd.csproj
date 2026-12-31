@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Druk</RootNamespace>
+    <Description>Official XML files as pages for Druk: takes the XML and the XSD schemas it was made by, and sets every value under the words that the schema has for it, for PDF, PDF/A, Word and SVG. Knows the files of the Polish Ministry of Finance: financial statements (e-sprawozdania), PIT-11, CIT-8, VAT-UE, JPK. Czytelny wydruk urzędowego XML. Plain C#, no dependencies but Druk.</Description>
+    <PackageTags>xsd;xml;schema;e-sprawozdanie;e-deklaracje;jpk;pit-11;cit-8;xades;poland;pdf;pdfa;nativeaot</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <Compile Include="../Druk/Model/Fixed.cs" Link="Fixed.cs" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+</Project>

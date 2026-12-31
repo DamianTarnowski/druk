@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What the invented form in official-form.xsd uses. It has the shapes of official schemas and none of their words. -->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="https://example.com/schemas/types/" targetNamespace="https://example.com/schemas/types/" elementFormDefault="qualified">
+  <xsd:simpleType name="TText"><xsd:restriction base="xsd:token"><xsd:minLength value="1"/><xsd:maxLength value="400"/></xsd:restriction></xsd:simpleType>
+  <xsd:simpleType name="TKwota2"><xsd:restriction base="xsd:decimal"><xsd:totalDigits value="16"/><xsd:fractionDigits value="2"/></xsd:restriction></xsd:simpleType>
+  <xsd:simpleType name="TKwotaC"><xsd:restriction base="xsd:integer"><xsd:totalDigits value="14"/></xsd:restriction></xsd:simpleType>
+  <xsd:simpleType name="TWybor1"><xsd:restriction base="xsd:byte"><xsd:enumeration value="1"/></xsd:restriction></xsd:simpleType>
+  <xsd:simpleType name="TWybor1_2"><xsd:restriction base="xsd:byte"><xsd:enumeration value="1"/><xsd:enumeration value="2"/></xsd:restriction></xsd:simpleType>
+  <xsd:simpleType name="TKraj">
+    <xsd:restriction base="xsd:string">
+      <xsd:enumeration value="PL"><xsd:annotation><xsd:documentation>Polska</xsd:documentation></xsd:annotation></xsd:enumeration>
+      <xsd:enumeration value="CZ"><xsd:annotation><xsd:documentation>Czechy</xsd:documentation></xsd:annotation></xsd:enumeration>
+    </xsd:restriction>
+  </xsd:simpleType>
+  <xsd:complexType name="TAdres">
+    <xsd:sequence>
+      <xsd:element name="KodKraju" type="TKraj"/>
+      <xsd:element name="Wojewodztwo" type="TText" minOccurs="0"/>
+      <xsd:element name="Ulica" type="TText" minOccurs="0"/>
+      <xsd:element name="NrDomu" type="TText"/>
+      <xsd:element name="NrLokalu" type="TText" minOccurs="0"/>
+      <xsd:element name="Miejscowosc" type="TText"/>
+      <xsd:element name="KodPocztowy" type="TText"/>
+    </xsd:sequence>
+  </xsd:complexType>
+  <xsd:complexType name="TKwoty">
+    <xsd:sequence>
+      <xsd:element name="KwotaA" type="TKwota2"><xsd:annotation><xsd:documentation>Rok bieżący</xsd:documentation></xsd:annotation></xsd:element>
+      <xsd:element name="KwotaB" type="TKwota2"><xsd:annotation><xsd:documentation>Rok poprzedni</xsd:documentation></xsd:annotation></xsd:element>
+    </xsd:sequence>
+  </xsd:complexType>
+  <xsd:complexType name="TPozycjaUzytkownika">
+    <xsd:sequence>
+      <xsd:element name="NazwaPozycji" type="TText"/>
+      <xsd:element name="KwotyPozycji" type="TKwoty"/>
+    </xsd:sequence>
+  </xsd:complexType>
+</xsd:schema>

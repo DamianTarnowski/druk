@@ -406,6 +406,35 @@ public partial class RecipeTests
     }
 
     [Fact]
+    public void An_official_file()
+    {
+        byte[][] schemas = [Druk.Samples.OfficialForm.File("official-form.xsd"), Druk.Samples.OfficialForm.File("official-types.xsd")];
+        Assert.IsType<PdfResult.Done>(Printed(schemas, Druk.Samples.OfficialForm.File("official-form.xml"), _ => { }));
+        Assert.Null(Printed(schemas, [1, 2, 3], _ => { }));
+
+        static PdfResult? Printed(byte[][] files, byte[] xml, Action<string> log)
+        {
+            // guide: an official XML file by its schemas
+            // Once for the whole program: the schema of the form and all that it imports, as bytes. It serves all threads.
+            if (XsdSchemas.Read(files) is not XsdSchemasResult.Done { Schemas: var schemas }) return null;
+            switch (schemas.Open(xml))
+            {
+                case XsdResult.Done done:
+                    foreach (var part in done.Unknown) log($"Not in the schema: {part}"); // it is on the pages all the same
+                    foreach (var file in done.Files) log($"{file.Name} has {file.Length} bytes"); // notes in Base64, for example; file.Content has them
+                    var look = new XsdLook { Accent = Colour.Hex("#1F4E79"), AttachFiles = true, Fields = new Dictionary<string, XsdField> { ["Podmiot1/OsobaNiefizyczna/NIP"] = new() { Label = "Numer podatnika" }, ["Pouczenie"] = new() { Hidden = true } } };
+                    return done.ToDocument(Liberation.Sans, look).ToPdf(new() { Standard = PdfStandard.PdfA3b }); // PDF/A-3, because files are attached
+                case XsdResult.Rejected wrong:
+                    log($"{wrong.Reason} at {wrong.Where}: {wrong.Message}");
+                    return null;
+                default:
+                    return null; // never happens, but the compiler does not know it
+            }
+            // end
+        }
+    }
+
+    [Fact]
     public void A_structured_invoice()
     {
         Assert.IsType<PdfResult.Done>(Printed(PictureTests.File("ksef-vat.xml"), "1234563218-20260216-0A1B2C3D4E5F-6A", _ => { }));

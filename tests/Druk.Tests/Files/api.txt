@@ -1926,3 +1926,93 @@ sealed class Druk.SigningResult.Rejected : SigningResult, IEquatable<SigningResu
   SigningRejection Reason { get; init; }
   new(SigningRejection Reason, string Message)
   string Message { get; init; }
+
+# Druk.Xsd
+
+sealed class Druk.XsdField
+  bool Hidden { get; init; }
+  int Order { get; init; }
+  new()
+  string? Label { get; init; }
+
+sealed class Druk.XsdFile
+  byte[] Content { get; }
+  int Length { get; }
+  string Where { get; }
+  string? Name { get; }
+  virtual string ToString()
+
+enum Druk.XsdLanguage
+  Polish = 0
+  English = 1
+
+sealed class Druk.XsdLook
+  Block? Logo { get; init; }
+  Colour Accent { get; init; }
+  IReadOnlyDictionary<string, XsdField> Fields { get; init; }
+  XsdLanguage Language { get; init; }
+  bool AttachFiles { get; init; }
+  bool AttachXml { get; init; }
+  bool ShowCodes { get; init; }
+  bool ShowNotes { get; init; }
+  double LogoWidth { get; init; }
+  new()
+  string? Subtitle { get; init; }
+  string? Title { get; init; }
+
+enum Druk.XsdRejection
+  NotXml = 0
+  NotAllowed = 1
+  TooLarge = 2
+  UnknownKind = 3
+
+abstract class Druk.XsdResult
+
+sealed class Druk.XsdResult.Done : XsdResult, IEquatable<XsdResult>
+  Document ToDocument(FontFamily font, XsdLook? look = default)
+  IReadOnlyList<Block> ToBlocks(XsdLook? look = default)
+  IReadOnlyList<XsdFile> Files { get; }
+  IReadOnlyList<XsdSignature> Signatures { get; }
+  IReadOnlyList<XsdUnshown> Unknown { get; }
+  IReadOnlyList<XsdUnshown> Unshown { get; }
+  bool Equals(XsdResult.Done? other)
+  byte[] Xml { get; }
+  string Namespace { get; }
+  string Title { get; }
+
+sealed class Druk.XsdResult.Rejected : XsdResult, IEquatable<XsdResult>
+  XsdRejection Reason { get; init; }
+  new(XsdRejection Reason, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+sealed class Druk.XsdSchemas
+  IReadOnlyList<string> Missing { get; }
+  XsdResult Open(ReadOnlySpan<byte> xml)
+  const int MaxBytes = 100000000
+  const int MaxSchemaBytes = 64000000
+  static XsdSchemasResult Read(params IReadOnlyList<byte[]> files)
+
+abstract class Druk.XsdSchemasResult
+
+sealed class Druk.XsdSchemasResult.Done : XsdSchemasResult, IEquatable<XsdSchemasResult>
+  XsdSchemas Schemas { get; init; }
+  new(XsdSchemas Schemas)
+
+sealed class Druk.XsdSchemasResult.Rejected : XsdSchemasResult, IEquatable<XsdSchemasResult>
+  XsdRejection Reason { get; init; }
+  int File { get; init; }
+  new(XsdRejection Reason, string Message)
+  string Message { get; init; }
+  string? Where { get; init; }
+
+sealed class Druk.XsdSignature
+  DateTimeOffset? Time { get; init; }
+  new(string? Signer, DateTimeOffset? Time)
+  string? Signer { get; init; }
+
+sealed class Druk.XsdUnshown
+  new(string Where, string Value)
+  string Value { get; init; }
+  string Where { get; init; }
+  virtual string ToString()

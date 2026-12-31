@@ -18,6 +18,14 @@
     KSeF        nobody else is asked about the pages made of files of KSeF, but every value of the file has to be in the text that Poppler finds in the PDF, codes in the words
                 of the Ministry's schema, and zxing-cpp reads QR codes that hold the hash which Python counts. DRUK_KSEF names a folder with the schemas and with files,
                 for the tests and for the judge; see eng/make_ksef.py
+    XSD         nobody else is asked about the pages made of official files by their schemas, but every value of the file has to be in the text that Poppler finds in the PDF,
+                codes in the words that lxml finds in the schema, amounts as whole numbers between two spaces, and the files inside have to come out as they were. DRUK_XSD names
+                a folder with one folder of schemas for every kind of file and the folder "given" with files of them, which eng/make_xsd.py makes from the schemas:
+                python eng/make_xsd.py $DRUK_XSD $DRUK_XSD/given 40. The schema with the root element is called schemat-*.xsd, and what it imports lies beside it under any name.
+                They are public under http://crd.gov.pl/wzor/, each as schemat.xsd with the addresses of the others in it: 2025/08/07/13817 (SFJINZ), 2025/08/07/13818 (SFJMAZ),
+                2025/08/12/13821 (SFJMIZ), 2025/08/12/13822 (SFJOPZ), 2022/11/09/11890 (PIT-11), 2022/07/27/11655 (CIT-8), 2021/04/02/10568 (PIT-4R), 2021/01/12/10293 (VAT-UE),
+                2019/02/11/7011 (PCC-3), 2025/12/19/14090 and 2021/12/27/11148 (JPK_V7M). https://www.gov.pl/web/kas/struktury-e-sprawozdan and
+                https://www.podatki.gov.pl/e-deklaracje/dokumentacja-it/struktury-dokumentow-xml/ list them
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium, and those for transfers on invoices
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
     resvg       says how the SVG files in the folder DRUK_DRAWINGS should look, words included; PDFium and Poppler draw what Druk made of them. It also draws the
@@ -361,6 +369,148 @@ def ksef(job):
     return [f"KSeF: {file.name}: {problem}" for problem in problems]
 
 
+
+
+def official_words(folder):
+    """What the schemas in a folder say that values mean: {name of the element or attribute: {value: [words]}}, by going from every declaration to its type."""
+    from lxml import etree
+
+    space = "{http://www.w3.org/2001/XMLSchema}"
+    types, declared, meant = {}, [], {}
+    for path in sorted(Path(folder).glob("*.xsd")):
+        root = etree.parse(path, etree.XMLParser(resolve_entities=False, no_network=True)).getroot()
+        for kind in root.iterfind("*"):
+            if kind.tag in (space + "simpleType", space + "complexType"):
+                types[root.get("targetNamespace"), kind.get("name")] = kind
+        declared += list(root.iter(space + "element", space + "attribute"))
+
+    def words(node):
+        return " ".join("".join(one.itertext()) for one in node.iterfind(f"{space}annotation/{space}documentation"))
+
+    def base(node, name):
+        prefix, _, local = name.rpartition(":")
+        return types.get((node.nsmap.get(prefix or None), local))
+
+    known = {}
+    for one in declared:
+        if not one.get("name"):
+            continue
+        said = known.setdefault(one.get("name"), {})
+        kind = base(one, one.get("type")) if one.get("type") else one.find(space + "simpleType")
+        if kind is None:
+            kind = one.find(space + "complexType")
+        todo, seen = [kind], set()
+        while todo:
+            kind = todo.pop()
+            if kind is None or kind in seen:
+                continue
+            seen.add(kind)
+            content = kind.find(space + "simpleContent")
+            for cut in (kind if content is None else content).iterfind("*"):
+                if cut.tag in (space + "restriction", space + "extension"):
+                    for value in cut.iterfind(space + "enumeration"):
+                        said.setdefault(value.get("value"), []).append(words(value))
+                    todo += [base(cut, cut.get("base"))] if cut.get("base") else [cut.find(space + "simpleType")]
+                elif cut.tag == space + "union":
+                    todo += list(cut.iterfind(space + "simpleType")) + [base(cut, name) for name in (cut.get("memberTypes") or "").split()]
+        # Some say it with the field: "1 - yes, 2 - no".
+        about = " ".join(words(one).split())
+        for number, meaning in re.findall(r"(?<![\w.])(\d{1,2})\s*[-–=]\s*(\D.*?)(?=[,;.]?\s*\(?\d{1,2}\s*[-–=]\s*\D|$)", about):
+            said.setdefault(number, []).append(meaning)
+        meant.setdefault(one.get("name"), []).append(about)
+    return known, meant
+
+
+OFFICIAL_ADDRESS = "KodKraju Wojewodztwo Powiat Gmina Ulica NrDomu NrLokalu Miejscowosc KodPocztowy Poczta".split()
+
+
+def official(job):
+    """Every value of an official file is on the pages, and the files inside come out."""
+    import base64
+    import datetime
+
+    from lxml import etree
+
+    file, words = job
+    data, about = file.with_suffix(".xml").read_bytes(), json.loads(file.with_suffix(".json").read_text("utf-8"))
+    root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, remove_comments=True, remove_pis=True, huge_tree=True))
+    problems = [f"not shown: {what}" for what in about["Unshown"]] + [f"not known: {what}" for what in about["Unknown"]]
+    known, meant = words.get(about["Kind"], ({}, {}))
+
+    def tight(said):
+        return re.sub(r"[\s\u00ad]", "", said).lower()
+
+    said = subprocess.run(["pdftotext", "-raw", "-enc", "UTF-8", str(file), "-"], capture_output=True).stdout.decode()
+    # A text that goes on on the next page has the foot of that page in the middle of it, which is drawn first. So it is read once without and once with the feet.
+    feet = "".join(re.sub(r"^.{0,400}?(Strona|Page)\s+\d+\s*/\s*\d+", "", one, count=1, flags=re.S) for one in said.split("\f"))
+    page = "\0".join(tight(one) for one in (feet, said))
+    # A number is a word, or a word of up to three digits and words of three behind it. An amount of the file has to be one and not only a part of one.
+    parts, apart = [one.rstrip(";") for one in said.split()], set()
+    for i, one in enumerate(parts):
+        apart.add(one)
+        if re.fullmatch(r"\u2212?\d{1,3}", one):
+            for more in parts[i + 1:i + 8]:
+                if not re.fullmatch(r"\d{3}(,\d+)?", more):
+                    break
+                one += more
+                apart.add(one)
+
+    def there(value):
+        # Columns that go on on the next page do so in turn, and then only the words are together.
+        return tight(value) in page or len(value) > 20 and all(tight(word) in page for word in value.split())
+
+    point, group = (".", ",") if about["English"] else (",", "")
+
+    def number(value):
+        below, value = value.startswith("-"), value.lstrip("+-")
+        whole, _, rest = value.partition(".")
+        whole = f"{int(whole):,}".replace(",", group).rjust(len(whole), "0") if group and whole == str(int(whole)) else whole
+        return any(("\u2212" if below else "") + whole + (point + way if way else "") in apart for way in {rest, rest.ljust(2, "0")})
+
+    def day(value):
+        date = datetime.date.fromisoformat(value[:10])
+        return f"{date.day} {date:%B} {date.year}" if about["English"] else f"{date:%d.%m.%Y}"
+
+    def fine(name, value):
+        if value in known.get(name, {}) and any(there(one) for one in known[name][value] if one.strip()):
+            return True
+        if any(one.startswith("Wartość 1 oznacza") for one in meant.get(name, [])) or name in known and value in known[name] and value in ("1", "2") and (name, value) != ("", ""):
+            return there("yes" if about["English"] else "tak") or there(value)
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+            return there(day(value)) or there(value)
+        if re.match(r"\d{4}-\d\d-\d\dT", value):
+            return there(day(value) + re.split(r"[Z+-]", value[11:])[0]) or there(value)
+        if re.fullmatch(r"[-+]?\d+(\.\d+)?", value) and (number(value) or value in apart):
+            return True
+        return there(value) and not re.fullmatch(r"-?\d+\.\d+", value)  # an amount is more than a part of another one
+
+    count, files = 0, []
+    for one in root.iter():
+        name = etree.QName(one).localname
+        value = " ".join((one.text or "").split())
+        for key, its in one.attrib.items():
+            key = etree.QName(key)
+            if key.localname == "poz" and name in OFFICIAL_ADDRESS:
+                continue  # an address is one field, without the numbers of its parts
+            if its.strip() and key.namespace != "http://www.w3.org/2001/XMLSchema-instance" and not fine(key.localname, " ".join(its.split())):
+                problems.append(f"@{key.localname} = {its[:80]!r} is not on the pages")
+        if len(one) or not value:
+            continue
+        count += 1
+        if name in ("Zawartosc", "zawartosc") and len(value) > 60:
+            files.append(base64.b64decode(value))
+            value = f"{len(files[-1]):,}".replace(",", group)
+        if not fine(name, value):
+            problems.append(f"{name} = {value[:80]!r} is not on the pages")
+    if count < 5:
+        problems.append(f"only {count} values")
+    if [len(one) for one in files] != [one["Length"] for one in about["Files"]]:
+        problems.append(f"{len(about['Files'])} files are told, and there are {len(files)}")
+    with tempfile.TemporaryDirectory() as folder:
+        run("pdfdetach", "-saveall", "-enc", "UTF-8", "-o", folder, file)
+        if sorted(one.read_bytes() for one in Path(folder).iterdir()) != sorted([data, *files]):
+            problems.append("the files inside are not those that were read")
+    return [f"XSD: {file.name}: {problem}" for problem in problems]
 
 
 def text(file):
@@ -1198,7 +1348,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "changes", "svg", "images", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "xsd", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "changes", "svg", "images", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1214,6 +1364,8 @@ def missing(folder, pictures, fonts):
         problems.append("missing: DSS is not set, so nobody has said what level the signatures have")
     if not os.environ.get("DRUK_KSEF"):
         problems.append("missing: DRUK_KSEF is not set, so nobody has looked for the values of files of KSeF")
+    if not os.environ.get("DRUK_XSD"):
+        problems.append("missing: DRUK_XSD is not set, so nobody has looked for the values of official files")
     # Said now, and not by a mistake after an hour of work.
     needed = ("asn1crypto", "blackrenderer", "cmarkgfm", "docx", "fontTools", "jsonschema", "lxml", "pikepdf", "PIL", "pyhanko", "pyhanko_certvalidator", "pypdfium2", "pyphen", "resvg_py", "skia", "uharfbuzz", "ziamath", "zxingcpp")
     if lacking := [name for name in needed if not find_spec(name)]:
@@ -1452,6 +1604,10 @@ def main():
         if os.environ.get("DRUK_KSEF"):
             structured, terms = sorted((folder / "ksef").glob("*.pdf")), ksef_words(os.environ["DRUK_KSEF"])
             jobs.append(("files of KSeF", processes.map(ksef, [(file, terms) for file in structured], chunksize=4), len(structured)))
+        if os.environ.get("DRUK_XSD"):
+            files = sorted((folder / "xsd").glob("*.pdf"))
+            kinds = {kind.name: official_words(kind) for kind in sorted(Path(os.environ["DRUK_XSD"]).iterdir()) if any(kind.glob("*.xsd"))}
+            jobs.append(("official files", processes.map(official, [(file, {name: words for name, words in kinds.items() if file.name.startswith(name)}) for file in files], chunksize=2), len(files)))
         words = sorted((folder / "docx").glob("*.docx"))
         if os.environ.get("SOFFICE"):
             compared = [file for file in words if file.stem.startswith(("text-", "random-"))]

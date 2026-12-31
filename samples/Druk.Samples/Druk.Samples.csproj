@@ -17,6 +17,8 @@
     <ProjectReference Include="../../src/Druk.Invoices/Druk.Invoices.csproj" />
     <ProjectReference Include="../../src/Druk.Ksef/Druk.Ksef.csproj" />
     <ProjectReference Include="../../src/Druk.Markdown/Druk.Markdown.csproj" />
+    <ProjectReference Include="../../src/Druk.Xsd/Druk.Xsd.csproj" />
     <EmbeddedResource Include="structured-invoice.xml" LogicalName="structured-invoice.xml" />
+    <EmbeddedResource Include="official-*.*" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

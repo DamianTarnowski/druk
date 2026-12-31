@@ -13,6 +13,7 @@
   <Project Path="src/Druk.Math/Druk.Math.csproj" />
   <Project Path="src/Druk.Pages/Druk.Pages.csproj" />
   <Project Path="src/Druk.Tool/Druk.Tool.csproj" />
+  <Project Path="src/Druk.Xsd/Druk.Xsd.csproj" />
   <Project Path="src/Druk.Signing/Druk.Signing.csproj" />
   <Project Path="src/Druk.Preview/Druk.Preview.csproj" />
   <Project Path="bench/Druk.Bench/Druk.Bench.csproj" />

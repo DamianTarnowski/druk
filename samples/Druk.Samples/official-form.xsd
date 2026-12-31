@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An invented form: a yearly declaration of a fee for packaging. No office asks for it. -->
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:t="https://example.com/schemas/types/" xmlns="https://example.com/schemas/opak-1/" targetNamespace="https://example.com/schemas/opak-1/" elementFormDefault="qualified" xml:lang="pl">
+  <xsd:import namespace="https://example.com/schemas/types/" schemaLocation="official-types.xsd"/>
+  <xsd:element name="Deklaracja">
+    <xsd:annotation><xsd:documentation>Roczna deklaracja o opłacie za opakowania wprowadzone na rynek</xsd:documentation></xsd:annotation>
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="Naglowek">
+          <xsd:complexType>
+            <xsd:sequence>
+              <xsd:element name="KodFormularza">
+                <xsd:complexType><xsd:simpleContent><xsd:extension base="xsd:string">
+                  <xsd:attribute name="kodSystemowy" type="xsd:string" use="required" fixed="OPAK-1 (3)"/>
+                  <xsd:attribute name="wersjaSchemy" type="xsd:string" use="required" fixed="1-0E"/>
+                </xsd:extension></xsd:simpleContent></xsd:complexType>
+              </xsd:element>
+              <xsd:element name="WariantFormularza" type="xsd:byte"/>
+              <xsd:element name="CelZlozenia">
+                <xsd:annotation><xsd:documentation>Cel złożenia formularza: 1 - złożenie deklaracji, 2 - korekta deklaracji</xsd:documentation></xsd:annotation>
+                <xsd:complexType><xsd:simpleContent><xsd:extension base="t:TWybor1_2"><xsd:attribute name="poz" type="xsd:string" use="required" fixed="P_3"/></xsd:extension></xsd:simpleContent></xsd:complexType>
+              </xsd:element>
+              <xsd:element name="Rok" type="xsd:gYear"/>
+            </xsd:sequence>
+          </xsd:complexType>
+        </xsd:element>
+        <xsd:element name="Podmiot1">
+          <xsd:complexType>
+            <xsd:sequence>
+              <xsd:element name="OsobaNiefizyczna">
+                <xsd:complexType><xsd:sequence>
+                  <xsd:element name="NIP" type="t:TText"><xsd:annotation><xsd:documentation>Identyfikator podatkowy NIP</xsd:documentation></xsd:annotation></xsd:element>
+                  <xsd:element name="PelnaNazwa" type="t:TText"><xsd:annotation><xsd:documentation>Pełna nazwa</xsd:documentation></xsd:annotation></xsd:element>
+                </xsd:sequence></xsd:complexType>
+              </xsd:element>
+              <xsd:element name="AdresSiedziby" type="t:TAdres"/>
+            </xsd:sequence>
+            <xsd:attribute name="rola" type="xsd:string" use="required" fixed="Składający"/>
+          </xsd:complexType>
+        </xsd:element>
+        <xsd:element name="PozycjeSzczegolowe">
+          <xsd:complexType>
+            <xsd:sequence>
+              <xsd:element name="Opakowanie" maxOccurs="unbounded">
+                <xsd:annotation><xsd:documentation>Opakowania wprowadzone na rynek</xsd:documentation></xsd:annotation>
+                <xsd:complexType><xsd:sequence>
+                  <xsd:element name="P_Aa"><xsd:annotation><xsd:documentation>Materiał</xsd:documentation></xsd:annotation>
+                    <xsd:simpleType><xsd:restriction base="xsd:string">
+                      <xsd:enumeration value="T"><xsd:annotation><xsd:documentation>papier i tektura</xsd:documentation></xsd:annotation></xsd:enumeration>
+                      <xsd:enumeration value="S"><xsd:annotation><xsd:documentation>szkło</xsd:documentation></xsd:annotation></xsd:enumeration>
+                      <xsd:enumeration value="PET"><xsd:annotation><xsd:documentation>tworzywo sztuczne</xsd:documentation></xsd:annotation></xsd:enumeration>
+                    </xsd:restriction></xsd:simpleType>
+                  </xsd:element>
+                  <xsd:element name="P_Ab" type="t:TText"><xsd:annotation><xsd:documentation>Opis</xsd:documentation></xsd:annotation></xsd:element>
+                  <xsd:element name="P_Ac" type="t:TKwotaC"><xsd:annotation><xsd:documentation>Masa w kilogramach</xsd:documentation></xsd:annotation></xsd:element>
+                  <xsd:element name="P_Ad" type="t:TKwota2"><xsd:annotation><xsd:documentation>Opłata</xsd:documentation></xsd:annotation></xsd:element>
+                  <xsd:element name="P_Ae" type="t:TWybor1" minOccurs="0"><xsd:annotation><xsd:documentation>Opakowanie wielokrotnego użytku</xsd:documentation></xsd:annotation></xsd:element>
+                </xsd:sequence></xsd:complexType>
+              </xsd:element>
+              <xsd:sequence>
+                <xsd:annotation><xsd:documentation>Obliczenie opłaty</xsd:documentation></xsd:annotation>
+                <xsd:element name="P_10" type="t:TKwota2"><xsd:annotation><xsd:documentation>Suma opłat z części B</xsd:documentation></xsd:annotation></xsd:element>
+                <xsd:element name="P_11" type="t:TKwota2" minOccurs="0"><xsd:annotation><xsd:documentation>Wartość odzyskanych opakowań, o którą zmniejsza się opłatę. Nie może być większa od sumy z poz. 10, a podstawą są potwierdzenia wydane przez przedsiębiorcę, który przyjął opakowania do odzysku w roku, za który składana jest deklaracja, zachowane przez składającego przez pięć lat od końca tego roku</xsd:documentation></xsd:annotation></xsd:element>
+                <xsd:element name="P_12" type="t:TKwotaC"><xsd:annotation><xsd:documentation>Opłata do zapłaty</xsd:documentation></xsd:annotation></xsd:element>
+                <xsd:element name="P_13" type="t:TWybor1_2"><xsd:annotation><xsd:documentation>Składający korzysta z rozłożenia opłaty na raty: 1 - tak, 2 - nie</xsd:documentation></xsd:annotation></xsd:element>
+              </xsd:sequence>
+            </xsd:sequence>
+          </xsd:complexType>
+        </xsd:element>
+        <xsd:element name="Koszty" minOccurs="0">
+          <xsd:annotation><xsd:documentation>Koszty gospodarki opakowaniami</xsd:documentation></xsd:annotation>
+          <xsd:complexType>
+            <xsd:sequence>
+              <xsd:element name="Koszty_A">
+                <xsd:annotation><xsd:documentation>Koszty zbierania</xsd:documentation></xsd:annotation>
+                <xsd:complexType><xsd:complexContent><xsd:extension base="t:TKwoty"><xsd:sequence>
+                  <xsd:element name="Koszty_A_I" type="t:TKwoty"><xsd:annotation><xsd:documentation>Transport</xsd:documentation></xsd:annotation></xsd:element>
+                  <xsd:element name="Koszty_A_II"><xsd:annotation><xsd:documentation>Magazynowanie, w tym:</xsd:documentation></xsd:annotation>
+                    <xsd:complexType><xsd:complexContent><xsd:extension base="t:TKwoty"><xsd:sequence>
+                      <xsd:element name="PozycjaUzytkownika" type="t:TPozycjaUzytkownika" minOccurs="0" maxOccurs="unbounded"/>
+                    </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+                  </xsd:element>
+                </xsd:sequence></xsd:extension></xsd:complexContent></xsd:complexType>
+              </xsd:element>
+              <xsd:element name="Koszty_B" type="t:TKwoty"><xsd:annotation><xsd:documentation>Koszty odzysku</xsd:documentation></xsd:annotation></xsd:element>
+              <xsd:element name="Koszty_C" type="t:TKwoty"><xsd:annotation><xsd:documentation>Koszty razem (A+B)</xsd:documentation></xsd:annotation></xsd:element>
+            </xsd:sequence>
+          </xsd:complexType>
+        </xsd:element>
+        <xsd:element name="Zalacznik" minOccurs="0" maxOccurs="unbounded">
+          <xsd:annotation><xsd:documentation>Załączone pliki</xsd:documentation></xsd:annotation>
+          <xsd:complexType><xsd:sequence>
+            <xsd:element name="Nazwa" type="t:TText"><xsd:annotation><xsd:documentation>Nazwa pliku</xsd:documentation></xsd:annotation></xsd:element>
+            <xsd:element name="Zawartosc" type="xsd:base64Binary"><xsd:annotation><xsd:documentation>Zawartość</xsd:documentation></xsd:annotation></xsd:element>
+          </xsd:sequence></xsd:complexType>
+        </xsd:element>
+        <xsd:element name="DataZlozenia" type="xsd:dateTime"><xsd:annotation><xsd:documentation>Data i czas złożenia</xsd:documentation></xsd:annotation></xsd:element>
+        <xsd:element name="Pouczenie" type="t:TWybor1"><xsd:annotation><xsd:documentation>Wartość 1 oznacza zapoznanie się z pouczeniem: opłatę wpłaca się do końca marca następnego roku</xsd:documentation></xsd:annotation></xsd:element>
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+</xsd:schema>

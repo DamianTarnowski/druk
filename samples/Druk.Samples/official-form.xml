@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Deklaracja xmlns="https://example.com/schemas/opak-1/" xmlns:t="https://example.com/schemas/types/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="OPAK-1 (3)" wersjaSchemy="1-0E">OPAK-1</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <CelZlozenia poz="P_3">1</CelZlozenia>
+    <Rok>2025</Rok>
+  </Naglowek>
+  <Podmiot1 rola="Składający">
+    <OsobaNiefizyczna>
+      <NIP>1234563218</NIP>
+      <PelnaNazwa>Tłocznia Soków Antonówka sp. z o.o.</PelnaNazwa>
+    </OsobaNiefizyczna>
+    <AdresSiedziby>
+      <t:KodKraju>PL</t:KodKraju>
+      <t:Wojewodztwo>lubelskie</t:Wojewodztwo>
+      <t:Ulica>Sadowa</t:Ulica>
+      <t:NrDomu>14</t:NrDomu>
+      <t:NrLokalu>2</t:NrLokalu>
+      <t:Miejscowosc>Józefów nad Wisłą</t:Miejscowosc>
+      <t:KodPocztowy>24-340</t:KodPocztowy>
+    </AdresSiedziby>
+  </Podmiot1>
+  <PozycjeSzczegolowe>
+    <Opakowanie><P_Aa>T</P_Aa><P_Ab>Kartony zbiorcze i przekładki</P_Ab><P_Ac>18450</P_Ac><P_Ad>1845</P_Ad></Opakowanie>
+    <Opakowanie><P_Aa>S</P_Aa><P_Ab>Butelki do soków 0,33 l</P_Ab><P_Ac>9120</P_Ac><P_Ad>638.40</P_Ad><P_Ae>1</P_Ae></Opakowanie>
+    <Opakowanie><P_Aa>PET</P_Aa><P_Ab>Folia do palet</P_Ab><P_Ac>2310</P_Ac><P_Ad>5359.20</P_Ad></Opakowanie>
+    <Opakowanie><P_Aa>T</P_Aa><P_Ab>Etykiety i metki</P_Ab><P_Ac>145</P_Ac><P_Ad>14.5</P_Ad></Opakowanie>
+    <P_10>7857.1</P_10>
+    <P_11>1250</P_11>
+    <P_12>6607</P_12>
+    <P_13>2</P_13>
+  </PozycjeSzczegolowe>
+  <Koszty>
+    <Koszty_A><t:KwotaA>21480.55</t:KwotaA><t:KwotaB>19034.1</t:KwotaB>
+      <Koszty_A_I><t:KwotaA>14200</t:KwotaA><t:KwotaB>12950</t:KwotaB></Koszty_A_I>
+      <Koszty_A_II><t:KwotaA>7280.55</t:KwotaA><t:KwotaB>6084.1</t:KwotaB>
+        <PozycjaUzytkownika><t:NazwaPozycji>najem wiaty</t:NazwaPozycji><t:KwotyPozycji><t:KwotaA>4800</t:KwotaA><t:KwotaB>4200</t:KwotaB></t:KwotyPozycji></PozycjaUzytkownika>
+      </Koszty_A_II>
+    </Koszty_A>
+    <Koszty_B><t:KwotaA>-350.25</t:KwotaA><t:KwotaB>0</t:KwotaB></Koszty_B>
+    <Koszty_C><t:KwotaA>21130.3</t:KwotaA><t:KwotaB>19034.1</t:KwotaB></Koszty_C>
+  </Koszty>
+  <Zalacznik>
+    <Nazwa>metoda-obliczenia.txt</Nazwa>
+    <Zawartosc>TWV0b2RhOiBtYXPEmSBvcGFrb3dhxYQgcG9saWN6b25vIHoga2FydCBwcnpla2F6YW5pYSBvZHBhZMOzdy4K</Zawartosc>
+  </Zalacznik>
+  <DataZlozenia>2026-02-12T10:41:07+01:00</DataZlozenia>
+  <Pouczenie>1</Pouczenie>
+</Deklaracja>
