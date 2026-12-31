@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Potwierdzenie xmlns="http://upo.schematy.mf.gov.pl/KSeF/v4-3">
+  <NazwaPodmiotuPrzyjmujacego>Ministerstwo Finansów</NazwaPodmiotuPrzyjmujacego>
+  <NumerReferencyjnySesji>20260216-SB-9D5A28BFDA-47C899773E-5C</NumerReferencyjnySesji>
+  <Uwierzytelnienie>
+    <IdKontekstu>
+      <Nip>1234563218</Nip>
+    </IdKontekstu>
+    <SkrotDokumentuUwierzytelniajacego>kyqH+QUgP8ATWd/95IY632mP4uqibwG66Oqclq9+qno=</SkrotDokumentuUwierzytelniajacego>
+  </Uwierzytelnienie>
+  <OpisPotwierdzenia>
+    <Strona>1</Strona>
+    <LiczbaStron>1</LiczbaStron>
+    <ZakresDokumentowOd>1</ZakresDokumentowOd>
+    <ZakresDokumentowDo>3</ZakresDokumentowDo>
+    <CalkowitaLiczbaDokumentow>3</CalkowitaLiczbaDokumentow>
+  </OpisPotwierdzenia>
+  <NazwaStrukturyLogicznej>Schemat_FA(3)_v1-0E.xsd</NazwaStrukturyLogicznej>
+  <KodFormularza>FA (3)</KodFormularza>
+  <Dokument>
+    <NipSprzedawcy>1234563218</NipSprzedawcy>
+    <NumerKSeFDokumentu>1234563218-20260216-0A1B2C3D4E1F-1C</NumerKSeFDokumentu>
+    <NumerFaktury>FV/2026/02/147</NumerFaktury>
+    <DataWystawieniaFaktury>2026-02-16</DataWystawieniaFaktury>
+    <DataPrzeslaniaDokumentu>2026-02-16T09:30:01.841+01:00</DataPrzeslaniaDokumentu>
+    <DataNadaniaNumeruKSeF>2026-02-16T09:30:11.045+01:00</DataNadaniaNumeruKSeF>
+    <SkrotDokumentu>GZMGNVzs3krF6URKgvaw77OOeG3nJ+WGziT5xguliQ0=</SkrotDokumentu>
+    <TrybWysylki>Online</TrybWysylki>
+  </Dokument>
+  <Dokument>
+    <NipSprzedawcy>1234563218</NipSprzedawcy>
+    <NumerKSeFDokumentu>1234563218-20260216-0A1B2C3D4E2F-2C</NumerKSeFDokumentu>
+    <NumerFaktury>FV/2026/02/148</NumerFaktury>
+    <DataWystawieniaFaktury>2026-02-16</DataWystawieniaFaktury>
+    <DataPrzeslaniaDokumentu>2026-02-16T09:30:02.841+01:00</DataPrzeslaniaDokumentu>
+    <DataNadaniaNumeruKSeF>2026-02-16T09:30:12.045+01:00</DataNadaniaNumeruKSeF>
+    <SkrotDokumentu>GZMGNVzs3krF6URKgvaw77OOeG3nJ+WGziT5xguliQ4=</SkrotDokumentu>
+    <TrybWysylki>Online</TrybWysylki>
+  </Dokument>
+  <Dokument>
+    <NipSprzedawcy>1234563218</NipSprzedawcy>
+    <NumerKSeFDokumentu>1234563218-20260216-0A1B2C3D4E3F-3C</NumerKSeFDokumentu>
+    <NumerFaktury>FV/2026/02/149</NumerFaktury>
+    <DataWystawieniaFaktury>2026-02-16</DataWystawieniaFaktury>
+    <DataPrzeslaniaDokumentu>2026-02-16T09:30:03.841+01:00</DataPrzeslaniaDokumentu>
+    <DataNadaniaNumeruKSeF>2026-02-16T09:30:13.045+01:00</DataNadaniaNumeruKSeF>
+    <SkrotDokumentu>GZMGNVzs3krF6URKgvaw77OOeG3nJ+WGziT5xguliQ8=</SkrotDokumentu>
+    <TrybWysylki>Offline</TrybWysylki>
+  </Dokument>
+</Potwierdzenie>

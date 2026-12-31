@@ -271,15 +271,15 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
 
     protected Paragraph Over(string title) => new(title) { Style = new() { Size = 8, Bold = true, Colour = look.Accent }, KeepWithNext = true };
 
-    protected static void Fact(List<TableRow> facts, string label, string? value)
+    protected void Fact(List<TableRow> facts, string label, string? value)
     {
         if (!string.IsNullOrEmpty(value)) Fact(facts, label, (Block)new Paragraph(value));
     }
 
-    protected static void Fact(List<TableRow> facts, string label, Block value) => facts.Add(new(new Cell(new Paragraph(label) { Style = Quiet }), new Cell(value)));
+    protected void Fact(List<TableRow> facts, string label, Block value) => facts.Add(new(new Cell(new Paragraph(new Text(label, look.Language == KsefLanguage.PolishAndEnglish ? null : new() { Unbroken = true })) { Style = Quiet }), new Cell(value)));
 
     /// <summary>Labels and what they stand for, in two columns.</summary>
-    protected Table Facts(List<TableRow> facts, double labels = 0) => new(labels > 0 ? labels : look.Language == KsefLanguage.PolishAndEnglish ? Width.Share(0.8) : Width.Auto, Width.Share()) { Rows = facts, Padding = new(0, 0, 8, 2.5) };
+    protected Table Facts(List<TableRow> facts, double labels = 0) => new(labels > 0 ? labels : look.Language == KsefLanguage.PolishAndEnglish ? Width.Share(0.65) : Width.Auto, Width.Share()) { Rows = facts, Padding = new(0, 0, 8, 2.5) };
 
     protected static Paragraph Whole(string text, TextStyle? style = null) => new(new Text(text, new() { Unbroken = true })) { Style = style };
 }

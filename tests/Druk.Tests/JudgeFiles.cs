@@ -110,6 +110,35 @@ public class JudgeFiles
         Done(folder);
     }
 
+    /// <summary>
+    /// Files of KSeF as pages: those of the tests, and all in the folder DRUK_KSEF, which eng/make_ksef.py fills with random ones. Beside each stand the file it came from and what
+    /// Druk says it did not show. Every fifth is in both languages, and every third has the second QR code of an invoice issued offline.
+    /// </summary>
+    [Fact]
+    public void Ksef()
+    {
+        var folder = In("ksef");
+        var given = Environment.GetEnvironmentVariable("DRUK_KSEF") is { Length: > 0 } more ? Directory.EnumerateFiles(more, "*.xml", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray() : [];
+        var files = KsefTests.Names.Select(name => ($"own-{name}", KsefTests.File(name))).Concat(given.Select((path, i) => ($"{i:000}-{Path.GetFileNameWithoutExtension(path)}", File.ReadAllBytes(path))));
+        Parallel.ForEach(files.Select((file, i) => (Name: file.Item1, Xml: file.Item2, Number: i)), one =>
+        {
+            var done = Assert.IsType<KsefResult.Done>(KsefFile.Read(one.Xml));
+            var look = new KsefLook
+            {
+                Language = one.Number % 5 == 4 ? KsefLanguage.PolishAndEnglish : KsefLanguage.Polish, Environment = (KsefEnvironment)(one.Number % 3), AttachXml = true,
+                KsefNumber = one.Number % 3 == 1 ? null : "5265877635-20260215-0100001AF629-AF",
+                CertificateLink = one.Number % 3 == 1 ? "https://qr-demo.ksef.mf.gov.pl/certificate/Nip/5265877635/5265877635/01F20A5D352AE590/" + string.Concat(Enumerable.Repeat("UoQqP8bn3e4gVyxW_", 5 + one.Number % 2 * 17)) : null,
+            };
+            File.WriteAllBytes(Path.Combine(folder, one.Name + "-PdfA3a.pdf"), done.ToDocument(Liberation.Sans, look).Print(new() { Standard = PdfStandard.PdfA3a }).Bytes);
+            File.WriteAllBytes(Path.Combine(folder, one.Name + "-PdfA3a.xml"), one.Xml);
+            File.WriteAllText(Path.Combine(folder, one.Name + "-PdfA3a.json"), JsonSerializer.Serialize(new
+            {
+                Unshown = done.Unshown.Select(part => part.Where), Host = new[] { "qr", "qr-demo", "qr-test" }[(int)look.Environment], look.CertificateLink, Below = look.KsefNumber ?? "OFFLINE", Both = look.Language == KsefLanguage.PolishAndEnglish,
+            }));
+        });
+        Done(folder);
+    }
+
     /// <summary>Files with a password, and beside each the password and the same file without one.</summary>
     [Fact]
     public void Locked()

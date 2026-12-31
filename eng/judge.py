@@ -13,6 +13,9 @@
     HarfBuzz    kerning of every pair of letters, ligatures, kinds of figures and small capitals
     cmark-gfm   random Markdown, which it turns into the same HTML
     fontTools   outlines and widths of the glyphs in a file against the font they came from
+    KSeF        nobody else is asked about the pages made of files of KSeF, but every value of the file has to be in the text that Poppler finds in the PDF, codes in the words
+                of the Ministry's schema, and zxing-cpp reads QR codes that hold the hash which Python counts. DRUK_KSEF names a folder with the schemas and with files,
+                for the tests and for the judge; see eng/make_ksef.py
     zxing-cpp   reads the QR codes and barcodes, as modules and from a page drawn by PDFium, and those for transfers on invoices
     PDFium      draws every picture; Pillow says how it should look; the size of every letter in a font
     resvg       says how the SVG files in the folder DRUK_DRAWINGS should look, words included; PDFium and Poppler draw what Druk made of them. It also draws the
@@ -31,7 +34,7 @@
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx cmarkgfm
-pyhanko blackrenderer skia-python ziamath latex2mathml.
+pyhanko blackrenderer skia-python ziamath latex2mathml lxml.
 The jars of DSS 6.5 come from Maven Central: eu.europa.ec.joinup.sd-dss: dss-pades-pdfbox, dss-validation, dss-utils-apache-commons, dss-crl-parser-x509crl,
 dss-policy-jaxb and dss-cms-object, and what they need. Java has to be a JDK.
 """
@@ -130,6 +133,129 @@ def transfers(file):
     wanted = file.with_suffix(".txt").read_text("utf-8")
     found = [one.text for page in pypdfium2.PdfDocument(file) for one in zxingcpp.read_barcodes(page.render(scale=3).to_pil(), formats=zxingcpp.BarcodeFormat.QRCode)]
     return None if found == [wanted] * bool(wanted) else f"transfer: {file.name}: {wanted!r} became {found}"
+
+
+KSEF_CODES = {"FormaPlatnosci": "TFormaPlatnosci", "RodzajTransportu": "TRodzajTransportu", "OpisLadunku": "TLadunek", "TypKorekty": "TTypKorekty", "Rola": "TRolaPodmiotu3", "RolaPU": "TRolaPodmiotuUpowaznionego",
+              "StatusInfoPodatnika": "TStatusInfoPodatnika", "RachunekWlasnyBanku": "TRachunekWlasnyBanku", "KodKraju": "TKodKraju"}
+# The schema needs many words for the accounts, and some of its countries go by an abbreviation, an old name or an English one.
+KSEF_SHORTER = {("KodKraju", "AX"): "Wyspy Alandzkie", ("KodKraju", "FJ"): "Fidżi", ("KodKraju", "MK"): "Macedonia Północna", ("KodKraju", "UM"): "Dalekie Wyspy Mniejsze Stanów Zjednoczonych",
+                ("KodKraju", "GS"): "Południowa Georgia i Południowe Wyspy Sandwich", ("KodKraju", "CF"): "Republika Środkowoafrykańska", ("KodKraju", "VI"): "Wyspy Dziewicze (USA)", ("KodKraju", "VG"): "Wyspy Dziewicze (W.B.)",
+                ("RachunekWlasnyBanku", "1"): "do rozliczeń z tytułu nabywanych wierzytelności pieniężnych", ("RachunekWlasnyBanku", "2"): "do pobrania należności od nabywcy i przekazania jej dostawcy",
+                ("RachunekWlasnyBanku", "3"): "w ramach gospodarki własnej, niebędący rachunkiem rozliczeniowym"}
+# What a mark says in words, where the name of the field means nothing to a reader. None is for marks that say nothing that is not seen anyway.
+KSEF_MARKS = {
+    "P_16": "Metoda kasowa", "P_17": "Samofakturowanie", "P_18": "Odwrotne obciążenie", "P_18A": "Mechanizm podzielonej płatności", "P_23": "trójstronna", "P_19": "Zwolnienie z VAT", "P_19N": None, "P_22N": None,
+    "P_PMarzyN": None, "P_22": "nowych środków transportu", "P_42_5": "art. 42 ust. 5", "P_PMarzy": "Procedura marży", "P_PMarzy_2": "marży dla biur podróży", "P_PMarzy_3_1": "marży – towary używane",
+    "P_PMarzy_3_2": "marży – dzieła sztuki", "P_PMarzy_3_3": "marży – przedmioty kolekcjonerskie i antyki", "FP": "Faktura do paragonu", "TP": "powiązania między nabywcą a sprzedawcą",
+    "ZwrotAkcyzy": "Zwrot podatku akcyzowego dla rolników", "BrakID": "Bez identyfikatora podatkowego", "JST": "jednostki podrzędnej JST", "GV": "członka grupy VAT", "Zaplacono": "Zapłacono",
+    "PodmiotPosredniczacy": "podmiot pośredniczący", "P_12_Zal_15": "z załącznika nr 15", "P_12Z_Zal_15": "z załącznika nr 15", "StanPrzed": "przed", "StanPrzedZ": "przed", "NrKSeFN": "poza KSeF", "NrKSeFZN": "poza KSeF",
+    "NrKSeF": None, "RolaInna": None, "PlatnoscInna": None, "TransportInny": None, "LadunekInny": None,
+}
+KSEF_KINDS = {"VAT": "Faktura VAT", "KOR": "Faktura korygująca", "ZAL": "Faktura zaliczkowa", "ROZ": "Faktura rozliczeniowa", "UPR": "Faktura uproszczona", "KOR_ZAL": "Korekta faktury zaliczkowej", "KOR_ROZ": "Korekta faktury rozliczeniowej"}
+KSEF_RATES = {"0 KR": "0%", "0 WDT": "0% WDT", "0 EX": "0% eksport", "zw": "zw.", "np": "np.", "np I": "np. I", "np II": "np. II"}
+
+
+def ksef_words(folder):
+    """The words that the schemas in a folder have for their codes: {type: {code: words}}."""
+    from lxml import etree
+
+    space, words = "{http://www.w3.org/2001/XMLSchema}", {}
+    for path in sorted(Path(folder).rglob("*.xsd")):
+        for kind in etree.parse(path).getroot().iterfind(space + "simpleType"):
+            for one in kind.iter(space + "enumeration"):
+                words.setdefault(kind.get("name"), {}).setdefault(one.get("value"), " ".join("".join(one.itertext()).split()))
+    return words
+
+
+def ksef(job):
+    """Every value of the file is on the pages, as a reader finds it there, and the QR codes say what the rules of KSeF want."""
+    import base64
+    import datetime
+    import hashlib
+
+    import pypdfium2
+    import zxingcpp
+    from lxml import etree
+
+    file, words = job
+    data, about = file.with_suffix(".xml").read_bytes(), json.loads(file.with_suffix(".json").read_text("utf-8"))
+    root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, remove_comments=True, remove_pis=True))
+    problems = [f"not shown: {where}" for where in about["Unshown"] if not where.startswith("{")]
+
+    def tight(said):
+        return re.sub(r"[\s\u00ad]", "", said).lower()
+
+    said = subprocess.run(["pdftotext", "-raw", "-enc", "UTF-8", str(file), "-"], capture_output=True).stdout.decode()
+    page = tight(said)
+
+    def there(value):
+        # A text that goes on on the next page has the foot of the page in the middle of it.
+        return tight(value) in page or len(value) > 30 and all(tight(word) in page for word in value.split())
+
+    def number(value):
+        below, value = value.startswith("-"), value.lstrip("-")
+        whole, _, rest = value.partition(".")
+        ways = {rest, rest.rstrip("0"), rest.rstrip("0").ljust(2, "0")}
+        return any(("\u2212" if below else "") + whole + ("," + way if way else "") in page for way in ways)
+
+    def day(value):
+        ways = "%Y-%m-%d" if about["Both"] else "%d.%m.%Y"
+        return datetime.date.fromisoformat(value[:10]).strftime(ways)
+
+    count = 0
+    for one in root.iter():
+        if len(one) or not (value := " ".join((one.text or "").split())) or not str(one.tag).startswith("{" + root.nsmap[root.prefix]):
+            continue
+        name = etree.QName(one).localname
+        count += 1
+        if (name == "SumaOdliczen" or etree.QName(one.getparent()).localname == "Odliczenia" and name == "Kwota") and float(value):
+            value = value[1:] if value[0] == "-" else "-" + value  # what is taken off stands on the page with a minus
+        if name in KSEF_MARKS and value in "12":
+            fine = value == "2" or KSEF_MARKS[name] is None or there(KSEF_MARKS[name])
+        elif name == "ZnacznikZaplatyCzesciowej":
+            fine = there({"1": "w części", "2": "w całości, w częściach"}[value])
+        elif name == "RodzajFaktury":
+            fine = there(KSEF_KINDS[value])
+        elif name in ("P_12", "P_12Z"):
+            fine = there(KSEF_RATES.get(value, value if value == "oo" else value + "%"))
+        elif name in KSEF_CODES:
+            # The schema goes on to say when each code is used, and that is not for the reader of an invoice.
+            wanted = KSEF_SHORTER.get((name, value)) or words[KSEF_CODES[name]][value].split(" - w przypadku")[0].replace(" - ", " – ")
+            fine = there(wanted)
+        elif name in ("KodWaluty", "WariantFormularza"):
+            fine = value == "PLN" or there(value)
+        elif re.fullmatch(r"\d{4}-\d\d-\d\d", value):
+            fine = there(day(value)) or there(value)
+        elif re.match(r"\d{4}-\d\d-\d\dT", value):
+            fine = there(day(value) + re.split(r"[Z+-]", value[11:])[0]) or there(value)
+        elif re.fullmatch(r"-?\d+(\.\d+)?", value):
+            fine = number(value) or there(value)
+        else:
+            fine = there(value)
+        if not fine:
+            problems.append(f"{name} = {value[:80]!r} is not on the pages")
+    if count < 10:
+        problems.append(f"only {count} values")
+
+    if etree.QName(root).localname == "Faktura":
+        find = {etree.QName(one).localname: one.text for one in reversed(list(root.iter())) if isinstance(one.tag, str)}
+        hashed = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+        issued = datetime.date.fromisoformat(find["P_1"].strip()[:10]).strftime("%d-%m-%Y")
+        nip = next(one.text.strip() for one in root.iter() if etree.QName(one).localname == "NIP")
+        wanted = [f"https://{about['Host']}.ksef.mf.gov.pl/invoice/{nip}/{issued}/{hashed}"] + ([about["CertificateLink"]] if about["CertificateLink"] else [])
+        with pypdfium2.PdfDocument(file) as pages:
+            found = [one.text for number in range(len(pages)) if number == 0 or about["CertificateLink"] for one in zxingcpp.read_barcodes(pages[number].render(scale=3).to_pil(), formats=zxingcpp.BarcodeFormat.QRCode)]
+        if sorted(found) != sorted(wanted):
+            problems.append(f"QR codes: {found} instead of {wanted}")
+        if not there(wanted[0]) or not there(about["Below"]) or about["CertificateLink"] and not there("CERTYFIKAT"):
+            problems.append("the link or what belongs below a code is missing")
+    with tempfile.TemporaryDirectory() as folder:
+        run("pdfdetach", "-saveall", "-enc", "UTF-8", "-o", folder, file)
+        if [one.read_bytes() for one in Path(folder).iterdir()] != [data]:
+            problems.append("the file inside is not the one that was read")
+    return [f"KSeF: {file.name}: {problem}" for problem in problems]
+
+
 
 
 def text(file):
@@ -858,7 +984,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "invoices", "ksef", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -872,6 +998,8 @@ def missing(folder, pictures, fonts):
         problems.append("missing: DRUK_EMOJI is not set, so nobody has looked at the emoji")
     if not os.environ.get("DSS"):
         problems.append("missing: DSS is not set, so nobody has said what level the signatures have")
+    if not os.environ.get("DRUK_KSEF"):
+        problems.append("missing: DRUK_KSEF is not set, so nobody has looked for the values of files of KSeF")
     if pictures is None:
         problems.append("missing: the folder of pictures was not named")
     else:
@@ -1095,6 +1223,9 @@ def main():
             jobs.append(("folders with the data of invoices", threads.map(invoices, data), len(data)))
         payable = sorted((folder / "invoices").glob("*.pdf"))
         jobs.append(("invoices with their codes for transfers", processes.map(transfers, payable), len(payable)))
+        if os.environ.get("DRUK_KSEF"):
+            structured, terms = sorted((folder / "ksef").glob("*.pdf")), ksef_words(os.environ["DRUK_KSEF"])
+            jobs.append(("files of KSeF", processes.map(ksef, [(file, terms) for file in structured], chunksize=4), len(structured)))
         words = sorted((folder / "docx").glob("*.docx"))
         if os.environ.get("SOFFICE"):
             compared = [file for file in words if file.stem.startswith(("text-", "random-"))]

@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaFa>2026-02-16T08:30:00Z</DataWytworzeniaFa>
+    <SystemInfo>Zeszyt 4.2</SystemInfo>
+  </Naglowek>
+  <Podmiot1>
+    <DaneIdentyfikacyjne>
+      <NIP>1234563218</NIP>
+      <Nazwa>Pracownia Drogowskaz sp. z o.o.</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Jaworowa 14</AdresL1>
+      <AdresL2>30-001 Kraków</AdresL2>
+    </Adres>
+    <DaneKontaktowe>
+      <Email>biuro@drogowskaz.example</Email>
+      <Telefon>12 555 01 02</Telefon>
+    </DaneKontaktowe>
+  </Podmiot1>
+  <Podmiot2>
+    <DaneIdentyfikacyjne>
+      <NIP>9876543210</NIP>
+      <Nazwa>Jan Zmyślony Usługi</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>pl. Kościelny 1</AdresL1>
+      <AdresL2>34-500 Górne Źródła</AdresL2>
+    </Adres>
+    <JST>2</JST>
+    <GV>2</GV>
+  </Podmiot2>
+  <Fa>
+    <KodWaluty>PLN</KodWaluty>
+    <P_1>2026-03-02</P_1>
+    <P_2>KOR/2026/03/1</P_2>
+    <P_6>2026-02-18</P_6>
+    <P_13_1>1626.02</P_13_1>
+    <P_14_1>373.98</P_14_1>
+    <P_15>2000</P_15>
+    <Adnotacje>
+      <P_16>2</P_16>
+      <P_17>2</P_17>
+      <P_18>2</P_18>
+      <P_18A>2</P_18A>
+      <Zwolnienie>
+        <P_19N>1</P_19N>
+      </Zwolnienie>
+      <NoweSrodkiTransportu>
+        <P_22N>1</P_22N>
+      </NoweSrodkiTransportu>
+      <P_23>2</P_23>
+      <PMarzy>
+        <P_PMarzyN>1</P_PMarzyN>
+      </PMarzy>
+    </Adnotacje>
+    <RodzajFaktury>KOR_ZAL</RodzajFaktury>
+    <PrzyczynaKorekty>zaniżona kwota zaliczki</PrzyczynaKorekty>
+    <TypKorekty>1</TypKorekty>
+    <DaneFaKorygowanej>
+      <DataWystFaKorygowanej>2026-02-16</DataWystFaKorygowanej>
+      <NrFaKorygowanej>ZAL/2026/02/3</NrFaKorygowanej>
+      <NrKSeF>1</NrKSeF>
+      <NrKSeFFaKorygowanej>1234563218-20260220-0A1B2C3D4E5F-7B</NrKSeFFaKorygowanej>
+    </DaneFaKorygowanej>
+    <P_15ZK>10000</P_15ZK>
+    <Zamowienie>
+      <WartoscZamowienia>33210</WartoscZamowienia>
+      <ZamowienieWiersz>
+        <NrWierszaZam>1</NrWierszaZam>
+        <P_7Z>Wiata przystankowa ze stali i szkła, 4 m</P_7Z>
+        <P_8AZ>szt.</P_8AZ>
+        <P_8BZ>2</P_8BZ>
+        <P_9AZ>11000</P_9AZ>
+        <P_11NettoZ>22000</P_11NettoZ>
+        <P_11VatZ>5060</P_11VatZ>
+        <P_12Z>23</P_12Z>
+        <StanPrzedZ>1</StanPrzedZ>
+      </ZamowienieWiersz>
+      <ZamowienieWiersz>
+        <NrWierszaZam>1</NrWierszaZam>
+        <P_7Z>Wiata przystankowa ze stali i szkła, 5 m</P_7Z>
+        <P_8AZ>szt.</P_8AZ>
+        <P_8BZ>2</P_8BZ>
+        <P_9AZ>12000</P_9AZ>
+        <P_11NettoZ>24000</P_11NettoZ>
+        <P_11VatZ>5520</P_11VatZ>
+        <P_12Z>23</P_12Z>
+      </ZamowienieWiersz>
+    </Zamowienie>
+  </Fa>
+  <Stopka>
+    <Informacje>
+      <StopkaFaktury>Kapitał zakładowy 50 000 zł, wpłacony w całości</StopkaFaktury>
+    </Informacje>
+    <Rejestry>
+      <KRS>0000123456</KRS>
+      <REGON>123456785</REGON>
+      <BDO>000012345</BDO>
+    </Rejestry>
+  </Stopka>
+</Faktura>

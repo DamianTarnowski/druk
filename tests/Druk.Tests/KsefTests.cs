@@ -1,25 +1,286 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Druk.Fonts;
+using static Druk.Tests.Printing;
 
 namespace Druk.Tests;
 
 /// <summary>Files of KSeF from the package Druk.Ksef.</summary>
 public class KsefTests
 {
+    /// <summary>Invented files, one for every kind, that the schemas allow.</summary>
+    internal static string[] Names { get; } = ["vat", "correction", "collective", "advance", "settlement", "simplified", "advance-correction", "settlement-correction", "foreign", "margin", "annex", "fa2", "upo"];
+
+    public static TheoryData<string> All => [.. Names];
+
+    internal static byte[] File(string name) => PictureTests.File($"ksef-{name}.xml");
+
+    private static string Xml(string name) => Encoding.UTF8.GetString(File(name)).ReplaceLineEndings("\n");
+
+    private static KsefResult.Done Fine(string xml) => Fine(Encoding.UTF8.GetBytes(xml));
+
+    private static KsefResult.Done Fine(byte[] xml) => KsefFile.Read(xml) as KsefResult.Done ?? throw new Xunit.Sdk.XunitException(KsefFile.Read(xml).ToString()!);
+
+    private static KsefResult.Rejected Refused(string xml) => Assert.IsType<KsefResult.Rejected>(KsefFile.Read(Encoding.UTF8.GetBytes(xml)));
+
+    private static string Change(string name, string from, string to)
+    {
+        var xml = Xml(name);
+        Assert.Contains(from, xml);
+        var at = xml.IndexOf(from, StringComparison.Ordinal);
+        return xml[..at] + to + xml[(at + from.Length)..];
+    }
+
+    private static string Text(Document document)
+    {
+        var file = document.Read();
+        return string.Join('\n', Enumerable.Range(1, file.Pages.Count).SelectMany(file.Lines)).Replace('\u00a0', ' ');
+    }
+
+    [Theory, MemberData(nameof(All))]
+    public void Every_kind_becomes_a_file_in_every_language(string name)
+    {
+        var done = Fine(File(name));
+        Assert.Empty(done.Unshown);
+        foreach (var language in Enum.GetValues<KsefLanguage>())
+        {
+            var document = done.ToDocument(Liberation.Sans, new() { Language = language, AttachXml = true });
+            Assert.Equal(language == KsefLanguage.English ? "en" : "pl", document.Language);
+            document.Print(new() { Standard = PdfStandard.PdfA3a });
+            Assert.IsType<DocxResult.Done>(document.ToDocx());
+            Assert.IsType<SvgResult.Done>(document.ToSvg());
+            Assert.Equal(done.Xml, Assert.Single(document.Attachments).Content);
+            Assert.EndsWith(".xml", document.Attachments[0].FileName);
+        }
+        Assert.Equal(done, KsefFile.Read(File(name)));
+        Assert.Equal(done.ToDocument(Liberation.Sans).Print().Bytes, Fine(File(name)).ToDocument(Liberation.Sans).Print().Bytes);
+    }
+
+    [Fact]
+    public void An_invoice_can_be_read_without_its_pages()
+    {
+        var done = Fine(File("vat"));
+        Assert.Equal("FA (3)", done.Schema);
+        Assert.Null(done.Receipt);
+        var invoice = done.Invoice!;
+        Assert.Equal(("FV/2026/02/147", new DateOnly(2026, 2, 16), "PLN", KsefInvoiceKind.Basic), (invoice.Number, invoice.Issued, invoice.Currency, invoice.Kind));
+        Assert.Equal(("1234563218", "Pracownia Drogowskaz sp. z o.o."), (invoice.Seller.Nip, invoice.Seller.Name));
+        Assert.Equal((6810.35m, 1470.38m, 8280.73m, 7840.73m), (invoice.Net, invoice.Tax, invoice.Total, invoice.ToPay));
+        Assert.Equal([KsefVatKind.Standard, KsefVatKind.Reduced], invoice.Vat.Select(one => one.Kind));
+        Assert.Equal(4, invoice.Lines.Count);
+        Assert.Equal([new DateOnly(2026, 3, 2)], invoice.Due);
+        Assert.Equal("61109010140000071219812874", Assert.Single(invoice.Accounts).Number);
+
+        Assert.Equal(["ZAL/2026/02/3"], Fine(File("advance-correction")).Invoice!.Corrects.Select(one => one.Number));
+        Assert.Equal(3, Fine(File("upo")).Receipt!.Invoices.Count);
+        Assert.Null(Fine(File("upo")).InvoiceLink());
+    }
+
+    [Theory]
+    [InlineData(KsefEnvironment.Production, "qr"), InlineData(KsefEnvironment.Demo, "qr-demo"), InlineData(KsefEnvironment.Test, "qr-test")]
+    public void The_link_holds_the_hash_of_the_very_bytes(KsefEnvironment environment, string host)
+    {
+        var xml = File("vat");
+        var hash = Convert.ToBase64String(SHA256.HashData(xml)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var link = $"https://{host}.ksef.mf.gov.pl/invoice/1234563218/16-02-2026/{hash}";
+        Assert.Equal(link, Fine(xml).InvoiceLink(environment));
+        Assert.Contains(link, Text(Fine(xml).ToDocument(Liberation.Sans, new() { Environment = environment })));
+        Assert.NotEqual(hash, Fine([.. xml, (byte)'\n']).Hash);
+    }
+
+    [Fact]
+    public void Below_the_codes_stand_the_words_of_the_rules()
+    {
+        var done = Fine(File("vat"));
+        const string Number = "1234563218-20260216-0A1B2C3D4E5F-6A";
+        static int Codes(KsefResult.Done done, KsefLook look) => Every(done.ToBlocks(look)).OfType<QrCode>().Count();
+        Assert.Contains(Number, Text(done.ToDocument(Liberation.Sans, new() { KsefNumber = Number })));
+        Assert.DoesNotContain("OFFLINE", Text(done.ToDocument(Liberation.Sans, new() { KsefNumber = Number })));
+        Assert.Contains("OFFLINE", Text(done.ToDocument(Liberation.Sans)));
+        Assert.Contains("CERTYFIKAT", Text(done.ToDocument(Liberation.Sans, new() { CertificateLink = "https://qr.ksef.mf.gov.pl/certificate/Nip/1/2/3/4" })));
+        Assert.Equal((1, 2, 0), (Codes(done, new()), Codes(done, new() { CertificateLink = "https://qr.ksef.mf.gov.pl/certificate/Nip/1/2/3/4" }), Codes(done, new() { ShowCodes = false, CertificateLink = "x" })));
+        Assert.DoesNotContain("ksef.mf.gov.pl", Text(done.ToDocument(Liberation.Sans, new() { ShowCodes = false })));
+        Assert.Equal(0, Codes(Fine(File("upo")), new()));
+    }
+
+    private static IEnumerable<Block> Every(IEnumerable<Block> blocks) => blocks.SelectMany(block => Every(block switch
+    {
+        Column column => column.Blocks,
+        Row row => row.Items.Select(item => item.Content),
+        Frame frame => [frame.Content],
+        _ => [],
+    }).Prepend(block));
+
+    [Fact]
+    public void What_is_not_shown_is_listed()
+    {
+        Assert.Equal(["Fa/FaWiersz[2]/Nowe: a b"], Fine(Change("vat", "<GTU>GTU_06</GTU>", "<GTU>GTU_06</GTU><Nowe><x>a</x> <y>b</y></Nowe>")).Unshown.Select(one => one.ToString()));
+        Assert.Equal(["Fa/P_2[2]: drugi"], Fine(Change("vat", "</P_2>", "</P_2><P_2>drugi</P_2>")).Unshown.Select(one => one.ToString()));
+        Assert.Equal(["Fa/Adnotacje/P_16: 3"], Fine(Change("vat", "<P_16>2<", "<P_16>3<")).Unshown.Select(one => one.ToString()));
+        Assert.Equal(["Fa/Platnosc/@pilne: tak"], Fine(Change("vat", "<Platnosc>", "<Platnosc pilne=\"tak\">")).Unshown.Select(one => one.ToString()));
+        Assert.Equal(["{urn:x}Inne: 1"], Fine(Change("vat", "</Stopka>", "</Stopka><Inne xmlns=\"urn:x\">1</Inne>")).Unshown.Select(one => one.ToString()));
+        // A code that nobody knows stays as it is, on the page.
+        var odd = Fine(Change("vat", "<FormaPlatnosci>6<", "<FormaPlatnosci>66<"));
+        Assert.Empty(odd.Unshown);
+        Assert.Contains("66", Text(odd.ToDocument(Liberation.Sans)));
+        Assert.Contains("Signature", Assert.Single(Fine(Change("upo", "</Potwierdzenie>", "<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\"><a>1</a></Signature></Potwierdzenie>")).Unshown).Where);
+    }
+
+    [Fact]
+    public void Other_files_are_refused_with_a_reason()
+    {
+        Assert.Equal(KsefRejection.NotXml, Refused("").Reason);
+        Assert.Equal(KsefRejection.NotXml, Refused("%PDF-1.7").Reason);
+        Assert.Equal(KsefRejection.NotXml, Refused(Xml("vat")[..^20]).Reason);
+        foreach (var (xml, said) in new[]
+        {
+            ("<Faktura xmlns=\"http://crd.gov.pl/wzor/2021/11/29/11089/\"/>", "version"), ("<Faktura xmlns=\"http://crd.gov.pl/wzor/2026/03/06/14189/\"/>", "FA_RR"),
+            ("<Invoice xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2\"/>", "UBL"), ("<Potwierdzenie xmlns=\"http://upo.schematy.mf.gov.pl/KSeF/v3\"/>", "receipt"), ("<html/>", "'html'"),
+        })
+        {
+            Assert.Equal(KsefRejection.UnknownKind, Refused(xml).Reason);
+            Assert.Contains(said, Refused(xml).Message);
+        }
+        Assert.Equal((KsefRejection.Missing, "Fa/P_2"), (Refused(Change("vat", "<P_2>FV/2026/02/147</P_2>", "")).Reason, Refused(Change("vat", "<P_2>FV/2026/02/147</P_2>", "")).Where));
+        Assert.Equal((KsefRejection.WrongValue, "Fa/P_1"), (Refused(Change("vat", "<P_1>2026-02-16<", "<P_1>2026-02-30<")).Reason, Refused(Change("vat", "<P_1>2026-02-16<", "<P_1>2026-02-30<")).Where));
+        Assert.Equal((KsefRejection.WrongValue, "Fa/FaWiersz[3]/P_11"), (Refused(Change("vat", ">2758.60<", ">2 758,60<")).Reason, Refused(Change("vat", ">2758.60<", ">2 758,60<")).Where));
+    }
+
+    [Fact]
+    public void Hostile_files_are_refused_quickly()
+    {
+        var clock = Stopwatch.StartNew();
+        const string Entities = "<!DOCTYPE Faktura [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;\"><!ENTITY c SYSTEM \"file:///etc/passwd\">]>";
+        Assert.Equal(KsefRejection.NotAllowed, Refused(Change("vat", "<Faktura", Entities + "<Faktura").Replace("SamploFaktur", "&b;&c;")).Reason);
+        Assert.Equal(KsefRejection.TooLarge, Refused(Change("vat", "<Fa>", "<Fa>" + string.Concat(Enumerable.Repeat("<a>", 100_000)))).Reason);
+        Assert.Equal(KsefRejection.TooLarge, Refused(Change("vat", "<Fa>", "<Fa>" + string.Concat(Enumerable.Repeat("<a/>", 1_100_000)))).Reason);
+        Assert.Equal(KsefRejection.TooLarge, Assert.IsType<KsefResult.Rejected>(KsefFile.Read(new byte[KsefFile.MaxBytes + 1])).Reason);
+
+        // Nine hundred thousand elements that nobody knows, and texts as long as the file may be.
+        var many = Fine(Change("vat", "<Fa>", "<Fa>" + string.Concat(Enumerable.Repeat("<a/>", 900_000))));
+        many.ToBlocks();
+        Assert.Equal(900_000, many.Unshown.Count);
+        Fine(Change("vat", "Montaż oznakowania", new string('x', 9_000_000))).ToBlocks();
+        Fine(Change("vat", "Montaż oznakowania", string.Concat(Enumerable.Repeat("a<!---->", 1_000_000)))).ToBlocks();
+        Fine(Change("annex", "<Wiersz>", "<Wiersz>" + string.Concat(Enumerable.Repeat("<WKom>1</WKom>", 600_000)))).ToBlocks();
+        Assert.True(clock.Elapsed < Patience(20), $"{clock.Elapsed}");
+    }
+
+    /// <summary>Tens of thousands of damaged files. Whatever happens to them, the answer is a document or a refusal.</summary>
+    [Fact]
+    public void Damaged_files_cause_no_exception()
+    {
+        var files = Names.Select(File).ToArray();
+        string[] values = ["", " ", "-", "0", "-0", "1.", ".5", "1e9", "99999999999999999999999999999999999", "-79228162514264337593543950335", "2026-02-30", "0001-01-01", "9999-12-31Z", "2026-02-16T25:61:61Z", "2026-02-16+14:00",
+            "PL", "XX", "\u202eabc", "&#x1F600;", "&#10;&#10;", "zażółć\u0301", new('7', 3000), "NaN", "http://[", "0 KR", "&amp;lt;"];
+        const int Count = 40_000;
+        int done = 0, printed = 0;
+        Parallel.For(0, Count, i =>
+        {
+            var random = new Random(i);
+            var file = files[random.Next(files.Length)];
+            for (var times = random.Next(1, 4); times > 0; times--) file = random.Next(5) == 0 ? Bytes(random, file) : Elements(random, Encoding.UTF8.GetString(file));
+            try
+            {
+                if (KsefFile.Read(file) is not KsefResult.Done read) return;
+                Interlocked.Increment(ref done);
+                var look = new KsefLook { Language = (KsefLanguage)(i % 3), ShowCodes = i % 4 != 0, KsefNumber = i % 5 == 0 ? "\u0001<x>" : null, CertificateLink = i % 7 == 0 ? new('ą', random.Next(5000)) : null, AttachXml = i % 2 == 0 };
+                read.ToBlocks(look);
+                Assert.NotNull(read.Unshown);
+                if (i % 20 != 0) return;
+                read.ToDocument(Liberation.Sans, look).ToPdf();
+                Interlocked.Increment(ref printed);
+            }
+            catch (Exception wrong) when (wrong is not Xunit.Sdk.XunitException)
+            {
+                throw new Xunit.Sdk.XunitException($"File {i}: {wrong}");
+            }
+        });
+        Assert.True(done > Count / 4 && printed > Count / 100, $"{done} read, {printed} printed");
+
+        static byte[] Bytes(Random random, byte[] file)
+        {
+            file = [.. file];
+            if (file.Length < 10) return file;
+            var at = random.Next(file.Length);
+            var length = Math.Min(random.Next(1, 200), file.Length - at);
+            switch (random.Next(4))
+            {
+                case 0: file[at] = (byte)random.Next(256); return file;
+                case 1: return [.. file[..at], .. file[(at + length)..]];
+                case 2: return [.. file[..(at + length)], .. file[at..]];
+                default: random.NextBytes(file.AsSpan(at, Math.Min(length, 5))); return file;
+            }
+        }
+
+        byte[] Elements(Random random, string xml)
+        {
+            // An element on a line of its own is taken out, doubled, moved, or given another value.
+            var lines = xml.Split('\n').ToList();
+            var at = random.Next(lines.Count);
+            var line = lines[at];
+            switch (random.Next(5))
+            {
+                case 0: lines.RemoveAt(at); break;
+                case 1: lines.Insert(at, line); break;
+                case 2:
+                    lines.RemoveAt(at);
+                    lines.Insert(random.Next(lines.Count + 1), line);
+                    break;
+                default:
+                    var (from, to) = (line.IndexOf('>'), line.LastIndexOf("</", StringComparison.Ordinal));
+                    if (from >= 0 && to > from) lines[at] = line[..(from + 1)] + values[random.Next(values.Length)] + line[to..];
+                    break;
+            }
+            return Encoding.UTF8.GetBytes(string.Join('\n', lines));
+        }
+    }
+
+    /// <summary>An invoice with this many lines, made of the first.</summary>
+    internal static string Long(int lines)
+    {
+        var line = string.Join('\n', Xml("vat").Split('\n').SkipWhile(one => one != "    <FaWiersz>").TakeWhile(one => one != "      <NrWierszaFa>2</NrWierszaFa>").SkipLast(1));
+        return Change("vat", line, string.Join('\n', Enumerable.Range(1, lines).Select(i => line.Replace("<NrWierszaFa>1<", $"<NrWierszaFa>{(i == 1 ? 1 : i + 3)}<"))));
+    }
+
+    [Fact]
+    public void A_long_table_repeats_its_header_and_the_sum_is_never_alone()
+    {
+        for (var count = 1; count <= 70; count++)
+        {
+            var file = Fine(Long(count)).ToDocument(Liberation.Sans).Read();
+            for (var page = 1; page <= file.Pages.Count; page++)
+            {
+                var lines = file.Lines(page).Select(line => line.Replace('\u00a0', ' ')).ToArray();
+                var hasLines = lines.Any(line => line.Contains("Znak drogowy") || line.Contains("Przewóz ekipy"));
+                Assert.Equal(hasLines, lines.Any(line => line.Contains("Nazwa towaru")));
+                if (lines.Any(line => line.Contains("Do zapłaty"))) Assert.True(hasLines, $"{count} lines: the amount is alone on page {page}");
+                Assert.True(lines.Length > 5, $"{count} lines: page {page} has only {lines.Length} lines");
+            }
+        }
+    }
+
     /// <summary>For looking at pages: DRUK_KSEF names a folder with files, and DRUK_LOOK one to write PDF files to.</summary>
     [Fact]
     public void Look()
     {
         Assert.SkipWhen(Environment.GetEnvironmentVariable("DRUK_LOOK") is null, "DRUK_LOOK is not set.");
         var to = Directory.CreateDirectory(Environment.GetEnvironmentVariable("DRUK_LOOK")!).FullName;
-        var said = new List<string>();
-        foreach (var file in Directory.EnumerateFiles(Environment.GetEnvironmentVariable("DRUK_KSEF")!, "*.xml", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-        {
-            if (KsefFile.Read(File.ReadAllBytes(file)) is not KsefResult.Done done) { said.Add($"{file}: {KsefFile.Read(File.ReadAllBytes(file))}"); continue; }
-            said.Add($"{Path.GetFileName(file)}: {string.Join("; ", done.Unshown)}");
-            var result = done.ToDocument(Liberation.Sans, new() { KsefNumber = "5265877635-20250826-0100001AF629-AF", Language = Enum.Parse<KsefLanguage>(Environment.GetEnvironmentVariable("DRUK_LANG") ?? "Polish") }).ToPdf();
-            if (result is PdfResult.Done pdf) File.WriteAllBytes(Path.Combine(to, Path.GetFileNameWithoutExtension(file) + ".pdf"), pdf.Bytes);
-            else said.Add(result.ToString());
-        }
-        File.WriteAllLines(Path.Combine(to, "said.txt"), said);
+        var look = new KsefLook { KsefNumber = "1234563218-20260216-0A1B2C3D4E5F-6A", Language = Enum.Parse<KsefLanguage>(Environment.GetEnvironmentVariable("DRUK_LANG") ?? "Polish") };
+        foreach (var file in Directory.EnumerateFiles(Environment.GetEnvironmentVariable("DRUK_KSEF")!, "*.xml", SearchOption.AllDirectories))
+            if (KsefFile.Read(System.IO.File.ReadAllBytes(file)) is KsefResult.Done done) System.IO.File.WriteAllBytes(Path.Combine(to, Path.GetFileNameWithoutExtension(file) + ".pdf"), done.ToDocument(Liberation.Sans, look).Print().Bytes);
+        var clock = Stopwatch.StartNew();
+        var said = new StringBuilder();
+        foreach (var (name, xml) in new[] { ("vat", File("vat")), ("1000 lines", Encoding.UTF8.GetBytes(Long(997))), ("10000 lines", Encoding.UTF8.GetBytes(Long(9997))) })
+            for (var i = 0; i < (xml.Length < 100_000 ? 200 : 5); i++)
+            {
+                clock.Restart();
+                var done = Fine(xml);
+                var read = clock.Elapsed;
+                var pdf = done.ToDocument(Liberation.Sans, look).Print();
+                if (i % 50 >= 4) said.AppendLine($"{name}: {xml.Length} bytes, read in {read.TotalMilliseconds:0.00} ms, all in {clock.Elapsed.TotalMilliseconds:0.00} ms, {pdf.Pages} pages, {pdf.Bytes.Length} bytes");
+            }
+        System.IO.File.WriteAllText(Path.Combine(to, "times.txt"), said.ToString());
     }
 }

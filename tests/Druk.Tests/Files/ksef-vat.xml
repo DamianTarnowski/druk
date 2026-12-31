@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/">
+  <Naglowek>
+    <KodFormularza kodSystemowy="FA (3)" wersjaSchemy="1-0E">FA</KodFormularza>
+    <WariantFormularza>3</WariantFormularza>
+    <DataWytworzeniaFa>2026-02-16T08:30:00Z</DataWytworzeniaFa>
+    <SystemInfo>Zeszyt 4.2</SystemInfo>
+  </Naglowek>
+  <Podmiot1>
+    <DaneIdentyfikacyjne>
+      <NIP>1234563218</NIP>
+      <Nazwa>Pracownia Drogowskaz sp. z o.o.</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Jaworowa 14</AdresL1>
+      <AdresL2>30-001 Kraków</AdresL2>
+    </Adres>
+    <DaneKontaktowe>
+      <Email>biuro@drogowskaz.example</Email>
+      <Telefon>12 555 01 02</Telefon>
+    </DaneKontaktowe>
+  </Podmiot1>
+  <Podmiot2>
+    <DaneIdentyfikacyjne>
+      <NIP>9876543210</NIP>
+      <Nazwa>Gmina Górne Źródła</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>pl. Kościelny 1</AdresL1>
+      <AdresL2>34-500 Górne Źródła</AdresL2>
+    </Adres>
+    <DaneKontaktowe>
+      <Email>faktury@gornezrodla.example</Email>
+      <Telefon>18 555 03 04</Telefon>
+    </DaneKontaktowe>
+    <NrKlienta>K-0147</NrKlienta>
+    <JST>2</JST>
+    <GV>2</GV>
+  </Podmiot2>
+  <Podmiot3>
+    <DaneIdentyfikacyjne>
+      <IDWew>9876543210-12345</IDWew>
+      <Nazwa>Zarząd Dróg Gminnych</Nazwa>
+    </DaneIdentyfikacyjne>
+    <Adres>
+      <KodKraju>PL</KodKraju>
+      <AdresL1>ul. Młyńska 3</AdresL1>
+      <AdresL2>34-500 Górne Źródła</AdresL2>
+    </Adres>
+    <Rola>8</Rola>
+  </Podmiot3>
+  <Fa>
+    <KodWaluty>PLN</KodWaluty>
+    <P_1>2026-02-16</P_1>
+    <P_1M>Kraków</P_1M>
+    <P_2>FV/2026/02/147</P_2>
+    <WZ>WZ/88/2026</WZ>
+    <WZ>WZ/91/2026</WZ>
+    <P_6>2026-02-13</P_6>
+    <P_13_1>6170.35</P_13_1>
+    <P_14_1>1419.18</P_14_1>
+    <P_13_2>640</P_13_2>
+    <P_14_2>51.20</P_14_2>
+    <P_15>8280.73</P_15>
+    <Adnotacje>
+      <P_16>2</P_16>
+      <P_17>2</P_17>
+      <P_18>2</P_18>
+      <P_18A>1</P_18A>
+      <Zwolnienie>
+        <P_19N>1</P_19N>
+      </Zwolnienie>
+      <NoweSrodkiTransportu>
+        <P_22N>1</P_22N>
+      </NoweSrodkiTransportu>
+      <P_23>2</P_23>
+      <PMarzy>
+        <P_PMarzyN>1</P_PMarzyN>
+      </PMarzy>
+    </Adnotacje>
+    <RodzajFaktury>VAT</RodzajFaktury>
+    <DodatkowyOpis>
+      <NrWiersza>2</NrWiersza>
+      <Klucz>Numer seryjny</Klucz>
+      <Wartosc>LS-2026-0815</Wartosc>
+    </DodatkowyOpis>
+    <DodatkowyOpis>
+      <Klucz>Kierownik robót</Klucz>
+      <Wartosc>Halina Brzozowska</Wartosc>
+    </DodatkowyOpis>
+    <FaWiersz>
+      <NrWierszaFa>1</NrWierszaFa>
+      <P_7>Znak drogowy B-20 „Stop”, 900 mm, folia II generacji</P_7>
+      <Indeks>ZN-B20-900</Indeks>
+      <GTIN>5901234123457</GTIN>
+      <CN>8310 00 00</CN>
+      <P_8A>szt.</P_8A>
+      <P_8B>12</P_8B>
+      <P_9A>187.34</P_9A>
+      <P_10>112.41</P_10>
+      <P_11>2135.67</P_11>
+      <P_12>23</P_12>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>2</NrWierszaFa>
+      <P_7>Lampa ostrzegawcza LED z czujnikiem zmierzchu</P_7>
+      <Indeks>LA-200</Indeks>
+      <P_8A>szt.</P_8A>
+      <P_8B>6</P_8B>
+      <P_9A>212.68</P_9A>
+      <P_11>1276.08</P_11>
+      <P_12>23</P_12>
+      <GTU>GTU_06</GTU>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>3</NrWierszaFa>
+      <P_7>Montaż oznakowania w terenie</P_7>
+      <PKWiU>42.11.20.0</PKWiU>
+      <P_8A>godz.</P_8A>
+      <P_8B>42.5</P_8B>
+      <P_9A>64.908235</P_9A>
+      <P_11>2758.60</P_11>
+      <P_12>23</P_12>
+      <P_12_Zal_15>1</P_12_Zal_15>
+    </FaWiersz>
+    <FaWiersz>
+      <NrWierszaFa>4</NrWierszaFa>
+      <P_7>Przewóz ekipy na miejsce</P_7>
+      <PKWiU>49.39.31.0</PKWiU>
+      <P_8A>km</P_8A>
+      <P_8B>320</P_8B>
+      <P_9A>2</P_9A>
+      <P_11>640</P_11>
+      <P_12>8</P_12>
+    </FaWiersz>
+    <Rozliczenie>
+      <Obciazenia>
+        <Kwota>60</Kwota>
+        <Powod>Opłata za opakowania zwrotne</Powod>
+      </Obciazenia>
+      <SumaObciazen>60</SumaObciazen>
+      <Odliczenia>
+        <Kwota>500</Kwota>
+        <Powod>Kaucja z 12 stycznia</Powod>
+      </Odliczenia>
+      <SumaOdliczen>500</SumaOdliczen>
+      <DoZaplaty>7840.73</DoZaplaty>
+    </Rozliczenie>
+    <Platnosc>
+      <TerminPlatnosci>
+        <Termin>2026-03-02</Termin>
+      </TerminPlatnosci>
+      <FormaPlatnosci>6</FormaPlatnosci>
+      <RachunekBankowy>
+        <NrRB>61109010140000071219812874</NrRB>
+        <SWIFT>WBKPPLPP</SWIFT>
+        <NazwaBanku>Bank Przykładowy S.A.</NazwaBanku>
+        <OpisRachunku>PLN</OpisRachunku>
+      </RachunekBankowy>
+      <Skonto>
+        <WarunkiSkonta>zapłata w ciągu 7 dni</WarunkiSkonta>
+        <WysokoscSkonta>2%</WysokoscSkonta>
+      </Skonto>
+    </Platnosc>
+    <WarunkiTransakcji>
+      <Umowy>
+        <DataUmowy>2025-11-03</DataUmowy>
+        <NrUmowy>ZP.272.14.2025</NrUmowy>
+      </Umowy>
+      <Zamowienia>
+        <DataZamowienia>2026-01-20</DataZamowienia>
+        <NrZamowienia>ZAM/31</NrZamowienia>
+      </Zamowienia>
+    </WarunkiTransakcji>
+  </Fa>
+  <Stopka>
+    <Informacje>
+      <StopkaFaktury>Kapitał zakładowy 50 000 zł, wpłacony w całości</StopkaFaktury>
+    </Informacje>
+    <Rejestry>
+      <KRS>0000123456</KRS>
+      <REGON>123456785</REGON>
+      <BDO>000012345</BDO>
+    </Rejestry>
+  </Stopka>
+</Faktura>
