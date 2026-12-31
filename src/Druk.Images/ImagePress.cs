@@ -53,12 +53,21 @@ internal sealed class ImagePress
     public static ImageResult Draw(Document document, ImageOptions options, CancellationToken ct)
     {
         var drawn = new Drawn();
+        var result = Lay(document, options, drawn, ct);
+        return result is PdfResult.Done done ? Draw(drawn, options, options.Pages, done, drawn.Sheets.Count, ct) : Say((PdfResult.Rejected)result);
+
+        static ImageResult.Rejected Say(PdfResult.Rejected refusal) => new(refusal.Reason, refusal.Message) { Where = refusal.Where, Others = [.. refusal.Others.Select(Say)] };
+    }
+
+    private static PdfResult Lay(Document document, ImageOptions options, Drawn drawn, CancellationToken ct) =>
         // Files inside a PDF have no place in a picture, so nobody asks whether they are right.
-        var result = Press.Print(document with { Attachments = [] }, new() { MaxPages = options.MaxPages, Replacement = options.Replacement }, ct, drawn);
-        if (result is not PdfResult.Done done) return Say((PdfResult.Rejected)result);
+        Press.Print(document with { Attachments = [] }, new() { MaxPages = options.MaxPages, Replacement = options.Replacement }, ct, drawn);
+
+    private static ImageResult Draw(Drawn drawn, ImageOptions options, Range pages, PdfResult.Done done, int? count, CancellationToken ct)
+    {
         try
         {
-            return new ImageResult.Done(Paint(drawn, options, options.Pages, ct), drawn.Sheets.Count, done.Replaced);
+            return new ImageResult.Done(Paint(drawn, options, pages, ct), count, done.Replaced);
         }
         catch (RefusedException refusal)
         {
@@ -68,12 +77,21 @@ internal sealed class ImagePress
         {
             return new ImageResult.Rejected(PdfRejection.DamagedFont, damage.Message);
         }
-
-        static ImageResult.Rejected Say(PdfResult.Rejected refusal) => new(refusal.Reason, refusal.Message) { Where = refusal.Where, Others = [.. refusal.Others.Select(Say)] };
     }
 
     /// <summary>The first page alone. As much of the document is laid out as it takes for the page to be what it is in the whole of it.</summary>
-    public static ImageResult First(Document document, ImageOptions options, CancellationToken ct) => Draw(document, options with { Pages = ..1 }, ct);
+    public static ImageResult First(Document document, ImageOptions options, CancellationToken ct)
+    {
+        const int Blocks = 48, Pages = 3; // a block may pull the one before it to the next page, but not over a whole page between
+        for (var count = Blocks; count < document.Body.Count / 2; count *= 4)
+        {
+            var drawn = new Drawn();
+            // A link that leads further on is refused here, and so is a mistake, which the whole document may have in better words.
+            if (Lay(document with { Body = [.. document.Body.Take(count)] }, options, drawn, ct) is not PdfResult.Done done || drawn.NeedsAll) break;
+            if (drawn.Sheets.Count >= Pages) return Draw(drawn, options, ..1, done, null, ct);
+        }
+        return Draw(document, options with { Pages = ..1 }, ct);
+    }
 
     private static PageImage[] Paint(Drawn drawn, ImageOptions options, Range pages, CancellationToken ct)
     {

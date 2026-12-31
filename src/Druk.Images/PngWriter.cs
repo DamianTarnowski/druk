@@ -130,7 +130,7 @@ internal static class PngWriter
 
     private static byte[] File(int width, int height, int depth, int kind, byte[] rows, ReadOnlySpan<byte> palette, ReadOnlySpan<byte> opacities)
     {
-        var packed = Deflate.Zlib(rows);
+        var packed = Deflate.Zlib(rows, 16); // twice as quick as with all the care a PDF gets, and hardly larger
         var file = new ByteWriter(packed.Length + 1024).Bytes([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
         Chunk("IHDR", new ByteWriter().U32((uint)width).U32((uint)height).Byte((byte)depth).Byte((byte)kind).Byte(0).Byte(0).Byte(0).Written);
         if (palette.Length > 0) Chunk("PLTE", palette);

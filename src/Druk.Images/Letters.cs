@@ -200,6 +200,12 @@ internal sealed class Cells
         _changes[at + 1] += (float)(height * aside);
     }
 
+    /// <summary>
+    /// How much more ink a pixel gets that a letter covers in part. Thin strokes never fill a pixel, and black that is spread over two looks paler than it is. Viewers make
+    /// up for that as well: small print of PDFium has a tenth more ink than its outlines, and with this so has ours.
+    /// </summary>
+    private const float Stronger = 0.25f;
+
     public byte[] Shares()
     {
         var shares = new byte[_width * _height];
@@ -210,7 +216,9 @@ internal sealed class Cells
             for (var x = 0; x < _width; x++, to++)
             {
                 sum += row[x];
-                shares[to] = (byte)((int)(Math.Min(Math.Abs(sum), 1) * Letters.Steps + 0.5f) * (255 / Letters.Steps));
+                var share = Math.Min(Math.Abs(sum), 1);
+                share += Stronger * share * (1 - share);
+                shares[to] = (byte)((int)(share * Letters.Steps + 0.5f) * (255 / Letters.Steps));
             }
             row.Clear();
         }

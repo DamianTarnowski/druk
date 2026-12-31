@@ -295,7 +295,7 @@ internal sealed class PagePainter(ImagePress press, Effort effort, long most)
     /// </summary>
     private static (Area Area, uint Share)? ToPixels(Bounds box)
     {
-        const double Far = 1e8;
+        const double Far = 1e8, Least = 0.35; // a line is never quite lost, however small the page is
         if (!(box.Left > -Far && box.Top > -Far && box.Right < Far && box.Bottom < Far)) return null;
         double width = box.Width, height = box.Height;
         if (width < 1 && height < 1) return null;
@@ -309,7 +309,7 @@ internal sealed class PagePainter(ImagePress press, Effort effort, long most)
             if (size < 1) // where its middle is
             {
                 var middle = (int)Math.Floor((from + to) / 2);
-                return (middle, middle + 1, size);
+                return (middle, middle + 1, Math.Max(size, Least));
             }
             int start = (int)Math.Floor(from + 0.5), end = (int)Math.Floor(to + 0.5);
             return (start, Math.Max(end, start + 1), 1);

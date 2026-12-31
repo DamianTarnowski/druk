@@ -610,19 +610,56 @@ public class JudgeFiles
         }
     }
 
-    /// <summary>PDF files and beside each its pages as SVG, which have to look the same: samples, documents of anything in anything, the letters of every font and every drawing.</summary>
+    /// <summary>PDF files and beside each its pages as SVG, which have to look the same.</summary>
     [Fact]
     public void Svg()
     {
         var folder = In("svg");
+        foreach (var (name, document, pages, blocks) in Everything())
+        {
+            File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), document.Print(new() { ShowBlocks = blocks }).Bytes);
+            var drawn = Assert.IsType<SvgResult.Done>(document.ToSvg(new() { ShowBlocks = blocks, Pages = pages }));
+            foreach (var page in drawn.Pages) File.WriteAllBytes(Path.Combine(folder, $"{name}.{page.Number}.svg"), page.Bytes);
+        }
+        Done(folder);
+    }
+
+    /// <summary>The same PDF files and beside each its pages as PNG, large enough for every letter to be looked at, and the first one also as large as programs show it.</summary>
+    [Fact]
+    public void Images()
+    {
+        var folder = In("images");
+        Parallel.ForEach(Everything(), new() { MaxDegreeOfParallelism = 3 }, one =>
+        {
+            var (name, document, pages, blocks) = one;
+            if (blocks) return; // lines around blocks are only for the preview
+            File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), document.Print().Bytes);
+            var paper = document.Page ?? new();
+            // A picture is compared pixel by pixel, because every program enlarges it in its own way.
+            var zoom = name.StartsWith("picture-", StringComparison.Ordinal) ? 1 : Math.Max(4, Math.Min(8, 400 / Math.Max(paper.Width, paper.Height)));
+            foreach (var page in Drawn(document, new() { Pages = pages, Dpi = 72 * zoom })) File.WriteAllBytes(Path.Combine(folder, $"{name}.{page.Number}.png"), page.Png);
+            if (!name.StartsWith("picture-", StringComparison.Ordinal)) File.WriteAllBytes(Path.Combine(folder, name + ".small.png"), Drawn(document, new() { Pages = ..1, Width = 1000 })[0].Png);
+        });
+        Done(folder);
+
+        static IReadOnlyList<PageImage> Drawn(Document document, ImageOptions options)
+        {
+            var result = document.ToImages(options);
+            return Assert.IsType<ImageResult.Done>(result).Pages;
+        }
+    }
+
+    /// <summary>Samples, documents of anything in anything, the letters of every font, every picture and every drawing.</summary>
+    private static IEnumerable<(string Name, Document Document, Range Pages, bool Blocks)> Everything()
+    {
         var picture = Picture.Load(PngMaker.Soft(64)); // one of dots at random is made larger by every program in another way
-        foreach (var (name, document) in FileTests.Samples()) Write(name, name == "specimen" ? Druk.Samples.Specimen.Make(picture) : document, ..);
-        Write("blocks", Druk.Samples.Invoice.Make(), .., blocks: true);
+        foreach (var (name, document) in FileTests.Samples()) yield return (name, (name == "specimen" ? Druk.Samples.Specimen.Make(picture) : document) with { Attachments = [] }, .., false);
+        yield return ("blocks", Druk.Samples.Invoice.Make(), .., true);
         for (int seed = 0, written = 0; written < 400; seed++)
         {
             var (document, _) = RefusalTests.Any(seed, picture);
             if (document.ToPdf(new() { MaxPages = 60 }) is not PdfResult.Done) continue;
-            Write($"random-{seed}", document, ..12);
+            yield return ($"random-{seed}", document with { Attachments = [] }, ..12, false);
             written++;
         }
         var characters = Characters() + string.Concat(Enumerable.Range(0x4E00, 400).Select(code => (char)code));
@@ -630,26 +667,17 @@ public class JudgeFiles
         {
             var font = Font.Load(File.ReadAllBytes(path));
             var lines = characters.Where(letter => font.Has(new(letter))).Chunk(24).Take(90).Select(part => (Block)new Paragraph(new string(part)) { Style = new() { Size = 14 } });
-            Write(Path.GetFileName(path), Document([.. lines]) with { Font = new(font) }, ..);
+            yield return (Path.GetFileName(path), Document([.. lines]) with { Font = new(font) }, .., false);
         }
         foreach (var path in Given("DRUK_PICTURES", ".png", ".jpg"))
             if (Picture.TryLoad(File.ReadAllBytes(path), out var one, out _) && one is { Width: < 2000, Height: < 2000 })
-                Write("picture-" + Path.GetFileName(path), Document(new Image(one) { Width = one.Width }) with { Page = new() { Width = one.Width + 20, Height = one.Height + 20, Margins = 10 } }, ..);
+                yield return ("picture-" + Path.GetFileName(path), Document(new Image(one) { Width = one.Width }) with { Page = new() { Width = one.Width + 20, Height = one.Height + 20, Margins = 10 } }, .., false);
         var root = Environment.GetEnvironmentVariable("DRUK_DRAWINGS") ?? "";
         string[] drawings = root.Length == 0 ? [] : [.. Directory.EnumerateFiles(root, "*.svg", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
         var seen = new HashSet<string>(); // many files draw the same
         foreach (var (number, path) in drawings.Index())
             if (Drawing.TryLoadSvg(File.ReadAllBytes(path), out var drawing, out _) && Document(drawing!) with { Page = new() { Width = Math.Max(3, drawing.CanvasWidth), Height = Math.Max(3, drawing.CanvasHeight), Margins = 0 } } is var document && document.ToSvg() is SvgResult.Done { Pages: [var only] } && seen.Add(only.ToString()))
-                Write($"drawing-{number:0000}-{Path.GetFileNameWithoutExtension(path)}", document, ..);
-        Done(folder);
-
-        void Write(string name, Document document, Range pages, bool blocks = false)
-        {
-            document = document with { Attachments = [] };
-            File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), document.Print(new() { ShowBlocks = blocks }).Bytes);
-            var drawn = Assert.IsType<SvgResult.Done>(document.ToSvg(new() { ShowBlocks = blocks, Pages = pages }));
-            foreach (var page in drawn.Pages) File.WriteAllBytes(Path.Combine(folder, $"{name}.{page.Number}.svg"), page.Bytes);
-        }
+                yield return ($"drawing-{number:0000}-{Path.GetFileNameWithoutExtension(path)}", document, .., false);
     }
 
     /// <summary>Barcodes, each on a page, and what they have to say when read.</summary>

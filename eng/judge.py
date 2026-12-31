@@ -18,6 +18,7 @@
     resvg       says how the SVG files in the folder DRUK_DRAWINGS should look, words included; PDFium and Poppler draw what Druk made of them. It also draws the
                 SVG in Word files, for Druk's own pixels to be compared with, and there zxing-cpp reads the barcodes.
                 It draws the pages that Druk made as SVG as well, which have to look like PDFium's drawing of the PDF
+    Pillow      opens the pages that Druk made as PNG, which have to look as PDFium and Poppler draw the PDF
     Skia        draws every emoji of Unicode by way of blackrenderer, HarfBuzz says that each is one glyph, and PDFium draws and reads what Druk made of them;
                 DRUK_EMOJI says where emoji-test.txt from https://www.unicode.org/Public/emoji/ is
     ziamath     sets simple formulas with the same font, and signs stand as high and are as large; PDFium finds every letter of a formula at its place; HarfBuzz reads the
@@ -574,16 +575,16 @@ def drawing(job):
     return problems
 
 
-def nearly(drawn, wanted):
-    """The same for two large pictures of a page, where even one letter that is missing has to be found."""
+def nearly(drawn, wanted, reach=2, less=2):
+    """The same for two large pictures of a page, where even one letter that is missing has to be found. They are made less large first."""
     from PIL import ImageChops, ImageFilter
 
     off = None
-    soft = [image.reduce(2).filter(ImageFilter.BoxBlur(0.5)) for image in (drawn, wanted)]
+    soft = [(image.reduce(less) if less > 1 else image).filter(ImageFilter.BoxBlur(0.5)) for image in (drawn, wanted)]
     for one, other in (soft, soft[::-1]):
-        # Each point has to be between the darkest and the lightest of those at most two away.
+        # Each point has to be between the darkest and the lightest of those at most two away, or as many as are said.
         lightest = darkest = other
-        for _ in range(2):
+        for _ in range(reach):
             lightest, darkest = lightest.filter(ImageFilter.MaxFilter(3)), darkest.filter(ImageFilter.MinFilter(3))
         beyond = ImageChops.lighter(ImageChops.subtract(one, lightest), ImageChops.subtract(darkest, one))
         off = ImageChops.lighter(off, beyond) if off else beyond
@@ -810,15 +811,66 @@ def pages(file):
     return problems, worst, len(drawings)
 
 
-def apart(answers):
-    """The problems of all documents drawn as SVG, and at the end how far the two are from each other."""
+def painted(file):
+    """Pages as PNG against the PDF of the same document drawn by PDFium, and the first of them, as large as programs show it, against Poppler's drawing as well."""
+    import ctypes
+
+    import pypdfium2
+    from PIL import Image
+
+    def by_pdfium(page, size):
+        bitmap = pypdfium2.raw.FPDFBitmap_Create(*size, 0)
+        pypdfium2.raw.FPDFBitmap_FillRect(bitmap, 0, 0, *size, 0xFFFFFFFF)
+        pypdfium2.raw.FPDF_RenderPageBitmap(bitmap, page, 0, 0, *size, 0, 0)
+        row = pypdfium2.raw.FPDFBitmap_GetStride(bitmap)
+        image = Image.frombuffer("RGB", size, ctypes.string_at(pypdfium2.raw.FPDFBitmap_GetBuffer(bitmap), row * size[1]), "raw", "BGRX", row, 1)
+        pypdfium2.raw.FPDFBitmap_Destroy(bitmap)
+        return image
+
+    def opened(path):
+        with Image.open(path) as image:
+            image.verify()  # the sums of its parts
+        with Image.open(path) as image:
+            return image.convert("RGB")
+
+    problems, worst = [], (0, 0, "")
+    pdf = pypdfium2.PdfDocument(file)
+    drawings = sorted((one for one in file.parent.glob(glob.escape(file.stem) + ".*.png") if one.stem.rsplit(".", 1)[1].isdigit()), key=lambda one: int(one.stem.rsplit(".", 1)[1]))
+    if not drawings or len(drawings) < min(12, len(pdf)):
+        problems.append(f"images: {file.name}: {len(drawings)} pages of {len(pdf)}")
+    for one in drawings:
+        drawn = opened(one)
+        wanted = by_pdfium(pdf[int(one.stem.rsplit(".", 1)[1]) - 1], drawn.size)
+        if one.name.startswith("picture-"):
+            part, most = difference(np.asarray(drawn).astype(float), np.asarray(wanted).astype(float))
+        else:
+            part, most = nearly(drawn, wanted, 1)
+            # Letters stand on whole rows of pixels in ours, so a row of dots may lie half a pixel off. One letter less is a much larger difference in a much smaller place.
+            part = part if part > 0.0003 or most > 135 else 0
+        worst = max(worst, (part, most, one.name))
+        if part > (0.012 if one.name.startswith("drawing-") else 0):
+            problems.append(f"images: {one.name}: differs in {part:.3%}, at most by {most:.0f}")
+    small = file.with_name(file.stem + ".small.png")
+    if small.exists():
+        drawn = opened(small)
+        with tempfile.TemporaryDirectory() as folder:
+            run("pdftoppm", "-scale-to-x", drawn.width, "-scale-to-y", drawn.height, "-png", "-singlefile", "-f", 1, "-l", 1, file, Path(folder) / "page")
+            poppler = opened(Path(folder) / "page.png")
+        parts = [(part if part > 0.0003 or most > 135 else 0, most) for part, most in (nearly(drawn, wanted, 1, 1) for wanted in (by_pdfium(pdf[0], drawn.size), poppler))]
+        if min(parts)[0] > (0.012 if small.name.startswith("drawing-") else 0):
+            problems.append(f"images: {small.name}: " + ", ".join(f"{who} differs in {part:.2%}, at most by {most:.0f}" for who, (part, most) in zip(("PDFium", "Poppler"), parts)))
+    return problems, worst, len(drawings)
+
+
+def apart(answers, kind):
+    """The problems of all documents drawn as SVG or as PNG, and at the end how far the two are from each other."""
     total, all_worst = 0, []
     for problems, worst, count in answers:
         total += count
         all_worst.append(worst)
         yield problems
     if all_worst := sorted(all_worst, reverse=True):
-        print(f"{total} pages as SVG; the documents that differ most: " + ", ".join(f"{name} in {part:.3%} by {most:.0f}" for part, most, name in all_worst[:4]))
+        print(f"{total} pages as {kind}; the documents that differ most: " + ", ".join(f"{name} in {part:.3%} by {most:.0f}" for part, most, name in all_worst[:4]))
 
 
 def picture(job):
@@ -858,7 +910,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
+    for group in ("samples", "attached", "invoices", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "images", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -1079,7 +1131,7 @@ def main():
     fonts = Path(os.environ["DRUK_FONTS"]) if os.environ.get("DRUK_FONTS") else None
     partial = "--part" in sys.argv
     problems = [] if partial else missing(folder, pictures, fonts)
-    every = sorted(file for file in folder.rglob("*.pdf") if file.parent.name not in ("locked", "svg"))
+    every = sorted(file for file in folder.rglob("*.pdf") if file.parent.name not in ("locked", "svg", "images"))
     with ThreadPoolExecutor(WORKERS) as threads, ProcessPoolExecutor(WORKERS, get_context("spawn")) as processes:
         jobs = [("files drawn and sound", threads.map(structure, every), len(every))]
         texts = sorted((folder / "text").glob("*.pdf"))
@@ -1112,7 +1164,9 @@ def main():
             inside = sorted((folder / "drawings").glob("*.docx"))
             jobs.append(("Word files with drawings", processes.map(sketches, [(file, Path(os.environ["DRUK_DRAWINGS"])) for file in inside]), len(inside)))
         vectors = sorted((folder / "svg").glob("*.pdf"))
-        jobs.append(("documents as SVG", apart(processes.map(pages, vectors, chunksize=4)), len(vectors)))
+        jobs.append(("documents as SVG", apart(processes.map(pages, vectors, chunksize=4), "SVG"), len(vectors)))
+        shown = sorted((folder / "images").glob("*.pdf"))
+        jobs.append(("documents as PNG", apart(processes.map(painted, shown, chunksize=4), "PNG"), len(shown)))
         smileys = sorted((folder / "emoji").glob("*.pdf"))
         jobs.append(("files with 200 emoji each", processes.map(emoji, smileys), len(smileys)))
         written = sorted((folder / "math").glob("*.pdf"))

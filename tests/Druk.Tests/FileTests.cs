@@ -52,6 +52,12 @@ public class FileTests
                 sums.Append(name).Append('-').Append(standard).Append(' ').Append(Convert.ToHexStringLower(SHA256.HashData(document.Print(new() { Standard = standard }).Bytes))).Append('\n');
         foreach (var (name, document) in Samples()) sums.Append(name).Append("-docx ").Append(Convert.ToHexStringLower(SHA256.HashData(Assert.IsType<DocxResult.Done>(document.ToDocx()).Bytes))).Append('\n');
         sums.Append("pages ").Append(Convert.ToHexStringLower(SHA256.HashData(PagesTests.Stamped()))).Append('\n');
+        foreach (var (name, document) in Samples())
+        {
+            // Letters of several sizes, large ones too, and all that is mixed and turned.
+            var pages = new[] { 300, 1000 }.SelectMany(width => Assert.IsType<ImageResult.Done>(document.ToImages(new() { Width = width, Pages = ..6 })).Pages).SelectMany(page => page.Png).ToArray();
+            sums.Append(name).Append("-png ").Append(Convert.ToHexStringLower(SHA256.HashData(pages))).Append('\n');
+        }
         if (Environment.GetEnvironmentVariable("DRUK_GOLDEN") is { Length: > 0 } path) File.WriteAllText(path, sums.ToString());
         else Assert.Equal(Encoding.UTF8.GetString(PictureTests.File("golden.txt")).ReplaceLineEndings("\n"), sums.ToString());
     }

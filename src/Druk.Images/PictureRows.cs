@@ -126,6 +126,8 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
         }
         else rows = new PackedRows(data, width, height, effort);
 
+        var profile = ColourProfile.Read(data.Profile, data.Palette is null ? data.Channels : 3);
+
         // So many pixels next to one another become one, which is what is seen from far away.
         double across = width / (double)shrink, down = height / (double)shrink;
         int byAcross = Fewer(across / wide), byDown = Fewer(down / high);
@@ -136,8 +138,7 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
         if (byAcross == 1 && byDown == 1)
             for (var y = 0; y < lines; y++)
             {
-                rows.Next(row);
-                Darken(row);
+                Next();
                 row.CopyTo(pixels.AsSpan(y * columns));
             }
         else
@@ -149,8 +150,7 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
                 var taken = Math.Min(byDown, rows.Height - y * byDown);
                 for (var i = 0; i < taken; i++)
                 {
-                    rows.Next(row);
-                    Darken(row);
+                    Next();
                     Gather(row, sums, byAcross);
                 }
                 for (var x = 0; x < columns; x++)
@@ -164,9 +164,11 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
 
         static int Fewer(double times) => times < 2 ? 1 : (int)Math.Min(times, 2000);
 
-        static void Darken(Span<uint> row)
+        void Next()
         {
-            foreach (ref var pixel in row) if (pixel >> 24 != 255) pixel = Ink.Times(pixel | 0xFF000000, pixel >> 24);
+            rows.Next(row);
+            profile?.Change(row);
+            foreach (ref var pixel in row.AsSpan()) if (pixel >> 24 != 255) pixel = Ink.Times(pixel | 0xFF000000, pixel >> 24);
         }
     }
 
