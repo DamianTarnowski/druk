@@ -313,6 +313,9 @@ public sealed class Font
     /// <param name="taken">Kept from pair to pair along the text, and 0 where it starts anew.</param>
     internal (int Left, int Right) Kern(Script script, ushort left, ushort right, ref ulong taken) => _kerning.Between(script, left, right, ref taken);
 
+    /// <summary>A table that only a few fonts have. An empty one when this is not among them.</summary>
+    internal FontTable Extra(string tag) => _tables.GetValueOrDefault(tag);
+
     private FontTable Table(string tag) =>
         _tables.TryGetValue(tag, out var table) && table.Exists ? table : throw new DamagedFontException($"The font has no '{tag.TrimEnd()}' table.");
 

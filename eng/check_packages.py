@@ -21,13 +21,14 @@ WANTED = {
     "Druk.Pages": COMMON | {f"lib/{net}/Druk.Pages.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Preview": COMMON | {f"lib/{net}/Druk.Preview.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Markdown": COMMON | {f"lib/{net}/Druk.Markdown.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk.Math": COMMON | {"OFL.txt"} | {f"lib/{net}/Druk.Math.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Charts": COMMON | {f"lib/{net}/Druk.Charts.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Tool": COMMON | {"UNICODE-LICENSE.txt", "OFL.txt", "OFL-emoji.txt", "LICENSES.txt", ".mcp/server.json"} | {f"tools/net10.0/any/{file}" for file in ("DotnetToolSettings.xml", "Druk.Tool.dll", "Druk.Tool.pdb", "Druk.Tool.deps.json", "Druk.Tool.runtimeconfig.json")}
                  | {f"tools/net10.0/any/{part}.{kind}" for part in ("Druk", "Druk.Charts", "Druk.Docx", "Druk.Fonts.Emoji", "Druk.Fonts.Liberation", "Druk.Hyphenation", "Druk.Markdown", "Druk.Pages") for kind in ("dll", "pdb", "xml")},
 }
-EXACTLY = {"Druk.Docx", "Druk.Pages", "Druk.Preview", "Druk.Signing"}  # they use parts of Druk that are not public, so no other version will do
+EXACTLY = {"Druk.Docx", "Druk.Math", "Druk.Pages", "Druk.Preview", "Druk.Signing"}  # they use parts of Druk that are not public, so no other version will do
 SAME = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "UNICODE-LICENSE.txt": "src/Druk/UNICODE-LICENSE.txt", "OFL.txt": "src/Druk.Fonts.Liberation/Fonts/OFL.txt",
-        "OFL-emoji.txt": "src/Druk.Fonts.Emoji/Fonts/OFL.txt", "LICENSES.txt": "src/Druk.Hyphenation/Patterns/LICENSES.txt"}
+        "OFL-emoji.txt": "src/Druk.Fonts.Emoji/Fonts/OFL.txt", "OFL-math.txt": "src/Druk.Math/Fonts/OFL.txt", "LICENSES.txt": "src/Druk.Hyphenation/Patterns/LICENSES.txt"}
 
 
 def lines(data):
@@ -43,7 +44,7 @@ def check(folder, name):
         files = {file for file in package.namelist() if not file.endswith((".nuspec", ".rels", ".psmdcp", "[Content_Types].xml"))}
         if files != WANTED[name]:
             problems.append(f"missing {sorted(WANTED[name] - files)}, not expected {sorted(files - WANTED[name])}")
-        same = SAME | ({"OFL.txt": SAME["OFL-emoji.txt"]} if name == "Druk.Fonts.Emoji" else {})
+        same = SAME | ({"OFL.txt": SAME[{"Druk.Fonts.Emoji": "OFL-emoji.txt", "Druk.Math": "OFL-math.txt"}[name]]} if name in ("Druk.Fonts.Emoji", "Druk.Math") else {})
         problems += [f"{file} is not the one in the repository" for file in files & same.keys() if lines(package.read(file)) != lines((ROOT / same[file]).read_bytes())]
         about = package.read(f"{name}.nuspec").decode("utf-8-sig")
         version = re.search(r"<version>(.*?)</version>", about)[1]

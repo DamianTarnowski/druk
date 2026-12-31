@@ -148,6 +148,24 @@ public abstract record Shape
         public double? MaxWidth { get; init; }
     }
 
+    /// <summary>
+    /// Glyphs of a font that somebody has chosen and placed already, as a formula does with its letters and with signs that no character stands for, such as a large
+    /// root. In a file they are text all the same: every glyph says which characters it means. Whoever makes them sees to it that they do not leave the canvas.
+    /// </summary>
+    /// <param name="Font">The font.</param>
+    /// <param name="Size">Its size.</param>
+    /// <param name="Colour">The colour.</param>
+    /// <param name="X">Where the first one stands.</param>
+    /// <param name="Y">The line they stand on.</param>
+    /// <param name="Glyphs">The glyphs, one after another.</param>
+    internal sealed record Signs(Font Font, double Size, Colour Colour, double X, double Y, Fixed<Sign> Glyphs) : Shape;
+
+    /// <summary>One of <see cref="Signs"/>.</summary>
+    /// <param name="Glyph">Its number in the font.</param>
+    /// <param name="Means">The characters it stands for, at least one.</param>
+    /// <param name="Advance">How far from it the next one stands.</param>
+    internal readonly record struct Sign(ushort Glyph, string Means, double Advance);
+
     /// <summary>Shapes that are moved, turned, cut or seen through together.</summary>
     public sealed record Group : Shape
     {

@@ -19,6 +19,8 @@
                 It draws the pages that Druk made as SVG as well, which have to look like PDFium's drawing of the PDF
     Skia        draws every emoji of Unicode by way of blackrenderer, HarfBuzz says that each is one glyph, and PDFium draws and reads what Druk made of them;
                 DRUK_EMOJI says where emoji-test.txt from https://www.unicode.org/Public/emoji/ is
+    ziamath     sets simple formulas with the same font, and signs stand as high and are as large; PDFium finds every letter of a formula at its place; HarfBuzz reads the
+                same from the table MATH
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
@@ -28,7 +30,7 @@
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
 Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx cmarkgfm
-pyhanko blackrenderer skia-python.
+pyhanko blackrenderer skia-python ziamath latex2mathml.
 The jars of DSS 6.5 come from Maven Central: eu.europa.ec.joinup.sd-dss: dss-pades-pdfbox, dss-validation, dss-utils-apache-commons, dss-crl-parser-x509crl,
 dss-policy-jaxb and dss-cms-object, and what they need. Java has to be a JDK.
 """
@@ -448,7 +450,7 @@ def sketches(job):
         # A picture has whole pixels, and Word pulls both to the same size. By itself resvg would keep the shape.
         pulled = re.sub(r'^(<svg [^>]*?)width="[^"]*" height="[^"]*"', rf'\1width="{wide}" height="{high}" preserveAspectRatio="none"', svg)
         compared = {"the pixels and the SVG": (found, drawn(svg_string=pulled))}
-        if name and name not in known and (source / name).is_file():
+        if name and len(name) < 200 and name not in known and (source / name).is_file():  # a formula is described by its source, which may be too long for a name
             # Larger, as with PDF files above, so that edges count for less.
             compared["the SVG and the file"] = (drawn(svg_string=svg, width=2 * wide, height=2 * high), drawn(svg_path=str(source / name), width=2 * wide, height=2 * high))
         for who, (one, other) in compared.items():
@@ -456,7 +458,8 @@ def sketches(job):
                 problems.append(f"in Word: {file.stem}: {name}: {who}: {one.shape} and {other.shape}")
                 continue
             part, most = difference(one, other)
-            if part > (0.0005 if one is not found else 0.001) and name not in quirks:
+            # In a formula two squares are already much of the picture, so there it also counts how far off they are.
+            if part > (0.0005 if one is not found else 0.001) and (most > 20 or part > 0.01) and name not in quirks:
                 problems.append(f"in Word: {file.stem}: {name}: {who} differ in {part:.2%}, at most by {most:.0f}")
     return problems
 
@@ -596,6 +599,116 @@ def emoji(file):
     return problems
 
 
+def formulas(file):
+    """A file with one formula on a page: PDFium finds every letter where Druk put it, and ziamath, with the same font, puts signs at the same height and in the same size."""
+    import ctypes
+    from unicodedata import combining, normalize
+    from xml.etree import ElementTree
+
+    import pypdfium2
+    import ziamath
+    from ziamath import drawable
+
+    font = Path(__file__).resolve().parent.parent / "src" / "Druk.Math" / "Fonts" / "DrukMath.otf"
+    # Where the two differ, Druk does what the font or The TeXbook says and ziamath does not.
+    excused = {
+        r"\sqrt{x}": "what a root is too high is shared between above and below", r"\sqrt[3]{x}": "the same, and a degree is as small as a script of a script",
+        r"\sqrt{\frac{a}{b}}": "RadicalDisplayStyleVerticalGap asks for a larger root", r"\sum_{i=1}^{n} i": "UpperLimitBaselineRiseMin; beside the sign in text", r"\lim_{x\to 0} x": "LowerLimitBaselineDropMin",
+        r"\int_0^1 x": "SuperscriptBaselineDropMax, and beside the sign in text", r"\int_a^b f(x)\,dx": "the same", r"\left(\frac{a}{b}\right)": "brackets may be a little lower than what they hold",
+        r"\left[\frac{\frac{a}{b}}{c}\right]": "the same", r"\hat{x}": "a combining accent instead of a sign of its own", r"\bar{A}": "the same", r"\vec{F}": "the same", r"\hat{i}": "the same",
+        r"\binom{n}{k}": "StackTopDisplayStyleShiftUp", r"\begin{matrix}a&b\\c&d\end{matrix}": "nothing says how far apart rows are", r"x^{\frac{a}{b}}": "SuperscriptBottomMin counts from the bottom of the whole script",
+        r"(x+y)^n": "a script of a bracket that is one letter stands as with any letter",
+    }
+    small = {r"\frac{a}{b}", r"\frac{x+1}{y_1}", r"\frac12"}  # ziamath sets parts of a fraction in text as large as the text
+
+    seen = []
+
+    def glyph(self, x, y, svg):
+        if not self.phantom and self.char.strip():
+            seen.append((normalize("NFKC", self.char), -y, self.size))
+        return x + self.funit_to_points(self.glyph.advance()), y
+
+    def line(self, x, y, svg):
+        return x + self.length, y
+
+    drawable.Glyph.draw, drawable.HLine.draw = glyph, line
+    problems, compared = [], 0
+    for page, one in zip(pypdfium2.PdfDocument(str(file)), json.loads(file.with_suffix(".json").read_text("utf-8")), strict=True):
+        source = one["Source"]
+        signs = [sign for sign in one["Signs"] if sign[1]]
+        words = page.get_textpage()
+        x, y = ctypes.c_double(), ctypes.c_double()
+        places = []
+        for i in range(words.count_chars()):
+            letter = pypdfium2.raw.FPDFText_GetUnicode(words, i)
+            if 0xDC00 <= letter < 0xE000 and places:  # PDFium counts the letters of formulas as two
+                places[-1] = ((places[-1][0] + chr(letter)).encode("utf-16", "surrogatepass").decode("utf-16", "replace"), *places[-1][1:])
+            elif letter > 32 and not pypdfium2.raw.FPDFText_IsGenerated(words, i):
+                pypdfium2.raw.FPDFText_GetCharOrigin(words, i, ctypes.byref(x), ctypes.byref(y))
+                places.append((chr(letter), x.value, y.value))
+        wanted = [(means, across, up) for means, _, across, up, *_ in signs if means.strip()]
+        # An accent stands over its letter, and PDFium may read it one letter later.
+        wanted, places = (sorted(every, key=lambda one: combining(one[0]) > 0) for every in (wanted, places))
+        if [place[0] for place in places] != [sign[0] for sign in wanted]:
+            problems.append(f"formula: {source}: PDFium reads {''.join(place[0] for place in places)!r}, not {''.join(sign[0] for sign in wanted)!r}")
+        elif places:
+            aside, over = places[0][1] - wanted[0][1], places[0][2] - wanted[0][2]
+            if most := max(max(abs(place[1] - sign[1] - aside), abs(place[2] - sign[2] - over)) for place, sign in zip(places, wanted)):
+                if most > 0.06:
+                    problems.append(f"formula: {source}: a letter is {most:.2f} points away from its place in a formula of 100")
+        if source in excused or one["InText"] and source in small or file.stem[0] != "0":
+            continue
+        seen.clear()
+        ziamath.Math.fromlatex(source, size=100, font=str(font), inline=one["InText"]).node.draw(0, 0, ElementTree.Element("svg"))
+        left = list(seen)
+        compared += 1
+        for means, _, _, up, size, _ in signs:
+            means = normalize("NFKC", means)
+            other = next((sign for sign in left if sign[0] == means), None)
+            if other is None:
+                problems.append(f"formula: {source}: ziamath has no {means!r}")
+                continue
+            left.remove(other)
+            if abs(other[1] - up) > 2.5 or abs(other[2] - size) > 0.1 and not (abs(size - 55) < 0.1 and abs(other[2] - 49) < 0.1):  # it makes a script of a script 0.7 of 0.7, and the font says 0.55
+                problems.append(f"formula: {source}: {means!r} at {up:.1f} of size {size:.0f}, for ziamath at {other[1]:.1f} of size {other[2]:.0f}")
+        if left:
+            problems.append(f"formula: {source}: ziamath has {''.join(sign[0] for sign in left)!r} as well")
+    if file.stem[0] == "0" and compared < 20:
+        problems.append(f"formula: only {compared} compared with ziamath")
+    return problems
+
+
+def measures(file):
+    """All that Druk has read from the table MATH, against what HarfBuzz reads there."""
+    import uharfbuzz as hb
+
+    path = Path(__file__).resolve().parent.parent / "src" / "Druk.Math" / "Fonts" / "DrukMath.otf"
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(str(path))))
+    ours, problems = json.loads(file.read_text("utf-8")), []
+
+    def same(what, one, other):
+        if one != other:
+            problems.append(f"table MATH: {what}: {one}, for HarfBuzz {other}")
+
+    every = [hb.ot_math_get_constant(font, one) for one in hb.OTMathConstant]
+    same("constants", ours["Constants"], every[4:-1])
+    same("scales", [round(100 * ours[one]) for one in ("ScriptScale", "SmallestScale", "DegreeRise")], [every[0], every[1], every[-1]])
+    same("the least height of a sum", ours["LeastOperator"], every[3])
+    same("overlap", ours["LeastOverlap"], hb.ot_math_get_min_connector_overlap(font, "ttb"))
+    corners = (hb.OTMathKern.TOP_RIGHT, hb.OTMathKern.TOP_LEFT, hb.OTMathKern.BOTTOM_RIGHT, hb.OTMathKern.BOTTOM_LEFT)
+    for number, glyph in enumerate(ours["Glyphs"]):
+        same(f"slant of {number}", glyph["Slant"] or 0, hb.ot_math_get_glyph_italics_correction(font, number))
+        if glyph["Hook"] is not None:  # HarfBuzz answers with half the width where the font says nothing
+            same(f"hook of {number}", glyph["Hook"], hb.ot_math_get_glyph_top_accent_attachment(font, number))
+        for way, sizes, parts in (("ttb", "Up", "PartsUp"), ("ltr", "Across", "PartsAcross")):
+            same(f"sizes of {number}", glyph[sizes], [[one.glyph, one.advance] for one in hb.ot_math_get_glyph_variants(font, number, way)])
+            found = hb.ot_math_get_glyph_assembly(font, number, way)
+            same(f"parts of {number}", glyph[parts], [[one.glyph, one.start_connector_length, one.end_connector_length, one.full_advance, int(one.flags) & 1] for one in found[0]])
+        for corner, kerns in zip(corners, glyph["Kerns"]):
+            same(f"kerning of {number}", kerns, [hb.ot_math_get_glyph_kerning(font, number, corner, height * 70) for height in range(-6, 14)])
+    return problems
+
+
 def pages(file):
     """Pages as SVG, drawn by resvg, against the PDF of the same document drawn by PDFium. Then what else is wrong with them, and how much the worst one differs."""
     import io
@@ -690,7 +803,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "signed", "signed/locked"):
+    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "svg", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -942,6 +1055,11 @@ def main():
         jobs.append(("documents as SVG", apart(processes.map(pages, vectors, chunksize=4)), len(vectors)))
         smileys = sorted((folder / "emoji").glob("*.pdf"))
         jobs.append(("files with 200 emoji each", processes.map(emoji, smileys), len(smileys)))
+        written = sorted((folder / "math").glob("*.pdf"))
+        if not partial or find_spec("ziamath"):
+            jobs.append(("files with formulas", processes.map(formulas, written), len(written)))
+        tables = sorted((folder / "math").glob("table.json"))
+        jobs.append(("table for formulas", processes.map(measures, tables), len(tables)))
         profiles = list((folder / "samples").glob("srgb.icc"))
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
         closed = sorted((folder / "locked").glob("*.pdf"))

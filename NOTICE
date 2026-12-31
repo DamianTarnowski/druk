@@ -36,6 +36,19 @@ It is licensed under the SIL Open Font License, Version 1.1, which is in
 src/Druk.Fonts.Emoji/Fonts/OFL.txt and in the package as OFL.txt. In the package
 Druk.Tool the file is called OFL-emoji.txt.
 
+STIX Two Math
+-------------
+src/Druk.Math contains the font Druk Math, which is STIX Two Math 2.13 b171 without
+hints and without the characters and shapes that formulas do not need.
+eng/make_math.py makes it.
+
+Copyright 2001-2021 The STIX Fonts Project Authors
+(https://github.com/stipub/stixfonts), with Reserved Font Name "TM Math".
+STIX is a trademark of The Institute of Electrical and Electronics Engineers, Inc.
+
+It is licensed under the SIL Open Font License, Version 1.1, which is in
+src/Druk.Math/Fonts/OFL.txt and in the package as OFL.txt.
+
 Hyphenation patterns
 --------------------
 src/Druk.Hyphenation/Patterns contains patterns made from files of the hyph-utf8

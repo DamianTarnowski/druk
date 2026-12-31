@@ -408,7 +408,7 @@ public class JudgeFiles
             File.WriteAllBytes(file + ".docx", DocxTests.Word(Document([.. part.Select(page => (Block)(page.Drawing with { Description = page.Name }))]) with { Page = large }).Bytes);
         }
         // And what has letters in it, whose outlines are read from the fonts. These have nothing but themselves to be compared with.
-        foreach (var (name, document) in FileTests.Samples().Where(sample => sample.Name is "graphics" or "charts")) File.WriteAllBytes(Path.Combine(folder, name + ".docx"), DocxTests.Word(document).Bytes);
+        foreach (var (name, document) in FileTests.Samples().Where(sample => sample.Name is "graphics" or "charts" or "formulas")) File.WriteAllBytes(Path.Combine(folder, name + ".docx"), DocxTests.Word(document).Bytes);
         File.WriteAllText(Path.Combine(folder, "said.txt"), said.ToString());
         Done(folder);
 
@@ -510,6 +510,56 @@ public class JudgeFiles
             File.WriteAllLines(Path.Combine(folder, $"{number:00}-{standard}.txt"), part.Select(sign => sign.Line));
         }
         Done(folder);
+    }
+
+    /// <summary>Formulas, one on a page, beside each file what stands where on its pages, and all that Druk has read from the table MATH of the font.</summary>
+    [Fact]
+    public void Formulas()
+    {
+        var folder = In("math");
+        string[] simple = ["a+b", "a=b", "x^2", "x_i", "x_i^2", "V_0^2", "f^2", "A^2", @"\sin x", @"\frac{a}{b}", @"\frac{x+1}{y_1}", @"\frac12", @"\sqrt{x}", @"\sqrt{\frac{a}{b}}", @"\sqrt[3]{x}", @"\sum_{i=1}^{n} i", @"\int_0^1 x", @"\int_a^b f(x)\,dx", @"\lim_{x\to 0} x",
+            @"\left(\frac{a}{b}\right)", @"\left[\frac{\frac{a}{b}}{c}\right]", @"\hat{x}", @"\bar{A}", @"\vec{F}", @"\hat{i}", @"\overline{ab}", @"\binom{n}{k}", @"\begin{matrix}a&b\\c&d\end{matrix}", @"e^{x^2}", @"x^{\frac{a}{b}}", @"a_{b_c}", @"(x+y)^n"];
+        foreach (var (number, part) in simple.Select(source => (Source: source, InText: false)).Concat(simple.Select(source => (Source: source, InText: true))).Concat(Druk.Samples.Formulas.All.Select(one => (one.Source, InText: false))).Chunk(60).Index())
+        {
+            var formulas = part.Select(one => Formula.Read(one.Source, new() { Size = 100, InText = one.InText })).ToArray();
+            var standard = number % 2 == 0 ? PdfStandard.PdfA2a : PdfStandard.PdfA2u;
+            var document = Document([.. formulas.SelectMany((one, i) => i == 0 ? (Block[])[one.Drawing] : [new PageBreak(), one.Drawing])]) with { Page = new() { Width = 5000, Height = 2500, Margins = 10 }, Title = "Formulas", Language = "en" };
+            File.WriteAllBytes(Path.Combine(folder, $"{number}-{standard}.pdf"), document.Print(new() { Standard = standard }).Bytes);
+            File.WriteAllText(Path.Combine(folder, $"{number}-{standard}.json"), JsonSerializer.Serialize(part.Zip(formulas, (one, formula) => new { one.Source, one.InText, formula.Width, formula.Height, formula.Depth, Signs = Signs(formula) })));
+        }
+        var table = new Druk.Formulas.MathTable(Formula.DefaultFont);
+        var glyphs = Enumerable.Range(0, Formula.DefaultFont.GlyphCount).Select(i => (ushort)i);
+        File.WriteAllText(Path.Combine(folder, "table.json"), JsonSerializer.Serialize(new
+        {
+            Constants = Enum.GetValues<Druk.Formulas.Constant>().Select(one => table[one]), table.LeastOverlap, table.LeastOperator, table.ScriptScale, table.SmallestScale, table.DegreeRise,
+            Glyphs = glyphs.Select(glyph => new
+            {
+                Slant = table.Slant(glyph), Hook = table.Hook(glyph), Up = table.Sizes(glyph, false).Select(one => new[] { one.Glyph, one.Length }), Across = table.Sizes(glyph, true).Select(one => new[] { one.Glyph, one.Length }),
+                PartsUp = Parts(glyph, false), PartsAcross = Parts(glyph, true), Kerns = Enumerable.Range(0, 4).Select(corner => Enumerable.Range(-6, 20).Select(height => table.Kern(glyph, (Druk.Formulas.Corner)corner, height * 70))),
+            }),
+        }));
+        Done(folder);
+
+        IEnumerable<int[]> Parts(ushort glyph, bool across) => table.Parts(glyph, across).Select(part => new[] { part.Glyph, part.Start, part.End, part.Length, part.Repeats ? 1 : 0 });
+
+        // Places are counted from where the line of the letters starts, up.
+        static List<object[]> Signs(Formula formula)
+        {
+            var all = new List<object[]>();
+            foreach (var shape in formula.Drawing.Shapes)
+            {
+                if (shape is Shape.Rectangle rule) all.Add(["", 0, rule.X, formula.Height - formula.Depth - rule.Y, rule.Width, rule.Height]);
+                if (shape is Shape.Path path) all.Add(["pieces", 0, path.Steps.Where(step => step.Kind != StepKind.Close).Min(step => step.End.X), 0, 0, 0]);
+                if (shape is not Shape.Signs signs) continue;
+                var x = signs.X;
+                foreach (var (glyph, means, advance) in signs.Glyphs)
+                {
+                    all.Add([means, glyph, x, formula.Height - formula.Depth - signs.Y, signs.Size, 0]);
+                    x += advance;
+                }
+            }
+            return all;
+        }
     }
 
     /// <summary>PDF files and beside each its pages as SVG, which have to look the same: samples, documents of anything in anything, the letters of every font and every drawing.</summary>
