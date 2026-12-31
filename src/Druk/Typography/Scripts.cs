@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Druk.Typography;
 
 /// <summary>Scripts that Druk cannot set. Their letters would be there, but in the wrong order or shape, and nobody would be told.</summary>
@@ -23,7 +25,10 @@ internal static class Scripts
     {
         if (character < 0x0590) return false;
         var blocks = Blocks;
-        for (var i = 0; i < blocks.Length && character >= blocks[i]; i += 2) if (character <= blocks[i + 1]) return true;
+        for (var i = 0; i < blocks.Length && character >= blocks[i]; i += 2) if (character <= blocks[i + 1]) return !IsSign(character);
         return false;
     }
+
+    /// <summary>Digits and signs of money, such as ฿, that run from left to right and keep their shape.</summary>
+    private static bool IsSign(int character) => character is >= 0x0900 and < 0x2000 && CharUnicodeInfo.GetUnicodeCategory(character) is UnicodeCategory.CurrencySymbol or UnicodeCategory.DecimalDigitNumber;
 }

@@ -24,5 +24,5 @@ It understands [CommonMark](https://spec.commonmark.org/0.31.2/) and from GitHub
 - `Markdown.Read(text, look, out var losses)` tells in sentences with line numbers which links, pictures and cells of tables are not in the document. A model can use them to mend its answer.
 - Notes, `[^name]`, stand at the foot of the page they are referred to from. `<!-- pagebreak -->` begins a new page.
 - `MarkdownLook.Fenced` turns blocks of code with a language of your choice into something else, such as a chart or a QR code.
-- HTML is not understood: its tags are printed as they stand, but for `<br>` and comments.
-- Models like to write emoji. A document with a character that no font has is refused, unless you set `PdfOptions.Replacement` or give a font for them in `Document.Fallback`.
+- HTML is not understood: its tags are printed as they stand, but for `<br>`, `<sup>`, `<sub>` and comments.
+- Models like to write emoji. `Fallback = [Noto.Emoji]` in the document, from [Druk.Fonts.Emoji](https://www.nuget.org/packages/Druk.Fonts.Emoji), prints them in colours. A document with a character that no font has is refused, unless `PdfOptions.Replacement` says what to print instead.

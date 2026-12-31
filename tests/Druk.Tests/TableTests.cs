@@ -95,7 +95,7 @@ public class TableTests
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Document(new Table(100) { Padding = None, RowLine = new(1, Colour.Black), Rows = [.. Enumerable.Repeat(new TableRow("") { LineAbove = new(1, Colour.Black) }, 60_000)] }).Print();
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience(10), clock.Elapsed.ToString());
     }
 
     [Theory]
@@ -164,7 +164,7 @@ public class TableTests
         for (var i = 0; i < 40; i++) cell = i % 2 == 0 ? new Table(50) { Padding = None, Rows = [new(cell)] } : new Row(new RowItem(cell, 50));
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.Equal(["A", "B"], Pages(1, cell));
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience(5), clock.Elapsed.ToString());
     }
 
     [Fact]

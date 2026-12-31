@@ -384,7 +384,7 @@ public class SigningTests
         }
         Assert.True(answers[SigningRejection.WrongSignature] > 1000, string.Join(", ", answers)); // many are not hurt where it matters
         Assert.True(answers[SigningRejection.DamagedFile] > 1000, string.Join(", ", answers));
-        Assert.True(clock.Elapsed < TimeSpan.FromMinutes(2), $"{clock.Elapsed}");
+        Assert.True(clock.Elapsed < Patience(120), $"{clock.Elapsed}");
     }
 
     /// <summary>Small files that say they are large ones.</summary>

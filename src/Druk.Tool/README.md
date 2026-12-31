@@ -11,7 +11,7 @@ druk join all.pdf letter.pdf scan.pdf:2-5,8 --stamp paid.pdf
 druk info scan.pdf
 ```
 
-`druk help` lists the settings: paper, typeface, colour, contents, numbered headings, header and footer, letterhead, watermark, PDF/A for archives.
+`druk help` lists the settings: paper, typeface (also your own font file, variable ones included), colour, contents, numbered headings, header and footer, letterhead, watermark, PDF/A for archives. A file that is there already is replaced only with `--replace`.
 
 ## For language models
 
@@ -25,14 +25,15 @@ With the .NET 10 SDK nothing has to be installed first. Give your client this co
 }
 ```
 
-There are three tools: `make_document`, `join_pdf` and `describe_pdf`. The model reads and writes only files in that folder, replaces one only when it says so, and hears in plain sentences what could not be printed as it wrote it, so it can mend that.
+There are four tools: `make_document`, `join_pdf`, `describe_pdf` and `list_files`. The model reads and writes only files in that folder, replaces one only when it says so, and hears in plain sentences what could not be printed as it wrote it, so it can mend that.
 
 ## What the text may have
 
-Markdown as on GitHub: headings, lists, things to do, tables, code, quotes, links and pictures (PNG, JPEG and SVG files beside the text). Besides:
+Markdown as on GitHub: headings, lists, things to do, tables, code, quotes, links, emoji and pictures (PNG, JPEG and SVG files beside the text). Besides:
 
 - Notes at the foot of the page: `[^name]` in the text and `[^name]: what it says` below.
 - `<!-- pagebreak -->` begins a new page.
+- `H<sub>2</sub>O` and `m<sup>2</sup>`.
 - A block of code with the language `qr` or `barcode` prints its text as a code to scan.
 - A block of code with the language `chart` is a chart:
 

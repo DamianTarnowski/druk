@@ -193,7 +193,7 @@ public class MarkdownTests
         {
             var clock = Stopwatch.StartNew();
             Markdown.Read(text);
-            if (clock.ElapsedMilliseconds > 5000) slow.Add($"{text[..20]}: {clock.ElapsedMilliseconds} ms");
+            if (clock.Elapsed > Patience(5)) slow.Add($"{text[..20]}: {clock.ElapsedMilliseconds} ms");
         }
         Assert.True(slow.Count == 0, string.Join('\n', slow));
 

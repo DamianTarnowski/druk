@@ -37,7 +37,7 @@ var invoice = new Document
 if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf) File.WriteAllBytes("invoice.pdf", pdf.Bytes);
 ```
 
-![An invoice, a letter and a page of a report](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/samples.png)
+![An invoice, a letter, a statement, two pages of a handbook and a page of charts](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/samples.png)
 
 - **A document is plain data**: a tree of immutable records. Two that say the same are equal, so you can build, compare and test them like any other value.
 - **The same document gives the same bytes** on Windows, Linux and macOS, x64 and ARM. Nothing comes from a clock, a random number or the fonts of the system.
@@ -47,14 +47,35 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 
 | | |
 |---|---|
-| Layout | columns, rows, frames, lists, page headers and footers, watermarks; a table of contents and "see page 12" with numbers that are always true; the first of several variants that fits |
-| Tables | merged cells, a header on every page and at its bottom the sum of the page and what is carried forward, numbers lined up at the decimal mark, totals that never stand alone on a new page |
-| Text | TrueType and OpenType fonts (`.ttf`, `.otf`) cut down to what is used, kerning, fallback fonts, justified text with line breaks chosen for the whole paragraph, words divided in 12 languages, no single lines left at the end or top of a page |
+| Layout | rows, frames, lists, text in several columns, watermarks; the first of several variants that fits |
+| Tables | merged cells, a header on every page and at its bottom the sum of the page and what is carried forward, headings of groups that come back on the next page, numbers lined up at the decimal mark, totals that never stand alone on a new page |
+| Books and reports | numbered headings, a table of contents, "see page 12" and "see section 2.3" that are always true, notes at the foot of the page, the title of the section in the header, page numbers in Roman numerals or from any number, other headers and margins on left and right pages |
+| Text | TrueType, OpenType and variable fonts (`.ttf`, `.otf`) cut down to what is used, kerning, ligatures, small capitals and old-style figures, fallback fonts, emoji in colours, justified text with line breaks chosen for the whole paragraph, words divided in 12 languages, no single lines left at the end or top of a page |
 | Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, a day with its month and references such as *art. 15* stay in one piece |
-| Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels; QR codes as shapes |
+| Pictures | JPEG goes in without a loss, PNG with transparency, raw pixels |
+| Drawings | shapes, gradients and words; logos and icons from SVG files, also in a line of text; QR codes, Code 128, GS1-128, EAN-13 and EAN-8 |
 | File | PDF 1.7, PDF/A-2 and 3 (a, b and u), attached files, electronic invoices as Factur-X (ZUGFeRD 2), bookmarks, links, metadata, a password (AES-256) |
 | For everybody | PDF/UA-1: with one option the file says what is a heading, a table or a picture, so that it can be read aloud |
-| Word | with `Druk.Docx` the same document as a `.docx` to go on editing: styles, numbering, tables, headers and footers of Word |
+
+## Packages
+
+| | |
+|---|---|
+| `Druk` | everything above, with nothing underneath |
+| [`Druk.Charts`](https://www.nuget.org/packages/Druk.Charts) | bars, lines, shares of a whole and small lines in tables, drawn as shapes |
+| [`Druk.Markdown`](https://www.nuget.org/packages/Druk.Markdown) | Markdown, such as the answer of a language model, as blocks of a document |
+| [`Druk.Docx`](https://www.nuget.org/packages/Druk.Docx) | the same document as a Word file to go on editing: styles, numbering, notes, tables, headers and footers of Word |
+| [`Druk.Signing`](https://www.nuget.org/packages/Druk.Signing) | electronic signatures, PAdES B-B and B-T. PDF/A and PDF/UA stay valid |
+| [`Druk.Pages`](https://www.nuget.org/packages/Druk.Pages) | whole pages of PDF files that already exist: joining, splitting, stamps, letterheads |
+| [`Druk.Preview`](https://www.nuget.org/packages/Druk.Preview) | pages as SVG for browsers and thumbnails, and a live preview while you write a template |
+| [`Druk.Tool`](https://www.nuget.org/packages/Druk.Tool) | a command that makes PDF and Word files from Markdown, and an MCP server that does it for language models |
+| `Druk.Fonts.Liberation`, `Druk.Fonts.Emoji`, `Druk.Hyphenation` | fonts as wide as Arial, Times New Roman and Courier New; emoji; where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian |
+
+All of them are plain C# and depend on nothing but `Druk`. The libraries work with trimming and NativeAOT.
+
+Coming from another library? [From QuestPDF](https://github.com/DamianTarnowski/druk/blob/main/docs/from-questpdf.md) and [from MigraDoc](https://github.com/DamianTarnowski/druk/blob/main/docs/from-migradoc.md) show how the same things are written here, and what is missing.
+
+## Examples
 
 An invoice that carries its own data for the program of the buyer:
 
@@ -76,7 +97,14 @@ new Table(Width.Share(), new(Width.Auto) { LineUpAt = '.' })
 }
 ```
 
-It does not turn HTML into PDF or make forms. Scripts whose letters join or change places, such as Arabic and Devanagari, are not supported, nor are font collections (`.ttc`) and variable fonts with PostScript outlines.
+Icons, formulas and small charts stand in a line like letters, and a chapter can begin its own numbers:
+
+```csharp
+new PageBreak(new() { Numbers = NumberStyle.LowerRoman, FirstNumber = 1, Footer = new Paragraph(new PageNumber()) { Align = Align.Centre } }),
+new Paragraph(new InlineDrawing(tick with { Height = 9 }, 1), " The brakes work", new Footnote("Tested on 4 May 2026.")),
+```
+
+It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Font collections (`.ttc`) and variable fonts with PostScript outlines do not work.
 
 ## A document that can be tested
 
@@ -94,7 +122,7 @@ Assert.Equal(expected, Convert.ToHexString(SHA256.HashData(done.Bytes)));    // 
 
 Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 7 ms. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
 
-`Druk.Fonts.Liberation` is a separate package with the Liberation fonts, which take the same room as Arial, Times New Roman and Courier New. `Druk.Hyphenation` knows where words are divided in Dutch, English, French, German, Italian, Lithuanian, Polish, Portuguese, Slovak, Spanish and Ukrainian. Other fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids putting a part of them into a document.
+Fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids putting a part of them into a document. A variable one gives all its weights: `font.At(("wght", 650))`.
 
 ## Status
 

@@ -62,6 +62,13 @@ public class RefusalTests
         Assert.NotEmpty(Document($"So: {text}").Print(new() { Replacement = new('?') }).Replaced);
     }
 
+    [Theory]
+    [InlineData("฿")] // money of Thailand, Bangladesh and Cambodia, and digits that run from left to right
+    [InlineData("৳")]
+    [InlineData("៛")]
+    [InlineData("๑๒")]
+    public void Signs_and_digits_from_their_blocks_only_need_a_font(string text) => Assert.Equal(PdfRejection.MissingCharacter, (Document($"5 {text}") with { Font = new(OutlineTests.Capitals(false)), Fallback = [new(Fonts.Liberation.Mono.Regular!)] }).Refuse());
+
     [Fact]
     public void Scripts_beside_them_are_not() => Assert.Equal(["Łódź Київ Αθήνα ﬁ ẞ №"], Document("Łódź Київ Αθήνα ﬁ ẞ №").Read().Lines(1));
 
@@ -124,7 +131,7 @@ public class RefusalTests
         for (var i = 0; i < 14; i++) nested = new Table(Width.Auto) { Rows = [new(nested)], Padding = 1 };
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Document(nested).Print();
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience(5), clock.Elapsed.ToString());
     }
 
     [Fact]
@@ -355,6 +362,6 @@ public class RefusalTests
                 for (var i = 0; i < 40; i++) deep = wrap(deep) with { KeepTogether = kept == 1, KeepWithNext = kept == 1 };
                 (Document(deep, "b") with { Page = Small(3) }).Print();
             }
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), clock.Elapsed.ToString());
+        Assert.True(clock.Elapsed < Patience(8), clock.Elapsed.ToString());
     }
 }
