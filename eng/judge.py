@@ -17,9 +17,14 @@
     Pyphen      words divided by the same patterns
     LittleCMS   the colour profile against its own sRGB
     LibreOffice prints the Word files, and the text is the one in Druk's PDF; SOFFICE says where its soffice is
+    pyHanko     signatures: whole, by the right certificate, with the attributes of PAdES, and nothing suspicious added after them; so do pdfsig of Poppler and
+                openssl cms, and none of the three may pass a file with a changed byte
+    EU DSS      the level of every signature, PAdES-BASELINE-B or T; DSS says where its jars are, as a class path
     python-docx finds the headings, tables, sections and properties in the Word files, and Pillow sees the same pictures there
 
-Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx.
+Needs qpdf, verapdf and Poppler on the path (or VERAPDF set), and pip install uharfbuzz fonttools pikepdf pypdfium2 zxing-cpp pyphen resvg-py pillow numpy python-docx pyhanko.
+The jars of DSS 6.5 come from Maven Central: eu.europa.ec.joinup.sd-dss: dss-pades-pdfbox, dss-validation, dss-utils-apache-commons, dss-crl-parser-x509crl,
+dss-policy-jaxb and dss-cms-object, and what they need. Java has to be a JDK.
 """
 import json
 import os
@@ -427,7 +432,7 @@ def profile(file):
 def missing(folder, pictures, fonts):
     """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
     problems = []
-    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx"):
+    for group in ("samples", "attached", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
         there = len(list((folder / group).glob("*.pdf")))
@@ -437,6 +442,8 @@ def missing(folder, pictures, fonts):
         problems.append("missing: MUSTANG is not set, so nobody has read the electronic invoice")
     if not os.environ.get("SOFFICE"):
         problems.append("missing: SOFFICE is not set, so nobody has opened the Word files")
+    if not os.environ.get("DSS"):
+        problems.append("missing: DSS is not set, so nobody has said what level the signatures have")
     if pictures is None:
         problems.append("missing: the folder of pictures was not named")
     else:
@@ -491,6 +498,117 @@ def locked(file):
     return problems
 
 
+def signed(file):
+    """What Poppler, OpenSSL and pyHanko say about the signatures in a file, and that they notice a changed byte."""
+    import io
+    import logging
+    import warnings
+
+    warnings.filterwarnings("ignore", message="DSA is deprecated")  # said by what pyHanko is made of
+    from asn1crypto import core, crl
+    from pyhanko.keys import load_cert_from_pemder
+    from pyhanko.pdf_utils.reader import PdfFileReader
+    from pyhanko.sign.validation import validate_pdf_signature
+    from pyhanko_certvalidator import ValidationContext
+
+    logging.getLogger("pyhanko").setLevel(logging.CRITICAL)  # it is asked for changes below
+    wanted, data = json.loads(file.with_suffix(".json").read_text("utf-8")), file.read_bytes()
+    given = next(one for one in file.parents if (one / "root.pem").exists())
+    key = ["-upw", wanted["password"]] if wanted["password"] else []
+    problems = []
+
+    def poppler(path):
+        said = run("pdfsig", "-nocert", *key, path)[1]
+        return re.split(r"^Signature #\d+:$", said, flags=re.M)[1:]
+
+    found = poppler(file)
+    if len(found) != len(wanted["signatures"]):
+        problems.append(f"{len(found)} signatures for Poppler")
+    for number, (said, one) in enumerate(zip(found, wanted["signatures"]), 1):
+        whole = "Total document signed" if number == len(found) else "Not total document signed"
+        for line in ("Signature is Valid.", "Signature Type: ETSI.CAdES.detached", f"Signature Field Name: Signature{number}", f"full Distinguished Name: {one['signer'].replace(', ', ',')}", f"- {whole}"):
+            if line not in said:
+                problems.append(f"Poppler does not say '{line}' of signature {number}")
+
+    # The bytes at the start are only there to say that the file is not text, so the file stays readable.
+    changed = data[:12] + bytes([data[12] ^ 1]) + data[13:]
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        for number, match in enumerate(re.finditer(rb"/ByteRange \[0 (\d+) (\d+) (\d+) *\] /Contents <([0-9A-F]+)>", data), 1):
+            before, after, rest = map(int, match.groups()[:3])
+            (folder / "cms").write_bytes(core.Any.load(bytes.fromhex(match[4].decode())).dump())
+            for name, content in (("fine", data), ("changed", changed)):
+                (folder / "content").write_bytes(content[:before] + content[after:after + rest])
+                code, said = run("openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", folder / "cms", "-content", folder / "content", "-CAfile", given / "root.pem", "-purpose", "any", "-out", os.devnull)
+                if (code == 0) != (name == "fine"):
+                    problems.append(f"OpenSSL: signature {number}, {name}: {code} {said[-200:]}")
+        if number != len(wanted["signatures"]):
+            problems.append(f"{number} signatures for OpenSSL")
+        (folder / "changed.pdf").write_bytes(changed)
+        if any("Signature is Valid" in said for said in poppler(folder / "changed.pdf")):
+            problems.append("Poppler passes a changed file")
+
+    trust = {"trust_roots": [load_cert_from_pemder(given / "root.pem")], "crls": [crl.CertificateList.load((given / f"{name}.crl").read_bytes()) for name in ("root", "issuer")], "revocation_mode": "require", "allow_fetching": False}
+    for content in (data, changed):
+        reader = PdfFileReader(io.BytesIO(content))
+        if wanted["password"]:
+            reader.decrypt(wanted["password"])
+        every = reader.embedded_signatures
+        if len(every) != len(wanted["signatures"]):
+            problems.append(f"{len(every)} signatures for pyHanko")
+        for number, (ours, one) in enumerate(zip(every, wanted["signatures"]), 1):
+            status = validate_pdf_signature(ours, ValidationContext(**trust), ValidationContext(**trust))
+            if content is changed:
+                if status.intact or status.bottom_line:
+                    problems.append("pyHanko passes a changed file")
+                continue
+            # It knows no way to add a tag for a field, so an accessible file may only have signatures in places that were kept for them.
+            fine = status.intact and status.valid and status.trusted if one["retagged"] else status.bottom_line
+            if not fine or status.coverage.name != ("ENTIRE_FILE" if number == len(every) else "ENTIRE_REVISION"):
+                problems.append(f"pyHanko: signature {number}: {status.summary()} {status.coverage}")
+            if one["stamped"] != (status.timestamp_validity is not None) or one["stamped"] and not (status.timestamp_validity.valid and status.timestamp_validity.intact and status.timestamp_validity.trusted):
+                problems.append(f"pyHanko: signature {number}: time stamp: {status.timestamp_validity}")
+            told = ours.sig_object
+            said = [str(told[f"/{name}"]) if f"/{name}" in told else None for name in ("Name", "Reason", "Location", "ContactInfo")]
+            if said != [one[name] for name in ("Name", "Reason", "Location", "Contact")]:
+                problems.append(f"pyHanko: signature {number}: {said}")
+            when = ours.self_reported_timestamp
+            if (when and int(when.timestamp())) != one["time"]:
+                problems.append(f"pyHanko: signature {number}: {when}")
+            level = ours.docmdp_level
+            if (level and level.value) != one["certify"]:
+                problems.append(f"pyHanko: signature {number}: certified as {level}")
+            attributes = sorted(attribute["type"].native for attribute in ours.signer_info["signed_attrs"])
+            if attributes != ["content_type", "message_digest", "signing_certificate_v2"] or "/Cert" in told or len(ours.signed_data["certificates"]) != 2:
+                problems.append(f"pyHanko: signature {number}: {attributes} and {len(ours.signed_data['certificates'])} certificates")
+    return [f"signed: {file.name}: {problem}" for problem in problems]
+
+
+def levels(folder, files):
+    """What the validator of the European Commission calls the signatures. It takes them all at once, because Java starts slowly."""
+    wanted = {str(file): json.loads(file.with_suffix(".json").read_text("utf-8")) for file in files}
+    with tempfile.TemporaryDirectory() as place:
+        listing = Path(place) / "files.txt"
+        listing.write_text("".join(f"{file}\t{about['password'] or ''}\n" for file, about in wanted.items()), "utf-8")
+        code, said = run("java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-cp", os.environ["DSS"], Path(__file__).parent / "Dss.java", folder, listing)
+    problems = [f"DSS: {code} {said[-500:]}"] if code else []
+    answers = {}
+    for line in said.splitlines():
+        if len(parts := line.split("\t")) == 5:
+            answers.setdefault(parts[0], []).append(parts[1:])
+    for file, about in wanted.items():
+        # Without a time it is no baseline signature, and DSS passes no judgement for that reason alone: Druk leaves that to whoever signs.
+        right = [("PAdES-BASELINE-T" if one["stamped"] else "PAdES-BASELINE-B" if one["time"] else "PAdES-BES") for one in about["signatures"]]
+        found = answers.get(file, [])
+        # It warns about a signature in a place that was kept for it in an accessible file, though that is what such places are for, and still passes all of them.
+        warned = [any(later["filled"] for later in about["signatures"][number + 1:]) for number in range(len(about["signatures"]))]
+        held = ["TOTAL_PASSED" if one["time"] else "INDETERMINATE SIG_CONSTRAINTS_FAILURE" for one in about["signatures"]]
+        lacks = [("'signing-time' is not present" in one[2]) == (one[1] != "TOTAL_PASSED") for one in found]
+        if [one[0] for one in found] != right or [one[1] for one in found] != held or not all(lacks) or any(one[3] != "[]" and not later for one, later in zip(found, warned)):
+            problems.append(f"DSS: {Path(file).name}: {found}")
+    return problems
+
+
 def hyphens(listing):
     """Words that another program divides elsewhere, given the same patterns."""
     import pyphen
@@ -541,6 +659,11 @@ def main():
         jobs.append(("colour profile", processes.map(profile, profiles), len(profiles)))
         closed = sorted((folder / "locked").glob("*.pdf"))
         jobs.append(("files with a password", processes.map(locked, closed), len(closed)))
+        signatures = sorted((folder / "signed").rglob("*.pdf"))
+        if not partial or find_spec("pyhanko"):
+            jobs.append(("signed files", processes.map(signed, signatures), len(signatures)))
+        if os.environ.get("DSS"):
+            jobs.append(("signed files by their level", threads.submit(levels, folder / "signed", signatures) if signatures else [], len(signatures)))
         divided = sorted((folder / "hyphens").glob("*.txt"))
         jobs.append(("languages to divide words in", processes.map(hyphens, divided), len(divided)))
         listings = sorted((folder / "kerning").glob("*.txt")) if fonts else []

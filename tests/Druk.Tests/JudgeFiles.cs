@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Druk.Codes;
@@ -335,6 +336,82 @@ public class JudgeFiles
         Done(folder);
 
         static PageSetup Fit(Drawing drawing) => new() { Width = Math.Max(3, drawing.CanvasWidth), Height = Math.Max(3, drawing.CanvasHeight), Margins = 0 };
+    }
+
+    /// <summary>Signed files, and beside each what the signatures have to say. The time stamps come from OpenSSL.</summary>
+    [Fact]
+    public async Task Signed()
+    {
+        var folder = In("signed");
+        File.WriteAllText(Path.Combine(folder, "root.pem"), TestKeys.Root.ExportCertificatePem());
+        File.WriteAllBytes(Path.Combine(folder, "root.crl"), TestKeys.Revoked(TestKeys.Root));
+        File.WriteAllBytes(Path.Combine(folder, "issuer.crl"), TestKeys.Revoked(TestKeys.Issuer));
+        var options = new SignatureOptions { Name = "Żaneta Example", Reason = "Zgadzam się", Location = "York (UK)", Contact = "anna@example.com", Time = new(2026, 5, 6, 7, 8, 9, TimeSpan.FromHours(2)) };
+        var (rsa, curve, other) = (TestKeys.Signer(TestKeys.Rsa), TestKeys.Signer(TestKeys.P256), TestKeys.Signer(TestKeys.OtherRsa));
+        foreach (var (i, (name, document)) in FileTests.Samples().Index())
+            foreach (var standard in FileTests.Standards(document)) await Write($"{name}-{standard}", document.Print(new() { Standard = standard }).Bytes, null, (rsa, i % 2 == 0 ? options : options with { Area = new(1, 30, 30, 120, 40) }));
+
+        var letter = Document(new Heading(1, "Letter"), new Paragraph("We accept the offer."), new Frame("Signed by Anna") { Id = "a", Padding = 8 }, new Frame("Signed by Cara") { Id = "b", Padding = 8 }) with { Title = "Letter", Language = "en" };
+        foreach (var standard in new[] { PdfStandard.Pdf17, PdfStandard.PdfA2a, PdfStandard.PdfA3b })
+        {
+            var pdf = letter.Print(new() { Standard = standard });
+            foreach (var (certificate, algorithm) in SigningTests.Algorithms()) await Write($"{algorithm}-{standard}", pdf.Bytes, null, (TestKeys.Signer(certificate, algorithm), options));
+            var (first, second) = (options with { Area = pdf.Areas["a"][0] }, options with { Area = pdf.Areas["b"][0], Reason = null });
+            await Write($"nothing-said-{standard}", pdf.Bytes, null, (rsa, new()));
+            await Write($"two-{standard}", pdf.Bytes, null, (rsa, first), (curve, second));
+            await Write($"many-{standard}", pdf.Bytes, null, (TestKeys.Remote(TestKeys.P256), options), (rsa, first), (other, options), (rsa, options), (curve, second));
+            await Write($"finished-{standard}", pdf.Bytes, null, (rsa, first with { Certify = Certification.NoChanges }));
+            await Write($"author-{standard}", pdf.Bytes, null, (rsa, first with { Certify = Certification.Signatures, PlacesForOthers = [second.Area!.Value] }), (curve, second));
+            await Write($"notes-{standard}", pdf.Bytes, null, (rsa, first with { Certify = Certification.SignaturesAndNotes, PlacesForOthers = [second.Area!.Value, new(1, 200, 400, 50, 20)] }), (curve, second), (other, options));
+            await Write($"waiting-{standard}", pdf.Bytes, null, (rsa, first with { PlacesForOthers = [second.Area!.Value] }), (curve, second));
+            await Write($"stamped-{standard}", pdf.Bytes, null, (rsa, first with { TimeStamp = Stamp }), (curve, second with { TimeStamp = Stamp }));
+        }
+        Done(folder);
+        foreach (var (name, accessible) in new[] { ("open", false), ("accessible", true) })
+        {
+            var pdf = letter.Print(new() { Password = "zażółć", Accessible = accessible }).Bytes;
+            await Write($"locked/{name}-one", pdf, "zażółć", (rsa, options with { Password = "zażółć" }));
+            await Write($"locked/{name}-two", pdf, "zażółć", (rsa, options with { Password = "zażółć", Certify = Certification.Signatures, PlacesForOthers = [new(1, 30, 30, 120, 40)] }), (curve, options with { Password = "zażółć", Area = new(1, 30, 30, 120, 40), TimeStamp = Stamp }));
+        }
+        Done(Path.Combine(folder, "locked"));
+
+        async Task Write(string name, byte[] pdf, string? password, params (Signer Signer, SignatureOptions Options)[] signatures)
+        {
+            var file = pdf;
+            foreach (var (signer, said) in signatures) file = Assert.IsType<SigningResult.Done>(await PdfSigner.SignAsync(file, signer, said)).Bytes;
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, name))!);
+            File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), file);
+            File.WriteAllText(Path.Combine(folder, name + ".json"), JsonSerializer.Serialize(new
+            {
+                password,
+                signatures = signatures.Select((one, number) => new
+                {
+                    signer = one.Signer.Certificate.Subject, algorithm = one.Signer.Algorithm.ToString(), one.Options.Name, one.Options.Reason, one.Options.Location, one.Options.Contact, time = one.Options.Time?.ToUnixTimeSeconds(),
+                    certify = (int?)one.Options.Certify, stamped = one.Options.TimeStamp is not null,
+                    // Whether a later signature gave an accessible file a new field, and so a new tag.
+                    retagged = name.EndsWith("2a", StringComparison.Ordinal) && number < signatures.Length - 1 && signatures[0].Options.PlacesForOthers.Count == 0,
+                    // Whether it stands in a place that was kept in an accessible file, which DSS finds by way of the tags and does not know there.
+                    filled = (name.EndsWith("2a", StringComparison.Ordinal) || name.Contains("accessible")) && number > 0 && signatures[0].Options.PlacesForOthers.Count > 0,
+                }),
+            }));
+        }
+
+        async ValueTask<byte[]> Stamp(ReadOnlyMemory<byte> request, CancellationToken ct)
+        {
+            var place = Directory.CreateDirectory(Path.Combine(folder, "tsa")).FullName;
+            string In(string name) => Path.Combine(place, name);
+            File.WriteAllBytes(In("request.tsq"), request.ToArray());
+            File.WriteAllText(In("clock.pem"), TestKeys.Clock.ExportCertificatePem());
+            File.WriteAllText(In("clock.key"), TestKeys.Clock.GetRSAPrivateKey()!.ExportPkcs8PrivateKeyPem());
+            File.WriteAllText(In("issuer.pem"), TestKeys.Issuer.ExportCertificatePem());
+            File.WriteAllText(In("serial"), "01");
+            File.WriteAllText(In("tsa.cnf"), $"[tsa]\ndefault_tsa = one\n[one]\nserial = {In("serial")}\ndefault_policy = 1.2.3.4\ndigests = sha256, sha384, sha512\nsigner_digest = sha256\ness_cert_id_alg = sha256\n");
+            using var openssl = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("openssl", ["ts", "-reply", "-config", In("tsa.cnf"), "-queryfile", In("request.tsq"), "-signer", In("clock.pem"), "-inkey", In("clock.key"), "-chain", In("issuer.pem"), "-out", In("answer.tsr")]) { RedirectStandardError = true })!;
+            var said = await openssl.StandardError.ReadToEndAsync(ct); // it always complains about settings that need not be there
+            await openssl.WaitForExitAsync(ct);
+            Assert.True(openssl.ExitCode == 0, said);
+            return File.ReadAllBytes(In("answer.tsr"));
+        }
     }
 
     /// <summary>Barcodes, each on a page, and what they have to say when read.</summary>
