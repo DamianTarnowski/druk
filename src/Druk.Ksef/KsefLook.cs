@@ -9,6 +9,9 @@ public sealed record KsefLook
     /// </summary>
     public string? KsefNumber { get; init; }
 
+    /// <summary>The day on which KSeF took the invoice and gave it its number, as your program knows it from KSeF. For the buyer it is the day on which the invoice was received.</summary>
+    public DateOnly? Accepted { get; init; }
+
     /// <summary>Which KSeF the links lead to.</summary>
     public KsefEnvironment Environment { get; init; }
 

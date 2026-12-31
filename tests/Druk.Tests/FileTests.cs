@@ -34,6 +34,7 @@ public class FileTests
         yield return ("inspection", Inspection.Make());
         yield return ("proposal", Proposal.Make());
         yield return ("formulas", Druk.Samples.Formulas.Make());
+        yield return ("structured", StructuredInvoice.Make());
     }
 
     /// <summary>What a document may be written as. The data of an invoice needs PDF/A-3.</summary>

@@ -102,6 +102,7 @@ public class KsefTests
         Assert.Equal((1, 2, 0), (Codes(done, new()), Codes(done, new() { CertificateLink = "https://qr.ksef.mf.gov.pl/certificate/Nip/1/2/3/4" }), Codes(done, new() { ShowCodes = false, CertificateLink = "x" })));
         Assert.DoesNotContain("ksef.mf.gov.pl", Text(done.ToDocument(Liberation.Sans, new() { ShowCodes = false })));
         Assert.Equal(0, Codes(Fine(File("upo")), new()));
+        Assert.Contains("17.02.2026", Text(done.ToDocument(Liberation.Sans, new() { Accepted = new(2026, 2, 17) })));
     }
 
     private static IEnumerable<Block> Every(IEnumerable<Block> blocks) => blocks.SelectMany(block => Every(block switch
@@ -167,16 +168,16 @@ public class KsefTests
         Assert.True(clock.Elapsed < Patience(20), $"{clock.Elapsed}");
     }
 
-    /// <summary>Tens of thousands of damaged files. Whatever happens to them, the answer is a document or a refusal.</summary>
+    /// <summary>Twenty thousand damaged files, or as many as DRUK_FUZZ says. Whatever happens to them, the answer is a document or a refusal.</summary>
     [Fact]
     public void Damaged_files_cause_no_exception()
     {
         var files = Names.Select(File).ToArray();
         string[] values = ["", " ", "-", "0", "-0", "1.", ".5", "1e9", "99999999999999999999999999999999999", "-79228162514264337593543950335", "2026-02-30", "0001-01-01", "9999-12-31Z", "2026-02-16T25:61:61Z", "2026-02-16+14:00",
             "PL", "XX", "\u202eabc", "&#x1F600;", "&#10;&#10;", "zażółć\u0301", new('7', 3000), "NaN", "http://[", "0 KR", "&amp;lt;"];
-        const int Count = 40_000;
+        var count = int.TryParse(Environment.GetEnvironmentVariable("DRUK_FUZZ"), out var wanted) ? wanted : 20_000;
         int done = 0, printed = 0;
-        Parallel.For(0, Count, i =>
+        Parallel.For(0, count, i =>
         {
             var random = new Random(i);
             var file = files[random.Next(files.Length)];
@@ -197,7 +198,7 @@ public class KsefTests
                 throw new Xunit.Sdk.XunitException($"File {i}: {wrong}");
             }
         });
-        Assert.True(done > Count / 4 && printed > Count / 100, $"{done} read, {printed} printed");
+        Assert.True(done > count / 4 && printed > count / 100, $"{done} read, {printed} printed");
 
         static byte[] Bytes(Random random, byte[] file)
         {

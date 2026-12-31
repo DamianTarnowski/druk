@@ -59,6 +59,7 @@ internal sealed partial class InvoiceSheet(KsefResult.Done done, KsefLook look) 
     {
         var details = new List<TableRow>();
         if (Look.KsefNumber is { Length: > 0 } number) Fact(details, Say("Numer KSeF", "KSeF number"), (Block)new Paragraph(new Text(number, new() { Unbroken = true })));
+        if (Look.Accepted is { } accepted) Fact(details, Say("Przyjęta w KSeF", "Accepted by KSeF"), Day(accepted));
         Fact(details, Say("Data wystawienia", "Date of issue"), Take(fa, "P_1") is { } issued ? Day(issued) : null);
         Fact(details, Say("Miejsce wystawienia", "Place of issue"), Take(fa, "P_1M"));
         Fact(details, _invoice.Kind is KsefInvoiceKind.Advance or KsefInvoiceKind.AdvanceCorrection ? Say("Data otrzymania zapłaty", "Payment received on") : Say("Data dostawy lub usługi", "Date of supply"), Take(fa, "P_6") is { } delivered ? Day(delivered) : null);

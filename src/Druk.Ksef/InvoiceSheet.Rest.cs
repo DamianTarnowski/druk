@@ -145,7 +145,7 @@ internal sealed partial class InvoiceSheet
                 new(Code(Done.InvoiceLink(Look.Environment)!, signed.Length > 400 ? 135 : 115), 140),
                 new(new Column(
                     new QrCode(signed) { Size = signed.Length > 400 ? 135 : 115, QuietZone = 0, Description = Say("Kod QR do sprawdzenia certyfikatu wystawcy", "QR code to check the certificate of the issuer"), Align = Align.Centre },
-                    new Paragraph("CERTYFIKAT") { Align = Align.Centre, Style = new() { Size = 8, Bold = true } }) { Gap = 5 }, 140),
+                    new Paragraph("CERTYFIKAT") { Align = Align.Centre, Style = new() { Size = 8, Bold = true } }) { Gap = 8 }, 140),
                 new Column(
                     Over(Say("Sprawdź fakturę w KSeF", "Look this invoice up in KSeF")),
                     new Paragraph(Say("Pierwszy kod prowadzi do faktury w KSeF, a drugi potwierdza, kto wystawił ją w trybie offline.", "The first code leads to the invoice in KSeF, and the second proves who issued it offline.")) { Style = Quiet }) { Gap = 3 })
@@ -178,7 +178,7 @@ internal sealed partial class InvoiceSheet
         var below = Look.KsefNumber is { Length: > 0 } number ? number : "OFFLINE";
         return new(
             new QrCode(link) { Size = size, QuietZone = 0, Description = Say("Kod QR do sprawdzenia faktury w KSeF", "QR code to look the invoice up in KSeF"), Align = Align.Centre },
-            new Paragraph(new Text(below, new() { Unbroken = true })) { Align = Align.Centre, Style = new() { Size = below.Length > 30 ? 6 : 8, Bold = true } }) { Gap = 6 };
+            new Paragraph(new Text(below, new() { Unbroken = true })) { Align = Align.Centre, Style = new() { Size = below.Length > 30 ? 6 : 8, Bold = true } }) { Gap = 8 };
     }
 
     private Paragraph Origin()
