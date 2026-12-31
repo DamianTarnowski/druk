@@ -564,6 +564,6 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         var run = shape.Runs[0];
         double high = run.Size * run.Font.Font.CapHeight / run.Font.Font.UnitsPerEm, low = -run.Size * run.Font.Font.Descender / run.Font.Font.UnitsPerEm;
         var left = label.X - label.Anchor switch { Align.Centre => line.Width / 2, Align.Right => line.Width, _ => 0 };
-        return (shape, line, left, label.Y + label.Vertical switch { VerticalAlign.Top => high, VerticalAlign.Middle => high / 2, _ => 0 }, high, low);
+        return (shape, line, left, label.Y + label.Vertical switch { VerticalAlign.Top or VerticalAlign.Stretch => high, VerticalAlign.Middle => high / 2, _ => 0 }, high, low);
     }
 }

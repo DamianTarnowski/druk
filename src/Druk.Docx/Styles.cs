@@ -26,6 +26,15 @@ internal sealed record Entry(int Left, int End, string Leader);
 /// <param name="Entry">What it has as a line of a list of contents.</param>
 internal sealed record ParagraphStyle(string Id, string Name, TextStyle Look, Letters Letters, int After, int Line, int Level, Entry? Entry)
 {
+    /// <summary>Room above, in twentieths of a point.</summary>
+    public int Before { get; init; }
+
+    /// <summary>How much further the first line starts, in twentieths of a point.</summary>
+    public int First { get; init; }
+
+    /// <summary>Where lines stand.</summary>
+    public Align Align { get; init; }
+
     /// <summary>Whether long words are divided at the ends of lines.</summary>
     public bool Divides => Look.Hyphenation is not null;
 }
@@ -42,6 +51,8 @@ internal sealed class Styles
     private readonly List<ParagraphStyle> _all = [];
     private readonly Dictionary<(string Name, TextStyle Look, int After, Entry? Entry), ParagraphStyle> _known = [];
     private readonly Dictionary<string, List<ParagraphStyle>> _kinds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ParagraphStyle> _own = new(StringComparer.OrdinalIgnoreCase); // those that the document has names for
+    private readonly HashSet<string> _taken = new(StringComparer.OrdinalIgnoreCase) { Link, "Default Paragraph Font", "Normal Table", "No List", "footnote reference" };
 
     public ParagraphStyle Normal => _all[0];
 
@@ -57,12 +68,39 @@ internal sealed class Styles
         if (_known.TryGetValue((name, look, after, entry), out var known)) return known;
         if (!_kinds.TryGetValue(name, out var kind)) _kinds[name] = kind = [];
         if (kind.Count == MostOfOneKind) return kind[0];
-        var full = kind.Count == 0 ? name : $"{name} {kind.Count + 1}";
+        var full = Free(name, kind.Count + 1);
         var id = string.Concat(full.Split(' ').Select(word => char.ToUpperInvariant(word[0]) + word[1..]));
         var style = new ParagraphStyle(id, full, look, letters(look), after, Line(look), level, entry);
         kind.Add(style);
         _all.Add(style);
         return _known[(name, look, after, entry)] = style;
+    }
+
+    /// <summary>The style that the document calls so. The first paragraph of that name says what it looks like. Null when there is no such name.</summary>
+    /// <param name="name">The name.</param>
+    /// <param name="make">Makes the style, given its name inside the file and the one for people.</param>
+    public ParagraphStyle? Own(string name, Func<string, string, ParagraphStyle> make)
+    {
+        // Word takes a comma for the end of a name, and has no names with the others.
+        name = string.Join(' ', Words.InAttribute(name).Split([' ', ',', ';', '{', '}', '\\'], StringSplitOptions.RemoveEmptyEntries));
+        if (name.Length > Longest) name = name[..Longest].TrimEnd('\uD800', ' ');
+        if (name.Length == 0) return null;
+        if (_own.TryGetValue(name, out var known)) return known;
+        if (_own.Count == MostOwn) return null;
+        // Word makes lists of contents of everything with these names.
+        var listed = name.StartsWith("heading ", StringComparison.OrdinalIgnoreCase) || name.StartsWith("toc ", StringComparison.OrdinalIgnoreCase);
+        var style = make($"Own{_own.Count + 1}", Free(listed ? "Text " + name : name, 1));
+        _all.Add(style);
+        return _own[name] = style;
+    }
+
+    private const int Longest = 100, MostOwn = 1000;
+
+    /// <summary>This name, or with the first number behind it that no other style has.</summary>
+    private string Free(string name, int number)
+    {
+        for (; ; number++)
+            if ((number == 1 ? name : $"{name} {number}") is var full && _taken.Add(full)) return full;
     }
 
     /// <summary>The style of headings of this level that are listed, if there is one.</summary>
@@ -100,6 +138,9 @@ internal sealed class Styles
         part.With("ascii", name).With("hAnsi", name).With("eastAsia", name).With("cs", name);
         part.End();
     }
+
+    /// <summary>The name Word has for this.</summary>
+    public static string Side(Align align) => align switch { Align.Left => "left", Align.Centre => "center", Align.Right => "right", _ => "both" };
 
     public static string Hex(int colour) => colour.ToString("X6", System.Globalization.CultureInfo.InvariantCulture);
 
@@ -162,10 +203,10 @@ internal sealed class Styles
                 part.End();
             }
             if (divides && (normal ? !style.Divides : style.Divides != Normal.Divides)) part.Switch("suppressAutoHyphens", !style.Divides);
-            if (normal || style.After != Normal.After || style.Line != Normal.Line)
+            if (normal || style.Before != 0 || style.After != Normal.After || style.Line != Normal.Line)
             {
                 part.Start("spacing");
-                if (normal) part.With("before", 0);
+                if (normal || style.Before != 0) part.With("before", style.Before);
                 if (normal || style.After != Normal.After) part.With("after", style.After);
                 if (normal || style.Line != Normal.Line) part.With("line", style.Line).With("lineRule", "auto");
                 part.End();
@@ -176,6 +217,13 @@ internal sealed class Styles
                 part.With("left", left);
                 part.End();
             }
+            if (style.First != 0)
+            {
+                part.Start("ind");
+                part.With("firstLine", style.First);
+                part.End();
+            }
+            if (style.Align != Align.Left) part.Value("jc", Side(style.Align));
             if (style.Level > 0) part.Value("outlineLvl", style.Level - 1);
             part.End();
             Write(part, style.Letters, normal ? null : Normal.Letters);

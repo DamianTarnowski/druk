@@ -147,18 +147,37 @@ internal sealed partial class Flow
         BeforeTable(place, before);
         var grid = OpenTable(place.Left, widths, new(null, null, null, null, null), null, null, NoSides);
         OpenRow(header: false, whole: true, 0);
+        var high = row.Align == VerticalAlign.Stretch ? Height(row, place) : 0;
         next |= place.Together;
         for (var i = 0; i < count; i++)
         {
             _path.Add(new(nameof(Druk.Row.Items), i));
             var room = i < count - 1 ? gap : 0;
             OpenCell(grid[i], 1, null, null, null, room, row.Align);
-            Cell(row.Items[i]?.Content, place.Cell(widths[i] - room, next), next);
+            var (content, cell) = (row.Items[i]?.Content, place.Cell(widths[i] - room, next));
+            if (content is Frame frame && frame.MinHeight < high) content = frame with { MinHeight = high };
+            // A last part as wide as its text ends at the right edge. In Word the part is a little wider, or a number in it has fewer digits than there is room for.
+            if (i > 0 && i == count - 1 && row.Items[i] is { Width.Kind: WidthKind.Auto } && content is Paragraph { Align: null } line && place.Around.Align == Align.Left && !line.Content.Any(one => one is Leader)
+                && _builder.Measure(line, place.Around).Most <= widths[i] + 0.01) cell = cell.With(null, Align.Right);
+            Cell(content, cell, next);
             part.End();
             _path.RemoveAt(_path.Count - 1);
         }
         part.End();
         CloseTable(after);
+    }
+
+    /// <summary>How high a row is on paper, or nothing when it has no room there.</summary>
+    private double Height(Row row, Place place)
+    {
+        try
+        {
+            return shared.Trial().Build(row, place.Width, place.Around).Height;
+        }
+        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+        {
+            return 0;
+        }
     }
 
     private static void CheckColumns(int count)
@@ -194,14 +213,14 @@ internal sealed partial class Flow
     {
         double wanted = 0, shares = 0, left = Math.Max(0, room - widths.Sum());
         for (var i = 0; i < widths.Length; i++)
-            if (asked[i].Kind == WidthKind.Auto) wanted += More(widths[i]);
+            if (asked[i].Kind == WidthKind.Auto) wanted += More(i);
             else if (asked[i].Kind == WidthKind.Share) shares += widths[i];
         if (wanted <= 0) return widths;
         var taken = Math.Min(Math.Max(0, wanted - left), shares / 10);
         var part = Math.Min(1, (left + taken) / wanted);
-        return [.. widths.Select((width, i) => asked[i].Kind switch { WidthKind.Auto => width + part * More(width), WidthKind.Share when shares > 0 => width * (1 - taken / shares), _ => width })];
+        return [.. widths.Select((width, i) => asked[i].Kind switch { WidthKind.Auto => width + part * More(i), WidthKind.Share when shares > 0 => width * (1 - taken / shares), _ => width })];
 
-        static double More(double width) => 1 + width / 200;
+        double More(int i) => Math.Clamp((asked[i].Ceiling ?? double.PositiveInfinity) - widths[i], 0, 1 + widths[i] / 200);
     }
 
     /// <summary>Puts a paragraph before a table when there has to be one: for room, or because Word joins two tables that touch.</summary>
@@ -312,7 +331,7 @@ internal sealed partial class Flow
             Twentieths("right", Lengths.Twips(right));
             part.End();
         }
-        if (align != VerticalAlign.Top) part.Value("vAlign", align == VerticalAlign.Middle ? "center" : "bottom");
+        if (align is VerticalAlign.Middle or VerticalAlign.Bottom) part.Value("vAlign", align == VerticalAlign.Middle ? "center" : "bottom");
         part.End();
     }
 

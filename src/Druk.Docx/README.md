@@ -30,6 +30,7 @@ if (contract.ToDocx() is DocxResult.Done word)
 ```
 
 - **A real Word document, not a picture of the page.** Headings, paragraphs, lists and cells have named styles, so changing a style changes them all, and Word can make a table of contents. Lists are numbered by Word. Tables have their merged cells and a header that comes back on every page. Page numbers are fields, links lead to bookmarks, and each change of paper is a section with its own headers and footers.
+- **Paragraphs can have styles of your own**: all with `StyleName = "Addressee"` have the style of that name, and changing it in Word changes them all.
 - **A list of contents is Word's own**, with its lines finished, so Word can make it anew after changes. It and `PageOf` say the pages of the PDF until Word counts them itself: Ctrl+A and F9. When there can be no PDF of the document, Word is told to count as it opens the file, and asks before it does.
 - **What fills a line is a tab stop**: dots, hyphens, a line to sign on. Numbers with a comma or a full stop stand one under another by a decimal tab stop; Word takes the decimal sign from the settings of the computer. Long words are divided where the style says so, by the rules Word has for the language.
 - **Numbers of headings are Word's own** and change with the text, and so are the places that speak of them (`NumberOf`) and the titles of sections in headers and footers (`RunningTitle`). A format that Word would count or write otherwise, such as 27 in letters, is plain text, and that is told.

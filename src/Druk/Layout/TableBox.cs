@@ -114,8 +114,8 @@ internal sealed class RowGroup(double[] tops, PlacedCell[] cells, RowLook[] look
             else if (cell.Row > row || cell.Row == row && !within) rest.Add(cell with { Row = cell.Row - row });
             else
             {
-                first.Add(cell with { Rows = row - cell.Row + (within ? 1 : 0), Content = halves[i].Above, Vertical = VerticalAlign.Top });
-                rest.Add(cell with { Row = 0, Rows = cell.Row + cell.Rows - row, Content = halves[i].Below, Vertical = VerticalAlign.Top });
+                first.Add(cell with { Rows = row - cell.Row + (within ? 1 : 0), Content = halves[i].Above, Vertical = RowBox.Divided(cell.Vertical) });
+                rest.Add(cell with { Row = 0, Rows = cell.Row + cell.Rows - row, Content = halves[i].Below, Vertical = RowBox.Divided(cell.Vertical) });
             }
         }
         var looks = _looks.AsSpan(row).ToArray();
@@ -414,7 +414,7 @@ internal sealed class TableBox : Box
                 if (cell.Content is not { } content) continue;
                 var top = group.Tops[cell.Row];
                 var height = group.Tops[cell.Row + cell.Rows] - top;
-                painter.Place(content, x + _look.Edges[cell.Column] + padding.Left, y + top + padding.Top + RowBox.Lower(cell.Vertical, height - cell.Needs(padding)));
+                painter.Place(cell.Vertical == VerticalAlign.Stretch ? content.Stretch(height - padding.Down) : content, x + _look.Edges[cell.Column] + padding.Left, y + top + padding.Top + RowBox.Lower(cell.Vertical, height - cell.Needs(padding)));
             }
             y += group.Height;
         }

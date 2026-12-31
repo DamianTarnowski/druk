@@ -132,6 +132,32 @@ public class FitTests
     }
 
     [Fact]
+    public void Cards_side_by_side_end_on_one_line()
+    {
+        static Frame Card(string text, string id) => new(text) { Id = id, Background = Colour.Grey(200), Padding = 5, CornerRadius = 3 };
+        PdfResult.Done Print(VerticalAlign align, Block second, double height = 100) =>
+            (Document(new Row(Card("a\na\na", "a"), second) { Align = align, Gap = 10 }) with { Page = Small(1) with { Width = 200, Height = height } }).Print();
+        double[] Heights(PdfResult.Done done, string id) => [.. done.Areas[id].Select(area => area.Height)];
+        var usual = Print(VerticalAlign.Top, Card("b", "b"));
+        var done = Print(VerticalAlign.Stretch, Card("b", "b"));
+        Assert.True(Heights(usual, "b")[0] < Heights(usual, "a")[0]);
+        Assert.Equal(Heights(usual, "a"), Heights(done, "a"));
+        Assert.Equal(Heights(done, "a"), Heights(done, "b"));
+        Assert.Equal(new PrintedFile(usual.Bytes).Text(1).Select(piece => (piece.X, piece.Top)), new PrintedFile(done.Bytes).Text(1).Select(piece => (piece.X, piece.Top))); // the text stays where it was
+        // The variant that was chosen, a row in a row, and what has no end to see.
+        Assert.Equal(Heights(done, "a"), Heights(Print(VerticalAlign.Stretch, new FirstThatFits(Card("b", "b"), "c")), "b"));
+        Assert.Equal(new PrintedFile(Print(VerticalAlign.Top, "b").Bytes).Text(1), new PrintedFile(Print(VerticalAlign.Stretch, "b").Bytes).Text(1));
+        // On two pages both parts end together as well.
+        done = Print(VerticalAlign.Stretch, Card("b\nb", "b"), 45);
+        Assert.True(done.Pages > 1);
+        Assert.Equal(Heights(done, "a")[0], Heights(done, "b")[0], 1e-6);
+        // In the cell of a table.
+        done = (Document(new Table(Width.Share(), Width.Share()) { Padding = 4, Rows = [new(new Cell("a\na\na\na") { }, new Cell(Card("b", "b")) { Vertical = VerticalAlign.Stretch })] }) with { Page = Small(9) with { Width = 200 } }).Print();
+        var line = Document(new Paragraph("a") { Id = "l" }).Print().Areas["l"][0].Height;
+        Assert.Equal(4 * line, Heights(done, "b")[0], 0.01);
+    }
+
+    [Fact]
     public void Blocks_can_be_shown()
     {
         var document = Document(new Heading(1, "A"), Lines("a", 30), new Frame(new Row("x", new Image(Picture.FromPixels(1, 1, [0, 0, 0, 255])) { Width = 20 }) { Id = "r" })) with { Page = Small(12) with { Width = 200 }, Title = "T", Language = "en" };

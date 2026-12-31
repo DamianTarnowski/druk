@@ -95,12 +95,17 @@ public enum VerticalAlign
 
     /// <summary>At the bottom.</summary>
     Bottom,
+
+    /// <summary>
+    /// A <see cref="Frame"/> becomes as high as its place, so that cards side by side end on one line. Anything else stands at the top.
+    /// </summary>
+    Stretch,
 }
 
 /// <summary>How wide a column of a table or a part of a row is. A plain number means points.</summary>
 public readonly record struct Width
 {
-    private Width(WidthKind kind, double value, double floor = 0) => (Kind, Value, Floor) = (kind, value, floor);
+    private Width(WidthKind kind, double value, double floor = 0, double? ceiling = null) => (Kind, Value, Floor, Ceiling) = (kind, value, floor, ceiling);
 
     internal WidthKind Kind { get; }
 
@@ -108,8 +113,16 @@ public readonly record struct Width
 
     internal double Floor { get; }
 
-    /// <summary>What the contents ask for, with the least width taken into account.</summary>
-    internal Layout.Need Of(Layout.Need contents) => Kind == WidthKind.Points ? new(Value, Value, Value) : contents.Or(new(Floor, Floor, Floor));
+    internal double? Ceiling { get; }
+
+    /// <summary>What the contents ask for, with the least and the most width taken into account.</summary>
+    internal Layout.Need Of(Layout.Need contents) => Kind == WidthKind.Points ? new(Value, Value, Value) : Below(contents).Or(new(Floor, Floor, Floor));
+
+    /// <summary>What the contents ask for, but no more than the most width.</summary>
+    internal Layout.Need Below(Layout.Need contents) => Ceiling is { } most ? new(Math.Min(contents.Must, most), Math.Min(contents.Least, most), Math.Min(contents.Most, most)) : contents;
+
+    /// <summary>This width, or the nearest one it may have.</summary>
+    internal double Nearest(double width) => Math.Max(Floor, Ceiling is { } most ? Math.Min(width, most) : width);
 
     /// <summary>As wide as its contents ask for, narrower when there is no room.</summary>
     public static Width Auto => new(WidthKind.Auto, 0);
@@ -121,7 +134,13 @@ public readonly record struct Width
     public static Width Points(double points) => new(WidthKind.Points, points);
 
     /// <summary>The same, but never narrower than this many points: <c>Width.Auto.AtLeast(50)</c>.</summary>
-    public Width AtLeast(double points) => Kind == WidthKind.Points ? Points(Math.Max(Value, points)) : new(Kind, Value, points);
+    public Width AtLeast(double points) => Kind == WidthKind.Points ? Points(Math.Max(Value, points)) : new(Kind, Value, points, Ceiling);
+
+    /// <summary>
+    /// The same, but never wider than this many points: <c>Width.Auto.AtMost(200)</c> is as wide as a name asks for, and a long one gets more lines instead of the
+    /// room of its neighbours. When it is less than what <see cref="AtLeast"/> says, that counts.
+    /// </summary>
+    public Width AtMost(double points) => Kind == WidthKind.Points ? Points(Math.Min(Value, points)) : new(Kind, Value, Floor, points);
 
     /// <summary>Exactly this many points.</summary>
     public static implicit operator Width(double points) => Points(points);

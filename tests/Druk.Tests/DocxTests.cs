@@ -109,10 +109,10 @@ public class DocxTests
         Assert.Equal("0", Value(styles["Heading1"].Descendants(W + "outlineLvl").Single()));
         Assert.Equal("120", Value(styles["Normal"].Descendants(W + "spacing").Single(), "after"));
         var paragraphs = Body(done).Elements(W + "p").ToArray();
-        Assert.Equal(["Heading1", null, "Heading2", "TOCHeading"], paragraphs.Select(one => Value(one.Descendants(W + "pStyle").SingleOrDefault())));
+        Assert.Equal(["Heading1", null, "Heading2", "UnlistedHeading3"], paragraphs.Select(one => Value(one.Descendants(W + "pStyle").SingleOrDefault())));
         Assert.Equal(["One", "Text", "Two", "Three"], paragraphs.Select(Said));
         Assert.Equal("center", Value(paragraphs[2].Descendants(W + "jc").Single()));
-        Assert.Equal("9", Value(styles["TOCHeading"].Descendants(W + "outlineLvl").Single())); // text, and not in the list of headings
+        Assert.Equal("9", Value(styles["UnlistedHeading3"].Descendants(W + "outlineLvl").Single())); // text, and not in the list of headings
         // A plain paragraph says nothing about itself, so a change of the style changes it.
         Assert.Empty(paragraphs[1].Element(W + "pPr")!.Elements());
         Assert.Equal("pl-PL", Value(Part(done, "word/styles.xml").Descendants(W + "lang").Single()));
@@ -135,7 +135,7 @@ public class DocxTests
             Assert.All(Body(done).Elements(W + "p"), one => Assert.Equal("item", Said(one)));
             var numbering = Part(done, "word/numbering.xml");
             var level = numbering.Descendants(W + "lvl").First();
-            return (Value(level.Element(W + "numFmt"))!, Value(level.Element(W + "lvlText"))!, int.Parse(Value(numbering.Descendants(W + "startOverride").Single())!));
+            return (Value(level.Element(W + "numFmt"))!, Value(level.Element(W + "lvlText"))!, int.Parse(Value(level.Element(W + "start"))!));
         }
 
         Assert.Equal(("decimal", "%1.", 1), Numbered(List.Numbers));
@@ -163,6 +163,69 @@ public class DocxTests
         Assert.Equal(numbers[2], numbers[3]);
         Assert.Equal(numbers[5], numbers[6]);
         Assert.Equal(4, numbers.Distinct().Count());
+        // Word starts again in the middle of a list when lists share a definition and are only told to start again.
+        var numbering = Part(done, "word/numbering.xml");
+        Assert.Equal(4, numbering.Elements(W + "num").Select(one => Value(one.Element(W + "abstractNumId"))).Distinct().Count());
+        Assert.Empty(numbering.Descendants(W + "lvlOverride"));
+    }
+
+    [Fact]
+    public void Paragraphs_with_a_name_share_a_style()
+    {
+        Paragraph Named(string text, string? name) => new(text) { StyleName = name, Align = Align.Right, SpaceBefore = 10, FirstLineIndent = 5, Style = new() { Bold = true } };
+        var done = Word(Document(Named("a", "Addressee"), Named("b", "addressee"), Named("c", "Addressee") with { Align = Align.Left, SpaceBefore = 0, Style = null, FirstLineIndent = 0 },
+            Named("d", "Heading 1"), Named("e", " a, b;\u0001 "), Named("f", " ;"), Named("g", "Hyperlink"), new List(Named("h", "Addressee")) { Marker = List.Numbers }, new Heading(1, "i")));
+        var styles = Part(done, "word/styles.xml").Elements(W + "style").ToDictionary(style => Value(style, "styleId")!);
+        Assert.Equal(styles.Count, styles.Values.Select(style => Value(style.Element(W + "name"))!.ToUpperInvariant()).Distinct().Count());
+        var paragraphs = Body(done).Elements(W + "p").Select(one => one.Element(W + "pPr")!).ToArray();
+        Assert.Equal(["Addressee", "Addressee", "Addressee", "Text Heading 1", "a b", null, "Hyperlink 2", "Addressee", "heading 1"], paragraphs.Select(one => one.Element(W + "pStyle") is { } style ? Value(styles[Value(style)!].Element(W + "name")) : null));
+        var addressee = styles["Own1"].Element(W + "pPr")!;
+        Assert.Equal(("200", "100", "right"), (Value(addressee.Element(W + "spacing"), "before"), Value(addressee.Element(W + "ind"), "firstLine"), Value(addressee.Element(W + "jc"))));
+        Assert.Single(paragraphs[1].Elements()); // nothing but the name
+        Assert.Equal("0", Value(paragraphs[0].Element(W + "spacing"), "before")); // at the top of the page
+        Assert.Equal(("0", "0", "left"), (Value(paragraphs[2].Element(W + "spacing"), "before"), Value(paragraphs[2].Element(W + "ind"), "firstLine"), Value(paragraphs[2].Element(W + "jc"))));
+        Assert.Null(paragraphs[7].Element(W + "ind")); // the numbering says where it starts
+        var paper = Document(Named("a", "Addressee")).Print().Bytes;
+        Assert.Equal(Document(Named("a", null)).Print().Bytes, paper);
+        // More names than anybody needs.
+        done = Word(Document([.. Enumerable.Range(0, 1010).Select(i => Named("x", $"n{i}"))]));
+        Assert.Equal(1000, Part(done, "word/styles.xml").Elements(W + "style").Count(style => Value(style, "styleId")!.StartsWith("Own", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Cells_end_where_Word_ends_them()
+    {
+        var line = new Line(1, Colour.Black);
+        XElement Cell(Block content) => Body(Word(Document(new Frame(content) { Border = line }))).Element(W + "tbl")!.Element(W + "tr")!.Element(W + "tc")!;
+        string?[] Lines(Block content) => [.. Cell(content).Elements(W + "p").Select(one => Value(one.Element(W + "pPr")!.Element(W + "spacing"), "line"))];
+        // Word leaves out an empty paragraph between a table and the end of a cell, with its height and its lines.
+        Assert.Equal(["20"], Lines(new Row("a", "b")));
+        Assert.Equal(["20", "20"], Lines(new Column(new Row("a", "b"), new Rule(line))));
+        Assert.Equal(["380", "20"], Lines(new Column(new Row("a", "b"), new Spacer(20))));
+        Assert.Equal(["20", "20"], Lines(new Column(new Row("a", "b"), new Spacer(4), new Rule(line))));
+        Assert.Single(Cell(new Column(new Row("a", "b"), new Paragraph("c"))).Elements(W + "p"));
+
+        // Word adds the room at the edges and the line to the height it is told.
+        string? High(Frame frame) => Value(Body(Word(Document(frame))).Descendants(W + "trHeight").SingleOrDefault());
+        Assert.Equal("580", High(new Frame(new Row("a")) { MinHeight = 80, Padding = new(0, 40, 0, 10), Border = line }));
+        Assert.Null(High(new Frame(new Row("a")) { MinHeight = 40, Padding = 20 }));
+
+        // Cards in a row that end together.
+        var row = new Row(new Frame("a\na\na") { Border = line, Padding = 10 }, new Frame("b") { Border = line, Padding = 10 });
+        Assert.Empty(Body(Word(Document(row))).Descendants(W + "trHeight"));
+        var heights = Body(Word(Document(row with { Align = VerticalAlign.Stretch }))).Descendants(W + "trHeight").Select(one => int.Parse(Value(one)!)).ToArray();
+        Assert.Equal((2, heights[0]), (heights.Length, heights[1]));
+        Assert.InRange(heights[0], 500, 1200);
+    }
+
+    [Fact]
+    public void The_last_part_of_a_row_reaches_the_edge()
+    {
+        string?[] Sides(params RowItem[] items) => [.. Body(Word(Document(new Row(items)))).Descendants(W + "tc").Select(one => Value(one.Descendants(W + "jc").SingleOrDefault()))];
+        Assert.Equal([null, "right"], Sides("a", new(new Paragraph("Page 1"), Width.Auto)));
+        Assert.Equal([null, null], Sides("a", new(new Paragraph("Page 1"), Width.Share())));
+        Assert.Equal([null, "center"], Sides("a", new(new Paragraph("Page 1") { Align = Align.Centre }, Width.Auto)));
+        Assert.Equal([null, null], Sides("a", new(new Paragraph(string.Join(' ', Enumerable.Repeat("long", 100))), Width.Auto))); // more than one line
     }
 
     [Fact]

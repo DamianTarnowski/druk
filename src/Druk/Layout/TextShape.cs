@@ -123,19 +123,22 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
         if (lines.Count <= most) return;
         var line = lines[most - 1];
         lines.RemoveRange(most, lines.Count - most);
-        double used = 0;
+        double used = 0, room = width - line.Indent;
         for (var i = line.Start; i < line.End; i++) used += glyphs[i].Advance + glyphs[i].Kern;
-        for (var end = line.End; end > line.Start; end--)
+        var from = line.End;
+        // The line ends after a word. When the next one is so long that half of the line would stay empty, such as an address, there is as much of it as fits.
+        if (used < room / 2) for (; from < glyphs.Length && glyphs[from].Kind != GlyphKind.NewLine && used <= room; from++) used += glyphs[from].Advance + glyphs[from].Kern;
+        for (var end = from; end > line.Start; end--)
         {
             ref readonly var last = ref glyphs[end - 1];
             used -= last.Advance + last.Kern;
             if (last.Kind is not (GlyphKind.Visible or GlyphKind.Leader)) continue;
             var (dot, count) = ellipses![last.Run];
             var whole = used + last.Advance + dot.Advance * count;
-            if (whole > width - line.Indent + Tolerance)
+            if (whole > room + Tolerance)
             {
                 if (end - 1 > line.Start) continue;
-                throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {width - line.Indent:0.##} points wide has no room for a letter and an ellipsis after it."));
+                throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {room:0.##} points wide has no room for a letter and an ellipsis after it."));
             }
             lines[^1] = Measure(line.Start, end, false, true, whole, line.Indent) with { Ellipsis = count > 0 };
             return;
@@ -342,6 +345,25 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             below = Math.Max(below, runs[run].Below - runs[run].Rise);
         }
         return new(start, end, hyphen, last, width, indent, above, below);
+    }
+
+    /// <summary>The same for a text of which no more than this many lines are printed.</summary>
+    public Need Widths(double firstIndent, int most)
+    {
+        var need = Widths(firstIndent);
+        double dots = 0, first = firstIndent;
+        foreach (var (dot, count) in ellipses!) dots = Math.Max(dots, dot.Advance * count);
+        int lines = 1, seen = 0;
+        foreach (ref readonly var glyph in glyphs.AsSpan())
+        {
+            if (glyph.Kind == GlyphKind.NewLine) lines++;
+            if (glyph.Kind is GlyphKind.Visible or GlyphKind.Leader && seen == 0) seen = 1;
+            else if (seen == 1 && glyph.Kind is GlyphKind.Space or GlyphKind.MayBreak or GlyphKind.SoftHyphen or GlyphKind.NewLine) seen = 2;
+            if (seen < 2) first += glyph.Advance + glyph.Kern;
+        }
+        var whole = need.Most + (lines > most ? dots : 0); // with lines that are left out for certain
+        // One line may end anywhere, and the first word with the ellipsis is enough to show what it is about.
+        return new(Math.Min(whole, need.Must + dots), most == 1 ? Math.Min(need.Least, first + dots) : need.Least, whole);
     }
 
     /// <summary>The widest letter, the widest thing that cannot be broken, and the width with no breaks but forced ones.</summary>

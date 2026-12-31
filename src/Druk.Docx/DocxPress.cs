@@ -394,6 +394,7 @@ internal sealed class DocxPress
         }
         part.Start("compat");
         part.Empty("doNotExpandShiftReturn"); // the line before a forced end is not stretched from edge to edge
+        part.Empty("doNotUseHTMLParagraphAutoSpacing"); // the room below a paragraph and that above the next one are both there, and not only the larger
         part.Start("compatSetting"); // without it Word opens the file as one from 2007 and lays tables out by the rules of that time
         part.With("name", "compatibilityMode").With("uri", "http://schemas.microsoft.com/office/word").With("val", 15);
         part.End();

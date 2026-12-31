@@ -271,7 +271,7 @@ internal sealed partial class Flow
         if (look.Divides is { } divides && divides != style.Divides) part.Switch("suppressAutoHyphens", !divides);
         Spacing();
         Indent();
-        if (look.Align != Align.Left) part.Value("jc", look.Align switch { Align.Centre => "center", Align.Right => "right", _ => "both" });
+        if (look.Align != style.Align) part.Value("jc", Styles.Side(look.Align));
         if (look.Level != style.Level) part.Value("outlineLvl", look.Level - 1);
         if (end is { } letters) Styles.Write(part, letters, style.Letters);
         if (look.Last && _section is { } section)
@@ -280,7 +280,7 @@ internal sealed partial class Flow
             _section = null;
         }
         part.End();
-        (_last, _lastBox) = (Written.Paragraph, place.Box);
+        (_last, _lastBox, _hollow) = (Written.Paragraph, place.Box, false);
         _open = 0;
         _opened = 0;
         foreach (var name in _names)
@@ -316,9 +316,9 @@ internal sealed partial class Flow
         {
             var after = Lengths.Twips(look.After);
             var line = look.Line ?? style.Line;
-            if (before == 0 && after == style.After && line == style.Line && look.Exact is null) return;
+            if (before == style.Before && after == style.After && line == style.Line && look.Exact is null) return;
             part.Start("spacing");
-            if (before != 0) part.With("before", before);
+            if (before != style.Before) part.With("before", before);
             if (after != style.After) part.With("after", after);
             if (look.Exact is { } exact) part.With("line", Math.Max(1, Lengths.Twips(exact))).With("lineRule", "exact");
             else if (line != style.Line) part.With("line", line).With("lineRule", "auto");
@@ -331,12 +331,13 @@ internal sealed partial class Flow
             var hanging = _mark is { Number: null } text ? Lengths.Twips(text.Indent) : 0;
             if (_mark is { Number: not null }) left = 0; // the numbering says it
             var usual = style.Entry?.Left ?? 0;
-            if (left == usual && right == 0 && first == 0 && hanging == 0) return;
+            if (_mark is not null) first = style.First; // the text of an item starts where the numbering or the indent puts it
+            if (left == usual && right == 0 && first == style.First && hanging == 0) return;
             part.Start("ind");
             if (left != usual) part.With("left", left);
             if (right != 0) part.With("right", right);
             if (hanging != 0) part.With("hanging", hanging);
-            else if (first != 0) part.With("firstLine", first);
+            else if (first != style.First) part.With("firstLine", first);
             part.End();
         }
     }

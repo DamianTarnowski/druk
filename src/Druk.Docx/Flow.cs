@@ -99,6 +99,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private double _room;  // what the next paragraph has to leave above itself
     private bool _asked;   // whether that room has to be there even when no paragraph comes
     private Box? _lastBox;
+    private bool _hollow; // the last thing is a paragraph with nothing but a line, straight after a table
     private bool _newPage;
     private Action? _section; // writes the settings of the section into its last paragraph
     private Mark? _mark;
@@ -150,7 +151,14 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     /// <summary>Ends a cell or the whole part: a paragraph has to be the last thing there, and what was promised to one that never came gets one.</summary>
     private void Finish(Place place, bool next)
     {
-        if (_asked || _newPage || _names.Count > 0 || _last == Written.Table) Fill(_room);
+        // An empty paragraph between a table and the end of a cell is not there for Word, neither its height nor its lines. Before another one it is.
+        if (_tables > 0 && (_hollow || _last == Written.Table && _room > 1))
+        {
+            if (!_hollow) Fill(_room - 1);
+            _room = 1;
+            Fill(1);
+        }
+        else if (_asked || _newPage || _names.Count > 0 || _last == Written.Table) Fill(_room);
         else if (_last == Written.Nothing) Paragraph(place, new() { Next = next }, [], place.Around.Style);
         (_room, _asked) = (0, false);
     }
@@ -352,6 +360,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         }
         if (paragraph.MaxLines is { } most && Lines(paragraph.Content, around.Style, place.Width, look.First) is var (_, lines)
             && lines.Count > Check(most, nameof(Druk.Paragraph.MaxLines), 1, int.MaxValue)) _notes.Add(DocxChangeKind.MaxLines, "A paragraph is longer than it may be, and all of it is there. Word does not cut text off.");
+        if (paragraph.StyleName is { Length: > 0 } name && shared.Own(name, around.Style, look, Lengths.Twips(paragraph.SpaceBefore)) is { } own) place = place with { Style = own };
         Paragraph(place, look, paragraph.Content, around.Style);
     }
 

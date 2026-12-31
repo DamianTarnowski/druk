@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.0-preview.3 (unreleased)
+
+For rows, tables and text:
+
+- `Width.Auto.AtMost(200)`: as wide as the contents ask for, but no wider than that. It works with shares and together with `AtLeast`.
+- `VerticalAlign.Stretch`: frames side by side in a row, or in the cells of a table, become equally high, so that cards end on one line.
+- A paragraph with `MaxLines = 1` asks for no more room than its first word and the ellipsis need, so a long subject no longer pushes a short name beside it onto three lines. When the first word that does not fit is so long that half of the line would stay empty, such as an address, it is cut inside.
+- `Paragraph.StyleName` names the style of a paragraph for Word files.
+
+Word files, after a look at 187 of them in Word itself:
+
+- The second item of some numbered lists was another 1. Now each list has a definition of its own.
+- The room below a paragraph and the room above the next one are both there. Word took only the larger.
+- A line under a row at the end of a frame was missing in Word, and so was empty room there.
+- A frame with a `MinHeight` was higher by its padding.
+- A last part of a row that is as wide as its text, such as the number of the page, reaches the right edge.
+- Headings that are not to be listed have styles of their own, `Unlisted Heading 1` to `6`, instead of the one of the title of a list of contents.
+
+The guide for those who come from QuestPDF said that `LineHeight` is the same there. It is not, and the guide says now how to convert it.
+
 ## 0.2.0-preview.2 (2026-12-31)
 
 - `Drawing.LoadSvg` and `TryLoadSvg` read words as well: `text` and `tspan` with places, anchors, base lines, letter spacing, `textLength` and a line around the letters. They are set in the font of the text around the drawing and stay text, which can be found and read aloud. Before, a file with words was refused.

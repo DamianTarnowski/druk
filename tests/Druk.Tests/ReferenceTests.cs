@@ -95,6 +95,24 @@ public class ReferenceTests
     }
 
     [Fact]
+    public void A_text_of_one_line_leaves_the_others_their_room()
+    {
+        const string Address = "https://example.com/one/two/three/four/five/six/seven/eight";
+        var row = new Row(new RowItem("The office of somebody", Width.Auto), new Paragraph("About: " + Address) { MaxLines = 1, Align = Align.Right }) { Gap = 10 };
+        var file = (Document(row) with { Page = Small(20) with { Width = 260 } }).Read();
+        var text = Assert.Single(file.Lines(1));
+        Assert.StartsWith("The office of somebody", text);
+        Assert.EndsWith("…", text);
+        Assert.Contains("About: https://exam", text); // and not only the word before the long one
+        Assert.InRange(file.Text(1).Max(piece => piece.X + piece.Width), 240, 250.02);
+        // A word that is not that long goes as a whole, and nothing is taken from after the end of a line.
+        Assert.Equal(["one two…"], (Document(new Paragraph("one two threefour") { MaxLines = 1 }) with { Page = Small(20) with { Width = 70 } }).Read().Lines(1));
+        Assert.Equal(["a…"], Document(new Paragraph("a\n" + Address) { MaxLines = 1 }).Read().Lines(1));
+        // As wide as the text, with room for the ellipsis when it is certain to come.
+        Assert.Equal(["ab…", "x"], [.. (Document(new Table(Width.Auto.AtMost(300), Width.Share()) { Padding = 0, Rows = [new(new Paragraph("ab\nc") { MaxLines = 1 }, "")] }, "x")).Read().Lines(1)]);
+    }
+
+    [Fact]
     public void What_is_cut_short_always_fits()
     {
         foreach (var width in Enumerable.Range(40, 60))

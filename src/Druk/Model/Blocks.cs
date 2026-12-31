@@ -60,6 +60,12 @@ public sealed record Paragraph : Block
 
     /// <summary>The most lines it may take. What does not fit in them is left out, and an ellipsis says so. Left out, it takes as many as it needs.</summary>
     public int? MaxLines { get; init; }
+
+    /// <summary>
+    /// What a paragraph like this is, such as <c>Addressee</c>. In a Word file it is the name of its style, so that whoever goes on editing changes all paragraphs of
+    /// that name at once. The style looks like the first of them. In a PDF it changes nothing.
+    /// </summary>
+    public string? StyleName { get; init; }
 }
 
 /// <summary>A heading. It stays with what follows and becomes a bookmark in the file.</summary>

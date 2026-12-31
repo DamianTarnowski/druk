@@ -385,7 +385,7 @@ public class PageTests
                 0 or 1 => (Block)Lines("a", random.Next(1, 12)),
                 2 or 3 => new Spacer(random.Next(1, 90)),
                 4 => Some(depth),
-                5 => new Row(Some(depth), Some(depth)) { Align = (VerticalAlign)random.Next(3) },
+                5 => new Row(Some(depth), Some(depth)) { Align = (VerticalAlign)random.Next(4) },
                 6 when random.Next(2) == 0 => new Frame(Some(depth)) { Padding = random.Next(0, 9), Background = Colour.Grey(200) },
                 6 => new Frame(Some(depth)) { MinHeight = random.Next(0, 70) },
                 7 => new List(Some(depth), Some(depth)) { Indent = 15 },

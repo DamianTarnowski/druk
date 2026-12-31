@@ -82,13 +82,21 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
 
     /// <summary>
     /// The style of headings of this level, for a place where text looks as in the body. Word puts everything that has the style of a heading into its lists of
-    /// contents, so headings that are not to be there have the one that Word has for them.
+    /// contents, so headings that are not to be there have another.
     /// </summary>
     public ParagraphStyle Heading(int level, bool listed = true)
     {
         var look = builder.HeadingLook(new(level), new(styles.Normal.Look, Align.Left)).Style;
-        return styles.Of(listed ? $"heading {level}" : "TOC Heading", look, Letters, styles.Normal.After, listed ? level : 10);
+        return styles.Of($"{(listed ? "heading" : "Unlisted Heading")} {level}", look, Letters, styles.Normal.After, listed ? level : 10);
     }
+
+    /// <summary>The style that a document has a name for, made for the first paragraph that asks for it.</summary>
+    /// <param name="name">Its name.</param>
+    /// <param name="text">The look of its text.</param>
+    /// <param name="look">What the paragraph is like.</param>
+    /// <param name="before">The room above that it asks for, in twentieths of a point. The first on a page has none.</param>
+    public ParagraphStyle? Own(string name, TextStyle text, Look look, int before) => styles.Own(name, (id, full) =>
+        new(id, full, text, Letters(text), Lengths.Twips(look.After), Styles.Line(text), 0, null) { Before = before, First = Lengths.Twips(look.First), Align = look.Align });
 
     /// <summary>The style of the lines of a list of contents that lead to headings of this level.</summary>
     public ParagraphStyle Entry(int level, TextStyle look, double gap, Entry entry) => styles.Of($"toc {level}", look, Letters, Lengths.Twips(gap), entry: entry);

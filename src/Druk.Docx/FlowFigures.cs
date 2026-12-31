@@ -63,7 +63,7 @@ internal sealed partial class Flow
         BeforeTable(place, before);
         var side = Border.Of(line, _notes);
         var grid = OpenTable(place.Left, [own], new(side, Border.Of(bar, _notes), side, side, null), null, null, padding);
-        OpenRow(header: false, place.Together, frame.MinHeight);
+        OpenRow(header: false, place.Together, frame.MinHeight - padding.Down - right); // Word adds the room at the edges and the line
         OpenCell(grid[0], 1, null, null, fill, 0, VerticalAlign.Top);
         _path.Add(new(nameof(Druk.Frame.Content)));
         next |= place.Together;
@@ -88,7 +88,9 @@ internal sealed partial class Flow
         if (thickness > Border.Thickest) (box, look.Exact) = (new(null, null, null, null, _notes.Solid(rule.Line.Colour)), thickness); // so thick that it is a line of text in this colour
         else if (Border.Of(rule.Line, _notes) is { } line) box = new(null, null, line, null, null);
         if (box is not null && box == _lastBox) Fill(1);
+        var hollow = _last == Written.Table;
         Open(shared.Styles.Normal, look, place.Inside(shift, place.Width - length - shift) with { Box = box });
+        _hollow = hollow;
         Close();
     }
 

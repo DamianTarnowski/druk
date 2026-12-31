@@ -57,7 +57,10 @@ internal readonly record struct Marks(string Format, string Before, string After
     }
 }
 
-/// <summary>The lists of the file. Each has numbers of its own; lists with the same bullets are one.</summary>
+/// <summary>
+/// The lists of the file. Lists with the same bullets are one. Each with numbers has a definition of its own, which says where it starts: when lists share one and
+/// each only starts it again, Word starts again in the middle of some of them, and the second item is another 1.
+/// </summary>
 /// <param name="taken">How many of the first numbers of lists are taken, because headings may need them.</param>
 internal sealed class Numbers(int taken)
 {
@@ -74,9 +77,8 @@ internal sealed class Numbers(int taken)
     /// <param name="Under">The style of the items.</param>
     private sealed record Shape(Marks Marks, int Level, int Left, int Hanging, Letters Look, Letters Under);
 
-    private readonly Dictionary<Shape, int> _shapes = [];
-    private readonly Dictionary<int, int> _bullets = [];
-    private readonly List<(int Shape, int Level, int Start)> _lists = [];
+    private readonly Dictionary<Shape, int> _bullets = [];
+    private readonly List<(Shape Shape, int Start)> _lists = [];
 
     public bool Any => _lists.Count > 0;
 
@@ -84,13 +86,13 @@ internal sealed class Numbers(int taken)
     public int? Add(Marks marks, int start, int depth, int left, int hanging, Letters look, Letters under)
     {
         var shape = new Shape(marks, Math.Min(depth, Levels - 1), left, hanging, look, under);
-        var known = _shapes.TryGetValue(shape, out var number);
-        if (known && marks.Format == "bullet") return _bullets[number] + taken;
+        var bullets = marks.Format == "bullet";
+        if (bullets && _bullets.TryGetValue(shape, out var number)) return number;
         if (_lists.Count == Most) return null;
-        if (!known) _shapes[shape] = number = _shapes.Count;
-        _lists.Add((number, shape.Level, start));
-        if (marks.Format == "bullet") _bullets[number] = _lists.Count;
-        return _lists.Count + taken;
+        _lists.Add((shape, bullets ? 1 : start));
+        number = _lists.Count + taken;
+        if (bullets) _bullets[shape] = number;
+        return number;
     }
 
     /// <param name="part">Where to write.</param>
@@ -99,16 +101,17 @@ internal sealed class Numbers(int taken)
     public void Write(Part part, Outline? outline, Styles styles)
     {
         part.Root("numbering");
-        foreach (var (shape, number) in _shapes.OrderBy(pair => pair.Value))
+        for (var i = 0; i < _lists.Count; i++)
         {
+            var (shape, start) = _lists[i];
             part.Start("abstractNum");
-            part.With("abstractNumId", number);
+            part.With("abstractNumId", i);
             part.Value("multiLevelType", "hybridMultilevel");
             for (var level = 0; level < Levels; level++)
             {
                 part.Start("lvl");
                 part.With("ilvl", level);
-                part.Value("start", 1);
+                part.Value("start", level == shape.Level ? start : 1);
                 part.Value("numFmt", shape.Marks.Format);
                 part.Value("lvlText", shape.Marks.Format == "bullet" ? shape.Marks.After : $"{shape.Marks.Before}%{level + 1}{shape.Marks.After}");
                 part.Value("lvlJc", "left");
@@ -126,23 +129,19 @@ internal sealed class Numbers(int taken)
         if (outline is not null)
         {
             part.Start("abstractNum");
-            part.With("abstractNumId", _shapes.Count);
+            part.With("abstractNumId", _lists.Count);
             outline.Write(part, styles);
             part.End();
             part.Start("num");
             part.With("numId", Outline.List);
-            part.Value("abstractNumId", _shapes.Count);
+            part.Value("abstractNumId", _lists.Count);
             part.End();
         }
         for (var i = 0; i < _lists.Count; i++)
         {
             part.Start("num");
             part.With("numId", i + 1 + taken);
-            part.Value("abstractNumId", _lists[i].Shape);
-            part.Start("lvlOverride");
-            part.With("ilvl", _lists[i].Level);
-            part.Value("startOverride", _lists[i].Start);
-            part.End();
+            part.Value("abstractNumId", i);
             part.End();
         }
         part.End();

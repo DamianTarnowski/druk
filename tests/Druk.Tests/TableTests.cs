@@ -189,6 +189,52 @@ public class TableTests
     }
 
     [Fact]
+    public void Columns_are_never_wider_than_they_may_be()
+    {
+        string name = "a rather long name", all = new('n', 60);
+        double[] Edges(string text, params Width[] widths) => [.. (Document(new Table([.. widths.Select(width => new TableColumn(width))]) { Padding = 0, Rows = [new([.. widths.Select((_, i) => (Cell)(i == 0 ? text : $"{i}"))])] })
+            with { Page = new() { Width = 200, Height = 300, Margins = 0 } }).Read().Text(1).Where(piece => piece.Text.Length < 2 || piece.Text[0] == text[0] && piece.X == 0).DistinctBy(piece => piece.X).Select(piece => Math.Round(piece.X, 1))];
+        Assert.Equal([0, 40], Edges(name, Width.Auto.AtMost(40), Width.Share()));
+        Assert.Equal([0, 40], Edges(all, Width.Auto.AtMost(40), Width.Share())); // a word is cut before others lose their room
+        Assert.Equal([0, 40, 120], Edges("i", Width.Share().AtMost(40), Width.Share(), Width.Share()));
+        Assert.Equal([0, 60, 180], Edges("i", Width.Share().AtLeast(60), Width.Share(5), Width.Share().AtMost(20))); // both bounds at once
+        Assert.Equal([0, 20], Edges("i", Width.Points(50).AtMost(20), Width.Auto));
+        Assert.Equal([0, 70], Edges("i", Width.Auto.AtMost(30).AtLeast(70), Width.Share())); // the least counts
+        // Without shares the columns grow until the table is as wide as the page, and those that may not leave it to the others.
+        Assert.Equal([0, 30], Edges("i", Width.Auto.AtMost(30), Width.Auto));
+        Assert.Equal([0, 30, 60], Edges("i", Width.Auto.AtMost(30), Width.Auto.AtMost(30), Width.Auto.AtMost(30)));
+        Assert.True(Edges("i", Width.Auto.AtMost(200), Width.Auto)[1] < 100);
+        foreach (var bad in new[] { double.NaN, -1, double.PositiveInfinity })
+        {
+            Assert.Equal(PdfRejection.WrongNumber, Document(new Table(Width.Auto.AtMost(bad)) { Rows = [new("a")] }).Refuse());
+            Assert.Equal(PdfRejection.WrongNumber, Document(new Row(new RowItem("a", Width.Share().AtMost(bad)), "b")).Refuse());
+        }
+    }
+
+    [Fact]
+    public void Widths_with_bounds_fill_the_room_and_keep_to_them()
+    {
+        var random = new Random(4);
+        for (var round = 0; round < 3000; round++)
+        {
+            var wanted = Enumerable.Range(0, random.Next(1, 8)).Select(_ =>
+            {
+                var width = random.Next(5) switch { 0 => Width.Points(random.Next(0, 40)), 1 or 2 => Width.Share(random.Next(1, 5)), _ => Width.Auto };
+                if (random.Next(3) == 0) width = width.AtLeast(random.Next(0, 30));
+                return random.Next(3) == 0 ? width.AtMost(random.Next(0, 90)) : width;
+            }).ToArray();
+            var needs = wanted.Select(_ => new Layout.Need(random.Next(0, 10), random.Next(5, 40), random.Next(20, 200))).ToArray();
+            var widths = Layout.Builder.Widths(wanted, 400, i => needs[i]);
+            for (var i = 0; i < widths.Length; i++) Assert.Equal(wanted[i].Kind == WidthKind.Points ? wanted[i].Value : wanted[i].Nearest(widths[i]), widths[i], 1e-6);
+            var sum = widths.Sum();
+            Assert.True(sum < 400 + 1e-6, $"{round}: {sum}");
+            // Room is left only when nothing may take it.
+            var grows = wanted.Any(width => width.Kind == WidthKind.Share) ? WidthKind.Share : WidthKind.Auto;
+            if (sum < 400 - 1e-6) for (var i = 0; i < widths.Length; i++) Assert.True(wanted[i].Kind != grows || widths[i] >= wanted[i].Ceiling - 1e-6, $"{round}: {i} of {string.Join(' ', widths)}");
+        }
+    }
+
+    [Fact]
     public void A_header_that_comes_back_starts_only_once()
     {
         Document Make(params Block[] body) => Document(body) with { Page = Small(3), Gap = 0 };
@@ -269,7 +315,7 @@ public class TableTests
             Width Wide()
             {
                 var width = random.Next(4) switch { 0 => Width.Points(random.Next(30, 60)), 1 => Width.Share(random.Next(1, 4)), _ => Width.Auto };
-                return random.Next(4) == 0 ? width.AtLeast(random.Next(5, 40)) : width;
+                return random.Next(4) == 0 ? width.AtLeast(random.Next(5, 40)) : random.Next(6) == 0 ? width.AtMost(random.Next(60, 200)) : width;
             }
 
             Table Grid(int depth)

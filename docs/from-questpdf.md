@@ -45,11 +45,15 @@ switch (document.ToPdf())
 | [`page.Header()`, `page.Footer()`](https://www.questpdf.com/api-reference/page/slots.html), `ShowOnce`, `SkipOnce` | `Header`, `Footer`, `FirstHeader`, `FirstFooter` |
 | `page.Background()`, `page.Foreground()` | `Background` and `FirstBackground` of a `PageSetup`; `Watermark` for a word, also over the text |
 | `Column`, `Spacing` | `Column`, `Gap`; the body itself is one |
-| `Row`, `RelativeItem(2)`, `ConstantItem(80)`, `AutoItem()` | `Row`, `new RowItem(block, Width.Share(2))`, `80`, `Width.Auto` |
+| `Row`, `RelativeItem(2)`, `ConstantItem(80)`, `AutoItem()` | `Row`, `new RowItem(block, Width.Share(2))`, `80`, `Width.Auto`, also with bounds: `Width.Auto.AtMost(200)` |
+| `Background`, `Border` of an item of a `Row`, as high as the row | a `Frame` in a `Row` with `Align = VerticalAlign.Stretch`. Without it each frame ends where its text does |
 | `Padding`, `Background`, `Border`, `CornerRadius` | `Frame` around a block. A table has its own `Padding` and lines |
 | `AlignRight()`, `AlignCenter()`, `Justify()` | `Align = Align.Right`, `Align.Centre`, `Align.Justify` |
 | `Text(text => { text.Span("…").Bold(); })` | `new Paragraph("…", new Text("…", TextStyle.Strong))` |
 | [`DefaultTextStyle`](https://www.questpdf.com/api-reference/default-text-style.html), `TextStyle` | `Style` of the document, a column, a frame, a table, a row, a cell or a paragraph |
+| `LineHeight(1.4f)`: times the size of the letters | `LineHeight`: times the line that the font asks for, so 1.4 becomes `1.4 / 1.2` for Lato and `1.4 / 1.15` for the Liberation fonts |
+| `LetterSpacing(0.08f)`: a part of the size of the letters | `LetterSpacing`: points, so 0.08 at 10 points becomes 0.8 |
+| `SemiBold()`, `Light()` and other weights | a `FontFamily` of its own for each, `Style = new() { Font = semiBold }`; a family has regular, bold and italic |
 | `Superscript()`, `Subscript()` | `TextStyle.Superscript`, `TextStyle.Subscript` |
 | `ClampLines(2)` | `MaxLines = 2` |
 | [`Table`](https://www.questpdf.com/api-reference/table/basics.html), `RowSpan(2)`, `ColumnSpan(2)` | `Table`, `Rows = 2` and `Columns = 2` of a `Cell` |
@@ -183,7 +187,7 @@ var warning = new TextStyle { Bold = true, Colour = Colour.Hex("#B3261E") };
 var document = new Document
 {
     Font = Liberation.Serif,
-    Style = new() { Size = 11, LineHeight = 1.2 },
+    Style = new() { Size = 11, LineHeight = 1.2 / 1.15 }, // a line of this font is 1.15 times as high as its letters
     Headings = [new() { Size = 20, Bold = true }, new() { Size = 14, Italic = true }],
     Body =
     [

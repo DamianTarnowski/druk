@@ -80,10 +80,19 @@ internal abstract class Box
     public Box Shorten(double height)
     {
         if (Least >= Height || height >= Height) return this;
-        var box = Shortened(Math.Max(height, Least));
+        return InPlace(Shortened(Math.Max(height, Least)));
+    }
+
+    /// <summary>The same as high as this, when it is a frame and lower. Its end is seen, and next to others it should end where they do.</summary>
+    public Box Stretch(double height) => height > Height + 0.001 && Stretched(height) is { } box ? InPlace(box) : this;
+
+    private Box InPlace(Box box)
+    {
         (box.Before, box.After, box.KeepWithNext, box.LinesBefore, box.Solid, box.Marks, box.Tag) = (Before, After, KeepWithNext, LinesBefore, Solid, Marks, Tag);
         return box;
     }
+
+    protected virtual Box? Stretched(double height) => null;
 
     protected virtual double LeastHeight() => Height;
 
@@ -193,6 +202,9 @@ internal sealed class ColumnBox : Box
     public override bool Nothing => Id is null && Printing == 0;
 
     public override double? Baseline => _parts.Count > 0 ? _parts[0].Baseline : null;
+
+    /// <summary>One box alone, such as the variant that was chosen, is what is seen of it.</summary>
+    protected override Box? Stretched(double height) => _parts.Count == 1 && _parts[0].Stretch(height) is var box && !ReferenceEquals(box, _parts[0]) ? new ColumnBox([box], _gap) { Shift = Shift } : null;
 
     /// <summary>Whether the last box wants to stay with whatever comes after this column.</summary>
     public bool EndKeeps => Printing is > 0 and var count && _parts[count - 1].KeepWithNext;
@@ -475,7 +487,7 @@ internal sealed class RowBox : Box
 
     public override void Draw(Painter painter, double x, double y)
     {
-        foreach (var (box, left) in _parts) if (box is not null) painter.Place(box, x + left, y + Lower(_align, Height - box.Height));
+        foreach (var (box, left) in _parts) if (box is not null) painter.Place(_align == VerticalAlign.Stretch ? box.Stretch(Height) : box, x + left, y + Lower(_align, Height - box.Height));
     }
 
     public override bool Nothing => Id is null && _parts.All(part => part.Box is null or { Nothing: true });
@@ -486,6 +498,9 @@ internal sealed class RowBox : Box
 
     protected override Box Shortened(double height) =>
         new RowBox([.. _parts.Select(part => (part.Box is { } box && box.Height > height ? box.Shorten(height) : part.Box, part.X))], _align) { Shift = Shift };
+
+    /// <summary>Where things stand in the two halves of a row that was divided.</summary>
+    public static VerticalAlign Divided(VerticalAlign align) => align == VerticalAlign.Stretch ? align : VerticalAlign.Top;
 
     public static double Lower(VerticalAlign align, double spare) => align switch { VerticalAlign.Middle => spare / 2, VerticalAlign.Bottom => spare, _ => 0 };
 
@@ -502,7 +517,7 @@ internal sealed class RowBox : Box
             any |= above is not null;
             (first[i], rest[i]) = ((above, x), (below, x));
         }
-        return any ? new(new RowBox(first, VerticalAlign.Top) { Shift = Shift }, new RowBox(rest, VerticalAlign.Top) { Shift = Shift }) : null;
+        return any ? new(new RowBox(first, Divided(_align)) { Shift = Shift }, new RowBox(rest, Divided(_align)) { Shift = Shift }) : null;
     }
 
     public static (Box? Above, Box? Below) Halves(Box? box, double room) =>
@@ -552,6 +567,8 @@ internal sealed class FrameBox : Box
     protected override double LeastHeight() => Math.Max(Top + _inside.Least + Bottom, _minimum);
 
     protected override Box Shortened(double height) => Part(Shorter(height - Top - Bottom), height, _openTop, _openBottom);
+
+    protected override Box Stretched(double height) => Part(_inside, height, _openTop, _openBottom);
 
     protected override Cut? Divide(double room, bool force)
     {

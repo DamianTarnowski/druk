@@ -178,7 +178,7 @@ var warning = new TextStyle { Bold = true, Colour = Colour.Hex("#B3261E") };
 var document = new Document
 {
     Font = Liberation.Serif,
-    Style = new() { Size = 11, LineHeight = 1.2 },
+    Style = new() { Size = 11, LineHeight = 1.2 / 1.15 }, // a line of this font is 1.15 times as high as its letters
     Headings = [new() { Size = 20, Bold = true }, new() { Size = 14, Italic = true }],
     Body =
     [
