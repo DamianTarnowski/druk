@@ -145,6 +145,9 @@ def office(files):
             b = b.replace("**", "*")  # it puts a mark of one's own before a note once more
             for line in filter(None, repeats):
                 a, b = (value.replace(line, "\0", 1).replace(line, "").replace("\0", line) for value in (a, b))
+            notes = file.with_suffix(".notes")  # at the end of both, wherever they stand
+            for line in filter(None, (letters(line) for line in notes.read_text("utf-8").splitlines()) if notes.exists() else []):
+                a, b = (value.replace(line, "", 1) + line if line in value else value for value in (a, b))
             if a != b:
                 at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
                 problems.append(f"LibreOffice: {file.name}: from character {at} of {len(a)}: {a[max(0, at - 10):at + 30]!r} became {b[max(0, at - 10):at + 30]!r}")
@@ -166,7 +169,7 @@ def word(file):
         "author": document.core_properties.author,
         "headings": [{"level": int(one.style.name[-1]), "text": one.text.replace("\u00a0", " ")} for one in document.paragraphs if re.fullmatch(r"[Hh]eading \d", one.style.name)],
         "tables": [{"rows": len(one.rows), "columns": len(one.columns)} for one in document.tables if one.style is None or one.rows],
-        "sections": [{"width": one.page_width.pt, "height": one.page_height.pt} for one in document.sections],
+        "sections": [{"width": one.page_width.pt, "height": one.page_height.pt} for one in document.sections if one.start_type != 0],  # one that goes on on the same page is there for columns
     }
     problems = [f"python-docx: {file.name}: {name}: {found[name]} not {wanted[name]}" for name in ("title", "author", "headings") if found[name] != wanted[name]]
     left = iter(found["tables"])  # rows of blocks are tables as well

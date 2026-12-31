@@ -285,6 +285,11 @@ internal sealed partial class Flow
             part.End();
         }
         _names.Clear();
+        if (_behind is var (behind, wide, high))
+        {
+            _behind = null;
+            Under(behind, wide, high);
+        }
         if (_watermark is { } watermark)
         {
             _watermark = null;

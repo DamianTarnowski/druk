@@ -47,7 +47,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 
 | | |
 |---|---|
-| Layout | rows, frames, lists, text in several columns, watermarks; the first of several variants that fits |
+| Layout | rows, frames, lists, text in several columns, watermarks, a cover or anything else under the page; the first of several variants that fits |
 | Tables | merged cells, a header on every page and at its bottom the sum of the page and what is carried forward, headings of groups that come back on the next page, numbers lined up at the decimal mark, totals that never stand alone on a new page |
 | Books and reports | numbered headings, a table of contents, "see page 12" and "see section 2.3" that are always true, notes at the foot of the page, the title of the section in the header, page numbers in Roman numerals or from any number, other headers and margins on left and right pages |
 | Text | TrueType, OpenType and variable fonts (`.ttf`, `.otf`) cut down to what is used, kerning, ligatures, small capitals and old-style figures, fallback fonts, emoji in colours, justified text with line breaks chosen for the whole paragraph, words divided in 12 languages, no single lines left at the end or top of a page |

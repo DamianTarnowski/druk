@@ -54,7 +54,7 @@ public static class PdfSigner
                 stamp = Cms.TimeStamp(await ask(Cms.TimeStampRequest(digest, hash), cancellationToken).ConfigureAwait(false), digest, hash);
             }
             var cms = Cms.Write(signer, attributes, signature, stamp);
-            var room = (draft.Hole.End.Value - draft.Hole.Start.Value - 2) / 2;
+            var room = draft.Room;
             if (cms.Length > room)
                 throw new NotSignedException(SigningRejection.WrongTimeStamp, $"The time stamp takes {cms.Length - room} bytes more than there is room for. Set {nameof(SignatureOptions)}.{nameof(SignatureOptions.TimeStampRoom)} to at least {options.TimeStampRoom + cms.Length - room}.");
             return new SigningResult.Done(draft.Fill(cms));

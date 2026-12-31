@@ -231,6 +231,22 @@ public partial class GuideTests
     }
 
     [Fact]
+    public void Marks_to_fold_a_letter_at()
+    {
+        var document = Printing.Document("Text", new PageBreak(), "More");
+        // guide: background
+        var fold = new Rule(new(0.5, Colour.Grey(150))) { Width = Mm(6) }; // where to fold the letter for its envelope
+        var letter = document with
+        {
+            Page = document.Page with { FirstBackground = new Column(new Spacer(Mm(105)), fold, new Spacer(Mm(105)), fold), Background = new Column() },
+        };
+        // end
+        var file = letter.Read();
+        int Marks(int page) => Regex.Count(Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[page - 1]), "Contents"))), @"(^| )0 [\d.]+ 17\.\d+ 0?\.5 re", RegexOptions.Multiline);
+        Assert.Equal((2, 0), (Marks(1), Marks(2)));
+    }
+
+    [Fact]
     public void Files_put_together()
     {
         var document = Printing.Document("Invoice");

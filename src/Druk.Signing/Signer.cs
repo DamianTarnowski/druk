@@ -100,6 +100,7 @@ public sealed class Signer
         if (!Enum.IsDefined(Algorithm)) throw new NotSignedException(SigningRejection.WrongKey, $"There is no algorithm {Algorithm}.");
         try
         {
+            foreach (var other in Chain) _ = other?.RawDataMemory; // one that was disposed says so now
             using var rsa = Certificate.GetRSAPublicKey();
             using var curve = Certificate.GetECDsaPublicKey();
             if (rsa is null && curve is null) throw new NotSignedException(SigningRejection.WrongKey, $"The certificate has a key of the kind {Certificate.PublicKey.Oid.Value}. Only RSA and ECDSA are known here.");
@@ -157,11 +158,41 @@ public sealed class Signer
             return rsa!.VerifyHash(hash, signature, Hash, Padding) ? signature : null;
         }
         using var curve = Certificate.GetECDsaPublicKey();
-        if (signature.Length > 0 && signature[0] == 0x30 && curve!.VerifyHash(hash, signature, DSASignatureFormat.Rfc3279DerSequence)) return signature;
+        if (signature.Length > 0 && signature[0] == 0x30 && Again(signature) is { } sequence)
+        {
+            try
+            {
+                if (curve!.VerifyHash(hash, sequence, DSASignatureFormat.Rfc3279DerSequence)) return sequence;
+            }
+            catch (CryptographicException) { } // the two numbers one after another may start with this byte as well
+        }
         if (!curve!.VerifyHash(hash, signature, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) return null;
         var both = new AsnWriter(AsnEncodingRules.DER);
         using (both.PushSequence())
             foreach (var half in signature.Chunk(signature.Length / 2)) both.WriteIntegerUnsigned(half.AsSpan().TrimStart((byte)0));
         return both.Encode();
+
+        // The two numbers as DER has them. Some devices are less strict, and some readers more.
+        static byte[]? Again(byte[] signature)
+        {
+            try
+            {
+                var numbers = new AsnReader(signature, AsnEncodingRules.BER);
+                var pair = numbers.ReadSequence();
+                numbers.ThrowIfNotEmpty();
+                var writer = new AsnWriter(AsnEncodingRules.DER);
+                using (writer.PushSequence())
+                {
+                    writer.WriteInteger(pair.ReadInteger());
+                    writer.WriteInteger(pair.ReadInteger());
+                }
+                pair.ThrowIfNotEmpty();
+                return writer.Encode();
+            }
+            catch (AsnContentException)
+            {
+                return null;
+            }
+        }
     }
 }

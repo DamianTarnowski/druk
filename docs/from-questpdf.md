@@ -43,14 +43,14 @@ switch (document.ToPdf())
 | [`page.Size`, `page.Margin`](https://www.questpdf.com/api-reference/page/settings.html) | `PageSetup`; points unless you write `Mm(20)` with `using static Druk.Units;` |
 | Several `document.Page(…)` | `new PageBreak(page)` with another `PageSetup` |
 | [`page.Header()`, `page.Footer()`](https://www.questpdf.com/api-reference/page/slots.html), `ShowOnce`, `SkipOnce` | `Header`, `Footer`, `FirstHeader`, `FirstFooter` |
-| `page.Foreground()`, `page.Background()` | `Watermark` for a word; a letterhead with `Druk.Pages` |
+| `page.Background()`, `page.Foreground()` | `Background` and `FirstBackground` of a `PageSetup`; `Watermark` for a word, also over the text |
 | `Column`, `Spacing` | `Column`, `Gap`; the body itself is one |
 | `Row`, `RelativeItem(2)`, `ConstantItem(80)`, `AutoItem()` | `Row`, `new RowItem(block, Width.Share(2))`, `80`, `Width.Auto` |
 | `Padding`, `Background`, `Border`, `CornerRadius` | `Frame` around a block. A table has its own `Padding` and lines |
 | `AlignRight()`, `AlignCenter()`, `Justify()` | `Align = Align.Right`, `Align.Centre`, `Align.Justify` |
 | `Text(text => { text.Span("…").Bold(); })` | `new Paragraph("…", new Text("…", TextStyle.Strong))` |
 | [`DefaultTextStyle`](https://www.questpdf.com/api-reference/default-text-style.html), `TextStyle` | `Style` of the document, a column, a frame, a table, a row, a cell or a paragraph |
-| `Superscript()`, `Subscript()` | `Rise` with a smaller `Size` |
+| `Superscript()`, `Subscript()` | `TextStyle.Superscript`, `TextStyle.Subscript` |
 | `ClampLines(2)` | `MaxLines = 2` |
 | [`Table`](https://www.questpdf.com/api-reference/table/basics.html), `RowSpan(2)`, `ColumnSpan(2)` | `Table`, `Rows = 2` and `Columns = 2` of a `Cell` |
 | [Lists](https://www.questpdf.com/api-reference/lists.html) made of rows | `List` |
@@ -66,6 +66,7 @@ switch (document.ToPdf())
 | [Dynamic components](https://www.questpdf.com/concepts/code-patterns/dynamic-components.html), as for sums of each page | `Table.Footer`; `RunningTitle` for the title of the section in a header; there is nothing for the general case |
 | [`FontManager`](https://www.questpdf.com/api-reference/text/font-management.html), fonts by name | `new FontFamily(Font.Load(bytes)) { Bold = … }`, or `Liberation.Sans` |
 | [`DocumentSettings`](https://www.questpdf.com/concepts/document-settings.html), `PDFA_Conformance` | `PdfOptions`, `Standard = PdfStandard.PdfA2b` |
+| [Companion](https://www.questpdf.com/companion/usage.html) | `Preview.Show` from the package `Druk.Preview` in any browser; `PdfOptions.ShowBlocks` |
 | [`DocumentOperation`](https://www.questpdf.com/concepts/document-operations.html) | `PdfPages` from the package `Druk.Pages`; `Document.Attachments`; `PdfOptions.Password` |
 
 ## A table with a header on every page and a total
@@ -348,6 +349,17 @@ var draft = document with
 };
 ```
 
+What lies under the whole page, margins included: a picture or a drawing without a size covers it, anything else starts in its top left corner:
+
+<!-- druk: background -->
+```csharp
+var fold = new Rule(new(0.5, Colour.Grey(150))) { Width = Mm(6) }; // where to fold the letter for its envelope
+var letter = document with
+{
+    Page = document.Page with { FirstBackground = new Column(new Spacer(Mm(105)), fold, new Spacer(Mm(105)), fold), Background = new Column() },
+};
+```
+
 A note at the bottom of the page:
 
 <!-- druk: notes -->
@@ -357,17 +369,16 @@ var paragraph = new Paragraph("The first cut is never deeper than half a millime
 
 ## What you have there and not here
 
-- **Arabic, Hebrew and other scripts from right to left**, and those whose letters join or change places, such as Devanagari. A character that no font has is refused, but with a font that has them the letters are printed one after another from the left, which is wrong, and nothing warns you.
-- **Pages as pictures or SVG.** Druk writes PDF, and Word files with `Druk.Docx`.
-- **Layers, and turning, scaling, flipping or shifting any content.** Shapes and single lines can be turned in a `Drawing`; other blocks cannot, and they never lie on one another.
+- **Arabic, Hebrew and other scripts from right to left**, and those whose letters join or change places, such as Devanagari. Such text is refused (`UnknownScript`) rather than printed wrong.
+- **Pages as PNG or JPEG.** `ToSvg` of the package `Druk.Preview` draws them as SVG.
+- **Layers, and turning, scaling, flipping or shifting any content.** Shapes and single lines can be turned in a `Drawing`. Other blocks cannot, and nothing lies on anything else but on the `Background` of the page.
 - **Gradients and shadows behind blocks.** A `Frame` has one colour. In a `Drawing` there are gradients.
 - **Anything that follows from the room left on the page**, as a dynamic component can do. `FirstThatFits` chooses among variants, and `Canvas` is told its width.
 - **Pages without an end**, as high as their contents.
-- **Numbers of pages in Roman numerals** or in another format of yours, and counted within a section.
+- **The number of pages of a section**, and page numbers in a format of your own. There are figures, Roman numerals and letters, from any number.
 - **Fonts by name** from the system or beside the program. A family has a regular, a bold, an italic and a bold italic font; any other weight is a family of its own.
 - **Pictures in WebP and BMP.** Druk reads JPEG and PNG, and takes pixels from other decoders through `Picture.FromPixels`. It does not make pictures smaller either: a JPEG goes in as it is.
 - **Permissions**, such as "no printing", files prepared for the web (linearized), and attachments for files that exist already.
-- **A program that shows the document while you write it** (Companion). `PdfOptions.ShowBlocks` draws the edges of blocks, and that is all.
 - **.NET older than 10, and .NET Framework.**
 
 And what Druk does not do at all: turn HTML into PDF or make forms to fill in.

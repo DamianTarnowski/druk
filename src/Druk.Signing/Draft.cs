@@ -27,20 +27,13 @@ internal sealed class Draft
         _free = _original.Free;
     }
 
-    /// <summary>The whole file.</summary>
-    public byte[] Bytes { get; private set; } = [];
-
-    /// <summary>Where the signature goes, with the marks around it. All before and after is signed.</summary>
-    public Range Hole { get; private set; }
-
     /// <param name="pdf">The file.</param>
     /// <param name="options">What the signature says.</param>
     /// <param name="room">The most bytes the signature will have.</param>
-    public static Draft Make(byte[] pdf, SignatureOptions options, int room)
+    public static Unsigned Make(byte[] pdf, SignatureOptions options, int room)
     {
         var draft = new Draft(pdf, options);
-        draft.Write(draft.Change(), room);
-        return draft;
+        return draft.Write(draft.Change(), room);
     }
 
     /// <summary>Finds or makes the field of the signature and the empty ones for others, and returns the number the signature will have.</summary>
@@ -154,14 +147,16 @@ internal sealed class Draft
         if (catalogue["Perms"] is { } allowed && Entries.Read(_original.Resolve(allowed), out _)["DocMDP"] is { } author)
         {
             var references = Entries.Read(_original.Resolve(author), out _)["Reference"] is { } list ? Values.List(_original.Resolve(list), 10) : [];
-            var strict = references.Count == 0 || Entries.Read(_original.Resolve(references[0]), out _)["TransformParams"] is { } parameters && Entries.Read(_original.Resolve(parameters), out _).Is("P", "1");
+            var strict = references.ConvertAll(one => Entries.Read(_original.Resolve(one), out _)).Find(one => one.Is("TransformMethod", "/DocMDP")) is not { } limits || limits["TransformParams"] is { } parameters && Entries.Read(_original.Resolve(parameters), out _).Is("P", "1");
             isCertified = true;
             if (strict) throw new NotSignedException(SigningRejection.NotAllowed, "The author has certified the file as finished, so one more signature would break that one.");
         }
         if (_options.Certify is not { } certification) return isCertified;
         if (!Enum.IsDefined(certification)) throw new NotSignedException(SigningRejection.NotAllowed, $"There is no certification {certification}.");
-        if (isSigned) throw new NotSignedException(SigningRejection.NotAllowed, "Only the first signature can certify a file, and this one is signed already.");
-        catalogue.Set("Perms", $"<</DocMDP {signature} 0 R>>");
+        if (isSigned || isCertified) throw new NotSignedException(SigningRejection.NotAllowed, "Only the first signature can certify a file, and this one is signed already.");
+        var rights = catalogue["Perms"] is { } some ? Entries.Read(_original.Resolve(some), out _) : new();
+        rights.Set("DocMDP", $"{signature} 0 R");
+        catalogue.Set("Perms", rights.Write());
         return false;
     }
 
@@ -183,7 +178,7 @@ internal sealed class Draft
             if (depth == 0 && (wanted < 1 || wanted > count)) throw new NotSignedException(SigningRejection.WrongPlace, $"There is no page {wanted}. The file has {count}.");
             var kids = Values.List(_original.Resolve(list), count);
             number = 0;
-            if (kids.Count == count) (number, before) = (Known(kids[wanted - before - 1]), wanted - 1); // all of them pages
+            if (kids.Count == count && wanted - (long)before - 1 is var at && at >= 0 && at < count) (number, before) = (Known(kids[(int)at]), wanted - 1); // all of them pages
             else
                 foreach (var kid in kids)
                 {
@@ -261,7 +256,7 @@ internal sealed class Draft
         }
     }
 
-    private void Write(int signature, int room)
+    private Unsigned Write(int signature, int room)
     {
         var file = new ByteWriter((int)Math.Min(Array.MaxLength, _pdf.Length + 2L * room + 8192)).Bytes(_pdf);
         if (_pdf[^1] is not ((byte)'\n' or (byte)'\r')) file.Byte((byte)'\n');
@@ -290,7 +285,6 @@ internal sealed class Draft
         file.Byte((byte)'>');
         var end = file.Length;
         file.Text(">>\nendobj\n");
-        Hole = start..end;
 
         // The second half of the identifier tells one state of the file from another. Here it comes from what was and what is new.
         var id = _original.Trailer["ID"] is { } known ? Values.List(_original.Resolve(known), 2) : [];
@@ -320,8 +314,9 @@ internal sealed class Draft
         if (_original.Trailer["Encrypt"] is not null) file.Text($" /Encrypt {Same("Encrypt")}");
         file.Text($" /ID [{first} <{mark}>] /Length {rows.Length}>>\nstream\n").Bytes(rows.Written).Text($"\nendstream\nendobj\nstartxref\n{table}\n%%EOF\n");
 
-        Bytes = file.ToArray();
-        Encoding.ASCII.GetBytes(FormattableString.Invariant($"{start} {end} {Bytes.Length - end}").PadRight(3 * Numeral + 2), Bytes.AsSpan(range));
+        var whole = file.ToArray();
+        Encoding.ASCII.GetBytes(FormattableString.Invariant($"{start} {end} {whole.Length - end}").PadRight(3 * Numeral + 2), whole.AsSpan(range));
+        return new(whole, start..end);
 
         string Same(string name) => Encoding.Latin1.GetString(_original.Trailer[name]!.Value.Span);
 
@@ -335,19 +330,31 @@ internal sealed class Draft
         }
     }
 
+}
+
+/// <summary>A file that is finished but for the signature. It holds nothing else, because somebody may have to be waited for before that comes.</summary>
+/// <param name="bytes">The whole file.</param>
+/// <param name="hole">Where the signature goes, with the marks around it. All before and after is signed.</param>
+internal sealed class Unsigned(byte[] bytes, Range hole)
+{
+    public byte[] Bytes => bytes;
+
+    /// <summary>The most bytes the signature may have.</summary>
+    public int Room { get; } = (hole.End.Value - hole.Start.Value - 2) / 2;
+
     /// <summary>The hash of all but the signature.</summary>
     public byte[] Hash(HashAlgorithmName name)
     {
         using var hash = IncrementalHash.CreateHash(name);
-        hash.AppendData(Bytes.AsSpan(..Hole.Start.Value));
-        hash.AppendData(Bytes.AsSpan(Hole.End.Value..));
+        hash.AppendData(bytes.AsSpan(..hole.Start));
+        hash.AppendData(bytes.AsSpan(hole.End..));
         return hash.GetHashAndReset();
     }
 
     /// <summary>Puts the signature in its place. What is left there stays zeros.</summary>
     public byte[] Fill(byte[] signature)
     {
-        Convert.TryToHexString(signature, Bytes.AsSpan(Hole.Start.Value + 1), out _);
-        return Bytes;
+        if (!Convert.TryToHexString(signature, bytes.AsSpan(hole)[1..^1], out _)) throw new ArgumentException("The signature is longer than its place.");
+        return bytes;
     }
 }

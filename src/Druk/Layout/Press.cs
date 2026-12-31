@@ -24,8 +24,23 @@ internal sealed class Press
         /// <summary>The number as it is written.</summary>
         public string Label => Chapters.Write(Number, Setup.Numbers);
 
+        /// <summary>What lies under all of it, and where.</summary>
+        public (Box Box, double Left, double Top)? Under { get; init; }
+
         /// <summary>The margin on the left.</summary>
         public double Left => Setup.Mirrored && Number % 2 == 0 ? Setup.Margins.Right : Setup.Margins.Left;
+    }
+
+    /// <summary>One object, however many others say the same.</summary>
+    private readonly struct Same(Block block) : IEquatable<Same>
+    {
+        private readonly Block _block = block;
+
+        public bool Equals(Same other) => ReferenceEquals(_block, other._block);
+
+        public override bool Equals(object? other) => other is Same same && Equals(same);
+
+        public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_block);
     }
 
     private readonly Document _document;
@@ -37,6 +52,7 @@ internal sealed class Press
     private readonly Builder.Around _around;
     private readonly Structure? _structure; // when the file has tags
     private readonly Dictionary<Block, (double Width, Box Box)> _same = new(ReferenceEqualityComparer.Instance); // headers and footers that say the same on every page
+    private readonly Dictionary<(Same Block, double Width, double Height), (Box Box, double Left, double Top)> _under = []; // and what lies under pages and says the same
     private readonly ByteWriter _operations = new(16_384); // of one page after another
     private readonly List<RefusedException> _mistakes = [];
     private readonly Drawn? _drawn; // when somebody makes something else of the pages than a file
@@ -214,6 +230,7 @@ internal sealed class Press
             var found = new Dictionary<string, int>(StringComparer.Ordinal);
             for (var i = 0; i < pages.Count; i++)
             {
+                pages[i].Under?.Box.Visit(See);
                 pages[i].Header?.Visit(See);
                 pages[i].Footer?.Visit(See);
                 pages[i].Body.Visit(See);
@@ -238,6 +255,7 @@ internal sealed class Press
             _effort.Restart();
             _builder.Restart();
             _same.Clear();
+            _under.Clear();
             _counted = false;
         }
     }
@@ -356,6 +374,7 @@ internal sealed class Press
                         : number % 2 == 0 && setup.EvenHeader is not null ? Edge(setup.EvenHeader, nameof(PageSetup.EvenHeader)) : Edge(setup.Header, nameof(PageSetup.Header));
                     var footer = first && setup.FirstFooter is not null ? Edge(setup.FirstFooter, nameof(PageSetup.FirstFooter))
                         : number % 2 == 0 && setup.EvenFooter is not null ? Edge(setup.EvenFooter, nameof(PageSetup.EvenFooter)) : Edge(setup.Footer, nameof(PageSetup.Footer));
+                    var under = first && setup.FirstBackground is not null ? Under(setup.FirstBackground, nameof(PageSetup.FirstBackground)) : Under(setup.Background, nameof(PageSetup.Background));
                     var (above, below) = (Room(header), Room(footer));
                     var given = taken.GetValueOrDefault((pages.Count, section));
                     taken[(pages.Count, section)] = (above, below) = (Math.Max(above, given.Above), Math.Max(below, given.Below));
@@ -373,7 +392,7 @@ internal sealed class Press
                             continue;
                         }
                     }
-                    pages.Add(new(setup, number++, header, footer, setup.Margins.Top + above, now, notes, setup.Margins.Bottom + below));
+                    pages.Add(new(setup, number++, header, footer, setup.Margins.Top + above, now, notes, setup.Margins.Bottom + below) { Under = under });
                     (rest, over) = (left, more);
                     break;
 
@@ -382,16 +401,33 @@ internal sealed class Press
                         if (block is null) return null;
                         var width = setup.Width - setup.Margins.Across;
                         if (_same.TryGetValue(block, out var known) && known.Width == width) return known.Box;
+                        var (box, same) = Make(name, () => _builder.Build(block, width, _around));
+                        if (same) _same[block] = (width, box);
+                        return box;
+                    }
+
+                    (Box Box, double Left, double Top)? Under(Block? block, string name)
+                    {
+                        if (block is null) return null;
+                        var key = (new Same(block), setup.Width, setup.Height);
+                        if (_under.TryGetValue(key, out var known)) return known;
+                        var (made, same) = Make(name, () => _builder.Under(block, setup.Width, setup.Height, _around));
+                        if (same) _under[key] = made;
+                        return made;
+                    }
+
+                    // Makes something that may say what page it is on. The answer tells as well whether it is the same on every page.
+                    (T Made, bool Same) Make<T>(string name, Func<T> make)
+                    {
                         (_shaper.Page, _shaper.SaidNumber, _shaper.SaidCount, _shaper.SaidTitle) = (new(Chapters.Write(number, setup.Numbers), count, here), false, false, false);
                         _builder.Way.Enter(where);
                         _builder.Way.Enter(name);
-                        var box = _builder.Build(block, width, _around);
+                        var made = make();
                         _builder.Way.Back(0);
                         _shaper.Page = null;
                         _counted |= _shaper.SaidCount;
                         asked |= _shaper.SaidTitle;
-                        if (!_shaper.SaidNumber && !_shaper.SaidCount && !_shaper.SaidTitle) _same[block] = (width, box);
-                        return box;
+                        return (made, !_shaper.SaidNumber && !_shaper.SaidCount && !_shaper.SaidTitle);
                     }
                 }
 
@@ -511,6 +547,7 @@ internal sealed class Press
         _operations.Clear();
         _structure?.StartPage();
         var painter = new Painter(_resources, setup.Height, _operations, _structure) { ShowBlocks = _options.ShowBlocks };
+        if (page.Under is var (behind, left, top)) painter.Aside(Painter.Repeated, () => painter.Place(behind, left, top));
         if (setup.Watermark is { Over: false } under) DrawWatermark(painter, setup, under);
         if (page.Header is { } header) painter.Aside(Painter.Header, () => painter.Place(header, page.Left, setup.Margins.Top));
         if (page.Footer is { } footer) painter.Aside(Painter.Footer, () => painter.Place(footer, page.Left, setup.Height - setup.Margins.Bottom - footer.Height));

@@ -150,6 +150,7 @@ internal sealed class Entries
         const int Most = 1000;
         var text = value.Span;
         var entries = new Entries();
+        var names = new HashSet<string>(StringComparer.Ordinal);
         var at = Values.Skip(text, 0);
         if (!text[at..].StartsWith("<<"u8)) throw NotSignedException.Damaged("there is something else where a dictionary should be");
         for (at = Values.Skip(text, at + 2); ; at = Values.Skip(text, at))
@@ -162,6 +163,7 @@ internal sealed class Entries
             if (at >= text.Length || text[at] != '/' || entries._all.Count == Most) throw NotSignedException.Damaged("a dictionary is broken");
             var after = Values.End(text, at);
             var name = Encoding.Latin1.GetString(text[(at + 1)..after]);
+            if (!names.Add(name)) throw NotSignedException.Damaged($"a dictionary has two entries /{name}, and readers would not agree which one counts");
             at = Values.Skip(text, after);
             after = Values.End(text, at);
             entries._all.Add((name, value[at..after]));

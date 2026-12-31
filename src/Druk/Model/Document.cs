@@ -125,6 +125,16 @@ public sealed record PageSetup
     /// <summary>Room between the header, the text and the footer, in points.</summary>
     public double Gap { get; init; } = 12;
 
+    /// <summary>
+    /// What lies under everything else on every page. It has the whole paper, margins included. A picture or a drawing without a size of its own covers the paper, and
+    /// what is too much on two sides is cut off. Other blocks start in the top left corner, so with a <see cref="Column"/>, a <see cref="Row"/> and a
+    /// <see cref="Spacer"/> anything can stand at a certain place: marks to fold a letter at, or a bar along the edge. Like headers, it is not read aloud.
+    /// </summary>
+    public Block? Background { get; init; }
+
+    /// <summary>What lies under everything on the first page of the document instead of <see cref="Background"/>. Use an empty <see cref="Column"/> for nothing at all.</summary>
+    public Block? FirstBackground { get; init; }
+
     /// <summary>Large text across every page.</summary>
     public Watermark? Watermark { get; init; }
 

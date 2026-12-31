@@ -301,7 +301,7 @@ public class RefusalTests
             new Table(50, Width.Auto) { Header = [new("j", "k")], Rows = [new("l", new Cell("m") { Style = style })] }, new PageBreak(new() { FirstHeader = "n" }), "o") with
         {
             Fallback = [Fonts.Liberation.Mono], Style = style, Title = "p", Language = "pl", Attachments = [new("q.txt", "text/plain", "r"u8) { Description = "s" }],
-            Page = new() { Header = "t", Footer = new Paragraph(new PageNumber()), Watermark = new("u") { Style = style } },
+            Page = new() { Header = "t", Footer = new Paragraph(new PageNumber()), Watermark = new("u") { Style = style }, Background = new Drawing(9, 9, new Shape.Ellipse(4, 4, 4) { Fill = Colour.Grey(240) }), FirstBackground = new Column("v") },
         };
         document.Print();
         int prints = 0, refused = 0;

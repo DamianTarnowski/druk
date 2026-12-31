@@ -150,6 +150,32 @@ internal sealed partial class Flow
         catch (RefusedException refused) when (refused.In(_builder.Way.ToString())) { throw; }
     }
 
+    /// <summary>Whether something can lie under a page in Word as well.</summary>
+    public static bool CanLieUnder(Block block) => block is Druk.Image or Druk.Drawing;
+
+    /// <summary>A picture under a whole page.</summary>
+    private void Under(Block block, double width, double height)
+    {
+        var cover = Builder.Cover(block, width, height);
+        var (left, top) = cover is var (_, x, y) ? (x, y) : (0.0, 0.0);
+        if (block is Image image)
+        {
+            var (wide, high) = _builder.PictureSize(cover is { } all ? image with { Width = all.Width } : image, cover?.Width ?? width);
+            if (cover is null) left = Shift(image.Align ?? Align.Left, width - wide);
+            Picture(shared.File(image.Picture), wide, high, "", image.Picture.Turn, null, under: (left, top));
+        }
+        else if (block is Drawing drawing)
+        {
+            if (cover is { } all) drawing = drawing with { Width = all.Width };
+            var style = shared.Styles.Normal.Look;
+            var (form, wide, high) = _builder.Checked(drawing, cover?.Width ?? width, new(style, Align.Left));
+            if (cover is null) left = Shift(drawing.Align ?? Align.Left, width - wide);
+            if (form.Operations.Length == 0) return;
+            var file = shared.File(form, wide, high, tracer => tracer.Trace(drawing, style));
+            Picture(file.Name + ".png", wide, high, "", 1, file.Name + ".svg", under: (left, top));
+        }
+    }
+
     /// <summary>A drawing in a line of text.</summary>
     private void Drawing(InlineDrawing shown, TextStyle style)
     {
@@ -190,7 +216,8 @@ internal sealed partial class Flow
     /// <param name="turn">How it is turned, as in EXIF.</param>
     /// <param name="outlines">The same picture as SVG, for a Word that knows it.</param>
     /// <param name="rise">How much higher it stands than the letters beside it, in halves of a point.</param>
-    private void Picture(string file, double width, double height, string? description, byte turn, string? outlines, int rise = 0)
+    /// <param name="under">Where on the paper it lies under the text, when it does not stand in a line.</param>
+    private void Picture(string file, double width, double height, string? description, byte turn, string? outlines, int rise = 0, (double Left, double Top)? under = null)
     {
         // A picture that lies on its side is given as large as it was before turning, and beside it how much it sticks out of that place once turned.
         var lies = turn >= 5;
@@ -206,8 +233,19 @@ internal sealed partial class Flow
             part.End();
         }
         part.Start("drawing");
-        InText("inline");
+        InText(under is null ? "inline" : "anchor");
         foreach (var side in (ReadOnlySpan<string>)["distT", "distB", "distL", "distR"]) Number(side, 0);
+        if (under is var (left, top))
+        {
+            foreach (var name in (ReadOnlySpan<string>)["simplePos", "relativeHeight", "locked"]) Number(name, 0);
+            foreach (var name in (ReadOnlySpan<string>)["behindDoc", "layoutInCell", "allowOverlap"]) Number(name, 1);
+            InText("simplePos");
+            Number("x", 0);
+            Number("y", 0);
+            part.End();
+            From("positionH", left);
+            From("positionV", top);
+        }
         InText("extent");
         Number("cx", cx);
         Number("cy", cy);
@@ -218,6 +256,11 @@ internal sealed partial class Flow
         Number("r", aside);
         Number("b", above);
         part.End();
+        if (under is not null)
+        {
+            InText("wrapNone");
+            part.End();
+        }
         InText("docPr");
         About();
         if (description is not null && words.Trim().Length == 0) Decoration();
@@ -274,6 +317,14 @@ internal sealed partial class Flow
         part.End();
         part.End();
         for (var i = 0; i < 7; i++) part.End(); // spPr, pic, graphicData, graphic, inline, drawing, r
+
+        void From(string name, double points)
+        {
+            InText(name);
+            xml.WriteAttributeString("relativeFrom", "page");
+            xml.WriteElementString("wp", "posOffset", Names.InText, ((long)Math.Round(points * 12_700)).ToString(CultureInfo.InvariantCulture));
+            part.End();
+        }
 
         void InText(string name) => xml.WriteStartElement("wp", name, Names.InText);
 

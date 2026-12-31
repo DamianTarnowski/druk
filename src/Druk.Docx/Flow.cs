@@ -103,6 +103,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private Action? _section; // writes the settings of the section into its last paragraph
     private Mark? _mark;
     private Watermark? _watermark;
+    private (Block Block, double Width, double Height)? _behind; // what lies under the page
     private bool _columns;   // whether the section itself has the columns that come next
 
     /// <summary>Puts a bookmark into the next paragraph.</summary>
@@ -135,11 +136,11 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     }
 
     /// <summary>Writes a header or a footer, with the room between it and the text.</summary>
-    public void Edge(Block? block, Place place, double gap, Watermark? watermark)
+    public void Edge(Block? block, Place place, double gap, Watermark? watermark, (Block Block, double Width, double Height)? under)
     {
         shared.Shaper.Page = new("88", 88, new string[2 * OnPage.Levels]);
-        _watermark = watermark;
-        if (watermark is not null && (block is null || StartsWithTable(block))) Fill(1);
+        (_watermark, _behind) = (watermark, under);
+        if ((watermark is not null || under is not null) && (block is null || StartsWithTable(block))) Fill(1);
         if (block is not null) Block(block, place, footer == true ? gap : 0, footer == true ? 0 : gap, false, false);
         if (_last == Written.Nothing && !_asked) Fill(1);
         Finish(place, false);

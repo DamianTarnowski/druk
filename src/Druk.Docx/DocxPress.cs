@@ -17,7 +17,7 @@ internal sealed class DocxPress
     private readonly Document _document;
     private readonly Allowance _allowance;
     private readonly List<Part> _parts = [];
-    private readonly Dictionary<(Block? Block, bool Footer, double Width, double Gap, Watermark? Watermark), string> _edges = [];
+    private readonly Dictionary<(Block? Block, bool Footer, double Width, double Gap, Watermark? Watermark, (Block, double, double)? Under), string> _edges = [];
     private readonly List<Step> _path = []; // where in the document the work is
     private bool _headers, _footers; // whether some section so far has them
     private readonly bool _even, _mirrored; // whether pages with an even number have headers or margins of their own; Word knows that only of the whole document
@@ -234,7 +234,7 @@ internal sealed class DocxPress
     }
 
     /// <summary>Whether the first page of the document has a header or a footer of its own.</summary>
-    private static bool HasFirst(PageSetup setup) => (setup.FirstHeader ?? setup.FirstFooter) is not null;
+    private static bool HasFirst(PageSetup setup) => (setup.FirstHeader ?? setup.FirstFooter ?? setup.FirstBackground) is not null;
 
     /// <summary>The room for text on this paper.</summary>
     private static (double Width, double Height) Paper(PageSetup setup)
@@ -261,6 +261,17 @@ internal sealed class DocxPress
             _shared.Notes.Add(DocxChangeKind.Watermark, "The watermark lies under the text, where Word puts all watermarks.");
             _path.Clear();
         }
+        foreach (var (block, name) in new[] { (setup.Background, nameof(PageSetup.Background)), (index == 0 ? setup.FirstBackground : null, nameof(PageSetup.FirstBackground)) })
+        {
+            if (block is null or Column { Blocks.Count: 0 }) continue;
+            _path.Add(new($"{where}.{name}"));
+            var around = new Builder.Around(_around.Style, Align.Left);
+            _shared.Shaper.Page = new("88", 88, new string[2 * OnPage.Levels]);
+            _shared.Builder.Under(block, setup.Width, setup.Height, around); // whatever is refused for paper
+            _shared.Shaper.Page = null;
+            if (!Flow.CanLieUnder(block)) _shared.Notes.Add(DocxChangeKind.Background, "What lies under the pages is left out. Word gets it when it is one picture or one drawing.");
+            _path.Clear();
+        }
         Edge(false, "default", setup.Header, nameof(PageSetup.Header));
         if (_even) Edge(false, "even", setup.EvenHeader ?? setup.Header, setup.EvenHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.EvenHeader));
         if (first) Edge(false, "first", setup.FirstHeader ?? setup.Header, setup.FirstHeader is null ? nameof(PageSetup.Header) : nameof(PageSetup.FirstHeader));
@@ -272,21 +283,23 @@ internal sealed class DocxPress
         void Edge(bool footer, string kind, Block? block, string name)
         {
             var watermark = !footer && setup.Watermark is { Text.Length: > 0 } mark ? mark : null;
+            var behind = footer ? null : kind == "first" ? setup.FirstBackground ?? setup.Background : setup.Background;
+            var under = behind is not null && Flow.CanLieUnder(behind) ? (behind, setup.Width, setup.Height) : ((Block, double, double)?)null;
             // A section without a header goes on with the one before it, so after one that has it, it has to be given an empty one.
-            if (block is not null || watermark is not null) _ = footer ? _footers = true : _headers = true;
+            if (block is not null || watermark is not null || under is not null) _ = footer ? _footers = true : _headers = true;
             else if (!(footer ? _footers : _headers)) return;
             var element = footer ? "ftr" : "hdr";
-            if (!_edges.TryGetValue((block, footer, width, setup.Gap, watermark), out var id))
+            if (!_edges.TryGetValue((block, footer, width, setup.Gap, watermark, under), out var id))
             {
                 var file = $"{(footer ? "footer" : "header")}{_edges.Count + 1}.xml";
                 var part = Add("word/" + file, Kinds + (footer ? "footer+xml" : "header+xml"));
                 part.Root(element, ("r", Names.Relation), ("wp", Names.InText), ("a", Names.Drawing), ("pic", Names.Picture), ("v", Names.Vml), ("o", Names.Office));
                 _path.Add(new($"{where}.{name}"));
                 var flow = new Flow(_shared, part, footer);
-                flow.Edge(block, new(_around, _shared.Style(footer ? "footer" : "header", _around.Style, 0), width, setup.Height - setup.Margins.Down), setup.Gap, watermark);
+                flow.Edge(block, new(_around, _shared.Style(footer ? "footer" : "header", _around.Style, 0), width, setup.Height - setup.Margins.Down), setup.Gap, watermark, under);
                 _path.Clear();
                 part.End();
-                _edges[(block, footer, width, setup.Gap, watermark)] = id = main.Refer(Relation + (footer ? "footer" : "header"), file);
+                _edges[(block, footer, width, setup.Gap, watermark, under)] = id = main.Refer(Relation + (footer ? "footer" : "header"), file);
             }
             found.Add((footer ? "footerReference" : "headerReference", kind, id));
         }

@@ -332,6 +332,17 @@ A note at the bottom of the page:
 var paragraph = new Paragraph("The first cut is never deeper than half a millimetre.", new Footnote("On hard steel a quarter is enough."));
 ```
 
+What lies under the whole page, margins included: a picture or a drawing without a size covers it, anything else starts in its top left corner:
+
+<!-- druk: background -->
+```csharp
+var fold = new Rule(new(0.5, Colour.Grey(150))) { Width = Mm(6) }; // where to fold the letter for its envelope
+var letter = document with
+{
+    Page = document.Page with { FirstBackground = new Column(new Spacer(Mm(105)), fold, new Spacer(Mm(105)), fold), Background = new Column() },
+};
+```
+
 A word across every page:
 
 <!-- druk: watermark -->
@@ -344,15 +355,14 @@ var draft = document with
 
 ## What you have there and not here
 
-- **RTF**, and drawing with the same code on the screen or a printer. Druk writes PDF, and Word files with `Druk.Docx`.
+- **RTF**, and drawing with the same code on the screen or a printer. Druk writes PDF, Word files with `Druk.Docx` and SVG with `Druk.Preview`.
 - **Drawing on the pages of an existing file** at any place. The nearest thing is to make a page with Druk and lay it over the other.
-- **Different headers on odd and even pages, mirrored margins, a chapter that starts on an odd page.**
-- **Numbers of pages that start anywhere else than at 1**, Roman ones, and the number of pages of a section.
-- **Text frames at a fixed place on the page**, and whole paragraphs or tables turned by 90 degrees. Single lines can be turned in a `Drawing`.
+- **A chapter that starts on an odd page**, and the number of pages of a section.
+- **Text frames at a fixed place among the text**, and whole paragraphs or tables turned by 90 degrees. What stands at a fixed place of every page goes into its `Background`. Single lines can be turned in a `Drawing`.
 - **Fields with today's date.** Druk never looks at the clock; put the date in as text.
 - **Pictures in BMP, and in GIF and TIFF on Windows.** Druk reads JPEG and PNG, and takes pixels from other decoders through `Picture.FromPixels`.
 - **Permissions**, such as "no printing". A file has a password or it has none.
 - **.NET Framework and .NET Standard.** Druk needs .NET 10 or 11.
 - **A name of a font is not enough.** Druk does not look for fonts in the system; you load the file.
 
-And what Druk does not do at all: turn HTML into PDF, make forms to fill in, draw a page as a picture, or set scripts that run from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari. With a font that has such letters they are printed one after another from the left, which is wrong, and nothing warns you.
+And what Druk does not do at all: turn HTML into PDF, make forms to fill in, draw a page as PNG or JPEG, or set scripts that run from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari. Such text is refused (`UnknownScript`) rather than printed wrong.

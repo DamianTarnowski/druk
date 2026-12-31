@@ -136,9 +136,13 @@ public class JudgeFiles
         foreach (var (name, document) in FileTests.Samples())
         {
             Write(name, document);
-            Write("text-" + name, document with { Page = document.Page with { Header = null, FirstHeader = null, Footer = null, FirstFooter = null, Watermark = null }, Body = [.. document.Body.Select(AsInWord)] });
+            Write("text-" + name, document with { Page = document.Page with { Header = null, FirstHeader = null, Footer = null, FirstFooter = null, Background = null, FirstBackground = null, Watermark = null }, Body = [.. document.Body.Select(AsInWord)] });
             var headers = document.Body.OfType<Table>().Where(table => table.Header.Count > 0).Select(table => string.Concat(table.Header.SelectMany(row => row.Cells).Select(cell => Plain(cell.Content))));
             File.WriteAllText(Path.Combine(folder, $"text-{name}.repeats"), string.Join('\n', headers));
+            // Notes stand below different lines when pages end elsewhere.
+            var notes = document.Body.SelectMany(block => block is Table table ? table.Rows.SelectMany(row => row.Cells).Select(cell => cell.Content) : [block]).OfType<Paragraph>().SelectMany(paragraph => paragraph.Content).OfType<Footnote>().Distinct(ReferenceEqualityComparer.Instance).Cast<Footnote>().ToList();
+            var counted = notes.Where(note => note.Mark is null).ToList();
+            File.WriteAllText(Path.Combine(folder, $"text-{name}.notes"), string.Join('\n', notes.Select(note => $"{note.Mark ?? $"{counted.IndexOf(note) + 1}"} {string.Concat(note.Content.Select(inline => inline is Text text ? text.Value : ""))}")));
             File.WriteAllText(Path.Combine(folder, $"{name}.json"), JsonSerializer.Serialize(new
             {
                 title = document.Title,
@@ -192,7 +196,7 @@ public class JudgeFiles
         // The same text for both: nothing that is on every page, and no line that only the PDF leaves out.
         static Block AsInWord(Block block) => block switch
         {
-            PageBreak { Page: { } page } => new PageBreak(page with { Header = null, Footer = null, Watermark = null }),
+            PageBreak { Page: { } page } => new PageBreak(page with { Header = null, Footer = null, Watermark = null, Background = null, FirstBackground = null }),
             Table table => table with
             {
                 Rows = [.. table.Rows.Select(row => new TableRow([.. row.Cells.Select(cell => cell.Content is Paragraph { MaxLines: not null } text ? cell with { Content = text with { MaxLines = null } } : cell)])

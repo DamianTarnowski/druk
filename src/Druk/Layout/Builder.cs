@@ -516,6 +516,33 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         return Fit(image.Picture.Width, image.Picture.Height, image.Width, image.Height, 0.75, room, "a picture"); // 96 pixels to an inch
     }
 
+    /// <summary>How wide a picture or a drawing without a size of its own has to be to cover the paper, and where its left top corner is then.</summary>
+    public static (double Width, double Left, double Top)? Cover(Block block, double width, double height)
+    {
+        var (wide, high) = block switch
+        {
+            Image { Width: null, Height: null, Picture: { } picture } => (picture.Width, picture.Height),
+            Drawing { Width: null, Height: null } drawing => (Check(drawing.CanvasWidth, "The width of a canvas", 0.01, 1_000_000), Check(drawing.CanvasHeight, "The height of a canvas", 0.01, 1_000_000)),
+            _ => (0.0, 0.0),
+        };
+        if (!(wide > 0 && high > 0)) return null;
+        var across = Math.Max(width, height * wide / high);
+        return (across, (width - across) / 2, (height - across * high / wide) / 2);
+    }
+
+    /// <summary>Lays out what lies under a whole page.</summary>
+    public (Box Box, double Left, double Top) Under(Block block, double width, double height, Around around)
+    {
+        try
+        {
+            if (Cover(block, width, height) is var (across, left, top))
+                return (Build(block switch { Image image => image with { Width = across, Align = Align.Left }, Drawing drawing => drawing with { Width = across, Align = Align.Left }, _ => block }, across, around), left, top);
+            var box = Build(block, width, around);
+            return box.Height <= height + 0.01 ? (box, 0, 0) : throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"What lies under the page is {box.Height:0.#} points high, and the paper {height:0.#}."));
+        }
+        catch (RefusedException refused) when (refused.In(Way.ToString())) { throw; }
+    }
+
     /// <summary>The size on the page of something with proportions of its own.</summary>
     private static (double Width, double Height) Fit(double wide, double high, double? width, double? height, double otherwise, double room, string what)
     {

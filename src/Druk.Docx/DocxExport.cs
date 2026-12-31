@@ -116,6 +116,9 @@ public enum DocxChangeKind
     /// <summary>A watermark lies under the contents instead of over them.</summary>
     Watermark,
 
+    /// <summary>What lies under the pages is left out. Word gets it when it is one picture or one drawing.</summary>
+    Background,
+
     /// <summary>The language is not written as Word knows them, so the file does not say which it is.</summary>
     Language,
 

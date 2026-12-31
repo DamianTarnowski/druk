@@ -1,3 +1,4 @@
+using System.Formats.Asn1;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
@@ -104,6 +105,15 @@ public class SigningTests
         foreach (var signer in new[] { TestKeys.Remote(TestKeys.Rsa), TestKeys.Remote(TestKeys.P256), TestKeys.Remote(TestKeys.P256, DSASignatureFormat.Rfc3279DerSequence) })
             Assert.Single(Signatures(Assert.IsType<SigningResult.Done>(await PdfSigner.SignAsync(pdf, signer, Said)).Bytes));
         Assert.Equal(Signed(pdf, options: Said), Signed(pdf, TestKeys.Remote(TestKeys.Rsa), Said)); // where the key is does not show
+        // A card that writes the length in two bytes where one would do.
+        byte[]? own = null;
+        var card = new Signer(TestKeys.P256, (hash, _) =>
+        {
+            own = TestKeys.P256.GetECDsaPrivateKey()!.SignHash(hash.ToArray(), DSASignatureFormat.Rfc3279DerSequence);
+            return new([0x30, 0x81, .. own.AsSpan(1)]);
+        });
+        var kept = Assert.Single(Signatures(Signed(pdf, card))).SignerInfos[0].GetSignature();
+        Assert.Equal(own, kept);
     }
 
     [Fact]
@@ -130,8 +140,10 @@ public class SigningTests
         Assert.Equal(SigningRejection.WrongKey, Refused(pdf, new(TestKeys.P256) { Algorithm = (SignatureAlgorithm)77 }));
         var gone = X509CertificateLoader.LoadPkcs12(TestKeys.Rsa.Export(X509ContentType.Pkcs12), null);
         var signer = new Signer(gone);
+        var follower = new Signer(TestKeys.Rsa) { Chain = [gone] };
         gone.Dispose();
         Assert.Equal(SigningRejection.WrongKey, Refused(pdf, signer));
+        Assert.Equal(SigningRejection.WrongKey, Refused(pdf, follower));
     }
 
     [Fact]
@@ -239,6 +251,73 @@ public class SigningTests
         }
     }
 
+    /// <summary>Some services write how long a part is only by marking its end.</summary>
+    [Fact]
+    public void A_time_stamp_in_looser_writing_is_put_right()
+    {
+        var pdf = Letter.Print().Bytes;
+        byte[]? answer = null;
+        var strict = Signed(pdf, options: new() { TimeStamp = (request, _) => new(answer = TestKeys.TimeStamp(request)) });
+        var loose = Loose(new(answer!, AsnEncodingRules.DER));
+        Assert.True(loose.Length > answer!.Length);
+        Assert.Equal(strict, Signed(pdf, options: new() { TimeStamp = (_, _) => new(loose) }));
+        Assert.Single(Signatures(strict));
+
+        static byte[] Loose(AsnReader from)
+        {
+            var tag = from.PeekTag();
+            var octets = tag == Asn1Tag.PrimitiveOctetString;
+            if (!tag.IsConstructed && !octets) return from.ReadEncodedValue().ToArray();
+            var whole = new List<byte> { octets ? (byte)0x24 : from.PeekEncodedValue().Span[0], 0x80 };
+            if (octets) foreach (var part in from.ReadOctetString().Chunk(100)) whole.AddRange([4, (byte)part.Length, .. part]);
+            else
+            {
+                var parts = new AsnReader(from.PeekContentBytes(), AsnEncodingRules.DER);
+                while (parts.HasData) whole.AddRange(Loose(parts));
+                from.ReadEncodedValue();
+            }
+            return [.. whole, 0, 0];
+        }
+    }
+
+    [Fact]
+    public void A_time_stamp_that_nobody_could_check_is_refused()
+    {
+        var pdf = Letter.Print().Bytes;
+        string Said(Func<byte[], byte[]> change) => Assert.IsType<SigningResult.Rejected>(PdfSigner.Sign(pdf, TestKeys.Signer(TestKeys.Rsa), new() { TimeStamp = (request, _) => new(change(TestKeys.TimeStamp(request))) })).Message;
+        Assert.Contains("without the certificate", Said(answer => Stamp(answer, certificates: false)));
+        Assert.Contains("is not signed", Said(answer => Stamp(answer, signers: false)));
+        Assert.Contains("status 2.", Assert.IsType<SigningResult.Rejected>(PdfSigner.Sign(pdf, TestKeys.Signer(TestKeys.Rsa), new() { TimeStamp = (_, _) => new([0x30, 0x09, 0x30, 0x07, 0x02, 0x01, 0x02, 0x30, 0x02, 0x16, 0x00]) })).Message); // its words are of a wrong kind
+
+        // The same answer without some of what is signed data (RFC 5652, 5.1).
+        static byte[] Stamp(byte[] answer, bool certificates = true, bool signers = true)
+        {
+            var response = new AsnReader(answer, AsnEncodingRules.DER).ReadSequence();
+            var writer = new AsnWriter(AsnEncodingRules.BER);
+            using (writer.PushSequence())
+            {
+                writer.WriteEncodedValue(response.ReadEncodedValue().Span);
+                var token = response.ReadSequence();
+                using (writer.PushSequence())
+                {
+                    writer.WriteEncodedValue(token.ReadEncodedValue().Span);
+                    var zero = new Asn1Tag(TagClass.ContextSpecific, 0, true);
+                    var signed = token.ReadSequence(zero).ReadSequence();
+                    using (writer.PushSequence(zero))
+                    using (writer.PushSequence())
+                    {
+                        for (var i = 0; i < 3; i++) writer.WriteEncodedValue(signed.ReadEncodedValue().Span);
+                        var held = signed.ReadEncodedValue();
+                        if (certificates) writer.WriteEncodedValue(held.Span);
+                        if (signers) writer.WriteEncodedValue(signed.ReadEncodedValue().Span);
+                        else using (writer.PushSetOf()) { }
+                    }
+                }
+            }
+            return writer.Encode();
+        }
+    }
+
     [Fact]
     public void A_wrong_time_stamp_is_refused()
     {
@@ -342,11 +421,21 @@ public class SigningTests
         static byte[] With(int number, string body) => Plain([.. Tagged.Select(one => one.Item1 == number ? (number, body) : one)]);
         foreach (var (number, body) in new[]
         {
-            (2, "<</Type /Pages /Count 3 /Kids [2 0 R 2 0 R]>>"), (2, "<</Type /Pages /Count 2000000000 /Kids [2 0 R]>>"), (2, "<</Type /Pages /Count 3 /Kids []>>"), (2, "[]"), (2, "<<"), (2, new string('[', 5000)), (2, "<</A" + new string('[', 50)),
+            (2, "<</Type /Pages /Count 3 /Kids [2 0 R 2 0 R]>>"), (2, "<</Type /Pages /Count 2000000000 /Kids [2 0 R]>>"), (2, "<</Type /Pages /Count 3 /Kids []>>"), (2, "<</Type /Pages /Count 3 /Count 3 /Kids [3 0 R 4 0 R]>>"), (2, "[]"), (2, "<<"), (2, new string('[', 5000)), (2, "<</A" + new string('[', 50)),
             (1, "<</Type /Catalog>>"), (1, "<</Type /Catalog /Pages 99 0 R>>"), (1, "<</Type /Catalog /Pages 2 1 R>>"), (1, "<</Type /Catalog /Pages 99999999999 0 R>>"), (5, "<<>>"), (6, "5 0 R"), (7, "<</Kids []>>"), (9, "<</Fields 9 0 R>>"), (9, "()"), (11, "(((("), (11, "<4"),
         }) Assert.IsType<SigningResult.Rejected>(PdfSigner.Sign(With(number, body), TestKeys.Signer(TestKeys.Rsa), new() { Area = new(3, 10, 20, 30, 40) }));
         Assert.Equal(SigningRejection.UnknownFile, Refused(Encoding.ASCII.GetBytes("%PDF-1.4\nxref\n0 1\n0000000000 65535 f \ntrailer\n<</Size 1>>\nstartxref\n9\n%%EOF\n")));
         foreach (var nothing in new[] { "", "%PDF-", "startxref", "%PDF-1.7 startxref", "%PDF-1.7 startxref 99999999", "%PDF-1.7 startxref 0", "%PDF-1.7 startxref -5" }) Assert.Equal(SigningRejection.DamagedFile, Refused(Encoding.ASCII.GetBytes(nothing)));
+        // The third of three is a list of two pages that has none.
+        Assert.Equal(SigningRejection.DamagedFile, Assert.IsType<SigningResult.Rejected>(PdfSigner.Sign(Plain([.. Tagged.Select(one => one.Item1 switch { 2 => (2, "<</Type /Pages /Count 3 /Kids [10 0 R 10 0 R 3 0 R]>>"), 3 => (3, "<</Type /Pages /Count 0 /Kids []>>"), _ => one })]), TestKeys.Signer(TestKeys.Rsa), new() { Area = new(3, 10, 20, 30, 40) })).Reason);
+        // Certified, though no field shows that signature.
+        foreach (var method in new[] { "DocMDP", "FieldMDP" })
+        {
+            var certified = Plain([.. Tagged.Select(one => one.Item1 == 1 ? (1, one.Item2[..^2] + $"/Perms <</DocMDP <</Reference [<</TransformMethod /{method} /TransformParams <</P 2>>>>]>>>>>>") : one)]);
+            if (method == "DocMDP") Assert.Single(Signatures(Signed(certified))); // in the place that was kept
+            else Assert.Equal(SigningRejection.NotAllowed, Refused(certified));
+            Assert.Equal(SigningRejection.NotAllowed, Refused(certified, options: new() { Certify = Certification.Signatures }));
+        }
         var circle = Encoding.Latin1.GetString(Plain(Tagged)).Replace("/Root 1 0 R", "/Prev " + Regex.Match(Encoding.Latin1.GetString(Plain(Tagged)), @"startxref\n(\d+)").Groups[1].Value + " /Root 1 0 R");
         Assert.Equal(SigningRejection.DamagedFile, Refused(Encoding.Latin1.GetBytes(circle)));
     }
