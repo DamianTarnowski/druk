@@ -148,7 +148,8 @@ def office(files):
             notes = file.with_suffix(".notes")  # at the end of both, wherever they stand
             for line in filter(None, (letters(line) for line in notes.read_text("utf-8").splitlines()) if notes.exists() else []):
                 a, b = (value.replace(line, "", 1) + line if line in value else value for value in (a, b))
-            if a != b:
+            # A number of a page in the text is written in figures there, even when Word has that of the page in Roman numerals.
+            if len(a) != len(b) or any(x != y and x + y != "I1" for x, y in zip(a, b)):
                 at = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
                 problems.append(f"LibreOffice: {file.name}: from character {at} of {len(a)}: {a[max(0, at - 10):at + 30]!r} became {b[max(0, at - 10):at + 30]!r}")
     return problems
