@@ -480,8 +480,8 @@ def locked(file):
 
         if sorted(contents(ours)) != sorted(contents(plain)) or str(ours.docinfo.get("/Title")) != str(plain.docinfo.get("/Title")):
             problems.append(f"password: {file.name}: is not what the open one is")
-        if ours.check():
-            problems.append(f"password: {file.name}: {ours.check()[:3]}")
+        if ours.check_pdf_syntax():
+            problems.append(f"password: {file.name}: {ours.check_pdf_syntax()[:3]}")
     texts = [subprocess.run(["pdftotext", "-upw", password, str(one), "-"], capture_output=True) for one in (file, file.with_suffix(".open"))]
     if texts[0].returncode or texts[0].stderr or texts[0].stdout != texts[1].stdout:
         problems.append(f"password: {file.name}: Poppler: {texts[0].stderr[:200]}")
