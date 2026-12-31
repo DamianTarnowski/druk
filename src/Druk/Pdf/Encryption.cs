@@ -37,6 +37,21 @@ internal sealed class Encryption
             $" /Perms {Hex(aes.EncryptEcb(permissions, PaddingMode.None))} /CF <</StdCF <</CFM /AESV3 /AuthEvent /DocOpen /Length 32>>>> /StmF /StdCF /StrF /StdCF>>";
     }
 
+    private Encryption(byte[] key) => (_key, Dictionary) = (key, "");
+
+    /// <summary>The encryption of a file made before, or nothing when this is not its password.</summary>
+    /// <param name="password">The password, checked.</param>
+    /// <param name="check">Its /U, of 48 bytes.</param>
+    /// <param name="key">Its /UE, of 32 bytes.</param>
+    public static Encryption? Open(string password, byte[] check, byte[] key)
+    {
+        var secret = Encoding.UTF8.GetBytes(password);
+        if (!Hash(secret, check.AsSpan(32, 8), []).AsSpan().SequenceEqual(check.AsSpan(0, 32))) return null;
+        using var aes = Aes.Create();
+        aes.Key = Hash(secret, check.AsSpan(40, 8), []);
+        return new(aes.DecryptCbc(key, new byte[16], PaddingMode.None));
+    }
+
     /// <summary>What the file says about it, itself not encrypted.</summary>
     public string Dictionary { get; }
 
@@ -55,6 +70,15 @@ internal sealed class Encryption
         first.GetHashAndReset().AsSpan(0, 16).CopyTo(all);
         aes.EncryptCbc(data, all.AsSpan(0, 16), all.AsSpan(16));
         return all;
+    }
+
+    /// <summary>The data of one stream as it was before. Throws a <see cref="CryptographicException"/> when it is damaged.</summary>
+    public byte[] Decrypt(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 32 || data.Length % 16 != 0) throw new CryptographicException("The length is not one that this encryption gives.");
+        using var aes = Aes.Create();
+        aes.Key = _key;
+        return aes.DecryptCbc(data[16..], data[..16]);
     }
 
     /// <summary>What lets a reader check a password (/U or /O) and then unwrap the key with it (/UE or /OE).</summary>
