@@ -317,7 +317,7 @@ internal sealed partial class Binder
             if (mark.Kids.Count > 0)
             {
                 var (first, last) = Put(mark.Kids, numbers[i]);
-                to.Text($" /First {first} 0 R /Last {last} 0 R /Count {(mark.IsOpen ? mark.Seen : -mark.Seen)}");
+                to.Text($" /First {first} 0 R /Last {last} 0 R /Count ").Int(mark.IsOpen ? mark.Seen : -mark.Seen); // some languages write a minus of their own
             }
             if (mark.Part is null)
             {

@@ -15,7 +15,7 @@ internal sealed record Label(string Text, IReadOnlyDictionary<string, string>? C
         if (words is null || Node.Line(words) is not { } text) return new(Named(name), null);
         Dictionary<string, string>? choices = null;
         // Only a field that has these values can have a list of what they mean. Elsewhere "1 - 3" is something else.
-        if (kind is { IsMark: true } || kind?.Values?.ContainsKey("1") == true || text.StartsWith(Means, StringComparison.Ordinal)) text = Divide(text, out choices) is { Length: > 0 } rest ? rest : Named(name);
+        if (kind?.Values?.ContainsKey("1") == true || kind?.Values is null && text.StartsWith(Means, StringComparison.Ordinal)) text = Divide(text, out choices) is { Length: > 0 } rest ? rest : Named(name);
         text = text.TrimEnd(' ', ':', ',', ';', '.');
         return new(text.Length == 0 ? Named(name) : char.IsLower(text[0]) && !text.StartsWith("e-", StringComparison.Ordinal) ? char.ToUpperInvariant(text[0]) + text[1..] : text, choices);
     }
@@ -26,6 +26,7 @@ internal sealed record Label(string Text, IReadOnlyDictionary<string, string>? C
         choices = null;
         if (text.StartsWith(Means, StringComparison.Ordinal))
         {
+            if (text.Contains("artość 2 ", StringComparison.Ordinal)) return text; // it tells about all of them, in sentences
             choices = new() { ["1"] = "" }; // yes
             return text[Means.Length..];
         }
@@ -54,6 +55,9 @@ internal sealed record Label(string Text, IReadOnlyDictionary<string, string>? C
         {
             next = at + digits.Length;
             if (at > 0 && text[at - 1] is not (' ' or ':' or ',' or ';' or '.' or '(')) continue;
+            var word = text.AsSpan(0, at).TrimEnd(" ."); // "from line 1 - without tax" speaks of a line
+            word = word[(word.LastIndexOfAny(' ', '(') + 1)..];
+            if (word is "poz" or "pkt" or "art" or "ust" or "lit" or "nr" or "str" or "§" || word.Equals("część", StringComparison.OrdinalIgnoreCase) || word.Equals("wiersz", StringComparison.OrdinalIgnoreCase) || word.Equals("line", StringComparison.OrdinalIgnoreCase)) continue;
             while (next < text.Length && text[next] == ' ') next++;
             if (next >= text.Length || text[next] is not ('-' or '–' or '=')) continue;
             next++;

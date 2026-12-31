@@ -3,6 +3,9 @@ namespace Druk;
 /// <summary>Tables of a financial statement: a balance sheet and what goes with it, where every line has amounts for this year and the last and may be divided into others.</summary>
 internal sealed partial class Sheet
 {
+    /// <summary>The columns that a statement may have, from the left. Any other amount stands under its line, with its own name.</summary>
+    private static readonly string[] AmountColumns = ["KwotaA", "KwotaB", "KwotaB1", "RB/KwotaA", "RB/KwotaB", "RB/KwotaC", "RP/KwotaA", "RP/KwotaB", "RP/KwotaC"];
+
     private static bool IsAmountName(string name) => name is "KwotaA" or "KwotaB" or "KwotaB1" or "KwotaC";
 
     private static bool IsHolder(string name) => name is "KwotyPozycji" or "Kwota" or "Kwoty" or "RB" or "RP";
@@ -25,9 +28,8 @@ internal sealed partial class Sheet
         var rows = new List<Row_>();
         foreach (var part in parts[i..last]) Rows(part, 0, null, rows);
 
-        string[] order = ["KwotaA", "KwotaB", "KwotaB1", "RB/KwotaA", "RB/KwotaB", "RB/KwotaC", "RP/KwotaA", "RP/KwotaB", "RP/KwotaC"];
         var used = rows.SelectMany(row => row.Amounts.Keys).ToHashSet();
-        var columns = order.Where(used.Contains).ToList();
+        var columns = AmountColumns.Where(used.Contains).ToList();
         List<TableRow> header = [];
         if (!columns.Exists(one => one.Contains('/')))
         {
@@ -35,10 +37,12 @@ internal sealed partial class Sheet
         }
         else
         {
-            var years = columns.GroupBy(one => one[..2]).ToList();
-            var isDivided = columns.Exists(one => !one.EndsWith("KwotaA", StringComparison.Ordinal));
-            header.Add(new([new Cell(Say("Pozycja", "Line")) { Rows = isDivided ? 2 : 1, Vertical = VerticalAlign.Bottom }, .. years.Select(year => new Cell(year.Key == "RB" ? Say("Rok bieżący", "This year") : Say("Rok poprzedni", "Last year")) { Columns = year.Count(), Align = isDivided ? Align.Centre : Align.Right })]));
-            if (isDivided) header.Add(new(columns.Select(key => Head(key[^1] switch { 'A' => Say("łącznie", "in all"), 'B' => Say("z zysków kapitałowych", "from capital gains"), _ => Say("z innych źródeł", "from other sources") }, null, Align.Right)).ToList()));
+            var years = columns.GroupBy(one => one.Contains('/') ? one[..2] : one).ToList(); // a file may have some lines with one amount for a year, and others with several
+            var isDivided = columns.Exists(one => one.Contains('/') && !one.EndsWith("KwotaA", StringComparison.Ordinal));
+            header.Add(new([new Cell(Say("Pozycja", "Line")) { Rows = isDivided ? 2 : 1, Vertical = VerticalAlign.Bottom }, .. years.Select(year => year.Key is "RB" or "RP"
+                ? new Cell(year.Key == "RB" ? Say("Rok bieżący", "This year") : Say("Rok poprzedni", "Last year")) { Columns = year.Count(), Align = isDivided ? Align.Centre : Align.Right }
+                : Head(Noted(First(year.Key), year.Key, 40), null, Align.Right) with { Rows = isDivided ? 2 : 1 })]));
+            if (isDivided) header.Add(new(columns.Where(key => key.Contains('/')).Select(key => Head(key[^1] switch { 'A' => Say("łącznie", "in all"), 'B' => Say("z zysków kapitałowych", "from capital gains"), _ => Say("z innych źródeł", "from other sources") }, null, Align.Right)).ToList()));
         }
 
         var body = new List<TableRow>(rows.Count);
@@ -70,7 +74,7 @@ internal sealed partial class Sheet
     private void Rows(Node node, int level, Node? above, List<Row_> into)
     {
         _shown[node.Number] = !node.HasText;
-        MarksOf(node);
+        var behind = Behind(node);
         var amounts = new Dictionary<string, Node>();
         var law = new List<string>();
         Node? name = null;
@@ -84,6 +88,7 @@ internal sealed partial class Sheet
         var said = LabelOf(node).Text;
         var label = name is null ? Noted(said, node.Local, LongestLabel) : (own ? Say("w tym: ", "of which: ") : "") + Value(name);
         if (law.Count > 0) label += $" ({string.Join(' ', law)})";
+        label += behind;
         into.Add(new(level, label, own || name is not null ? null : Ministry.Ordinal(node.Local, (above ?? node.Parent)?.Local, said), own, amounts, null, rest.Exists(one => !one.IsLeaf)));
         foreach (var part in rest)
             if (IsPosition(part)) Rows(part, level + 1, node, into);
@@ -92,12 +97,12 @@ internal sealed partial class Sheet
         void Take(Node part, string key)
         {
             _shown[part.Number] = !part.HasText;
-            MarksOf(part);
+            if (!part.IsLeaf || !part.HasText) behind += Behind(part);
             if (part.IsLeaf)
             {
                 if (!part.HasText) return;
                 key += part.Local is "RB" or "RP" ? part.Local + "/KwotaA" : IsHolder(part.Local) ? "KwotaA" : part.Local;
-                if (!amounts.TryAdd(key, part)) rest.Add(part);
+                if (!AmountColumns.Contains(key) || !amounts.TryAdd(key, part)) rest.Add(part);
                 return;
             }
             foreach (var inner in Parts(part))
@@ -109,6 +114,7 @@ internal sealed partial class Sheet
         void Law(Node basis)
         {
             _shown[basis.Number] = !basis.HasText;
+            behind += Behind(basis);
             foreach (var one in Parts(basis))
                 if (one.HasText) law.Add($"{one.Local switch { "Art" => "art.", "Ust" => "ust.", "Pkt" => "pkt", "Lit" => "lit.", _ => LabelOf(one).Text }}{Nbsp}{Value(one)}");
         }
@@ -118,7 +124,7 @@ internal sealed partial class Sheet
         {
             _shown[part.Number] = !part.HasText;
             if (part.IsLeaf && part.HasText) into.Add(new(deep, Named(part, LongestLabel), null, false, [], IsFile(part) ? File(part) : Value(part), false));
-            else MarksOf(part);
+            else if (Behind(part) is { Length: > 0 } more) into.Add(new(deep, Named(part, LongestLabel), null, false, [], more.Trim(), false));
             foreach (var inner in Parts(part))
                 if (IsPosition(inner)) Rows(inner, deep, part, into);
                 else Plain(inner, deep);

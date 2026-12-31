@@ -48,7 +48,7 @@ public sealed record Bundle
 
     /// <summary>
     /// How many bytes a file may have, such as 10,000,000. When that is not enough for everything, there are several files. A new one starts with an enclosure;
-    /// one that is too large alone is divided between its pages.
+    /// one that is too large alone is divided between its pages. There may be 1000 of them.
     /// </summary>
     public long? MaxBytes { get; init; }
 

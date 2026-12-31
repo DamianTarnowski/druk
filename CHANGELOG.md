@@ -8,7 +8,7 @@ For contracts, letters and everything that goes back and forth:
 - `TextStyle.Comment` puts a remark on some text: a note in the PDF, a comment in Word. `TextStyle.Highlight` is a colour behind the letters.
 - `Blank` is a place that is still to be filled in. `Document.Blanks()` lists the ones that are left, `Document.Fill(…)` fills them in, and in a Word file they are fields to type into.
 - `PdfOptions.Final` refuses a document that still has changes, comments or blanks, and says where they are.
-- `Bundle` in `Druk.Pages` makes one file of many: a list of contents with links, a stamp on every page that says which enclosure it is, which page of how many and which page of the whole, bookmarks for the enclosures with the old ones below them, and page numbers in the reader that are those on the paper. With `MaxBytes` it makes several files that are no larger than that, each with the whole list. Files that do not open are all named at once.
+- `Bundle` in `Druk.Pages` makes one file of many: a list of contents with links, a stamp on every page that says which enclosure it is, which page of how many and which page of the whole, bookmarks for the enclosures with the old ones below them, and page numbers in the reader that are those on the paper. With `MaxBytes` it makes several files, up to 1000, that are no larger than that, each with the whole list. Files that do not open are all named at once.
 - New package `Druk.Xsd`: an official XML file and the schemas (XSD) it was made by become pages, with every value under the words that the schema has for it, codes in words, tables for what repeats, and balance sheets with their levels and years. It is made for any schema with words, and knows the shapes of the Polish Ministry of Finance: financial statements, PIT-11, PIT-4R, CIT-8, VAT-UE, PCC-3 and JPK_V7M. Files inside the XML come out as bytes, a signature is told and not verified, and what is not on the pages is listed.
 
 With language models (`Druk.AI`):
@@ -25,6 +25,7 @@ In `Druk.Tool`, for people and for language models:
 
 Besides:
 
+- The files are the same whatever the culture of the machine is, checked with all tests in Swedish, Thai and Persian as well. Nothing that was released had it wrong.
 - A page taken from a file whose drawing is damaged keeps all fonts and pictures of its page. Before, some that other programs still find could stay behind.
 - `SECURITY.md` says for every package what counts as a security bug, and what does not.
 - `Druk.Tool` has what the MCP Registry asks for: its name in the README, the address of the feed and a description that is short enough.

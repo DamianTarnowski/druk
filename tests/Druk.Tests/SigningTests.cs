@@ -76,7 +76,7 @@ public class SigningTests
     {
         var pdf = Letter.Print().Bytes;
         Assert.Equal(Signed(pdf, options: Said), Signed([.. pdf], TestKeys.Signer(TestKeys.Rsa), Said with { }));
-        Assert.DoesNotContain("/M (", Encoding.Latin1.GetString(Signed(pdf)));
+        Assert.DoesNotContain("/M (", Encoding.Latin1.GetString(Signed(pdf)), StringComparison.Ordinal);
     }
 
     [Fact]

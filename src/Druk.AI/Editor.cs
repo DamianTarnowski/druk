@@ -31,6 +31,18 @@ internal sealed class Editor(DocumentLook look)
 
     public DocumentJsonResult Edit(string json, string edits)
     {
+        try
+        {
+            return Made(json, edits);
+        }
+        catch (InvalidOperationException) // a text or a name with half of a character in it
+        {
+            return new DocumentJsonResult.Rejected([new("$", "There is half of a character in the document or in the changes: a \\u escape of a surrogate without its other half.")]) { Edits = true };
+        }
+    }
+
+    private DocumentJsonResult Made(string json, string edits)
+    {
         using var old = AnswerReader.Open(json, "blocks", new(), out var refused);
         if (old is null) return refused!;
         if (old.RootElement is not { ValueKind: JsonValueKind.Object } document || !document.TryGetProperty("blocks", out var before) || before.ValueKind != JsonValueKind.Array)
@@ -39,7 +51,7 @@ internal sealed class Editor(DocumentLook look)
         if (said is null) return refused! with { Edits = true };
 
         var blocks = before.EnumerateArray().Select((block, i) => new Piece(Bytes(block), At("$.blocks", i))).ToArray();
-        var count = blocks.Length;
+        var (count, was, lengths) = (blocks.Length, blocks.ToArray(), new Dictionary<int, int?>());
         var heads = new Dictionary<string, (string Value, string Path)>(StringComparer.Ordinal);
         var notes = new Dictionary<string, (string Text, string Path)>(StringComparer.OrdinalIgnoreCase);
         var (splices, rows) = (new List<Splice>(), new SortedDictionary<int, List<Splice>>());
@@ -60,25 +72,27 @@ internal sealed class Editor(DocumentLook look)
                         break;
                     case "rows":
                         if (Number(one, "block", count - 1) is not { } table) break;
-                        if (Rows(blocks[table]) is not { } there)
+                        if (!lengths.TryGetValue(table, out var length)) lengths[table] = length = Rows(was[table]);
+                        if (length is not { } there)
                         {
                             _findings.Wrong(path + ".block", $"Block {table} is not a table.");
                             break;
                         }
-                        if (Taken(one, there) is not var (first, remove)) break;
+                        if (Taken(one, "rows", "blocks", there) is not var (first, remove)) break;
                         if (!rows.TryGetValue(table, out var all)) rows[table] = all = [];
                         Add(all, new(first, remove, [.. one.List("rows").Select(row => new Piece(Cells(row.Value), row.Path))], path), "row");
                         break;
                     case "blocks":
-                        if (Taken(one, count) is not var (from, gone)) break;
+                        if (Taken(one, "blocks", "rows", count) is not var (from, gone)) break;
                         Add(splices, new(from, gone, [.. one.List("blocks").Select(block => new Piece(Numberless(block.Value), block.Path))], path), "block");
                         break;
                     case "field":
                         var name = one.Choice("name", "", Heads);
-                        if (name.Length > 0 && !heads.TryAdd(name, (one.Text("value"), path + ".value"))) _findings.Wrong(path, $"There are two changes of the {name}. Keep one.");
+                        if (name.Length == 0 && one.Text("name").Length == 0) _findings.Wrong(path + ".name", $"Say which field it is: {string.Join(", ", Heads)}.");
+                        else if (name.Length > 0 && !heads.TryAdd(name, (one.Text("value"), path + ".value"))) _findings.Wrong(path, $"There are two changes of the {name}. Keep one.");
                         break;
                     case "note":
-                        if (one.Line("id") is not { Length: > 0 } id) _findings.Wrong(path + ".id", "Say which note it is, or give the new one a short name, such as n1.");
+                        if (AnswerReader.Bare(one.Line("id")) is not { Length: > 0 } id) _findings.Wrong(path + ".id", "Say which note it is, or give the new one a short name, such as n1.");
                         else if (!notes.TryAdd(id, (one.Needed("text"), path))) _findings.Wrong(path, $"There are two changes of the note '{Fields.Cut(id)}'. Keep one.");
                         break;
                     default:
@@ -89,6 +103,7 @@ internal sealed class Editor(DocumentLook look)
         foreach (var (table, all) in rows)
         {
             if (_findings.Full || _findings.Problems.Count > 0) break;
+            if (!blocks[table].Whole) Unspoilt(was[table], blocks[table], all);
             blocks[table] = Woven(blocks[table], all);
         }
         foreach (var splice in splices)
@@ -127,12 +142,29 @@ internal sealed class Editor(DocumentLook look)
     }
 
     /// <summary>What a change takes out of a list with so many entries.</summary>
-    private (int First, int Remove)? Taken(Fields fields, int count)
+    /// <param name="fields">The change.</param>
+    /// <param name="name">Where it says what comes instead.</param>
+    /// <param name="other">Where another kind of change says that. What stands there would be lost.</param>
+    /// <param name="count">How many entries there are.</param>
+    private (int First, int Remove)? Taken(Fields fields, string name, string other, int count)
     {
-        if (Number(fields, "first", count) is not { } first || !fields.Has("remove") && fields.List("blocks").Concat(fields.List("rows")).Any() is false) return null;
+        if (Number(fields, "first", count) is not { } first) return null;
         var wrong = _findings.Problems.Count;
         var remove = fields.Whole("remove", 0, 0, count - first);
+        if (fields.List(other).Any()) _findings.Wrong($"{fields.Path}.{other}", $"A change of the type {name} has no {other}. Put what comes into {name}, or make it a change of the type {other}.");
+        else if (_findings.Problems.Count == wrong && remove == 0 && !fields.List(name).Any()) _findings.Wrong(fields.Path, $"This change takes nothing out and puts nothing in. Say in remove how many {name} go, or in {name} what comes, or leave the change out.");
         return _findings.Problems.Count == wrong ? (first, remove) : null;
+    }
+
+    /// <summary>Tells of words that were changed in a row that goes, because then nobody would see them.</summary>
+    private void Unspoilt(Piece before, Piece now, List<Splice> splices)
+    {
+        using var old = JsonDocument.Parse(before.Json);
+        using var made = JsonDocument.Parse(now.Json);
+        var (rows, others) = (old.RootElement.GetProperty("rows").EnumerateArray().ToArray(), made.RootElement.GetProperty("rows").EnumerateArray().ToArray());
+        foreach (var splice in splices)
+            for (var i = splice.First; i < splice.First + splice.Remove; i++)
+                if (rows[i].GetRawText() != others[i].GetRawText()) _findings.Wrong(splice.Path, $"Row {i} is taken out here, and {now.Path[..^4]} changes words in it. Keep one of the two.");
     }
 
     private void Add(List<Splice> all, Splice one, string what)
@@ -216,14 +248,9 @@ internal sealed class Editor(DocumentLook look)
                     break;
                 case JsonValueKind.String or JsonValueKind.Number when name is not ("type" or "kind" or "style" or "tone" or "align" or "id" or "level"):
                     var text = element.ValueKind == JsonValueKind.Number ? element.GetRawText() : element.GetString()!;
-                    var found = false;
-                    for (var at = 0; times < 100 && (at = text.IndexOf(old, at, StringComparison.Ordinal)) >= 0; at += old.Length)
-                    {
-                        times++;
-                        if (found) continue;
-                        found = true;
-                    }
-                    if (!found) element.WriteTo(json);
+                    var before = times;
+                    for (var at = 0; times < 100 && (at = text.IndexOf(old, at, StringComparison.Ordinal)) >= 0; at += old.Length) times++;
+                    if (times != 1 || before == 1) element.WriteTo(json); // what stands there several times is not changed at all
                     else if (element.ValueKind == JsonValueKind.Number && decimal.TryParse(text.Replace(old, now, StringComparison.Ordinal), NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) json.WriteNumberValue(number);
                     else json.WriteStringValue(text.Replace(old, now, StringComparison.Ordinal));
                     break;
@@ -282,7 +309,6 @@ internal sealed class Editor(DocumentLook look)
     private (string Json, List<string> Notes) Whole(JsonElement document, List<Piece> blocks, Dictionary<string, (string Value, string Path)> heads, Dictionary<string, (string Text, string Path)> notes)
     {
         var paths = new List<string>();
-        var texts = blocks.ConvertAll(block => Encoding.UTF8.GetString(block.Json));
         var made = Written(json =>
         {
             json.WriteStartObject();
@@ -299,11 +325,12 @@ internal sealed class Editor(DocumentLook look)
             json.WriteStartArray("notes");
             var left = new Dictionary<string, (string Text, string Path)>(notes, StringComparer.OrdinalIgnoreCase);
             var before = document.TryGetProperty("notes", out var all) && all.ValueKind == JsonValueKind.Array ? all.EnumerateArray().ToArray() : [];
+            var named = before.Length > 0 ? References(blocks) : [];
             foreach (var (i, note) in before.Index())
             {
-                var id = note.ValueKind == JsonValueKind.Object && note.TryGetProperty("id", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString()!.Trim() : "";
+                var id = note.ValueKind == JsonValueKind.Object && note.TryGetProperty("id", out var said) && said.ValueKind == JsonValueKind.String ? AnswerReader.Bare(said.GetString()!) : "";
                 if (left.Remove(id, out var other)) Note(id, other.Text, other.Path);
-                else if (id.Length == 0 || texts.Exists(text => text.Contains($"[^{id}]", StringComparison.OrdinalIgnoreCase)))
+                else if (id.Length == 0 || named.Contains(id))
                 {
                     note.WriteTo(json);
                     paths.Add(At("$.notes", i));
@@ -325,6 +352,27 @@ internal sealed class Editor(DocumentLook look)
         return (Encoding.UTF8.GetString(made), paths);
     }
 
+    /// <summary>The ids of all notes and sources that the texts of the blocks refer to.</summary>
+    private static HashSet<string> References(List<Piece> blocks)
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var block in blocks)
+        {
+            using var json = JsonDocument.Parse(block.Json);
+            Look(json.RootElement);
+        }
+        return found;
+
+        void Look(JsonElement element)
+        {
+            if (element.ValueKind == JsonValueKind.Object) foreach (var property in element.EnumerateObject()) Look(property.Value);
+            else if (element.ValueKind == JsonValueKind.Array) foreach (var one in element.EnumerateArray()) Look(one);
+            else if (element.ValueKind == JsonValueKind.String && element.GetString() is { } text)
+                for (var at = 0; (at = text.IndexOf("[^", at, StringComparison.Ordinal)) >= 0; at += 2)
+                    if (text.IndexOf(']', at) is > 0 and var end && end - at < 400) found.Add(AnswerReader.Bare(text[at..(end + 1)]));
+        }
+    }
+
     /// <summary>Where the model has written what stands at a path of the new document.</summary>
     private static string Named(string path, List<Piece> blocks, Dictionary<string, (string Value, string Path)> heads, List<string> notes)
     {
@@ -341,6 +389,18 @@ internal sealed class Editor(DocumentLook look)
 
     /// <summary>The JSON of a document with the numbers of its blocks and of the rows of its tables.</summary>
     public static string? Numbered(string text)
+    {
+        try
+        {
+            return Counted(text);
+        }
+        catch (InvalidOperationException) // half of a character, as above
+        {
+            return null;
+        }
+    }
+
+    private static string? Counted(string text)
     {
         using var document = AnswerReader.Open(text, "blocks", new(), out _);
         if (document?.RootElement is not { ValueKind: JsonValueKind.Object } root || !root.TryGetProperty("blocks", out var blocks) || blocks.ValueKind != JsonValueKind.Array) return null;

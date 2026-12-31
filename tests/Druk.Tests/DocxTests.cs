@@ -267,7 +267,7 @@ public class DocxTests
         Assert.StartsWith("Page 88 of one", Header("Page ", new PageNumber(), " of ", new Text(Long, TextStyle.Strong)).Said.Replace("Page 1 ", "Page 88 "));
         Assert.Equal(1, Header(new Link("https://example.com", Long)).Changes); // nothing in it can be left out
         Assert.EndsWith("…", Header(string.Concat(Enumerable.Repeat("W\U0001D400", 200))).Said);
-        for (var i = 0; i < 12; i++) Assert.DoesNotContain(" …", Header([new string('i', i), .. Enumerable.Repeat(new Text("word  "), 60)]).Said);
+        for (var i = 0; i < 12; i++) Assert.DoesNotContain(" …", Header([new string('i', i), .. Enumerable.Repeat(new Text("word  "), 60)]).Said, StringComparison.Ordinal);
     }
 
     [Fact]

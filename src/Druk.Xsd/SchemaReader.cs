@@ -10,14 +10,16 @@ namespace Druk;
 internal sealed class SchemaReader
 {
     public const int MostNodes = 4_000_000, MostDepth = 256;
-    private const int MostWork = 20_000_000;
+    private const long MostWork = 20_000_000;
+    private const int SlotWork = 10; // a place in a type takes more memory than time
 
     private readonly Dictionary<Name, Kind> _types = [];
     private readonly Dictionary<Name, Group> _groups = [];
     private readonly Dictionary<Name, (IReadOnlyList<Element> Own, IReadOnlyList<Name> Others)> _attributeGroups = [];
     private readonly Dictionary<Name, Element> _attributes = [];
     private readonly List<Kind> _all = [];
-    private int _work;
+    private readonly List<(Name Name, Kind Kind, bool Keeps)> _remade = [];
+    private long _work;
 
     public Dictionary<Name, Element> Elements { get; } = [];
 
@@ -50,8 +52,11 @@ internal sealed class SchemaReader
                 case "import":
                     all.Wanted.Add(part.Attribute("namespace") ?? "");
                     break;
-                case "redefine" or "override":
-                    foreach (var inner in part.Elements) Take(inner);
+                case "redefine" or "override": // these win over what they speak of, whichever file came first
+                    foreach (var inner in part.Elements)
+                        if (inner.Name.Space == Tree.Xsd && inner.Local is "complexType" or "simpleType" && new Name(space, inner.Attribute("name")?.Trim() ?? "") is var other)
+                            all._remade.Add((other, inner.Local == "complexType" ? Complex(inner, other.Local) : Simple(inner, other.Local), part.Local == "redefine"));
+                        else Take(inner);
                     break;
                 case "element":
                     all.Elements.TryAdd(name, Element(part, name));
@@ -81,13 +86,13 @@ internal sealed class SchemaReader
             foreach (var inner in part.Elements)
                 if (inner.Name.Space == Tree.Xsd)
                     inline = inner.Local switch { "complexType" => Complex(inner, null), "simpleType" => Simple(inner, null), _ => inline };
-            return new(name, WordsOf(part) ?? inline?.Words, Reference(part, "type"), inline, null, IsMany(part), part.Attribute("fixed"));
+            return new(name, part.Local == "attribute", WordsOf(part) ?? inline?.Words, Reference(part, "type"), inline, null, IsMany(part), part.Attribute("fixed"));
         }
 
         /// <summary>An element or an attribute inside a type, which may be only the name of one that stands elsewhere.</summary>
         private Element Inner(Node part)
         {
-            if (Reference(part, "ref") is { } reference) return new(reference, WordsOf(part), null, null, reference, IsMany(part), part.Attribute("fixed"));
+            if (Reference(part, "ref") is { } reference) return new(reference, part.Local == "attribute", WordsOf(part), null, null, reference, IsMany(part), part.Attribute("fixed"));
             var isQualified = part.Attribute("form") is { } form ? form == "qualified" : part.Local == "attribute" ? qualifiedAttributes : qualified;
             return Element(part, new(isQualified ? space : "", part.Attribute("name")?.Trim() ?? ""));
         }
@@ -151,14 +156,14 @@ internal sealed class SchemaReader
 
         private Group Inside(Node part)
         {
-            if (part.Local == "group") return new(null, false, Reference(part, "ref") is { } reference ? [reference] : []);
+            if (part.Local == "group") return new(null, false, IsMany(part), Reference(part, "ref") is { } reference ? [reference] : []);
             var parts = new List<object>();
             foreach (var one in part.Elements)
                 if (one.Name.Space == Tree.Xsd)
                     if (one.Local == "element") parts.Add(Inner(one));
                     else if (one.Local is "sequence" or "choice" or "all" or "group") parts.Add(Inside(one));
             var words = WordsOf(part);
-            return new(words, part.Local == "choice", parts);
+            return new(words, part.Local == "choice", IsMany(part), parts);
         }
 
         private static bool HasAny(Node holder, int depth) => depth < MostDepth && holder.Elements.Exists(one => one.Name.Space == Tree.Xsd && (one.Local == "any" || one.Local is "sequence" or "choice" && HasAny(one, depth + 1)));
@@ -183,27 +188,40 @@ internal sealed class SchemaReader
     /// <summary>Looks up all that types take from one another. Afterwards nothing changes any more. It says no when that is more work than any schema needs.</summary>
     public bool TryFinish()
     {
+        foreach (var (name, kind, keeps) in _remade)
+        {
+            if (keeps && Find(_types, name) is { } made) kind.InnerBase = made; // it is made from the one that it takes the place of
+            _types[name] = kind;
+        }
         foreach (var kind in _all) Finish(kind, 0);
         return _work < MostWork;
     }
 
-    public Element? ElementOf(Name name) => Elements.GetValueOrDefault(name) ?? Elements.GetValueOrDefault(new("", name.Local));
+    private bool Spend(long work) => (_work += work) < MostWork;
+
+    /// <summary>What has this name. A schema without a namespace takes that of whoever includes it.</summary>
+    private static T? Find<T>(Dictionary<Name, T> all, Name name) where T : class => all.GetValueOrDefault(name) ?? all.GetValueOrDefault(new("", name.Local));
+
+    /// <summary>The declaration that another one speaks of. An element and an attribute may have the same name.</summary>
+    private Element? Find(Element element) => element.Reference is { } reference ? Find(element.IsAttribute ? _attributes : Elements, reference) : null;
+
+    public Element? ElementOf(Name name) => Find(Elements, name);
 
     /// <summary>The type of an element or an attribute.</summary>
     public Kind KindOf(Element element)
     {
-        for (var turn = 0; turn < 10 && element.Reference is { } reference; turn++)
+        for (var turn = 0; turn < 10 && element.Reference is not null; turn++)
         {
-            if ((Elements.GetValueOrDefault(reference) ?? Elements.GetValueOrDefault(new("", reference.Local)) ?? _attributes.GetValueOrDefault(reference)) is not { } other) return Kind.Unknown;
+            if (Find(element) is not { } other) return Kind.Unknown;
             element = other;
         }
         return element.Inline ?? (element.TypeName is { } name ? KindOf(name) : null) ?? Kind.Unknown;
     }
 
-    public Kind? KindOf(Name name) => name.Space == Tree.Xsd ? BuiltIn.GetValueOrDefault(name.Local) : _types.GetValueOrDefault(name) ?? _types.GetValueOrDefault(new("", name.Local)); // a file without a namespace takes that of whoever includes it
+    public Kind? KindOf(Name name) => name.Space == Tree.Xsd ? BuiltIn.GetValueOrDefault(name.Local) : Find(_types, name);
 
     /// <summary>What the schema says about an element, at the place where it is used or else where it is declared.</summary>
-    public Words? WordsOf(Element element) => element.Words ?? (element.Reference is { } reference ? (Elements.GetValueOrDefault(reference) ?? _attributes.GetValueOrDefault(reference))?.Words : null);
+    public Words? WordsOf(Element element) => element.Words ?? Find(element)?.Words;
 
     private static readonly Dictionary<string, Kind> BuiltIn = Make();
 
@@ -227,7 +245,12 @@ internal sealed class SchemaReader
 
     private void Finish(Kind kind, int depth)
     {
-        if (kind.State != 0 || depth > 300 || _work > MostWork) return; // one that is made from itself is taken without what it cannot have
+        if (kind.State != 0 || _work >= MostWork) return; // one that is made from itself is taken without what it cannot have
+        if (depth > 300)
+        {
+            _work = MostWork; // nobody makes types from one another that often, and half of one would lose something quietly
+            return;
+        }
         kind.State = 1;
         var from = kind.InnerBase ?? (kind.BaseName is { } name ? KindOf(name) : null);
         if (from is not null) Finish(from, depth + 1);
@@ -248,7 +271,8 @@ internal sealed class SchemaReader
         {
             foreach (var member in members)
                 foreach (var (value, words) in member.Values ?? [])
-                    if (_work++ < MostWork) (kind.Values ??= []).TryAdd(value, words);
+                    if (Spend(1)) (kind.Values ??= []).TryAdd(value, words);
+                    else return;
         }
         else
         {
@@ -256,33 +280,35 @@ internal sealed class SchemaReader
         }
 
         // What stands in it.
-        var slots = new List<Slot>(kind.Extends || kind.Content is null ? from?.Slots ?? [] : []);
-        _work += slots.Count;
+        var kept = kind.Extends || kind.Content is null ? from?.Slots ?? [] : [];
+        if (!Spend(SlotWork * (long)kept.Length)) return;
+        var slots = new List<Slot>(kept);
         if (kind.Content is not null) Flatten(kind.Content, null, slots, 0);
+        if (_work >= MostWork) return;
         if (slots.Count > 0)
         {
             kind.Slots = [.. slots];
             if (!kind.Extends && from is not null) // a type that says less than its base may leave out the words
                 for (var i = 0; i < kind.Slots.Length; i++)
-                    if (kind.Slots[i].Element is { Words: null } element && from.ByName.TryGetValue(element.Name.Local, out var same)) kind.Slots[i] = kind.Slots[i] with { Element = element with { Words = from.Slots[same[0]].Element.Words } };
-            kind.ByName = kind.Slots.Index().GroupBy(one => one.Item.Element.Name.Local).ToDictionary(one => one.Key, one => one.Select(slot => slot.Index).ToArray());
+                    if (kind.Slots[i].Element is { Words: null } element && from.ByName.TryGetValue(element.Name, out var same)) kind.Slots[i] = kind.Slots[i] with { Element = element with { Words = from.Slots[same[0]].Element.Words } };
+            kind.ByName = kind.Slots.Index().GroupBy(one => one.Item.Element.Name, one => one.Index).ToDictionary(one => one.Key, one => one.ToArray());
+            kind.ByLocal = kind.ByName.GroupBy(one => one.Key.Local, one => one.Value).ToDictionary(one => one.Key, one => one.Count() == 1 ? one.First() : [.. one.SelectMany(places => places).Order()]);
         }
         if (kind.OwnAttributes.Count + kind.AttributeGroups.Count + (from?.Attributes.Count ?? 0) > 0)
         {
+            if (!Spend(SlotWork * (long)(from?.Attributes.Count ?? 0))) return;
             kind.Attributes = [];
             foreach (var one in kind.OwnAttributes) kind.Attributes.TryAdd(one.Name.Local, one);
             foreach (var group in kind.AttributeGroups) Take(group, kind.Attributes, 0);
             foreach (var (local, one) in from?.Attributes ?? []) kind.Attributes.TryAdd(local, one);
-            _work += kind.Attributes.Count;
         }
         kind.State = 2;
     }
 
     private void Take(Name name, Dictionary<string, Element> into, int depth)
     {
-        if (depth > 20 || _work++ > MostWork || !_attributeGroups.TryGetValue(name, out var group)) return;
+        if (depth > 20 || !Spend(1) || !_attributeGroups.TryGetValue(name, out var group) && !_attributeGroups.TryGetValue(new("", name.Local), out group) || !Spend(SlotWork * (long)group.Own.Count)) return;
         foreach (var one in group.Own) into.TryAdd(one.Name.Local, one);
-        _work += group.Own.Count;
         foreach (var other in group.Others) Take(other, into, depth + 1);
     }
 
@@ -291,12 +317,16 @@ internal sealed class SchemaReader
         if (depth > 300) return;
         // The words over a choice of one thing out of many say what the choice is about, and are no title over the one that was chosen.
         if (group.Words is not null && !group.IsChoice) within = new(group.Words, within);
+        var start = into.Count;
         foreach (var part in group.Parts)
         {
-            if (_work++ > MostWork) return;
+            if (!Spend(part is Element ? SlotWork : 1)) return;
             if (part is Element element) into.Add(new(element, within));
             else if (part is Group inner) Flatten(inner, within, into, depth + 1);
-            else if (part is Name name && _groups.TryGetValue(name, out var named)) Flatten(named, within, into, depth + 1);
+            else if (part is Name name && Find(_groups, name) is { } named) Flatten(named, within, into, depth + 1);
         }
+        if (!group.IsMany || !Spend(into.Count - start)) return;
+        for (var i = start; i < into.Count; i++)
+            if (into[i].End == 0) into[i] = into[i] with { Start = start, End = into.Count };
     }
 }

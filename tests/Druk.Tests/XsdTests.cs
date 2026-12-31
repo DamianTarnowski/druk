@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using Druk.Fonts;
 using Druk.Samples;
 using static Druk.Tests.Printing;
@@ -226,6 +227,111 @@ public class XsdTests
         Assert.Equal("Root", done.Title);
     }
 
+    private static string Noted(string text, string language = "") => $"<s:annotation><s:documentation{(language.Length > 0 ? $" xml:lang=\"{language}\"" : "")}>{text}</s:documentation></s:annotation>";
+
+    private static string Field(string name, string words, string more = "") => $"<s:element name=\"{name}\" type=\"s:string\" {more}>{Noted(words)}</s:element>";
+
+    private static string Root(string inside, string attributes = "") => $"<s:element name=\"root\"><s:complexType><s:sequence>{inside}</s:sequence>{attributes}</s:complexType></s:element>";
+
+    private static readonly XsdLook English = new() { Language = XsdLanguage.English };
+
+    [Fact]
+    public void A_name_that_stands_in_several_places_means_the_next_of_them()
+    {
+        var schemas = Made(Root(Field("x", "First x") + Field("x", "Second x") + $"<s:sequence maxOccurs=\"unbounded\">{Field("key", "The key")}{Field("said", "The word")}</s:sequence>" + Field("key", "The last key") + Field("many", "Many", "maxOccurs=\"9\"") + Field("many", "The one behind them", "minOccurs=\"0\"")));
+        var text = Text(Fine(schemas, "<root xmlns=\"urn:x\"><x>q1</x><x>q2</x><key>q3</key><said>q4</said><key>q5</key><said>q6</said><key>q7</key><many>q8</many><many>q9</many></root>"), English);
+        foreach (var said in new[] { "First x q1", "Second x q2", "The key q3", "The word q4", "The word q6", "Many q8" }) Says(said, text);
+        Assert.DoesNotContain("The one behind", text);
+        // More often than the schema allows, and in another order: the closest there is, and nothing is lost.
+        var odd = Fine(schemas, "<root xmlns=\"urn:x\"><many>q1</many><x>q2</x><x>q3</x><x>q4</x><said>q5</said></root>");
+        Assert.Empty(odd.Unknown);
+        Assert.Empty(odd.Unshown);
+        Says("Second x", Text(odd, English));
+    }
+
+    [Fact]
+    public void Attributes_languages_and_files_without_a_namespace_are_found()
+    {
+        // An attribute and an element of one name, words with and without a language, and a file that takes the namespace of whoever includes it.
+        var schemas = Schemas(Schema($"<s:include schemaLocation=\"other.xsd\"/><s:element name=\"mark\" type=\"s:string\">{Noted("An element")}</s:element><s:attribute name=\"mark\" type=\"s:string\">{Noted("An attribute")}</s:attribute>"
+                + Root($"<s:group ref=\"others\"/><s:element name=\"two\" type=\"s:string\"><s:annotation><s:documentation>Without</s:documentation><s:documentation xml:lang=\"de\">Deutsch</s:documentation></s:annotation></s:element>", "<s:attribute ref=\"mark\"/><s:attributeGroup ref=\"more\"/>")),
+            Encoding.UTF8.GetBytes($"<s:schema xmlns:s=\"http://www.w3.org/2001/XMLSchema\"><s:group name=\"others\"><s:sequence>{Field("inside", "From the other file")}</s:sequence></s:group><s:attributeGroup name=\"more\"><s:attribute name=\"unit\" type=\"s:string\">{Noted("A unit")}</s:attribute></s:attributeGroup></s:schema>"));
+        var done = Fine(schemas, "<root xmlns=\"urn:x\" mark=\"q1\" unit=\"q2\"><inside>q3</inside><two>q4</two></root>");
+        Assert.Empty(done.Unknown);
+        var text = Text(done, English);
+        foreach (var said in new[] { "An attribute q1", "A unit q2", "From the other file q3", "Without q4" }) Says(said, text);
+        Assert.DoesNotContain("Deutsch", text);
+        Assert.DoesNotContain("An element", text);
+    }
+
+    /// <summary>What replaces a type wins, whichever file was read first, and still has what it is made from.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_type_may_be_defined_anew(bool first)
+    {
+        var old = Schema($"<s:complexType name=\"T\"><s:sequence>{Field("one", "The first")}</s:sequence></s:complexType>");
+        var anew = Schema($"<s:redefine schemaLocation=\"old.xsd\"><s:complexType name=\"T\"><s:complexContent><s:extension base=\"T\"><s:sequence>{Field("two", "The second")}</s:sequence></s:extension></s:complexContent></s:complexType></s:redefine><s:element name=\"root\" type=\"T\"/>");
+        var done = Fine(first ? Schemas(old, anew) : Schemas(anew, old), "<root xmlns=\"urn:x\"><one>q1</one><two>q2</two></root>");
+        Assert.Empty(done.Unknown);
+        var text = Text(done, English);
+        Says("The first q1", text);
+        Says("The second q2", text);
+    }
+
+    [Fact]
+    public void Two_signatures_may_hold_one_another()
+    {
+        static string Signed(string inside, string id) => $"<ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\" Id=\"{id}\"><ds:SignedInfo/><ds:SignatureValue>AA</ds:SignatureValue><ds:Object><xades:QualifyingProperties xmlns:xades=\"http://uri.etsi.org/01903/v1.3.2#\"/></ds:Object><ds:Object>{inside}</ds:Object></ds:Signature>";
+        var inside = Xml[(Xml.IndexOf("?>", StringComparison.Ordinal) + 2)..];
+        var held = Fine(Signed(Signed(inside, "a"), "b"));
+        Assert.Equal(2, held.Signatures.Count);
+        Says("papier i tektura", Text(held));
+    }
+
+    /// <summary>What a table, a statement and a line have no place for still stands on the page.</summary>
+    [Fact]
+    public void Attributes_and_amounts_that_nobody_expects_are_shown()
+    {
+        XsdResult.Done Free(string inside) => Fine(Made("<s:element name=\"root\"/>"), $"<root xmlns=\"urn:x\">{inside}</root>");
+        void Shown(string inside, params string[] words)
+        {
+            var done = Free(inside);
+            Assert.Empty(done.Unshown);
+            var text = Text(done);
+            foreach (var one in words) Says(one, text);
+        }
+        const string Period = "<DataOd>2025-01-01</DataOd><DataDo>2025-01-31</DataDo>", Town = "<Miejscowosc>Zmyślin</Miejscowosc>";
+        Shown($"<Wiersz><Nazwa>A</Nazwa><Okres typ=\"q1\">{Period}</Okres></Wiersz><Wiersz><Nazwa>B</Nazwa><Okres typ=\"q2\">{Period}</Okres></Wiersz>", "2025-01-01 – 2025-01-31 (Typ: q1)", "(Typ: q2)");
+        Shown($"<Nazwa>A</Nazwa><Adres rodzaj=\"q1\">{Town}</Adres><Adres2>{Town}<Ulica brak=\"q2\"/></Adres2>", "Zmyślin (Rodzaj: q1)", "q2");
+        Shown("<Aktywa waluta=\"EUR\"><KwotaA>100</KwotaA><KwotaC>250</KwotaC></Aktywa><Pasywa><KwotyPozycji stan=\"q3\"><RB><KwotaA>70</KwotaA><KwotaB1>50</KwotaB1></RB></KwotyPozycji><Inne opis=\"q4\"/></Pasywa>", "EUR", "250", "50", "q3", "q4");
+        Shown("<Koperta id=\"q1\"><Srodek><Nazwa>A</Nazwa><Opis>B</Opis></Srodek></Koperta>", "q1");
+        Shown($"<Opis><A>1</A></Opis><Opis>{string.Concat(Enumerable.Repeat("bardzo długi opis ", 12))}</Opis><Koniec>1</Koniec>", "Opis bardzo długi opis");
+        // One line has one amount for a year, and another several.
+        var mixed = Text(Free("<Nazwa>x</Nazwa><Aktywa><KwotaA>100</KwotaA><KwotaB>80</KwotaB><A><RB><KwotaA>50</KwotaA><KwotaB>20</KwotaB></RB></A></Aktywa>"));
+        Assert.Equal((2, 1), (Regex.Count(mixed, @"Rok\s+bieżący"), Regex.Count(mixed, @"Rok\s+poprzedni")));
+    }
+
+    [Fact]
+    public void A_short_hash_beside_an_empty_name_is_no_file()
+    {
+        var schemas = Made(Root("<s:element name=\"Name\" type=\"s:base64Binary\"/><s:element name=\"FileName\" type=\"s:string\"/><s:element name=\"Hash\" type=\"s:base64Binary\"/>"));
+        var done = Fine(schemas, "<root xmlns=\"urn:x\"><Name>YWJjZA==</Name><FileName/><Hash>YWJjZA==</Hash></root>");
+        Assert.Single(done.Files); // the hash, which stands beside a name
+        Assert.Empty(Fine(schemas, "<root xmlns=\"urn:x\"><FileName/><Hash>YWJjZA==</Hash></root>").Files);
+    }
+
+    [Theory]
+    [InlineData("Wartość 1 oznacza zaznaczenie pola", "")]
+    [InlineData("Zapłata z poz. 1 - bez podatku", "Zapłata z poz. 1 - bez podatku")]
+    [InlineData("Część 1 - dane firmy", "Część 1 - dane firmy")]
+    public void Words_that_only_look_like_a_list_of_values_stay(string words, string wanted)
+    {
+        var text = Text(Fine(Made(Root(Field("P_1", words))), "<root xmlns=\"urn:x\"><P_1>7</P_1></root>"));
+        Says(wanted.Length > 0 ? wanted : "P_1", text);
+        Says("7", text);
+    }
+
     [Fact]
     public void Repeated_elements_are_a_table_and_nothing_in_them_is_lost()
     {
@@ -285,6 +391,15 @@ public class XsdTests
             <s:simpleType name="C"><s:union memberTypes="C D"/></s:simpleType><s:simpleType name="D"><s:restriction base="C"/></s:simpleType><s:group name="G"><s:sequence><s:group ref="G"/></s:sequence></s:group>
             <s:attributeGroup name="H"><s:attributeGroup ref="H"/></s:attributeGroup><s:element name="root" type="A"/><s:element name="c" type="C"/><s:element name="e" substitutionGroup="e"/><s:element name="g"><s:complexType><s:group ref="G"/><s:attributeGroup ref="H"/></s:complexType></s:element>
             """);
+        XsdRejection Refused(string inside) => Assert.IsType<XsdSchemasResult.Rejected>(XsdSchemas.Read(Schema(inside))).Reason;
+        // Unions of unions that have ten thousand values, a group that is in every type, and types that are each made from the one before.
+        var values = string.Concat(Enumerable.Range(0, 10_000).Select(i => $"<s:enumeration value=\"v{i}\"/>"));
+        Assert.Equal(XsdRejection.TooLarge, Refused($"<s:element name=\"root\"/><s:simpleType name=\"V\"><s:restriction base=\"s:string\">{values}</s:restriction></s:simpleType>{string.Concat(Enumerable.Range(0, 5000).Select(i => $"<s:simpleType name=\"u{i}\"><s:union memberTypes=\"V V V\"/></s:simpleType>"))}"));
+        var fields = string.Concat(Enumerable.Range(0, 5000).Select(i => $"<s:element name=\"f{i}\"/>"));
+        Assert.Equal(XsdRejection.TooLarge, Refused($"<s:element name=\"root\"/><s:group name=\"g\"><s:sequence>{fields}</s:sequence></s:group>{string.Concat(Enumerable.Range(0, 5000).Select(i => $"<s:complexType name=\"t{i}\"><s:group ref=\"g\"/></s:complexType>"))}"));
+        Assert.Equal(XsdRejection.TooLarge, Refused($"<s:element name=\"root\" type=\"t999\"/><s:complexType name=\"t0\"/>{string.Concat(Enumerable.Range(1, 999).Reverse().Select(i => $"<s:complexType name=\"t{i}\"><s:complexContent><s:extension base=\"t{i - 1}\"/></s:complexContent></s:complexType>"))}"));
+        // Words that hold more elements than a file may have, or deeper ones.
+        Assert.Equal(XsdRejection.TooLarge, Refused($"<s:element name=\"root\"/><s:annotation><s:documentation>{string.Concat(Enumerable.Repeat("<b>", 5000))}{string.Concat(Enumerable.Repeat("</b>", 5000))}</s:documentation></s:annotation>"));
         foreach (var name in new[] { "root", "c", "e", "g" }) Says("q9", Text(Fine(round, $"<{name} xmlns=\"urn:x\"><b>q9</b></{name}>")));
 
         // Many of everything that is looked for among the others.

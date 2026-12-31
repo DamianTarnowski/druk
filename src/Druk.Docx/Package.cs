@@ -109,6 +109,7 @@ internal sealed class Part
     {
         Xml.WriteStartElement("w", name, Names.Word);
         foreach (var (prefix, space) in others) Xml.WriteAttributeString("xmlns", prefix, null, space);
+        Xml.WriteAttributeString("xmlns", "w", null, Names.Word); // it would come by itself, but only after Here has counted
     }
 
     public void Start(string name) => Xml.WriteStartElement("w", name, Names.Word);

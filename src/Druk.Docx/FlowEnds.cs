@@ -43,7 +43,7 @@ internal sealed partial class Flow
     }
 
     /// <summary>What comes now is a table, or nothing more.</summary>
-    /// <param name="end">Whether it is the end of all, and not that of a cell, which may go as a whole.</param>
+    /// <param name="end">Whether a paragraph has to stay there in any case. One does not when what comes, or the cell it stands in, goes along with it.</param>
     private void Settle(bool end)
     {
         var (staying, other, first, final) = (_staying, _other, _first, _final);

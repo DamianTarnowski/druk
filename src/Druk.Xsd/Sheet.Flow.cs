@@ -140,23 +140,23 @@ internal sealed partial class Sheet
         }
         // One name with several values is one field.
         var last = i + 1;
-        while (last < parts.Count && parts[last].IsLeaf && parts[last].Name == node.Name && parts[last].Within == node.Within && !IsFile(parts[last])) last++;
+        while (last < parts.Count && parts[last].IsLeaf && parts[last].Name == node.Name && ReferenceEquals(parts[last].Known, node.Known) && parts[last].Within == node.Within && !IsFile(parts[last])) last++;
         if (last - i == 1 && node.Text.Length <= LongText && !node.Text.AsSpan().Trim().Contains('\n'))
         {
             Fact(flow, node, indent, Value(node));
             return last;
         }
-        if (last - i > 1 && parts.Take(last).Skip(i).Sum(one => one.Text.Length) <= LongText)
+        if (last - i > 1 && parts.GetRange(i, last - i) is var all && all.Sum(one => one.Text.Length) <= LongText)
         {
-            Fact(flow, node, indent, string.Join(IsNumber(node) ? "; " : "\n", parts.Take(last).Skip(i).Select(Value).ToList()));
+            Fact(flow, node, indent, string.Join(IsNumber(node) ? "; " : "\n", all.Select(Value).ToList()));
             return last;
         }
-        for (; i < last; i++)
+        for (var start = i; i < last; i++)
         {
             var one = parts[i];
             var value = Value(one);
             var isPlain = one.Kind is null or { Values: null, Basis: Basis.Text };
-            Long(flow, i > 0 && parts[i - 1].Name == one.Name ? null : (CodeOf(one) is { } code ? $"{code}  " : "") + Named(one, LongestLabel), isPlain ? Lines(one.Text) + Behind(one) : value);
+            Long(flow, i > start ? null : (CodeOf(one) is { } code ? $"{code}  " : "") + Named(one, LongestLabel), isPlain ? Lines(one.Text) + Behind(one) : value);
         }
         return last;
     }
@@ -186,7 +186,7 @@ internal sealed partial class Sheet
         if (Beside(parts, i, flow)) return i + 2;
 
         var last = i + 1;
-        while (last < parts.Count && parts[last].Name == node.Name && !parts[last].IsLeaf) last++;
+        while (last < parts.Count && parts[last].Name == node.Name && ReferenceEquals(parts[last].Known, node.Known) && !parts[last].IsLeaf) last++;
         if ((last - i > 1 || node.Known is { IsMany: true }) && Records(parts[i..last], flow, level)) return last;
         for (var number = 1; i < last; i++, number++) One(parts[i], last - i > 1 || number > 1 ? number : 0, flow, level, indent);
         return last;

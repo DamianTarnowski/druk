@@ -23,6 +23,7 @@ internal sealed class Comparer
     private long _left = 400_000_000; // about two seconds
     private string? _section;
     private int _quiet, _depth;
+    private PageSetup _was = new(), _is = new(); // the pages that both versions have at this place
 
     public Comparer(Document older, Document newer, string? author, DateTimeOffset? time)
     {
@@ -36,15 +37,18 @@ internal sealed class Comparer
 
     public Comparison Compare()
     {
-        var page = Setup(_older.Page, _newer.Page, nameof(Document.Page));
+        (_was, _is) = (_older.Page ?? new(), _newer.Page ?? new());
+        var page = Setup(_was, _is, nameof(Document.Page));
         _section = null;
         var body = Blocks(_older.Body, _newer.Body, nameof(Document.Body));
         return new(_newer with { Page = page, Body = body }, Fixed<DocumentChange>.Of(_changes));
     }
 
-    private PageSetup Setup(PageSetup? before, PageSetup? after, string name)
+    /// <summary>New pages with the headers and footers of both versions. The same object when nothing has changed in those.</summary>
+    private PageSetup Setup(PageSetup before, PageSetup after, string name)
     {
-        if (before is null || after is null || ReferenceEquals(before, after)) return after!;
+        if (ReferenceEquals(before, after)) return after;
+        var same = true;
         _path.Add(name);
         var made = after with
         {
@@ -56,9 +60,26 @@ internal sealed class Comparer
             EvenFooter = Edge(before.EvenFooter, after.EvenFooter, nameof(PageSetup.EvenFooter)),
         };
         _path.RemoveAt(_path.Count - 1);
-        return made;
+        return same ? after : made;
 
-        Block? Edge(Block? one, Block? other, string where) => Content(one, other, where);
+        Block? Edge(Block? one, Block? other, string where)
+        {
+            var both = Content(one, other, where);
+            same &= ReferenceEquals(both, other);
+            return both;
+        }
+    }
+
+    /// <summary>
+    /// A break with new pages behind it in one of the versions. The other one goes on with those it has, or has others there, and what differs in their headers and footers
+    /// is shown on the new pages.
+    /// </summary>
+    private PageBreak? Turn(PageBreak? before, PageBreak? after)
+    {
+        if ((before?.Page ?? after?.Page) is null) return after;
+        (_was, _is) = (before?.Page ?? _was, after?.Page ?? _is);
+        var page = Setup(_was, _is, nameof(PageBreak.Page));
+        return after is null || ReferenceEquals(page, _is) ? after : after with { Page = page };
     }
 
     /// <summary>One block after another, in both versions.</summary>
@@ -94,13 +115,15 @@ internal sealed class Comparer
     private Block Came(Block block)
     {
         if (block is Heading heading) _section = _after.Title(heading);
-        if (block is Contents or Spacer or Rule or PageBreak) return block;
+        if (block is PageBreak turn) return Turn(null, turn)!;
+        if (block is Contents or Spacer or Rule) return block;
         Tell("", _after, block);
         return Signed(block, _came);
     }
 
     private Block? Went(Block block)
     {
+        if (block is PageBreak turn) return Turn(turn, null);
         if (_eraser.Block(block) is not { } gone) return null;
         if (block is Heading heading) _section = _before.Title(heading);
         if (block is Spacer or Rule) return null;
@@ -136,7 +159,7 @@ internal sealed class Comparer
     private Block Merge(Block before, Block after)
     {
         if (after is Heading title) _section = _after.Title(title);
-        if (after is PageBreak { Page: { } page } turn) return before is PageBreak { Page: { } other } ? turn with { Page = Setup(other, page, nameof(PageBreak.Page)) } : turn;
+        if (after is PageBreak turn) return Turn((PageBreak)before, turn)!;
         if (ReferenceEquals(before, after) || _before.Of(before).Sum == _after.Of(after).Sum)
         {
             Pass(after);
@@ -155,13 +178,15 @@ internal sealed class Comparer
             MultiColumn one => one with { Blocks = Blocks(((MultiColumn)before).Blocks, one.Blocks, nameof(MultiColumn.Blocks)) },
             List one => Points((List)before, one),
             Frame one => one with { Content = Content(((Frame)before).Content, one.Content, nameof(Frame.Content)) ?? new Column() },
-            Row one => one with { Items = [.. one.Items.Select((item, i) => item is null ? null! : item with { Content = Content(((Row)before).Items[i]?.Content, item.Content, $"{nameof(Row.Items)}[{i}]") ?? new Column() })] },
+            Row one => one with { Items = [.. one.Items.Select((item, i) => Part(((Row)before).Items[i], item, $"{nameof(Row.Items)}[{i}]"))] },
             FirstThatFits one => Variants((FirstThatFits)before, one),
             Table one => Rows((Table)before, one),
             _ => after,
         };
         _depth--;
         return made;
+
+        RowItem Part(RowItem? one, RowItem? other, string name) => Content(one?.Content, other?.Content, name) is var content && (other ?? one) is { } item ? item with { Content = content ?? new Column() } : null!;
 
         static IReadOnlyList<Inline> Said(Block block) => block is Heading heading ? heading.Content : ((Paragraph)block).Content;
     }
@@ -426,12 +451,18 @@ internal sealed class Comparer
             var note = Enumerable.Range(i, iEnd - i).Where(k => old[k].Source is Footnote).ToArray() is [var mine] && Enumerable.Range(j, jEnd - j).Where(k => now[k].Source is Footnote).ToArray() is [var its]
                 && AreOne((Footnote)old[mine].Source, (Footnote)now[its].Source) ? (Old: mine, New: its) : ((int Old, int New)?)null;
             Tell(string.Concat(Range(old, i, iEnd, _before)), string.Concat(Range(now, j, jEnd, _after)), string.Concat(Range(now, 0, now.Count, _after)));
-            for (var k = i; k < iEnd; k++) if (k != note?.Old) writer.Add(old[k], ChangeKind.Deleted);
-            for (var k = j; k < jEnd; k++)
-                if (k != note?.New) writer.Add(now[k], ChangeKind.Inserted);
-                else writer.Add(now[k] with { Source = Note((Footnote)old[note.Value.Old].Source, (Footnote)now[k].Source) }, null);
+            Changed(i, note?.Old ?? iEnd, j, note?.New ?? jEnd);
+            if (note is not var (one, other)) continue;
+            writer.Add(now[other] with { Source = Note((Footnote)old[one].Source, (Footnote)now[other].Source) }, null);
+            Changed(one + 1, iEnd, other + 1, jEnd);
         }
         return writer.Finish();
+
+        void Changed(int i, int iEnd, int j, int jEnd)
+        {
+            for (; i < iEnd; i++) writer.Add(old[i], ChangeKind.Deleted);
+            for (; j < jEnd; j++) writer.Add(now[j], ChangeKind.Inserted);
+        }
 
         bool AreOne(Footnote one, Footnote other) => one.Mark == other.Mark && _before.Of(new Paragraph(one.Content)).Likeness(_after.Of(new Paragraph(other.Content))) >= Alike;
 

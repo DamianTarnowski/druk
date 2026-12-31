@@ -168,7 +168,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
         else if (_asked || _newPage || _names.Count > 0 || _last == Written.Table) Fill(_room);
         else if (_last == Written.Nothing) Paragraph(place, new() { Next = next }, [], place.Around.Style);
         (_room, _asked) = (0, false);
-        Settle(end: _tables == 0);
+        Settle(end: _tables == 0 || place.Around.Style.Change is null);
     }
 
     /// <summary>An empty paragraph of this height and no more, for places where Word needs one and the document has none.</summary>

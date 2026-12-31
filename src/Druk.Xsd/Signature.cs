@@ -11,6 +11,9 @@ internal static class Signature
 
     public static bool Is(Node node) => node.Local == "Signature" && node.Name.Space == Space;
 
+    /// <summary>Whether it says something about a signature, and is not what was signed.</summary>
+    public static bool IsAbout(Node node) => node.Name.Space == Space && !Is(node) || node.Name.Space.StartsWith("http://uri.etsi.org/01903/", StringComparison.Ordinal);
+
     public static List<XsdSignature> Of(Node root)
     {
         var found = new List<XsdSignature>();
@@ -116,7 +119,7 @@ internal static class Forms
     }
 
     public static DateTimeOffset? Moment(string text) =>
-        TryTime(text, out var day, out var time, out var offset) && DateTimeOffset.TryParseExact($"{day:yyyy-MM-dd}T{time[..8]}{offset}", "yyyy-MM-dd'T'HH:mm:ssK", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment) ? moment : null;
+        TryTime(text, out _, out var time, out var offset) && DateTimeOffset.TryParseExact($"{text[..10]}T{time[..8]}{offset}", "yyyy-MM-dd'T'HH:mm:ssK", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment) ? moment : null;
 
     private static bool IsOffset(string text) => text is "" or "Z" || text is ['+' or '-', '0', >= '0' and <= '9', ':', >= '0' and <= '5', >= '0' and <= '9'] or ['+' or '-', '1', >= '0' and <= '3', ':', >= '0' and <= '5', >= '0' and <= '9'] or ['+' or '-', '1', '4', ':', '0', '0'];
 

@@ -93,7 +93,7 @@ internal sealed partial class Sheet
             {
                 var value = node.IsLeaf ? IsFile(node) ? File(node) : Value(node) : OneLine(node) ?? "";
                 if (taken.Contains(byKey[key])) values[key] = values.TryGetValue(key, out var there) ? $"{there}\n{value}" : value;
-                else (more ??= []).Add(IsMarked(node) && CodeOrName(node) is var name ? name : $"{CodeOrName(node)}:{Nbsp}{value}");
+                else (more ??= []).Add(IsMarked(node) ? CodeOrName(node) + Behind(node) : $"{CodeOrName(node)}:{Nbsp}{value}");
             }
             body.Add(new(shown.Select(column => (Cell)values.GetValueOrDefault(column.Key, "")).ToList()) { LineAbove = body.Count > 0 ? new(0.5, Thin) : null, KeepWithNext = more is not null });
             if (more is not null) body.Add(new(new Cell(new Paragraph(string.Join("  ·  ", more)) { Style = new() { Colour = Grey, Unbroken = false } }) { Columns = shown.Count, Align = Align.Left, Padding = new(12, 0, 3.5, 3) }) { KeepWithPrevious = true });
@@ -190,6 +190,7 @@ internal sealed partial class Sheet
         List<Cell> header = [new Cell(""), .. columns.Select(column => Head(column.Label, null, Align.Right))];
         List<TableColumn> widths = [new(Width.Share().AtLeast(120)) { NamesRows = true }, .. columns.Select(_ => new TableColumn(Width.Auto.AtMost(columns.Count > 4 ? 82 : 100), Align.Right))];
         flow.Add(Fitting(size => Look(new Table(widths) { Header = [new(header)], Rows = body }, size)));
+        within = parts[i].Within!.Above; // its title stands there now
         i = end;
         return true;
     }

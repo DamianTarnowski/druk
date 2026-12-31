@@ -175,8 +175,9 @@ internal static class Tree
                         }
                         reader.MoveToElement();
                         if (closed) break;
-                        if (isWords) node.Write(Words(reader));
-                        else open.Push(node);
+                        if (!isWords) open.Push(node);
+                        else if (Words(reader, mostDepth - open.Count, mostNodes, ref count) is { } words) node.Write(words);
+                        else return Large(out root, out trouble, mostNodes, mostDepth);
                         break;
                     case XmlNodeType.EndElement:
                         open.Pop().Close();
@@ -218,12 +219,16 @@ internal static class Tree
         return false;
     }
 
-    /// <summary>All text up to the end of the element, with the elements in it, which are there only for the look.</summary>
-    private static string Words(XmlReader reader)
+    /// <summary>All text up to the end of the element, with the elements in it, which are there only for the look. Nothing when they are too many or too deep.</summary>
+    private static string? Words(XmlReader reader, int mostDepth, int mostNodes, ref int count)
     {
         var text = new StringBuilder();
         for (var depth = 1; depth > 0 && reader.Read();)
-            if (reader.NodeType == XmlNodeType.Element) depth += reader.IsEmptyElement ? 0 : 1;
+            if (reader.NodeType == XmlNodeType.Element)
+            {
+                if (count++ >= mostNodes || depth >= mostDepth) return null;
+                depth += reader.IsEmptyElement ? 0 : 1;
+            }
             else if (reader.NodeType == XmlNodeType.EndElement) depth--;
             else if (reader.HasValue) text.Append(reader.Value);
         return text.ToString();

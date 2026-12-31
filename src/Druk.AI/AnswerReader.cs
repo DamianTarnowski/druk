@@ -121,7 +121,8 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         // Texts refer to what comes later, so the names come first.
         foreach (var (note, path) in fields.List("notes"))
             if (Fields.Of(note, path, _findings, ["id", "text"]) is { } one && Id(one) is { } id)
-                if (!_notes.TryAdd(id, (path + ".text", one.Needed("text")))) _findings.Wrong(path + ".id", Twice(id, _notes[id].Path[..^5]));
+                if (_given.ContainsKey(id)) _findings.Wrong(path + ".id", $"The id '{Fields.Cut(id)}' is that of a source, so no text could refer to this note. Give the note another one.");
+                else if (!_notes.TryAdd(id, (path + ".text", one.Needed("text")))) _findings.Wrong(path + ".id", Twice(id, _notes[id].Path[..^5]));
         var places = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // of the sources
         foreach (var (block, path) in blocks)
             if (block.ValueKind == JsonValueKind.Object && Property(block, "type") is { ValueKind: JsonValueKind.String } type && Is(type, "sources") && Property(block, "items") is { } items && items.ValueKind == JsonValueKind.Array)
@@ -197,7 +198,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
     }
 
     /// <summary>An id without the marks that belong only into the text.</summary>
-    private static string Bare(string id)
+    internal static string Bare(string id)
     {
         var bare = string.Join(' ', id.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (bare.StartsWith('[') && bare.EndsWith(']')) bare = bare[1..^1];
@@ -250,8 +251,15 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
             _findings.Wrong(path, wrong.Groups[1].Success ? "There is a heading in the text. Make it a block of the type heading." : wrong.Groups[2].Success ? ListInside : wrong.Groups[3].Success ? "There is a table in the text. Make it a block of the type table." : "There are lines of code in the text. Make them a block of the type code, without the fences.");
         var said = Markdown.ReadInline(text.Replace("\\\n", "\n", StringComparison.Ordinal).Replace("\n", "  \n", StringComparison.Ordinal), _words, out var losses);
         foreach (var loss in losses) _findings.Wrong(path, loss.Replace(", and to headings of the same text", "", StringComparison.Ordinal));
-        return Referred(Boxed(Blanked(said, path)));
+        var made = Blanked(said, path);
+        // Marks such as * and _ have divided it, so it is no blank, and nobody would ever fill it in.
+        if (text.Contains("{{", StringComparison.Ordinal) && Missing().IsMatch(Letters(made))) _findings.Wrong(path, "Write the name of what is missing in plain words between {{ and }}, without Markdown.");
+        return Referred(Boxed(made));
+
+        string Letters(IReadOnlyList<Inline> words) => string.Concat(words.Select(one => one is Link link ? Letters(link.Content) : one is Text { Value: var value } letters && !IsCode(letters) ? value : ""));
     }
+
+    private bool IsCode(Text text) => text.Style is { } style && (style.Font is not null || style.Colour == look.Code.Colour && look.Code.Colour is not null);
 
     /// <summary>Words in one line without Markdown, but with what is still missing.</summary>
     private IReadOnlyList<Inline> Line(string text, string path) => Blanked([new Text(text)], path);
@@ -269,7 +277,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
                 words.Add(ReferenceEquals(inside, link.Content) ? link : new Link(link.Target, inside) { Style = link.Style });
                 continue;
             }
-            if (one is not Text text || text.Style is { } style && (style.Font is not null || style.Colour == look.Code.Colour && look.Code.Colour is not null))
+            if (one is not Text text || IsCode(text))
             {
                 words.Add(one);
                 continue;
@@ -431,7 +439,8 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         if (author.Length > 0 || day is { Length: > 0 })
         {
             _places.Add($"{before}.Blocks[{blocks.Count}]", author.Length > 0 ? "$.author" : "$.date");
-            blocks.Add(new Paragraph(Line(string.Join("  ·  ", new[] { author, day }.Where(one => one is { Length: > 0 })), author.Length > 0 ? "$.author" : "$.date")) { Style = Small });
+            blocks.Add(new Paragraph(author.Length == 0 ? Line(day!, "$.date") : day is not { Length: > 0 } ? Line(author, "$.author")
+                : Missing().IsMatch(day) ? [.. Line(author + "  ·  ", "$.author"), .. Line(day, "$.date")] : Line($"{author}  ·  {day}", "$.author")) { Style = Small });
         }
         if (look.ShowOrigin && look.Origin != DocumentOrigin.Unspecified) blocks.Add(AINotice.For(look.Origin, _language, look.AISystem) with { SpaceBefore = 4 });
         var all = new Column([.. blocks]) { Gap = _size * 0.35 };
@@ -577,6 +586,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
             var kind = one.Choice("type", "text", "text", "number", "amount", "date");
             var align = one.Choice("align", "auto", "auto", "left", "center", "centre", "right") switch { "left" => Align.Left, "center" or "centre" => Align.Centre, "right" => Align.Right, _ => kind is "number" or "amount" ? Align.Right : Align.Left };
             columns.Add(new(path + ".header", one.Line("header"), kind, one.Line("unit"), align, one.Is("sum")));
+            Now(columns[^1].Unit, path + ".unit");
             if (columns[^1].Sum && kind is "text" or "date") _findings.Wrong(path + ".sum", $"A column of the type {kind} cannot be summed. Make it a number or an amount, or set sum to false.");
         }
         if (columns.Count == 0) return null;
@@ -893,6 +903,8 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         var (title, unit, description) = (fields.Text("title"), fields.Line("unit"), fields.Line("description"));
         var names = fields.Some("names").Select(one => Fields.Said(one.Value, one.Path, _findings).Trim()).ToArray();
         foreach (var name in names) Now(name, fields.Path + ".names");
+        Now(unit, fields.Path + ".unit");
+        Now(description, fields.Path + ".description");
         var series = new List<(string Name, double[] Values)>();
         foreach (var (one, path) in fields.Some("series"))
         {
@@ -906,6 +918,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
             var values = own.List("values").Select(value => Known(value.Value, value.Path, unit)).ToArray();
             if (values.Length != names.Length) _findings.Wrong(path + ".values", $"There are {values.Length} values and {names.Length} names. Give one value for every name, and null for one that is not known.");
             series.Add((own.Line("name"), values));
+            Now(series[^1].Name, path + ".name");
         }
         // One series of bars or parts has its name nowhere in the chart.
         var titlePath = fields.Path + ".title";

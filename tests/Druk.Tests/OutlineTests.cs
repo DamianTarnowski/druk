@@ -100,7 +100,7 @@ public class OutlineTests
         // 65 and 194 are A and the acute accent in the Standard Encoding. The accent starts where the pen has been left, so each operator has to leave it in the right place.
         var made = Font.Load(Make([new('Á', 500, "-100 30 40 65 194 endchar"), new('A', 500, $"1 2 rmoveto {way} endchar"), new('´', 200, "100 200 rmoveto 5 hlineto endchar")]));
         var (across, up) = (30 + 100 - 1 - x, 40 + 200 - 2 - y);
-        var move = up == 0 ? $"{across} hmoveto" : across == 0 ? $"{up} vmoveto" : $"{across} {up} rmoveto";
+        var move = up == 0 ? FormattableString.Invariant($"{across} hmoveto") : across == 0 ? FormattableString.Invariant($"{up} vmoveto") : FormattableString.Invariant($"{across} {up} rmoveto");
         Assert.Equal(Encoding.Latin1.GetString(Code($"1 2 rmoveto {way} {move} 5 hlineto endchar")), Encoding.Latin1.GetString(Part(made, "Á").Outline(1)));
     }
 
@@ -212,7 +212,7 @@ public class OutlineTests
     public void Small_fonts_that_ask_for_endless_work_are_refused()
     {
         // Each piece calls the next one a thousand times, and the last draws nothing at all. Without a limit this test would not end.
-        string[] deep = [.. Enumerable.Range(0, 9).Select(i => string.Join(' ', Enumerable.Repeat($"{i + 1 - 107} callsubr", 1000))), "return"];
+        string[] deep = [.. Enumerable.Range(0, 9).Select(i => string.Join(' ', Enumerable.Repeat(FormattableString.Invariant($"{i + 1 - 107} callsubr"), 1000))), "return"];
         Assert.Contains("too much work", Assert.IsType<PdfResult.Rejected>(Print(Make([new('A', 700, "-107 callsubr endchar")], own: [deep]))).Message);
         // Here it draws.
         deep[^1] = string.Join(' ', Enumerable.Repeat("1.5 1.5 rlineto", 5000));

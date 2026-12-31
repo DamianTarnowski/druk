@@ -67,8 +67,9 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
         }
     }
 
-    public Print Of(Block block)
+    public Print Of(Block? block)
     {
+        if (block is null) return Nothing; // whoever goes through the blocks leaves it out
         if (_known.TryGetValue(block, out var known)) return known;
         if (_depth >= Builder.Deepest) return new("Deep", block.Id, default, []);
         _depth++;
@@ -110,7 +111,7 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
     {
         if (row is null) return Nothing;
         if (_known.TryGetValue(row, out var known)) return known;
-        var shape = "R" + string.Join(',', row.Cells.Select(cell => cell is null ? "" : $"{cell.Columns}/{cell.Rows}"));
+        var shape = "R" + string.Join(',', row.Cells.Select(cell => cell is null ? "-" : $"{cell.Columns}/{cell.Rows}"));
         return _known[row] = Join(shape, null, row.Cells.Select(cell => cell?.Content is { } content ? Of(content) : Nothing));
     }
 
@@ -243,11 +244,11 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
                 default:
                     to.Add(new("\u0003" + inline switch
                     {
-                        Blank blank => "b" + blank.Name,
+                        Blank blank => "b" + blank.Name + "\u0004" + blank.Text,
                         NumberOf number => "n" + Number(number.Id),
-                        PageOf => "p",
+                        PageOf page => "p" + page.Id,
                         Footnote note => "f" + note.Mark + "\u0004" + string.Concat(Notes(note, depth)),
-                        InlineDrawing drawing => "d" + Opaque(drawing.Drawing),
+                        InlineDrawing drawing => "d" + (drawing.Drawing is { } drawn ? Opaque(drawn) : ""),
                         Leader leader => "l" + leader.Mark,
                         _ => inline.GetType().Name,
                     } + (within is null ? "" : "\u0002" + within.Target), inline, null, within));

@@ -55,11 +55,6 @@ internal sealed partial class Sheet
         return true;
     }
 
-    private void MarksOf(Node node)
-    {
-        foreach (var attribute in node.Attributes) IsMark(attribute);
-    }
-
     /// <summary>What the attributes of a value add to it, such as a currency.</summary>
     private string Behind(Node node)
     {
@@ -153,7 +148,7 @@ internal sealed partial class Sheet
     {
         if (node.IsLeaf || node["Miejscowosc"] is null || node.Elements.Count > 12 || node.HasText) return false;
         foreach (var part in node.Elements)
-            if (!part.IsLeaf || part.Local is not ("KodKraju" or "Wojewodztwo" or "Powiat" or "Gmina" or "Ulica" or "NrDomu" or "NrLokalu" or "Miejscowosc" or "KodPocztowy" or "Poczta" or "GLN")) return false;
+            if (!part.IsLeaf || !part.HasText && !IsEmpty(part) || part.Local is not ("KodKraju" or "Wojewodztwo" or "Powiat" or "Gmina" or "Ulica" or "NrDomu" or "NrLokalu" or "Miejscowosc" or "KodPocztowy" or "Poczta" or "GLN")) return false;
         return node.Elements.Select(one => one.Local).Distinct().Count() == node.Elements.Count;
     }
 
@@ -183,16 +178,7 @@ internal sealed partial class Sheet
     }
 
     /// <summary>One line for an element that is short enough for it, or nothing.</summary>
-    private string? OneLine(Node node)
-    {
-        if (node.IsLeaf || node.Attributes.Exists(one => one.HasText) && !IsAddress(node)) return null;
-        if (IsAddress(node))
-        {
-            MarksOf(node);
-            return Address(node);
-        }
-        return IsPeriod(node) ? Period(node) : null;
-    }
+    private string? OneLine(Node node) => IsAddress(node) ? Address(node) + Behind(node) : IsPeriod(node) ? Period(node) + Behind(node) : null;
 
     // ---- files inside ----
 
@@ -202,7 +188,7 @@ internal sealed partial class Sheet
     private static Node? NameBeside(Node node)
     {
         foreach (var part in (node.Parent?.Elements ?? []).Take(30))
-            if (part.IsLeaf && part.HasText && !ReferenceEquals(part, node) && part.Local.StartsWith("Nazwa", StringComparison.Ordinal) || part.Local is "FileName" or "Filename" or "Name" && part.IsLeaf) return part;
+            if (part.IsLeaf && part.HasText && !ReferenceEquals(part, node) && (part.Local.StartsWith("Nazwa", StringComparison.Ordinal) || part.Local is "FileName" or "Filename" or "Name")) return part;
         return null;
     }
 
@@ -216,11 +202,11 @@ internal sealed partial class Sheet
         }
         catch (FormatException)
         {
-            return Say("uszkodzony plik (to nie jest Base64)", "a damaged file (no Base64)"); // and it stays among what is not shown
+            return Say("uszkodzony plik (to nie jest Base64)", "a damaged file (no Base64)") + Behind(node); // and it stays among what is not shown
         }
         _shown[node.Number] = true;
         _files.Add((node, NameBeside(node)?.Said, bytes));
-        return $"{Say("plik", "file")}, {Number(bytes.Length.ToString(CultureInfo.InvariantCulture), 0)}{Nbsp}{Say(Plural(bytes.Length), bytes.Length == 1 ? "byte" : "bytes")}";
+        return $"{Say("plik", "file")}, {Number(bytes.Length.ToString(CultureInfo.InvariantCulture), 0)}{Nbsp}{Say(Plural(bytes.Length), bytes.Length == 1 ? "byte" : "bytes")}{Behind(node)}";
     }
 
     private static string Plural(int count) => count == 1 ? "bajt" : count % 10 is >= 2 and <= 4 && count % 100 is < 12 or > 14 ? "bajty" : "bajtów";

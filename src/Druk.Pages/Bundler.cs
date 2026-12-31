@@ -31,13 +31,13 @@ internal sealed record BundlePlan(Source? Contents, Dictionary<string, int> Targ
 /// </summary>
 internal sealed class Bundler(Bundle bundle, CancellationToken ct)
 {
-    private const int Rounds = 12, Least = 8192; // room for the table at the end of a file
+    private const int Rounds = 50, Least = 8192, MostParts = 1000; // the second is room for the table at the end of a file
 
     private readonly List<PdfPage> _pages = [];
     private readonly List<int> _starts = []; // the first page of each enclosure, and the end
     private readonly List<(bool Repaired, bool Restricted)> _states = [];
     private readonly HashSet<(Source, int)> _all = [];
-    private readonly Dictionary<Source, HashSet<PagesLoss>> _lost = [];
+    private readonly Dictionary<int, HashSet<PagesLoss>> _lost = []; // by enclosure
     private readonly bool _isLimited = bundle.MaxBytes is not null;
     private readonly long _limit = bundle.MaxBytes ?? long.MaxValue;
     private Work _work = null!;
@@ -55,6 +55,7 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
         try
         {
             if (bundle.Enclosures.Count == 0) return new BundleResult.Rejected(BundleRejection.NoEnclosures, "There are no enclosures.");
+            if (_limit <= 0) return new BundleResult.Rejected(BundleRejection.LimitTooSmall, $"No file has only {_limit} bytes.");
             if (Open() is { Count: > 0 } unopened)
                 return new BundleResult.Rejected(BundleRejection.Unopened, string.Join(' ', unopened.Select(one => $"Enclosure {one.Number}, '{one.Enclosure.Name}', does not open: {one.Message}"))) { Unopened = unopened.AsReadOnly() };
             return Settle();
@@ -109,17 +110,20 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
         List<int> cuts = [0, Total]; // the first page of each part, and the end
         var (count, stampedFor, reserve, divide) = (1, -1, Math.Min(Least, _limit / 10), _isLimited);
         PdfPage[] stamped = [];
+        var misses = 0; // how often a part became longer than was thought
         for (var round = 1; round <= Rounds; round++)
         {
-            var contents = new PdfPages[cuts.Count - 1];
-            for (var i = 0; i < contents.Length; i++) contents[i] = Contents(cuts, i, count, 0);
-            if (contents[0].Count > count || round == 1 && contents[0].Count < count)
+            var leading = Contents(cuts, 0, count, 0);
+            // They may have been longer once, with other numbers, and those numbers stand on the pages now.
+            if (round > 1 && leading.Count < count) leading = Contents(cuts, 0, count, count - leading.Count);
+            if (leading.Count != count)
             {
-                count = contents[0].Count;
+                count = leading.Count;
                 continue;
             }
-            // They were longer once, with other numbers, and those numbers stand on the pages now.
-            if (contents[0].Count < count) contents[0] = Contents(cuts, 0, count, count - contents[0].Count);
+            var contents = new PdfPages[cuts.Count - 1];
+            contents[0] = leading;
+            for (var i = 1; i < contents.Length; i++) contents[i] = Contents(cuts, i, count, 0);
             if (stampedFor != count) (stamped, stampedFor) = (Stamped(count), count);
             if (divide)
             {
@@ -132,21 +136,42 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
                 }
             }
             var (parts, over) = Write(cuts, contents, stamped, count);
-            if (over > 0 && round < Rounds)
+            if (over > 0)
             {
-                (divide, reserve) = (true, reserve + over + 2048);
+                // Bookmarks and the table at the end are not measured. A little room is kept for them everywhere. When one part has very many, or that does not help, only the parts
+                // that are too long are halved, until they fit.
+                if (++misses <= 4 && over <= _limit / 8) (divide, reserve) = (true, Math.Max(reserve, over) + 2048);
+                else cuts = Halved(cuts, parts);
                 continue;
             }
             var lost = new Dictionary<int, IReadOnlyList<PagesLoss>>();
             for (var i = 0; i < bundle.Enclosures.Count; i++)
             {
-                PagesLoss[] those = [.. Files(_starts[i], _starts[i + 1]).SelectMany(source => _lost.GetValueOrDefault(source) ?? []).Distinct().Order()];
-                if (those.Length > 0) lost[i + 1] = Array.AsReadOnly(those);
+                if (_lost.TryGetValue(i, out var those) && those.Count > 0) lost[i + 1] = Array.AsReadOnly([.. those.Order()]);
             }
             return new BundleResult.Done(parts.AsReadOnly(), Entries(cuts, 0, count), lost.AsReadOnly());
         }
-        throw new RefusedBundleException(new(BundleRejection.Contents, "The contents get longer with every number they say."));
+        throw new RefusedBundleException(new(BundleRejection.Contents, "The contents are longer or shorter with every number they say, and the parts with them."));
     }
+
+    /// <summary>Cuts every part that is too long in two, between two enclosures if there are any.</summary>
+    private List<int> Halved(List<int> cuts, List<BundlePart> parts)
+    {
+        List<int> made = [0];
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var (start, end) = (cuts[i], cuts[i + 1]);
+            if (parts[i].TooLarge && end - start > 1)
+            {
+                var middle = start + (end - start) / 2;
+                made.Add(_starts.Where(one => one > start && one < end).DefaultIfEmpty(middle).MinBy(one => Math.Abs(one - middle)));
+            }
+            made.Add(end);
+        }
+        return Few(made);
+    }
+
+    private List<int> Few(List<int> cuts) => cuts.Count <= MostParts + 1 ? cuts : throw new RefusedBundleException(new(BundleRejection.TooMuchWork, $"With {_limit} bytes for a file there would be more than {MostParts} files."));
 
     /// <summary>What these pages come from.</summary>
     private HashSet<Source> Files(int start, int end)
@@ -190,6 +215,7 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
         switch (document.ToPdf(options, ct))
         {
             case PdfResult.Done done when PdfPages.Open(done.Bytes, null, ct) is OpenResult.Opened { Pages: var pages } && pages.Count == done.Pages:
+                Spend(done.Bytes.Length);
                 return pages;
             case PdfResult.Rejected refused:
                 throw new RefusedBundleException(new(reason, $"The {(reason == BundleRejection.Stamp ? "stamps" : "contents")} cannot be printed. {refused.Message}") { Document = refused });
@@ -210,7 +236,7 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
             var (shorter, longer) = (Math.Min(size.Width, size.Height), Math.Max(size.Width, size.Height));
             // Scans often take a point for every pixel, and large drawings are printed on small paper. On something like a receipt the label is smaller, or it would not fit.
             var scale = Math.Max(shorter > 650 ? shorter / 650 : shorter < 200 ? shorter / 200 : 1, longer / 14_000);
-            if (shorter / scale < 100) continue; // over a hundred times as long as it is wide
+            if (!(shorter / scale >= 100 && double.IsFinite(longer / scale))) continue; // over a hundred times as long as it is wide, or no size at all
             var page = new BundlePage { Enclosure = enclosure + 1, Name = bundle.Enclosures[enclosure].Name, Number = i - _starts[enclosure] + 1, Count = _starts[enclosure + 1] - _starts[enclosure], NumberInBundle = count + i + 1, CountInBundle = count + Total, Size = size };
             var stamp = bundle.Stamp is { } own ? own(page) : BundleContents.Label(bundle.Words.Stamp(page) ?? "", $"{page.NumberInBundle}");
             if (stamp is null) continue;
@@ -244,13 +270,14 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
                 var ends = new Binder([.. before, .. stamped[start..stop]], ct, new(null, [], [], _all) { IsLimited = true }, _work).Measure(_limit - reserve);
                 Spend(ends[^1]);
                 fit = ends.Count - before.Count - (ends[^1] > _limit - reserve ? 1 : 0);
-                if (fit < 0 && reserve <= Least) throw new RefusedBundleException(new(BundleRejection.LimitTooSmall, $"The contents alone need over {ends[^1]} bytes, and a file may have only {_limit}."));
+                if (fit < 0 && ends[^1] > _limit) throw new RefusedBundleException(new(BundleRejection.LimitTooSmall, $"The contents alone need over {ends[^1]} bytes, and a file may have only {_limit}."));
                 if (fit < stop - start || stop == Total) break;
             }
             var end = start + Math.Max(1, fit);
             // Back to the last enclosure that ends here, unless there is none.
             if (end < Total && _starts.FindLast(one => one <= end) is var whole && whole > start) end = whole;
             cuts.Add(end);
+            Few(cuts);
             ahead = Math.Max(256, 2 * (end - start));
         }
         return cuts;
@@ -274,15 +301,22 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
                 marks.Add(new(bundle.Enclosures[j].Bookmark ?? $"{j + 1}. {bundle.Enclosures[j].Name}", from, to));
             }
             var title = contents.Length > 1 && !string.IsNullOrWhiteSpace(bundle.Title) ? $"{bundle.Title} ({i + 1}/{contents.Length})" : bundle.Title;
-            var binder = new Binder([.. contents[i], .. stamped[start..end]], ct, new(before > 0 ? contents[i][0].Source : null, targets, marks, _all) { Counted = (before, count + start + 1), IsLimited = _isLimited }, _work);
+            PdfPage[] pages = [.. contents[i], .. stamped[start..end]];
+            var binder = new Binder(pages, ct, new(before > 0 ? contents[i][0].Source : null, targets, marks, _all) { Counted = (before, count + start + 1), IsLimited = _isLimited }, _work);
             var bytes = binder.Bind(new() { Title = title }).Bytes;
             Spend((all += bytes.Length) > _most ? long.MaxValue : bytes.Length);
-            foreach (var source in Files(start, end))
+            for (var j = first; j < bundle.Enclosures.Count && _starts[j] < end; j++)
             {
-                if (!_lost.TryGetValue(source, out var lost)) _lost[source] = lost = [];
-                lost.UnionWith(binder.LostOf(source));
+                if (!_lost.TryGetValue(j, out var lost)) _lost[j] = lost = [];
+                foreach (var source in Files(Math.Max(_starts[j], start), Math.Min(_starts[j + 1], end))) lost.UnionWith(binder.LostOf(source));
             }
-            if (bytes.Length > _limit && end - start > 1) over = Math.Max(over, bytes.Length - _limit);
+            if (bytes.Length > _limit)
+            {
+                var measured = new Binder(end - start > 1 ? pages : pages[..before], ct, new(null, [], [], _all) { IsLimited = true }, _work).Measure(long.MaxValue) is [.., var length] ? length : 0;
+                Spend(measured);
+                if (end - start > 1) over = Math.Max(over, Math.Max(1, bytes.Length - measured));
+                else if (measured > _limit) throw new RefusedBundleException(new(BundleRejection.LimitTooSmall, $"The contents alone need {measured} bytes, and a file may have only {_limit}."));
+            }
             parts.Add(new(bytes, before + end - start, count + start + 1, count + end) { TooLarge = bytes.Length > _limit });
         }
         return (parts, over);

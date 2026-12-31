@@ -271,6 +271,83 @@ public class BundleTests
         Assert.Throws<OperationCanceledException>(() => Of(new Enclosure("a", file)).ToPdf(new(true)));
     }
 
+    /// <summary>A page of so many bytes with bookmarks of so many, which are written only at the end.</summary>
+    private static byte[] Marked(int bytes, int marks)
+    {
+        var file = new StringBuilder($"%PDF-1.4\n1 0 obj <</Type /Catalog /Pages 2 0 R /Outlines 5 0 R>> endobj\n2 0 obj <</Type /Pages /MediaBox [0 0 200 200] /Count 1 /Kids [3 0 R]>> endobj\n3 0 obj <</Type /Page /Parent 2 0 R /Contents 4 0 R>> endobj\n");
+        file.Append(CultureInfo.InvariantCulture, $"4 0 obj <</Length {bytes}>> stream\n%{new string('x', bytes - 1)}\nendstream endobj\n5 0 obj <</First 10 0 R /Last {9 + marks} 0 R /Count {marks}>> endobj\n");
+        var random = new Random(9);
+        for (var i = 0; i < marks; i++) file.Append(CultureInfo.InvariantCulture, $"{10 + i} 0 obj <</Parent 5 0 R /Title ({string.Concat(Enumerable.Range(0, 1200).Select(_ => (char)random.Next('A', 'z')).Where(char.IsLetter))}{i}) /Dest [3 0 R /Fit]{(i > 0 ? $" /Prev {9 + i} 0 R" : "")}{(i + 1 < marks ? $" /Next {11 + i} 0 R" : "")}>> endobj\n");
+        return Encoding.Latin1.GetBytes(file.Append("trailer <</Root 1 0 R>>").ToString());
+    }
+
+    [Fact]
+    public void What_stands_only_at_the_end_of_a_part_counts_too()
+    {
+        var bundle = Of(new("marks", Marked(10_000, 100)), new("noise", Heavy(1, 30_000)), new("more marks", Marked(1000, 60)), new("noise", Heavy(4, 20_000)));
+        var whole = Make(bundle).Parts[0].Bytes.Length;
+        Assert.True(whole > 260_000, $"{whole}"); // most of it bookmarks
+        for (var limit = 130_000; limit < 260_000; limit += 7000)
+        {
+            var made = Make(bundle with { MaxBytes = limit });
+            Assert.All(made.Parts, part => Assert.True(part.Bytes.Length <= limit && !part.TooLarge, $"{part.Bytes.Length} of {limit}"));
+            Assert.InRange(made.Parts.Count, 2, 5);
+        }
+    }
+
+    [Fact]
+    public void A_limit_is_refused_only_when_the_contents_do_not_fit()
+    {
+        var bundle = Of(new Enclosure("a", Heavy(1, 1000)));
+        var whole = Make(bundle).Parts[0].Bytes.Length;
+        Assert.False(Assert.Single(Make(bundle with { MaxBytes = whole }).Parts).TooLarge);
+        Assert.Equal(BundleRejection.LimitTooSmall, Refuse(bundle with { MaxBytes = whole / 5 }).Reason);
+        foreach (var none in new[] { 0, -1000 }) Assert.Equal(BundleRejection.LimitTooSmall, Refuse(bundle with { MaxBytes = none, Contents = _ => null }).Reason);
+        // With several parts the contents say more, here too much.
+        var two = Of(new("a", Heavy(1, 60_000)), new("b", Heavy(1, 60_000))) with { MaxBytes = 100_000 };
+        Assert.Equal(2, Make(two).Parts.Count);
+        var noise = new byte[160_000];
+        new Random(4).NextBytes(noise);
+        var picture = new Image(Picture.FromPixels(200, 200, noise)) { Width = 50 };
+        Assert.Equal(BundleRejection.LimitTooSmall, Refuse(two with { Contents = about => about.Parts > 1 ? Document(picture) : about.ToDocument() }).Reason);
+    }
+
+    [Fact]
+    public void Numbers_start_with_one_when_the_contents_go_in_the_end()
+    {
+        var made = Make(Of(new("a", Heavy(2, 40_000)), new("b", Heavy(2, 40_000))) with { MaxBytes = 100_000, Contents = about => about.Parts > 1 ? null : about.ToDocument() });
+        Assert.Equal([(1, 2), (3, 4)], made.Parts.Select(part => (part.FirstPage, part.LastPage)));
+        Assert.Equal(["0 <</S /D /St 1>>", "0 <</S /D /St 3>>"], made.Parts.Select(part => Labels(part.Bytes)));
+    }
+
+    /// <summary>One file opened once and enclosed in two pieces: only one of them had something to lose.</summary>
+    [Fact]
+    public void What_is_lost_in_one_part_is_not_said_of_another()
+    {
+        Image Noise(int seed)
+        {
+            var noise = new byte[60_000];
+            new Random(seed).NextBytes(noise);
+            return new(Picture.FromPixels(100, 150, noise)) { Width = 100 };
+        }
+        var pages = Open(Document(Noise(1), new PageBreak(), Noise(2), new Paragraph(new Link("#end", "further")), new PageBreak(), new Heading(1, "End") { Id = "end" }).Print().Bytes).Pages;
+        var made = Make(Of(new("cover", pages[..1]), new("rest", pages[1..2])) with { MaxBytes = 100_000 });
+        Assert.Equal(2, made.Parts.Count);
+        Assert.Contains(PagesLoss.Links, made.Lost[2]);
+        Assert.False(made.Lost.TryGetValue(1, out var first) && first.Contains(PagesLoss.Links));
+    }
+
+    [Theory]
+    [InlineData("0 0 0 0")]
+    [InlineData("0 0 200 0")]
+    [InlineData("0 0 1e300 1e300")]
+    [InlineData("-1e308 0 1e308 1")]
+    public void A_page_without_a_size_is_no_exception(string box)
+    {
+        var file = Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(Heavy(2, 1000)).Replace("0 0 200 200", box));
+        if (Of(new Enclosure("a", file)).ToPdf() is BundleResult.Done done) Assert.Equal(3, Open(done.Parts[0].Bytes).Pages.Count);
+    }
+
     [Fact]
     public void Broken_files_never_cause_an_exception()
     {

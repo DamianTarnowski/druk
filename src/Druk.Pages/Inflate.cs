@@ -35,10 +35,14 @@ internal ref struct Inflate
     public static byte[] Zlib(ReadOnlySpan<byte> data, Work work)
     {
         while (data.Length > 0 && Reader.IsSpace(data[0])) data = data[1..]; // some writers put a line too many before the data
-        if (data.Length < 2) return [];
+        if (data.Length < 2)
+        {
+            work.Mistakes++;
+            return [];
+        }
         var self = new Inflate(data[2..], work);
         while (self.Block()) { }
-        if (!self._isWhole || (data[0] & 15) != 8 || (data[0] << 8 | data[1]) % 31 != 0) work.Mistakes++;
+        if (!self._isWhole || (data[0] & 15) != 8 || data[0] >> 4 > 7 || (data[0] << 8 | data[1]) % 31 != 0 || (data[1] & 32) != 0) work.Mistakes++; // the last is a dictionary that nobody has
         return self._length == self._output.Length ? self._output : self._output[..self._length];
     }
 

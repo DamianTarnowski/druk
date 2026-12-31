@@ -143,10 +143,11 @@ internal sealed partial class Sheet
     public IReadOnlyList<Block> Blocks()
     {
         var flow = new Flow(this);
+        var around = new List<Node>(); // what is said of the envelopes
         for (var node = _main; node is not null; node = node.Parent)
         {
             _shown[node.Number] = !node.HasText || node == _main;
-            if (node != _main) MarksOf(node);
+            if (node != _main) around.InsertRange(0, node.Attributes.Where(one => FieldOf(one) is not { Hidden: true } && !IsMark(one)));
         }
         var parts = Parts(_main);
         var header = parts.Find(one => one.Local == "Naglowek" && !one.IsLeaf);
@@ -164,9 +165,10 @@ internal sealed partial class Sheet
         flow.Add(_look.Logo is null ? title : new Row(title, new(_look.Logo, _look.LogoWidth)) { Gap = 20 });
 
         Contents(_main, flow, 1, 0, parts);
-        if (_beside.Count > 0)
+        if (_beside.Count + around.Count > 0)
         {
             flow.Add(Section(Say("Dane dokumentu elektronicznego", "About the electronic document"), 2));
+            foreach (var attribute in around) Fact(flow, attribute, 0, Value(attribute));
             foreach (var node in _beside)
             {
                 _shown[node.Number] = true;

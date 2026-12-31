@@ -52,6 +52,21 @@ public class FileTests
     [Fact]
     public void The_same_document_is_the_same_file_everywhere()
     {
+        // In a culture with another calendar, another decimal point and another minus, which must not get into any file.
+        var before = Thread.CurrentThread.CurrentCulture;
+        Thread.CurrentThread.CurrentCulture = new("fa-IR");
+        try
+        {
+            Sums();
+        }
+        finally
+        {
+            Thread.CurrentThread.CurrentCulture = before;
+        }
+    }
+
+    private static void Sums()
+    {
         var sums = new StringBuilder();
         foreach (var (name, document) in Samples())
             foreach (var standard in Standards(document))

@@ -427,6 +427,105 @@ public class ChangeTests
         }
     }
 
+    /// <summary>A break may bring new pages with it, and then the other version goes on with those it has.</summary>
+    [Fact]
+    public void Headers_behind_a_break_are_compared_with_those_that_were_there()
+    {
+        static PageSetup With(string header) => new() { Header = new Paragraph(header) };
+        static string[] Told(Document before, Document after) => [.. after.ChangesSince(before).Changes.Select(one => $"{one.Where}: {one.Before}>{one.After}")];
+        Document Said(PageBreak turn) => Document("one", turn, "two") with { Page = With("the first header") };
+        var (plain, other) = (Said(new()), Said(new() { Page = With("the other header") }));
+        Assert.Equal(["Body[1].Page.Header: first>other"], Told(plain, other));
+        Assert.Equal(["Body[1].Page.Header: other>first"], Told(other, plain));
+        Assert.Empty(Told(plain, Said(new() { Page = With("the first header") })));
+        Assert.Empty(Told(other, Said(new() { Page = With("the other header") })));
+        // The break comes or goes as a whole.
+        var none = Document("one", "two") with { Page = With("the first header") };
+        Assert.Contains("Body[1].Page.Header: first>other", Told(none, other));
+        Assert.Contains(Told(other, none), one => one.EndsWith("Page.Header: other>first", StringComparison.Ordinal));
+        // A document that says nothing of its pages.
+        Assert.Equal(["Page.Header: >the first header"], Told(none with { Page = new() }, none));
+        Assert.Equal("the first header", ((Paragraph)((PageBreak)plain.ChangesSince(other).Document.Body[1]).Page!.Header!).Content.OfType<Text>().Where(text => text.Style?.Change?.Kind != ChangeKind.Deleted).Aggregate("", (all, text) => all + text.Value));
+    }
+
+    [Fact]
+    public void What_a_reference_and_a_blank_say_is_compared()
+    {
+        Document Said(string id, string? blank) => Document(new Paragraph("See page ", new PageOf(id), " and pay ", new Blank("sum") { Text = blank }), new Heading(1, "A") { Id = "a" }, new PageBreak(), new Heading(1, "B") { Id = "b" });
+        Assert.Empty(Said("a", "100").ChangesSince(Said("a", "100")).Changes);
+        Assert.NotEmpty(Said("b", "100").ChangesSince(Said("a", "100")).Changes);
+        Assert.Equal(("100", "200"), Assert.Single(Said("a", "200").ChangesSince(Said("a", "100")).Changes) is var one ? (one.Before, one.After) : default);
+    }
+
+    /// <summary>A note that is still the same one stays where it was in both versions, with the words before and behind it.</summary>
+    [Fact]
+    public void Words_stay_on_their_side_of_a_note()
+    {
+        static Paragraph Said(string left, string right, string law) => new($"The lease of the flat {left} ", new Footnote($"See article {law} of the act on leases of flats."), $" and {right} for all of its rooms.");
+        var made = (Paragraph)Document(Said("came", "stays", "6")).ChangesSince(Document(Said("went", "goes", "5"))).Document.Body[0];
+        foreach (var (kind, left, right) in new[] { (ChangeKind.Inserted, "went", "goes"), (ChangeKind.Deleted, "came", "stays") })
+        {
+            var words = string.Concat(made.Content.Select(inline => inline is Text text ? text.Style?.Change?.Kind == kind ? "" : text.Value : "|"));
+            Assert.Matches($"^[^|]*{left}[^|]*\\|[^|]*{right}[^|]*$", words.Replace('\u00A0', ' '));
+        }
+    }
+
+    [Fact]
+    public void Nothing_where_a_block_could_be_makes_no_exception()
+    {
+        Block[] odd =
+        [
+            new List([null!]), new List([null!, "a"]), new Column([null!, "a"]), new FirstThatFits([null!, "a"]), new Row([null!]), new Row([new RowItem(new Paragraph("went"), 100)]), new Frame(new Row([null!])), new Frame(new Row([new RowItem(new Paragraph("went"), 100)])),
+            new Paragraph(new InlineDrawing(null!)), new Table(100, 100) { Rows = [new(new Cell("some words that stay") { Rows = 2 }, "and others"), new(new Cell[0])] },
+            new Table(100, 100) { Rows = [new(new Cell("some words that stay") { Rows = 2 }, "and others too"), new([null!])] }, new Table(100, 100) { Rows = [null!, new("a", "b")] },
+        ];
+        foreach (var before in odd)
+            foreach (var after in odd)
+                Assert.NotNull(Document(after).ChangesSince(Document(before)).Document);
+        var stays = new RowItem(new Paragraph("these words stay as they are"), 100);
+        var lost = Document(new Frame(new Row([stays, null!]))).ChangesSince(Document(new Frame(new Row([stays, new RowItem(new Paragraph("went"), 100)]))));
+        Assert.Equal("went", Assert.Single(lost.Changes).Before);
+        Assert.Contains("[-went-]", Show(((Row)((Frame)lost.Document.Body[0]).Content!).Items[1].Content, null), StringComparison.Ordinal);
+    }
+
+    public static TheoryData<string> Places => ["list", "cell", "between", "header", "field", "note twice", "own note twice", "link"];
+
+    /// <summary>Changes in all the places where Word is strict about what may stand in what. Its library looks at the files, and at every part of them.</summary>
+    [Theory]
+    [MemberData(nameof(Places))]
+    public void Changes_make_files_that_Word_opens(string place)
+    {
+        static Table Grid(Block? inside = null, string more = "x") => new(100, 100) { Rows = [new(new Cell(inside), more), new("a", "b")] };
+        static List Points(params string[] items) => new([.. items.Select(item => (Block)new Paragraph(item))]) { Marker = List.Numbers };
+        var (note, own) = (new Footnote("See the act."), new Footnote("A sign of its own.") { Mark = "*" });
+        var (before, after) = place switch
+        {
+            "list" => (Document(Points("first", "second"), Grid()), Document(Grid())),
+            "cell" => (Document(Grid(Points("first"))), Document(Grid())),
+            "between" => (Document(Grid(), "between them", Grid(null, "y")), Document(Grid(), Grid(null, "y"))),
+            "header" => (Document("a") with { Page = new() { Header = new Paragraph("went"), Footer = Points("one") } }, Document("a") with { Page = new() { EvenHeader = new Paragraph("came") } }),
+            "field" => (Document(new Paragraph("The sum is ")), Document(new Paragraph("The sum is ", new Blank("sum")))),
+            "note twice" => (Document(new Paragraph("One sentence", note), "end"), Document(new Paragraph("One sentence", note), new Paragraph("Another one", note), "end")),
+            "own note twice" => (Document(new Paragraph("One sentence", own), "end"), Document(new Paragraph("One sentence", own), new Paragraph("Another one", own), "end")),
+            _ => (Document(new Paragraph("See ", new Link("https://a.example", "this"), " and more")), Document(new Paragraph("See ", new Link("https://a.example", [new Text("this", new() { Comment = new("Really?") })]), " and that"))),
+        };
+        foreach (var (old, now) in new[] { (before, after), (after, before) })
+        {
+            var made = DocxTests.Word(now.ChangesSince(old).Document);
+            using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(made.Bytes));
+            foreach (var entry in zip.Entries.Where(entry => entry.FullName.EndsWith(".xml", StringComparison.Ordinal)))
+            {
+                using var stream = entry.Open();
+                var part = XDocument.Load(stream);
+                foreach (var tracked in part.Descendants(W + "ins").Concat(part.Descendants(W + "del"))) Assert.Empty(tracked.Elements(W + "hyperlink"));
+                // A remark goes on around a link, and its sign is no part of the link.
+                Assert.Empty(part.Descendants(W + "hyperlink").Descendants(W + "commentReference"));
+                // Of an item that went before a table, or came there, no number is left when one takes only one side.
+                foreach (var last in part.Descendants(W + "p").Where(p => p.Element(W + "pPr")?.Element(W + "rPr")?.Element(W + "del") is not null && p.ElementsAfterSelf().FirstOrDefault()?.Name == W + "tbl")) Assert.Fail(last.ToString());
+            }
+        }
+    }
+
     private static List<(List<(string Text, string? Kind)> Text, string? Mark)> Paragraphs(byte[] docx)
     {
         using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(docx));

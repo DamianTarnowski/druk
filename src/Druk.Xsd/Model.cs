@@ -6,16 +6,20 @@ internal sealed record Words(IReadOnlyList<(string Language, string Text)> All)
     /// <summary>What is said in this language, or else in the first one there is.</summary>
     public string In(string language)
     {
-        var wanted = All.Any(one => one.Language.StartsWith(language, StringComparison.OrdinalIgnoreCase)) ? language : All[0].Language;
-        return All.Count == 1 ? All[0].Text : string.Join(' ', All.Where(one => one.Language.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)).Select(one => one.Text));
+        if (All.Count == 1) return All[0].Text;
+        var wanted = All.Any(one => Is(one.Language, language)) ? language : All[0].Language;
+        return string.Join(' ', All.Where(one => Is(one.Language, wanted)).Select(one => one.Text));
     }
+
+    /// <summary>Whether en-GB is en. What has no language is none of them.</summary>
+    private static bool Is(string one, string wanted) => one.Equals(wanted, StringComparison.OrdinalIgnoreCase) || wanted.Length > 0 && one.Length > wanted.Length && one[wanted.Length] == '-' && one.StartsWith(wanted, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>An element or an attribute as a schema declares it.</summary>
-internal sealed record Element(Name Name, Words? Words, Name? TypeName, Kind? Inline, Name? Reference, bool IsMany, string? Fixed);
+internal sealed record Element(Name Name, bool IsAttribute, Words? Words, Name? TypeName, Kind? Inline, Name? Reference, bool IsMany, string? Fixed);
 
 /// <summary>A sequence or a choice of a schema.</summary>
-internal sealed record Group(Words? Words, bool IsChoice, IReadOnlyList<object> Parts); // Element, Group or, for a named group, its Name
+internal sealed record Group(Words? Words, bool IsChoice, bool IsMany, IReadOnlyList<object> Parts); // Element, Group or, for a named group, its Name
 
 /// <summary>A sequence with words of its own over what stands in it, such as "1. Income from work", and the one around it.</summary>
 internal sealed class Section(Words words, Section? above)
@@ -26,7 +30,14 @@ internal sealed class Section(Words words, Section? above)
 }
 
 /// <summary>A place in the contents of a type: the element, and the closest section around it.</summary>
-internal readonly record struct Slot(Element Element, Section? Within);
+internal readonly record struct Slot(Element Element, Section? Within)
+{
+    /// <summary>The first place of the closest group around it that may come again and again. </summary>
+    public int Start { get; init; }
+
+    /// <summary>The place behind that group, or 0 when there is none.</summary>
+    public int End { get; init; }
+}
 
 /// <summary>What a value is made of, as far as it matters for writing it.</summary>
 internal enum Basis
@@ -47,7 +58,7 @@ internal sealed class Kind
 
     public Name? BaseName { get; init; }
 
-    public Kind? InnerBase { get; init; }
+    public Kind? InnerBase { get; set; }
 
     /// <summary>Whether it adds to its base. Otherwise it says again what stays of it.</summary>
     public bool Extends { get; init; }
@@ -85,7 +96,43 @@ internal sealed class Kind
     public Slot[] Slots { get; set; } = [];
 
     /// <summary>The slots by the name of the element. One name may stand in several places.</summary>
-    public Dictionary<string, int[]> ByName { get; set; } = [];
+    public Dictionary<Name, int[]> ByName { get; set; } = [];
+
+    /// <summary>The same without the namespace, for files that do not keep to it.</summary>
+    public Dictionary<string, int[]> ByLocal { get; set; } = [];
+
+    /// <summary>
+    /// The place of an element that follows the one at another place. A name that stands in several places of a type means the next of them, because a file keeps the order,
+    /// unless the last one, or a group around it, may come again.
+    /// </summary>
+    /// <param name="name">Its name.</param>
+    /// <param name="after">The place of the one before it, or -1.</param>
+    /// <returns>The place, or -1 when there is none.</returns>
+    public int Next(Name name, int after)
+    {
+        if (!ByName.TryGetValue(name, out var places) && !ByLocal.TryGetValue(name.Local, out places)) return -1;
+        if (places.Length == 1) return places[0];
+        if (after >= 0)
+        {
+            var last = Slots[after];
+            var isSame = Array.BinarySearch(places, after) >= 0;
+            if (isSame && last.Element.IsMany) return after;
+            if (last.End > 0)
+            {
+                if (From(after + 1) is var next and >= 0 && next < last.End) return next;
+                if (From(last.Start) is var again and >= 0 && again <= after) return again;
+            }
+            if (From(after + 1) is var later and >= 0) return later;
+            if (isSame) return after; // more often than the schema allows
+        }
+        return places[0];
+
+        int From(int place)
+        {
+            var at = Array.BinarySearch(places, place);
+            return at >= 0 ? place : ~at < places.Length ? places[~at] : -1;
+        }
+    }
 
     public Dictionary<string, Element> Attributes { get; set; } = [];
 

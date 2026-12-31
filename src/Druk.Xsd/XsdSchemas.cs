@@ -63,13 +63,12 @@ public sealed class XsdSchemas
         var bytes = xml.ToArray();
         if (!Tree.TryRead(bytes, MostNodes, MostDepth, false, out var root, out var count, out var trouble)) return new XsdResult.Rejected(trouble.Reason, trouble.Message) { Where = trouble.Where };
         var file = root;
-        if (Signature.Is(root)) // one that holds what was signed, and not the other way round
-            foreach (var held in root.Elements.Where(one => one.Local == "Object").SelectMany(one => one.Elements))
-                if (_schemas.ElementOf(held.Name) is not null)
-                {
-                    file = held;
-                    break;
-                }
+        while (Signature.Is(file)) // one that holds what was signed, and not the other way round; when several people sign, one holds the other
+        {
+            var held = file.Elements.Where(one => one.Local == "Object").SelectMany(one => one.Elements).Where(one => !Signature.IsAbout(one)).ToArray();
+            if ((Array.Find(held, one => !Signature.Is(one) && _schemas.ElementOf(one.Name) is not null) ?? Array.Find(held, Signature.Is)) is not { } inner) break;
+            file = inner;
+        }
         if (_schemas.ElementOf(file.Name) is not { } element)
             return new XsdResult.Rejected(XsdRejection.UnknownKind, $"The file begins with {XsdResult.Short(file.Local)}{(file.Name.Space.Length > 0 ? $" of {XsdResult.Short(file.Name.Space)}" : "")}, which none of the schemas declares. It was made by another one, or by another version.");
         Know(file, element);
@@ -94,15 +93,12 @@ public sealed class XsdSchemas
         foreach (var attribute in node.Attributes)
             if (kind.Attributes.TryGetValue(attribute.Local, out var declared)) (attribute.Known, attribute.Kind) = (declared, _schemas.KindOf(declared));
             else attribute.IsStrange = !isStrange && !kind.IsOpen;
-        var last = 0;
+        var last = -1;
         foreach (var part in node.Elements)
         {
-            if (kind.ByName.TryGetValue(part.Local, out var places))
+            if ((!Signature.Is(part) || kind.ByName.ContainsKey(part.Name)) && kind.Next(part.Name, last) is var place and >= 0)
             {
-                // A name that stands in several places of the type means the next of them, because a file keeps the order.
-                var next = Array.BinarySearch(places, last);
-                last = places[next >= 0 ? next : ~next < places.Length ? ~next : 0];
-                var slot = kind.Slots[last];
+                var slot = kind.Slots[last = place];
                 part.Within = slot.Within;
                 Know(part, slot.Element, isStrange);
                 continue;

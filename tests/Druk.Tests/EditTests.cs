@@ -108,6 +108,13 @@ public class EditTests
         { """{ "type": "field", "name": "colour", "value": "red" }""", "$.edits[0].name", "" },
         { """{ "type": "field", "name": "title", "value": "A" }, { "type": "field", "name": "title", "value": "B" }""", "$.edits[1]", "two changes" },
         { """{ "type": "swap" }""", "$.edits[0].type", "" },
+        { """{ "type": "field", "name": "", "value": "A" }""", "$.edits[0].name", "title" },
+        { """{ "type": "blocks", "first": 0 }""", "$.edits[0]", "takes nothing out" },
+        { Rows(2, 0, 0), "$.edits[0]", "takes nothing out" },
+        { """{ "type": "blocks", "first": 0, "remove": 1, "rows": [["1", "2"]] }""", "$.edits[0].rows", "has no rows" },
+        { """{ "type": "rows", "block": 2, "first": 0, "remove": 1, "blocks": [{ "type": "paragraph", "text": "x" }] }""", "$.edits[0].blocks", "has no blocks" },
+        { Words(2, "200.00", "250.00") + "," + Rows(2, 1, 1), "$.edits[1]", "$.edits[0] changes words in it" },
+        { Rows(2, 1, 1) + "," + Words(2, "200.00", "250.00"), "$.edits[0]", "$.edits[1] changes words in it" },
         { """{ "type": "note", "id": "", "text": "x" }""", "$.edits[0].id", "" },
     };
 
@@ -153,6 +160,45 @@ public class EditTests
                     (edit["type"], edit[field]) = (kind, JsonNode.Parse(value));
                     _ = DocumentJson.Edit(Contract, Edits(edit.ToJsonString()), Look);
                 }
+    }
+
+    [Fact]
+    public void Half_a_character_is_a_problem_and_no_exception()
+    {
+        var edits = Edits(Words(0, "Payment", "Paying"));
+        foreach (var half in new[] { Contract.Replace("Signed", "\\uD800", StringComparison.Ordinal), Contract.Replace("\"total_label\"", "\"\\uDC00\"", StringComparison.Ordinal), Contract.Replace("\"n1\"", "\"\\uD800\"", StringComparison.Ordinal) })
+        {
+            Assert.IsType<DocumentJsonResult.Rejected>(DocumentJson.Edit(half, edits, Look));
+            Assert.IsType<DocumentJsonResult.Rejected>(DocumentJson.Edit(half, Edits("""{ "type": "field", "name": "title", "value": "A" }"""), Look));
+            Assert.IsType<DocumentJsonResult.Rejected>(DocumentJson.Edit(Contract, edits.Replace("Paying", "\\uD800", StringComparison.Ordinal), Look));
+        }
+    }
+
+    /// <summary>Models write an id with its marks, and in the text with spaces or escapes. It is one note all the same.</summary>
+    [Theory]
+    [InlineData("[^n1]", "[^n1]")]
+    [InlineData("^n1", "[^ N1 ]")]
+    [InlineData("n1", "[^\\u006e1]")]
+    public void A_note_stays_however_its_name_is_written(string id, string mark)
+    {
+        var json = Contract.Replace("[^n1]", mark, StringComparison.Ordinal).Replace("\"id\": \"n1\"", $"\"id\": \"{id}\"", StringComparison.Ordinal);
+        Assert.Contains("By the law in force.", Done(DocumentJson.Edit(json, Edits("""{ "type": "field", "name": "title", "value": "A" }"""), Look)).Document.ToMarkdown(), StringComparison.Ordinal);
+        var other = Done(DocumentJson.Edit(json, Edits("""{ "type": "note", "id": "[^n1]", "text": "Another one." }"""), Look)).Document.ToMarkdown();
+        Assert.Contains("Another one.", other, StringComparison.Ordinal);
+        Assert.DoesNotContain("By the law", other, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Words_that_stand_everywhere_are_not_all_written_anew()
+    {
+        var many = new string('a', 100_000);
+        var time = Stopwatch.StartNew();
+        Assert.Contains("more than 100", Problems(DocumentJson.Edit(Contract.Replace("Signed", many, StringComparison.Ordinal), Edits(Words(4, "a", many)), Look))[0].Message, StringComparison.Ordinal);
+        // The rows of a long table are counted once, however many changes there are.
+        var row = string.Join(", ", Enumerable.Repeat("[\"" + new string('b', 50) + "\", \"1\"]", 40_000));
+        var large = Contract.Replace("""["1", "100.00"], ["2", "200.00"], ["3", "300.00"]""", row, StringComparison.Ordinal);
+        Assert.IsType<DocumentJsonResult.Done>(DocumentJson.Edit(large, Edits([.. Enumerable.Range(0, 999).Select(i => Rows(2, i, 0, "[\"x\", \"1\"]"))]), Look));
+        Assert.InRange(time.Elapsed, TimeSpan.Zero, Printing.Patience(20));
     }
 
     /// <summary>The changes are made here once more, on the tree of the JSON and one after another, and have to give the same.</summary>
@@ -305,5 +351,27 @@ public class EditTests
         Assert.Equal(["$.date", "$.blocks[0].text", "$.blocks[1].rows[0][1]"], problems.Select(one => one.Path));
         Assert.All(problems, one => Assert.Contains("only these: {{buyer}}", one.Message, StringComparison.Ordinal));
         Assert.Contains("without it", Problems(DocumentJson.Read(json, Look with { Blanks = [] }))[0].Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>What cannot be filled in later is told now, wherever it stands, and nothing is printed with its braces.</summary>
+    [Fact]
+    public void A_blank_where_nobody_can_fill_it_in_is_a_problem()
+    {
+        string[] Paths(string block, string heads = "\"author\": \"\", \"date\": \"\"") =>
+            [.. Problems(DocumentJson.Read($$"""{ "title": "A", "subtitle": "", "language": "en", {{heads}}, "blocks": [{{block}}], "notes": [] }""", Look with { Blanks = ["day"] })).Select(one => one.Path)];
+        Assert.Equal(["$.blocks[0].series[0].name", "$.blocks[0].unit", "$.blocks[0].description"],
+            Paths("""{ "type": "chart", "kind": "bars", "title": "t", "unit": "{{day}}", "description": "{{day}}", "names": ["a"], "series": [{ "name": "{{day}}", "values": [1] }] }""").OrderByDescending(path => path.Contains("name", StringComparison.Ordinal)).ThenByDescending(path => path, StringComparer.Ordinal));
+        Assert.Equal(["$.blocks[0].columns[0].unit"], Paths("""{ "type": "table", "title": "", "columns": [{ "header": "a", "type": "number", "unit": "{{day}}", "align": "auto", "sum": false }], "rows": [["1"]], "total_label": "" }"""));
+        Assert.Equal(["$.blocks[0].text"], Paths("""{ "type": "paragraph", "text": "On {{*day*}} or {{day}}." }"""));
+        Assert.Equal(["$.date"], Paths(Paragraph("x"), "\"author\": \"Jan\", \"date\": \"{{week}}\""));
+        Assert.Equal(["$.author"], Paths(Paragraph("x"), "\"author\": \"{{week}}\", \"date\": \"2026-12-31\""));
+    }
+
+    [Fact]
+    public void A_note_cannot_have_the_name_of_a_source()
+    {
+        var problem = Assert.Single(Problems(DocumentJson.Read("""{ "title": "A", "subtitle": "", "language": "en", "author": "", "date": "", "blocks": [{ "type": "paragraph", "text": "It is so.[^s1]" }], "notes": [{ "id": "s1", "text": "x" }] }""", Case)));
+        Assert.Equal("$.notes[0].id", problem.Path);
+        Assert.Contains("another one", problem.Message, StringComparison.Ordinal);
     }
 }

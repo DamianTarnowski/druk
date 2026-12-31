@@ -552,10 +552,10 @@ internal sealed partial class Flow
     }
 
     /// <summary>Writes the number of a note, and the note itself when it stands here for the first time.</summary>
-    private void Refer(Footnote note, Piece piece)
+    private void Refer(Footnotes.Entry entry, bool first, bool isLink, Piece piece)
     {
-        var (entry, first) = shared.Footnotes.Of(note, piece.Text);
-        if (first)
+        if (isLink) Raised(piece.Look, () => Plain(entry.Mark));
+        else if (first)
         {
             var id = entry.Bookmark is null ? 0 : shared.Next();
             if (entry.Bookmark is not null)
@@ -577,20 +577,13 @@ internal sealed partial class Flow
             part.With("id", id);
             part.End();
         }
-        else if (entry.Counted && !_struck)
+        else
         {
             Raised(piece.Look, () => Character("begin"));
             Raised(piece.Look, () => Code($"NOTEREF {entry.Bookmark} \\f \\h"));
             Raised(piece.Look, () => Character("separate"));
             Raised(piece.Look, () => Plain(entry.Mark));
             Raised(piece.Look, () => Character("end"));
-        }
-        else
-        {
-            part.Start("hyperlink");
-            part.With("anchor", entry.Bookmark!);
-            Raised(piece.Look, () => Plain(entry.Mark));
-            part.End();
         }
 
         void Character(string type)
@@ -627,37 +620,41 @@ internal sealed partial class Flow
         var place = 0;
         foreach (var piece in pieces)
         {
+            var leads = piece.Target != target;
+            if (leads && target is not null) part.End();
             if (piece.Look.Comment != about?.Comment)
             {
                 EndComment();
                 if (piece.Look.Comment is { } comment) about = (comment, StartComment(comment));
             }
-            if (piece.Target != target)
-            {
-                if (target is not null) part.End();
-                target = piece.Target;
-                if (target is not null) OpenLink(target, piece.IsInside);
-            }
+            target = piece.Target;
+            if (leads && target is not null) OpenLink(target, piece.IsInside);
             if (piece.Look.LineHeight != style.LineHeight) _notes.Add(DocxChangeKind.LineHeight, "Part of a paragraph has a height of lines of its own, and in Word all of it has one.");
             if (piece.Look.Hyphenation is not null && style.Hyphenation is null) _notes.Add(DocxChangeKind.Hyphenation, "Only a part of a paragraph was to have its words divided. Word divides those of a whole paragraph or none.");
             var tracked = piece.Look.Change;
-            if (piece.Blank is { } blank && tracked?.Kind != ChangeKind.Deleted) OpenField(blank, piece.Look, under);
+            // The number of a note that stands somewhere else already is a link, and no change may have one in it.
+            var (entry, first) = piece.Note is { } note ? shared.Footnotes.Of(note, piece.Text) : default;
+            var isLink = entry is not null && !first && (!entry.Counted || tracked?.Kind == ChangeKind.Deleted);
+            if (isLink) OpenLink(entry!.Bookmark!, true);
             if (tracked is not null)
             {
                 _struck = tracked.Kind == ChangeKind.Deleted;
                 part.Start(_struck ? "del" : "ins");
                 Signed(part, shared.Next(), shared.Author(tracked.Author), tracked.Time);
             }
-            if (piece.Note is { } note) Refer(note, piece);
+            var blank = tracked?.Kind == ChangeKind.Deleted ? null : piece.Blank; // Word would not bring the field back
+            if (blank is not null) OpenField(blank, piece.Look, under); // in the change, so that whoever rejects it has no field left
+            if (entry is not null) Refer(entry, first, isLink, piece);
             else if (piece.Drawing is { } drawing) Drawing(drawing, piece.Look);
             else Write(piece, held.Slice(place, piece.Text.Length), under);
-            if (tracked is not null) part.End();
-            _struck = false;
-            if (piece.Blank is not null && tracked?.Kind != ChangeKind.Deleted)
+            if (blank is not null)
             {
                 part.End();
                 part.End();
             }
+            if (tracked is not null) part.End();
+            if (isLink) part.End();
+            _struck = false;
             place += piece.Text.Length;
         }
         if (target is not null) part.End();

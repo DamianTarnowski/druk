@@ -267,7 +267,7 @@ internal sealed partial class Flow
         // What only keeps two tables apart goes with the one that goes.
         if (_last == Written.Table) Fill(_room + before, change: _table is { Kind: ChangeKind.Deleted } ? _table : change is { Kind: ChangeKind.Deleted } ? change : _table ?? change);
         else if (_room + before > 0) Fill(_room + before);
-        Settle(end: false);
+        Settle(end: change is null || _final?.Change is { } last && last.Kind != change.Kind);
         _table = change;
     }
 
