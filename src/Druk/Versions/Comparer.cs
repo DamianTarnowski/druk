@@ -153,7 +153,7 @@ internal sealed class Comparer
             Heading one => one with { Content = Text(Said(before), one.Content) },
             Column one => one with { Blocks = Blocks(((Column)before).Blocks, one.Blocks, nameof(Column.Blocks)) },
             MultiColumn one => one with { Blocks = Blocks(((MultiColumn)before).Blocks, one.Blocks, nameof(MultiColumn.Blocks)) },
-            List one => one with { Items = Blocks(((List)before).Items, one.Items, nameof(List.Items)) },
+            List one => Points((List)before, one),
             Frame one => one with { Content = Content(((Frame)before).Content, one.Content, nameof(Frame.Content)) ?? new Column() },
             Row one => one with { Items = [.. one.Items.Select((item, i) => item is null ? null! : item with { Content = Content(((Row)before).Items[i]?.Content, item.Content, $"{nameof(Row.Items)}[{i}]") ?? new Column() })] },
             FirstThatFits one => Variants((FirstThatFits)before, one),
@@ -164,6 +164,18 @@ internal sealed class Comparer
         return made;
 
         static IReadOnlyList<Inline> Said(Block block) => block is Heading heading ? heading.Content : ((Paragraph)block).Content;
+    }
+
+    /// <summary>Marks of another kind are told of, since other places may speak of point 2, although they cannot be shown beside each other.</summary>
+    private List Points(List before, List after)
+    {
+        if (Prints.Shape(before) != Prints.Shape(after))
+        {
+            _path.Add(nameof(List.Marker));
+            Tell(Prints.Mark(before), Prints.Mark(after));
+            _path.RemoveAt(_path.Count - 1);
+        }
+        return after with { Items = Blocks(before.Items, after.Items, nameof(List.Items)) };
     }
 
     /// <summary>Only one of them is printed, so only the first is told of.</summary>

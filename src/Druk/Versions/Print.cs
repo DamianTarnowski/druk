@@ -78,7 +78,7 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
             Heading heading => Read("Text", block, heading.Content),
             Column column => Join("Column", block, column.Blocks.Select(Of)),
             MultiColumn columns => Join("MultiColumn", block, columns.Blocks.Select(Of)),
-            List list => Join("List", block, list.Items.Select(Of)),
+            List list => Join("List", block, [new(Shape(list), null, default, []), .. list.Items.Select(Of)]),
             FirstThatFits choice => Join($"First{choice.Variants.Count}", block, choice.Variants.Select(Of)),
             Frame frame => Join("Frame", block, frame.Content is { } content ? [Of(content)] : []),
             Row row => Join($"Row{row.Items.Count}", block, row.Items.Select(item => item?.Content is { } content ? Of(content) : Nothing)),
@@ -88,6 +88,18 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
         };
         _depth--;
         return _known[block] = made;
+    }
+
+    /// <summary>How the first item of a list is marked.</summary>
+    public static string Mark(List list) => list.Marker?.Invoke(list.Start) ?? "–";
+
+    /// <summary>How a list marks its items, whichever number it starts with: 2.1 and 3.12 are alike, and so are a) and c), but not 1. and a dot.</summary>
+    public static string Shape(List list)
+    {
+        var shape = new StringBuilder();
+        foreach (var letter in Mark(list))
+            if ((char.IsDigit(letter) ? '1' : char.IsLetter(letter) ? 'a' : letter) is var kind && (kind is not ('1' or 'a') || shape.Length == 0 || shape[^1] != kind)) shape.Append(kind);
+        return shape.ToString();
     }
 
     private static readonly Print Nothing = new("Nothing", null, default, []);

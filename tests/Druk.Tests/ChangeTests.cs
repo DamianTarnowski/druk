@@ -373,6 +373,18 @@ public class ChangeTests
     }
 
     [Fact]
+    public void Marks_of_another_kind_are_told()
+    {
+        static Document Make(Func<int, string>? marker, int start = 1) => Document(new List("The seller brings the signs.", "The buyer pays.") { Marker = marker, Start = start });
+
+        var change = Assert.Single(Make(null).ChangesSince(Make(List.Numbers)).Changes);
+        Assert.Equal(("1.", "–", "Body[0].Marker"), (change.Before, change.After, change.Where));
+        Assert.Equal(("1.", "1)"), Assert.Single(Make(number => $"{number})").ChangesSince(Make(List.Numbers)).Changes) is var other ? (other.Before, other.After) : default);
+        // A clause before it moves them all on, and that is no change of theirs.
+        Assert.Empty(Make(number => $"3.{number}", 12).ChangesSince(Make(number => $"2.{number}")).Changes);
+    }
+
+    [Fact]
     public void A_note_that_came_is_told_with_its_words()
     {
         Document Said(params Inline[] content) => Document(new Paragraph(content));
