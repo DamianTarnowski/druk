@@ -114,6 +114,7 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
     public static Bitmap Read(Picture picture, double wide, double high, Effort effort)
     {
         const long MostAtOnce = 16_000_000;
+        const int Widest = 2_000_000; // a row is held as a whole
         var data = picture.Data;
         var (width, height) = picture.Turn >= 5 ? (picture.Height, picture.Width) : (picture.Width, picture.Height);
         PictureRows rows;
@@ -124,6 +125,7 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
             var jpeg = new JpegRows(data.Bytes, shrink, effort);
             (rows, shrink) = (jpeg, jpeg.Shrink);
         }
+        else if (width > Widest) throw new RefusedException(PdfRejection.TooLarge, $"A picture is {width} pixels wide, and only those of up to {Widest} can be drawn.");
         else rows = new PackedRows(data, width, height, effort);
 
         var profile = ColourProfile.Read(data.Profile, data.Palette is null ? data.Channels : 3);
@@ -162,7 +164,7 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
         }
         return new(columns, lines, pixels, across / byAcross, down / byDown);
 
-        static int Fewer(double times) => times < 2 ? 1 : (int)Math.Min(times, 2000);
+        static int Fewer(double times) => times >= 2 ? (int)Math.Min(times, 2000) : 1;
 
         void Next()
         {
@@ -238,7 +240,7 @@ internal sealed class StraightPicture : Shade
             {
                 if (!kept.TryGetValue(source.First + i, out var row))
                 {
-                    effort.Add(1 + sharesAcross.Length / 16);
+                    effort.Add(1 + (sharesAcross.Length + part.Width) / 16);
                     kept[source.First + i] = row = spare.TryPop(out var used) ? used : new int[4 * part.Width];
                     Along(bitmap, source.First + i, turned, across, sharesAcross, row);
                 }
@@ -249,6 +251,9 @@ internal sealed class StraightPicture : Shade
                 }
                 var share = sharesDown[source.Start + i];
                 for (var at = 0; at < sums.Length; at++) sums[at] += row[at] * share;
+                if (y + 1 < down.Length && source.First + i >= down[y + 1].First && source.First + i < down[y + 1].First + down[y + 1].Count) continue;
+                kept.Remove(source.First + i); // of very many rows that become one not all are kept
+                spare.Push(row);
             }
             if (source.Count > 1) for (int x = 0, at = 0; x < to.Length; x++, at += 4) to[x] = Pixel(sums[at] + (1 << 19) >> 20, sums[at + 1] + (1 << 19) >> 20, sums[at + 2] + (1 << 19) >> 20, sums[at + 3] + (1 << 19) >> 20);
         }
@@ -326,15 +331,13 @@ internal sealed class StraightPicture : Shade
                 (first, last) = (Math.Clamp((int)Math.Floor(left), 0, count - 1), Math.Clamp((int)Math.Ceiling(right) - 1, 0, count - 1));
                 if (first < last)
                 {
-                    int rest = All, largest = first;
+                    var given = 0; // rounded from the left edge on, so that however many there are, all of them make the whole and none is below nothing
                     for (var one = first; one <= last; one++)
                     {
-                        var share = (int)((Math.Min(one + 1, right) - Math.Max(one, left)) / (right - left) * All + 0.5);
-                        gathered.Add(share);
-                        rest -= share;
-                        if (one - first < 2) largest = one; // the second is there as a whole, if there are three
+                        var now = one == last ? All : (int)((Math.Min(one + 1, right) - left) / (right - left) * All + 0.5);
+                        gathered.Add(now - given);
+                        given = now;
                     }
-                    gathered[start + largest - first] += rest;
                 }
             }
             sources[i] = new(first, start, Math.Max(1, last - first + 1));

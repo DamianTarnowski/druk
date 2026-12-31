@@ -97,7 +97,7 @@ internal sealed class ColourProfile
         {
             var count = BinaryPrimitives.ReadUInt32BigEndian(tag[8..]);
             if (count == 0) return value => value;
-            if (count > (tag.Length - 12) / 2) return null;
+            if (count > Math.Min((tag.Length - 12) / 2, 65536)) return null;
             var points = new double[count];
             for (var i = 0; i < points.Length; i++) points[i] = BinaryPrimitives.ReadUInt16BigEndian(tag[(12 + 2 * i)..]);
             if (count == 1) return value => Math.Pow(value, points[0] / 256);
@@ -109,8 +109,8 @@ internal sealed class ColourProfile
             };
         }
         if (!tag.StartsWith("para"u8)) return null;
-        int kind = BinaryPrimitives.ReadUInt16BigEndian(tag[8..]), needed = kind switch { 0 => 1, 1 => 3, 2 => 4, 3 => 5, 4 => 7, _ => 100 };
-        if (tag.Length < 12 + 4 * needed) return null;
+        int kind = BinaryPrimitives.ReadUInt16BigEndian(tag[8..]), needed = kind switch { 0 => 1, 1 => 3, 2 => 4, 3 => 5, 4 => 7, _ => 0 };
+        if (needed == 0 || tag.Length < 12 + 4 * needed) return null;
         var said = new double[7];
         for (var i = 0; i < needed; i++) said[i] = BinaryPrimitives.ReadInt32BigEndian(tag[(12 + 4 * i)..]) / 65536.0;
         double gamma = said[0], a = kind == 0 ? 1 : said[1], b = said[2], c = said[3], d = said[4], e = said[5], f = said[6];

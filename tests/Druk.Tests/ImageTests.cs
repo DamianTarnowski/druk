@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Druk.Fonts;
 using Druk.Images;
 using Druk.Layout;
@@ -188,6 +189,58 @@ public class ImageTests
                     if (wanted[i + 3] > 0) for (var j = 0; j < 3; j++) Assert.True(Math.Abs(wanted[i + j] - drawn[i + j]) <= 255 / wanted[i + 3], $"kind {kind}, depth {depth}: {drawn[i + j]} is not {wanted[i + j]} with opacity {wanted[i + 3]}");
                 }
             }
+    }
+
+    [Fact]
+    public void Very_many_pixels_that_become_one_are_a_colour_between_theirs()
+    {
+        // The second of four parts is red, the rest is black: a row and a column that long are first put together two thousand by two thousand.
+        const int Length = 1_000_000;
+        var pixels = new byte[4 * Length];
+        for (var i = 0; i < Length; i++) (pixels[4 * i], pixels[4 * i + 3]) = ((byte)(i is >= Length / 4 and < Length / 2 ? 255 : 0), 255);
+        foreach (var (wide, high) in new[] { (Length, 1), (1, Length) })
+        {
+            var picture = Picture.FromPixels(wide, high, pixels);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var (effort, area) = (new Effort(1_000_000, default), new Vector.Area(0, 0, 4, 4));
+            var shade = new StraightPicture(Bitmap.Read(picture, 4, 4, effort), area, area, false, false, false, effort);
+            var made = new uint[16];
+            for (var y = 0; y < 4; y++) shade.Row(0, y, made.AsSpan(4 * y, 4));
+            Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 100_000_000);
+            for (var i = 0; i < 16; i++) Assert.Equal((wide > 1 ? i % 4 : i / 4) == 1 ? 0xFF0000FF : 0xFF000000, made[i]);
+        }
+        // One row of three million is not read at all.
+        var wider = Picture.FromPixels(3_000_000, 1, new byte[12_000_000]);
+        Assert.Equal(PdfRejection.TooLarge, Assert.Throws<RefusedException>(() => Bitmap.Read(wider, 4, 4, new(1_000_000, default))).Reason);
+    }
+
+    [Fact]
+    public void A_profile_of_colours_may_say_anything()
+    {
+        var random = new Random(5);
+        for (var round = 0; round < 3000; round++)
+        {
+            // Three curves and a matrix, as they should be but for a few bytes.
+            var file = new byte[132 + 12 * 6 + 6 * 500];
+            "RGB XYZ "u8.CopyTo(file.AsSpan(16));
+            file[131] = 6;
+            for (var i = 0; i < 6; i++)
+            {
+                var (entry, at) = (132 + 12 * i, 132 + 72 + 500 * i);
+                Encoding.ASCII.GetBytes($"{"rgb"[i % 3]}{(i < 3 ? "XYZ" : "TRC")}").CopyTo(file, entry);
+                (file[entry + 6], file[entry + 7], file[entry + 10], file[entry + 11]) = ((byte)(at >> 8), (byte)at, 1, 244);
+                if (i < 3) random.NextBytes(file.AsSpan(at + 8, 12));
+                else
+                {
+                    (random.Next(3) > 0 ? "para"u8 : "curv"u8).CopyTo(file.AsSpan(at));
+                    if (file[at] == 'p') file[at + 9] = (byte)random.Next(8);
+                    else file[at + 11] = (byte)random.Next(4);
+                    random.NextBytes(file.AsSpan(at + 12, 40));
+                }
+            }
+            for (var i = random.Next(4); i > 0; i--) file[random.Next(file.Length)] = (byte)random.Next(256);
+            ColourProfile.Read(file, 3)?.Change([0xFF102030, 0x80FFFFFF, 0]);
+        }
     }
 
     [Fact]

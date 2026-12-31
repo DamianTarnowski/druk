@@ -10,6 +10,7 @@ using Area = Druk.Vector.Area;
 internal sealed class ImagePress
 {
     private const int Largest = 30_000; // pixels along a side
+    private const int MostPixels = 500_000_000; // of a page, whose bytes are then as many as an array holds
 
     private readonly Drawn _drawn;
     private readonly ImageOptions _options;
@@ -105,8 +106,8 @@ internal sealed class ImagePress
             var (width, height) = sizes[i] = Size(drawn.Sheets[from + i].Setup, options);
             var pixels = (long)width * height;
             all += pixels;
-            if (pixels > options.MaxPixelsPerPage || width > Largest || height > Largest)
-                throw new RefusedException(PdfRejection.TooLarge, $"Page {from + i + 1} would have {width} x {height} pixels. A page may have {options.MaxPixelsPerPage} of them ({nameof(ImageOptions)}.{nameof(ImageOptions.MaxPixelsPerPage)}) and {Largest} along a side.");
+            if (pixels > Math.Min(options.MaxPixelsPerPage, MostPixels) || width > Largest || height > Largest)
+                throw new RefusedException(PdfRejection.TooLarge, $"Page {from + i + 1} would have {width} x {height} pixels. A page may have {Math.Min(options.MaxPixelsPerPage, MostPixels)} of them ({nameof(ImageOptions)}.{nameof(ImageOptions.MaxPixelsPerPage)}) and {Largest} along a side.");
             if (all > options.MaxPixels) throw new RefusedException(PdfRejection.TooLarge, $"The pages have over {options.MaxPixels} pixels together. Draw fewer of them at once, or allow more with {nameof(ImageOptions)}.{nameof(ImageOptions.MaxPixels)}.");
         }
 
