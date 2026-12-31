@@ -469,9 +469,9 @@ public sealed class Font
     {
         var order = new List<ushort>(glyphs.Count + 16) { 0 };
         order.AddRange(glyphs);
-        if (_compact is not null) return _compact.Subset(order, Advance, Name, Box, MostBytes);
+        if (_compact is not null) return _compact.Subset(order, Advance, Name, Box, MostBytes, IsDrawing, Math.Min(Descender, Ascender), Math.Max(Descender, Ascender));
         var parts = new Dictionary<ushort, ushort>(); // where a part of a composed glyph, such as an accent, will be
-        for (var i = order.Count - 1; i >= 0; i--) parts[order[i]] = (ushort)i;
+        for (var i = order.Count - 1; i >= 0; i--) if (!IsDrawing(i)) parts[order[i]] = (ushort)i;
 
         var glyf = new ByteWriter(16 * 1024);
         var offsets = new List<int> { 0 };
@@ -498,6 +498,11 @@ public sealed class Font
         var maxp = Table("maxp").Bytes.ToArray();
         BinaryPrimitives.WriteUInt16BigEndian(maxp.AsSpan(4), (ushort)count);
         if (maxp.Length >= 32) maxp.AsSpan(16, 12).Clear(); // room for the hinting that is no longer there
+        if (maxp.Length >= 32 && isDrawing is not null) // a font of nothing but pictures may have no outlines, and now it has frames
+        {
+            if (BinaryPrimitives.ReadUInt16BigEndian(maxp.AsSpan(6)) < 4) maxp[7] = 4;
+            if (BinaryPrimitives.ReadUInt16BigEndian(maxp.AsSpan(8)) < 1) maxp[9] = 1;
+        }
 
         return Assemble([("glyf", glyf.ToArray()), ("head", head), ("hhea", hhea), ("hmtx", hmtx.ToArray()), ("loca", loca.ToArray()), ("maxp", maxp)]);
 
@@ -509,6 +514,7 @@ public sealed class Font
     {
         const byte OnLine = 0x01;
         short right = (short)Math.Min(width, short.MaxValue), bottom = (short)Math.Clamp(Descender, short.MinValue / 2, short.MaxValue / 2), top = (short)Math.Clamp(Ascender, short.MinValue / 2, short.MaxValue / 2);
+        if (top < bottom) (top, bottom) = (bottom, top);
         output.U16(1).U16(0).U16((ushort)bottom).U16((ushort)right).U16((ushort)top).U16(3).U16(0).Byte(OnLine).Byte(OnLine).Byte(OnLine).Byte(OnLine)
             .U16(0).U16(0).U16((ushort)right).U16(0)
             .U16((ushort)bottom).U16((ushort)(top - bottom)).U16(0).U16((ushort)(bottom - top));

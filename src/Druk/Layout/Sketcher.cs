@@ -290,19 +290,37 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
             Draw(group.Shapes, nameof(Shape.Group.Shapes), new(part, sheet.Whole, sheet.Canvas, sheet.ToCanvas) { Numbers = shaper.Resources }, around, depth + 1);
             sheet.Opacity(opacity);
             if (group.Blend is { } mode and not Shape.Group.Apart) sheet.Blend(mode);
-            if (several is not null) sheet.Cover(White(several, box, sheet));
+            if (several is not null) sheet.Cover(White(several, box, sheet, around, depth));
             sheet.Ops.Text("/X").Int(sheet.Form.Part(part)).Text(" Do\n");
         }
         sheet.Restore();
     }
 
-    /// <summary>These figures in white, to see something only where they are.</summary>
-    private Form White(Shape.Several several, Bounds box, Sheet around)
+    /// <summary>These shapes in white, to see something only where they are, and as little of it as there is of them.</summary>
+    private Form White(Shape.Several several, Bounds box, Sheet around, TextStyle style, int depth)
     {
         var form = new Form(box, together: true);
-        var sheet = new Sheet(form, around.Whole, around.Canvas, around.ToCanvas) { Numbers = shaper.Resources };
-        foreach (var figure in several.Figures) Draw(figure with { Fill = Colour.White, Stroke = null }, sheet);
+        Draw([.. several.Shapes.Select(Whitened)], nameof(Shape.Group.Clip), new(form, around.Whole, around.Canvas, around.ToCanvas) { Numbers = shaper.Resources }, style, depth + 1);
         return form;
+    }
+
+    private static Shape Whitened(Shape shape) => shape switch
+    {
+        Shape.Figure figure => figure with { Fill = Whitened(figure.Fill), Stroke = null },
+        Shape.Group group => new Shape.Group([.. group.Shapes.Select(Whitened)]) { Transform = group.Transform, Opacity = group.Opacity, Clip = group.Clip },
+        _ => shape,
+    };
+
+    private static Paint Whitened(Paint? fill)
+    {
+        IReadOnlyList<Paint.Stop> Stops(IReadOnlyList<Paint.Stop> stops) => [.. stops.Select(stop => stop with { Colour = Colour.White with { Opacity = stop.Colour.Opacity } })];
+        return fill switch
+        {
+            Paint.Solid solid => Colour.White with { Opacity = solid.Colour.Opacity },
+            Paint.Linear line when line.Stops.Any(stop => stop.Colour.Opacity < 1) => new Paint.Linear(line.X1, line.Y1, line.X2, line.Y2, Stops(line.Stops)) { Transform = line.Transform },
+            Paint.Radial circle when circle.Stops.Any(stop => stop.Colour.Opacity < 1) => new Paint.Radial(circle.X, circle.Y, circle.Radius, Stops(circle.Stops)) { Focus = circle.Focus, Transform = circle.Transform },
+            _ => Colour.White,
+        };
     }
 
     /// <summary>The outline of a figure whose numbers make sense.</summary>

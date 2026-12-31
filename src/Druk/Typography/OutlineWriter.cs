@@ -30,6 +30,21 @@ internal sealed class OutlineWriter(CompactFont font, ByteWriter output, int mos
         if (output.Length > mostBytes) throw new DamagedFontException("The outlines of the font take over 64 MB."); // many characters may share one glyph
     }
 
+    /// <summary>A plain box as wide as the letter, for one that is there only to be found and copied.</summary>
+    /// <param name="wide">How wide the letter is.</param>
+    /// <param name="bottom">Where the box begins.</param>
+    /// <param name="top">Where it ends.</param>
+    /// <param name="width">Its width, unless it is the one the font takes for granted.</param>
+    public void Frame(int wide, int bottom, int top, int? width)
+    {
+        if (width is { } own) Number(own);
+        Number(0);
+        Number(bottom);
+        output.Byte(21); // rmoveto
+        foreach (var step in (ReadOnlySpan<int>)[wide, 0, 0, top - bottom, -wide, 0]) Number(step);
+        output.Byte(5).Byte(14); // rlineto, endchar
+    }
+
     private void Draw(ushort glyph, (double X, double Y) origin)
     {
         (_count, _stems, _started, _moved, _ahead) = (0, 0, false, false, (origin.X - _pen.X, origin.Y - _pen.Y));

@@ -174,12 +174,26 @@ public abstract record Shape
         internal const string Apart = "Normal";
     }
 
-    /// <summary>What any of these figures covers, which one outline cannot always say. Only SVG files need it, and only to cut something to it.</summary>
+    /// <summary>
+    /// What any of these shapes covers, and only as much as they do where one can see through them. One outline cannot always say that. SVG files and emoji need it, and
+    /// only to cut something to it.
+    /// </summary>
     internal sealed record Several : Figure
     {
-        public Several(IReadOnlyList<Figure> figures) => Figures = Fixed<Figure>.Of(figures);
+        public Several(IReadOnlyList<Shape> shapes) => Shapes = Fixed<Shape>.Of(shapes);
 
-        public IReadOnlyList<Figure> Figures { get; }
+        public IReadOnlyList<Shape> Shapes { get; }
+
+        /// <summary>Their outlines, for those who cut to nothing else.</summary>
+        public IEnumerable<Figure> Figures => Of(Shapes);
+
+        private static IEnumerable<Figure> Of(IReadOnlyList<Shape> shapes) => shapes.SelectMany(shape => shape switch
+        {
+            Figure figure => [figure],
+            Group { Clip: { } clip and not Several } => [clip],
+            Group group => Of(group.Shapes),
+            _ => [],
+        });
     }
 }
 

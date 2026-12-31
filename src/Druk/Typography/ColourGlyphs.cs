@@ -16,6 +16,7 @@ internal sealed class ColourGlyphs
     private readonly FontTable _bases, _layers, _paints, _paintLayers, _clips, _palette;
     private readonly int _baseCount, _layerCount, _paintCount, _paintLayerCount, _clipCount, _colours;
     private readonly GlyphReader _outlines;
+    private readonly HashSet<Shape> _onOthers = new(ReferenceEqualityComparer.Instance); // shapes cut to those that lie under them
     private Colour _text;
     private bool _usesText;
     private int _parts;
@@ -44,12 +45,13 @@ internal sealed class ColourGlyphs
     /// <summary>A glyph in its colours, or null when it has none.</summary>
     /// <param name="glyph">The glyph.</param>
     /// <param name="text">The colour of the text, for parts that are to have it.</param>
-    /// <returns>The drawing, how far its left edge lies from the pen and its upper one from the line, and whether some part has the colour of the text.</returns>
+    /// <returns>The drawing, how far its left edge lies from the pen and its upper one from the line, and whether it would look different in text of another colour.</returns>
     /// <exception cref="DamagedFontException">The font is damaged, or draws the glyph in a way that Druk does not know.</exception>
     public (Drawing Drawing, double Left, double Top, bool UsesText)? Draw(ushort glyph, Colour text)
     {
         var shapes = new List<Shape>();
-        (_text, _usesText, _parts) = (text, false, 0);
+        (_text, _usesText, _parts) = (text with { Opacity = 1 }, text.Opacity < 1, 0);
+        _onOthers.Clear();
         var whole = Clip(glyph);
         if (Paint(glyph) is { } paint) Draw(paint, Transform.None, whole ?? new(_font.Box.Left, _font.Box.Bottom, _font.Box.Right, _font.Box.Top), shapes, 0);
         else if (Record(glyph) is var (first, count))
@@ -65,7 +67,7 @@ internal sealed class ColourGlyphs
         if (shapes.Count == 0 || !(box.Width > 0 && box.Height > 0)) return (new(1, 1), 0, 0, _usesText);
         // Places of a font are counted upwards, and those of a drawing down.
         var (left, top) = (Math.Floor(box.Left), Math.Ceiling(box.Bottom));
-        return (new(Math.Ceiling(box.Right) - left, top - Math.Floor(box.Top), new Group(shapes) { Transform = new(1, 0, 0, -1, -left, top) }), left, top, _usesText);
+        return (new(Math.Ceiling(box.Right) - left, top - Math.Floor(box.Top), new Group(shapes) { Transform = new(1, 0, 0, -1, -left, top), Opacity = text.Opacity }), left, top, _usesText);
     }
 
     private static DamagedFontException Damaged() => new("The font has glyphs in colours that do not hold together.");
@@ -151,7 +153,7 @@ internal sealed class ColourGlyphs
     {
         if (glyph >= _font.GlyphCount) throw Damaged();
         var steps = _outlines.Outline(glyph);
-        if ((_parts += steps.Length / 16) > MostParts) throw Damaged();
+        if ((_parts += 1 + steps.Length / 16) > MostParts) throw Damaged();
         return here == Transform.None ? steps : Array.ConvertAll(steps, step => here.Of(step));
     }
 
@@ -217,6 +219,7 @@ internal sealed class ColourGlyphs
         for (var i = 0; i < Deepest; i++)
         {
             var kind = table.U8(0);
+            if (!(Math.Abs(here.A) + Math.Abs(here.B) + Math.Abs(here.C) + Math.Abs(here.D) < 1e6 && Math.Abs(here.E) + Math.Abs(here.F) < 1e9)) throw Damaged();
             if (kind is < 12 or > 31) return (kind, table);
             // The odd ones are those of variable fonts, with the number of a change after the rest.
             double x = 0, y = 0; // the place that stays where it is
@@ -300,7 +303,20 @@ internal sealed class ColourGlyphs
 
         Point At(double place) => new(one.X + place * (two.X - one.X), one.Y + place * (two.Y - one.Y));
 
-        IReadOnlyList<Paint.Stop> Over(double from, double to) => [.. stops.Select(stop => stop with { Offset = Math.Clamp((stop.Offset - from) / (to - from), 0, 1) })];
+        IReadOnlyList<Paint.Stop> Over(double from, double to)
+        {
+            var next = Array.FindIndex(stops, stop => stop.Offset > from);
+            // What lies before the point is not seen, but it has a say in the colour there.
+            var first = next < 1 ? stops[0].Colour : Between(stops[next - 1], stops[next], from);
+            return [new(0, first), .. stops.Skip(Math.Max(0, next)).Select(stop => stop with { Offset = Math.Clamp((stop.Offset - from) / (to - from), 0, 1) })];
+        }
+
+        static Colour Between(Paint.Stop one, Paint.Stop two, double at)
+        {
+            var share = (at - one.Offset) / (two.Offset - one.Offset);
+            byte Mix(byte from, byte to) => (byte)Math.Round(from + share * (to - from));
+            return new(Mix(one.Colour.Red, two.Colour.Red), Mix(one.Colour.Green, two.Colour.Green), Mix(one.Colour.Blue, two.Colour.Blue)) { Opacity = Math.Round(one.Colour.Opacity + share * (two.Colour.Opacity - one.Colour.Opacity), 3) };
+        }
     }
 
     /// <summary>Two paints that are not simply laid one over the other.</summary>
@@ -333,7 +349,11 @@ internal sealed class ColourGlyphs
                 }
                 Draw(backdrop, here, room, under, depth + 1);
                 if (mode == 9) shapes.AddRange(under);
-                if (over.Count > 0 && Covered(under) is { Count: > 0 } covered) shapes.Add(new Group(over) { Clip = new Several(covered) });
+                under.RemoveAll(_onOthers.Contains); // they cover nothing that the rest does not, and every paint inside would double the work
+                if (over.Count == 0 || under.Count == 0) break;
+                var cut = new Group(over) { Clip = new Several(under) };
+                if (mode == 9) _onOthers.Add(cut);
+                shapes.Add(cut);
                 break;
             case >= 13 and <= 27:
                 Draw(backdrop, here, room, under, depth + 1);
@@ -348,17 +368,4 @@ internal sealed class ColourGlyphs
 
     /// <summary>What <c>COLR</c> calls 13 to 27, as a PDF says it (ISO 32000-1, 11.3.5).</summary>
     private static readonly string[] Modes = ["Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion", "Multiply", "Hue", "Saturation", "Color", "Luminosity"];
-
-    /// <summary>The outlines of shapes, for cutting something to them.</summary>
-    private static List<Figure> Covered(IReadOnlyList<Shape> shapes)
-    {
-        var figures = new List<Figure>();
-        foreach (var shape in shapes)
-        {
-            if (shape is Figure figure) figures.Add(figure);
-            else if (shape is Group { Clip: { } clip }) figures.Add(clip);
-            else if (shape is Group group) figures.AddRange(Covered(group.Shapes));
-        }
-        return figures;
-    }
 }

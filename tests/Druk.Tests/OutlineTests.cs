@@ -39,6 +39,17 @@ public class OutlineTests
     [InlineData("0.5 -1.25 rmoveto 200.0 -2000 32000 -107 108 1131 1132 -1131 rlineto endchar", "0.5 -1.25 rmoveto 200 -2000 32000 -107 108 1131 1132 -1131 rlineto endchar")]
     public void An_outline_keeps_what_draws(string outline, string expected) => Assert.Equal(Code(expected), Written(outline, 500)); // 500 is the width of the empty box too, so it is not mentioned
 
+    [Theory]
+    [InlineData(700, "0 -200 rmoveto 700 0 0 1000 -700 0 rlineto endchar")]
+    [InlineData(300, "300 0 -200 rmoveto 300 0 0 1000 -300 0 rlineto endchar")]
+    public void A_letter_that_is_drawn_otherwise_leaves_a_box(int width, string expected)
+    {
+        var font = Font.Load(Make([new('A', width, Letter)]));
+        Assert.Equal((800, -200), (font.Ascender, font.Descender));
+        var part = font.Subset([font.Glyph('A')], _ => true);
+        Assert.Equal(Code(expected), new CompactFont(new(part, 0, part.Length), 2, font.UnitsPerEm).Outline(1).ToArray());
+    }
+
     [Fact]
     public void Widths_are_those_the_text_was_set_with()
     {

@@ -43,6 +43,7 @@ public class ColourTests
     [InlineData("\U0001F600 \U0001F3FD", 1)] // the colour of a face that stands alone has no picture here
     [InlineData("1 ©", 0)]
     [InlineData("©\uFE0F", 0)]
+    [InlineData("1\uFE0F", 0)] // a digit that stands in the font only for its key
     public void Characters_that_belong_together_are_one_picture(string text, int pictures) => Assert.Equal(pictures, Forms(With(text).Read()));
 
     [Fact]
@@ -59,6 +60,32 @@ public class ColourTests
         var red = new TextStyle { Colour = new(200, 0, 0) };
         Assert.Equal(2, Forms(With(new Paragraph("\U0001F600", new Text(" \U0001F600", red))).Read()));
         Assert.Equal(1, Forms(With(new Paragraph("\U0001F30A", new Text(" \U0001F30A", red))).Read())); // this one has only its own
+    }
+
+    [Fact]
+    public void Pale_text_has_pale_pictures()
+    {
+        var file = With(new Paragraph(new Text("\U0001F30A", new() { Colour = Colour.Black with { Opacity = 0.4 } }), "\U0001F30A")).Read();
+        Assert.Equal(2, Forms(file));
+        Assert.Contains(file.Numbers, number => file.Object(number).Contains("/ca .4"));
+    }
+
+    [Fact]
+    public void Pictures_come_from_the_first_font_that_has_them()
+    {
+        const string Poland = "\U0001F1F5\U0001F1F1";
+        var document = With($"{Poland} {Flag}") with { Fallback = [new(Colours), Noto.Emoji] };
+        var file = document.Read();
+        Assert.Equal([$"{Poland} {Flag}"], file.Lines(1));
+        Assert.Contains("DrukColour", Assert.Single(file.Text(1), piece => piece.Text == Flag).Font);
+        Assert.DoesNotContain("DrukColour", Assert.Single(file.Text(1), piece => piece.Text == Poland).Font);
+    }
+
+    [Fact]
+    public void The_sign_for_a_picture_counts_once()
+    {
+        var many = new string('\uFE0F', 20_000);
+        Assert.Equal(["\U0001F600\uFE0F a 1"], With($"\U0001F600{many} a 1{many}").Read().Lines(1));
     }
 
     [Theory]

@@ -92,18 +92,18 @@ internal sealed class FontUse(Font font, int index)
     /// <summary>A glyph in colours: the drawing, and how far its corner lies from the pen and from the line, in units of the font.</summary>
     internal sealed record Emblem(Form Form, double Left, double Top);
 
-    private Dictionary<(ushort Slot, Colour? Text), Emblem?>? _emblems; // with a colour only those that take on that of the text
+    private Dictionary<(ushort Slot, Colour? Text), Emblem?>? _emblems; // without a colour those that look the same in all text nobody can see through
     private ColourGlyphs? _colours;
 
     /// <summary>A character as a drawing, if it has been made one.</summary>
     public Emblem? InColours(ushort slot, Colour text) =>
-        _emblems is not null && (_emblems.TryGetValue((slot, null), out var known) || _emblems.TryGetValue((slot, text), out known)) ? known : null;
+        _emblems is not null && (_emblems.TryGetValue((slot, text), out var known) || text.Opacity == 1 && _emblems.TryGetValue((slot, null), out known)) ? known : null;
 
     /// <summary>Makes a drawing of a character if the font has colours for it.</summary>
     public void Colour(ushort slot, Colour text, Func<Drawing, Form> make)
     {
         _emblems ??= [];
-        if (_emblems.ContainsKey((slot, null)) || _emblems.ContainsKey((slot, text))) return;
+        if (_emblems.ContainsKey((slot, text)) || text.Opacity == 1 && _emblems.ContainsKey((slot, null))) return;
         var found = (_colours ??= font.ReadColours()).Draw(Glyph(slot), text);
         _emblems[(slot, found is { UsesText: true } ? text : null)] = found is var (drawing, left, top, _) ? new(make(drawing), left, top) : null;
     }
@@ -119,9 +119,11 @@ internal sealed class FontUse(Font font, int index)
         Span<int> ends = stackalloc int[Substitution.Longest], otherEnds = stackalloc int[Substitution.Longest]; // in the text
         Span<int> runes = stackalloc int[Substitution.Longest], otherRunes = stackalloc int[Substitution.Longest];
         int count = 0, otherCount = 0, at = 0, seen = 0;
-        var asked = false;
+        bool asked = false, twice = false;
         foreach (var rune in text.EnumerateRunes())
         {
+            if (twice && rune.Value == AsPicture) break; // somebody could write it a thousand times
+            twice = rune.Value == AsPicture;
             at += rune.Utf16SequenceLength;
             seen++;
             var glyph = font.Glyph(rune.Value);
@@ -146,7 +148,7 @@ internal sealed class FontUse(Font font, int index)
         var other = otherCount > 1 ? font.Sequences.Ligature(others[..otherCount]) : null;
         var (joined, end, taken) = found is var (one, some) && (other is not var (_, more) || runes[some - 1] >= otherRunes[more - 1]) ? (one, ends[some - 1], runes[some - 1])
             : other is var (two, many) ? (two, otherEnds[many - 1], otherRunes[many - 1])
-            : asked ? (others[0], otherEnds[0], otherRunes[0]) : default;
+            : asked && (_colours ??= font.ReadColours()).Has(others[0]) ? (others[0], otherEnds[0], otherRunes[0]) : default; // a digit may be there only for its key
         return taken == 0 || joined >= font.GlyphCount ? null : (Joined(text[..end].ToString(), joined), taken);
     }
 

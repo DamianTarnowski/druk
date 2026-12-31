@@ -586,7 +586,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             var features = Plainly ? FontFeatures.None : look.Features ?? FontFeatures.None;
             var ligatures = (features & FontFeatures.Ligatures) != 0 && look.LetterSpacing == 0 && !leads;
             var (offset, skip) = (place, 0); // of the piece in all the text; how many more characters are in the last ligature
-            var pictures = Array.Find(fonts, static use => use.Font.IsColoured);
+            var pictures = Array.Exists(fonts, static use => use.Font.IsColoured);
             foreach (var rune in text.EnumerateRunes())
             {
                 var here = place;
@@ -603,7 +603,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 ushort slot;
                 GlyphKind kind;
                 // A digit may begin a key with that digit on it, and nothing else before 0xA9 begins a picture.
-                if (pictures is not null && rune.Value is '#' or '*' or (>= '0' and <= '9') or >= 0xA9 && pictures!.Sequence(text.AsSpan(here - offset)) is var (picture, characters)) (font, slot, kind, skip) = (pictures, picture, GlyphKind.Visible, characters - 1);
+                if (pictures && rune.Value is '#' or '*' or (>= '0' and <= '9') or >= 0xA9 && Together(fonts, text.AsSpan(here - offset)) is var (use, picture, characters)) (font, slot, kind, skip) = (use, picture, GlyphKind.Visible, characters - 1);
                 else
                 {
                     (font, slot, kind) = Find(fonts, rune, holds, half: rune == Rune.ReplacementChar && all[here] != 0xFFFD, features);
@@ -729,6 +729,13 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         ref var last = ref _lastRuns[System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(look) & 15];
         if (last.Look != (object)look || last.Run.Font != font) last = (look, NewRun(font, look, null, false));
         return last.Run;
+    }
+
+    /// <summary>The picture that several characters make together, in the first font that has it.</summary>
+    private static (FontUse Font, ushort Slot, int Count)? Together(FontUse[] fonts, ReadOnlySpan<char> text)
+    {
+        foreach (var font in fonts) if (font.Font.IsColoured && font.Sequence(text) is var (slot, count)) return (font, slot, count);
+        return null;
     }
 
     private Run NewRun(FontUse font, TextStyle look, Lead? lead, bool leads)

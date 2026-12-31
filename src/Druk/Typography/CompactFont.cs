@@ -104,7 +104,7 @@ internal sealed class CompactFont
     /// The table with only these glyphs, numbered in this order, as a PDF wants it. Hints stay out, as they do with TrueType. Without them nothing sets the parts of
     /// a font apart, so there is one. The widths are those of the table <c>hmtx</c>: Druk lays text out with them, and an archive wants the two to agree.
     /// </summary>
-    public byte[] Subset(IReadOnlyList<ushort> order, Func<ushort, int> advance, string name, (int Left, int Bottom, int Right, int Top) box, int mostBytes)
+    public byte[] Subset(IReadOnlyList<ushort> order, Func<ushort, int> advance, string name, (int Left, int Bottom, int Right, int Top) box, int mostBytes, Func<int, bool> isDrawing, int below, int above)
     {
         var common = order.CountBy(advance).MaxBy(width => (width.Value, width.Key)).Key; // the width that outlines need not mention
         var outlines = new ByteWriter(16 * 1024);
@@ -113,7 +113,8 @@ internal sealed class CompactFont
         for (var i = 0; i < ends.Length; i++)
         {
             var width = advance(order[i]);
-            writer.Write(order[i], width == common ? null : width);
+            if (isDrawing(i)) writer.Frame(width, below, above, width == common ? null : width);
+            else writer.Write(order[i], width == common ? null : width);
             ends[i] = outlines.Length;
         }
 
