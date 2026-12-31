@@ -138,7 +138,7 @@ internal sealed partial class Binder
         foreach (var (area, body) in links)
         {
             var link = new ByteWriter(256).Text($"<</Type /Annot /Subtype /Link /F 4 /P {_numbers[position]} 0 R /Rect ");
-            Write(link, new Box(Math.Round(area.Left, 4), Math.Round(area.Bottom, 4), Math.Round(area.Right, 4), Math.Round(area.Top, 4)));
+            Write(link, new Box(Rounding.To(area.Left, 4), Rounding.To(area.Bottom, 4), Rounding.To(area.Right, 4), Rounding.To(area.Top, 4)));
             to.Int(_out.Add(Latin(link.Text(body).Text(">>")))).Text(" 0 R ");
         }
         to.Text("]");

@@ -1,3 +1,5 @@
+using Druk.Pdf;
+
 namespace Druk.Charts;
 
 /// <summary>Works out one chart: how much room its words take, the axis in what is left, and then every bar and line.</summary>
@@ -113,7 +115,7 @@ internal sealed class Plot
 
     private string Say(double value, int places, double most) => _chart.Axis.Format is { } format ? format(value) ?? "" : Scale.Write(value, places, _space.Language, most >= 10_000);
 
-    private string Say(double value) => _chart.Format is { } format ? format(value) ?? "" : Say(value, Math.Max(_places, Math.Abs(value) < 1e9 && _chart.Stacked ? Scale.Places([Math.Round(value, 6)]) : 0), Math.Max(-_low, _high));
+    private string Say(double value) => _chart.Format is { } format ? format(value) ?? "" : Say(value, Math.Max(_places, Math.Abs(value) < 1e9 && _chart.Stacked ? Scale.Places([Rounding.To(value, 6)]) : 0), Math.Max(-_low, _high));
 
     private double Wide(string text, TextStyle style) => _space.Measure(text, style);
 

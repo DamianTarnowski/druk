@@ -6,7 +6,7 @@ Druk is a small library that lays out documents and writes them as PDF, in plain
 2. **No `unsafe`, `Unsafe.*` or `MemoryMarshal.GetReference`.** What a document says never causes an exception: the answer is a file or a refusal with a reason. The same holds for damaged fonts and pictures.
 3. **Every loop and buffer has a bound.** Fonts and pictures come from users, and many entries of a font may point to one place. The same block may stand in a document any number of times, so work is counted in `Effort`.
 4. **The library depends on nothing**, at run time or when built.
-5. **The same document gives the same bytes everywhere.** No clock, no randomness, no order of a hash table, no `ZLibStream` for writing (its output differs between systems). `tests/Druk.Tests/Files/golden.txt` holds the sums. Change them only on purpose and say why in the commit.
+5. **The same document gives the same bytes everywhere.** No clock, no randomness, no order of a hash table, no `ZLibStream` for writing (its output differs between systems), no `Math.Round` to a number of places (it differs between .NET 10 and 11; use `Rounding.To`). `tests/Druk.Tests/Files/golden.txt` holds the sums. Change them only on purpose and say why in the commit.
 6. **Something new enters only after** programs that owe us nothing agree with it (`eng/judge.py`), it survives broken input, and it is measured. Write the result into the roadmap even when it is bad.
 7. The scope is narrow: no HTML, no forms. The core reads no PDF files; `Druk.Pages` opens them, but only to work on whole pages. Of SVG only drawings: no text, filters or scripts.
 8. No personal data and no photos of real people in the repository. Names in samples are made up.

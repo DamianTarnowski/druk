@@ -169,7 +169,7 @@ internal sealed class FontUse(Font font, int index)
         if (_glyphs.Count == ushort.MaxValue - 1) throw new RefusedException(PdfRejection.TooLarge, "The document uses over 65,000 different characters.");
         _glyphs.Add(glyph);
         _characters.Add(character);
-        _widths.Add(Math.Round(font.Advance(glyph) * 1000.0 / font.UnitsPerEm, 2));
+        _widths.Add(Rounding.To(font.Advance(glyph) * 1000.0 / font.UnitsPerEm, 2));
         return (ushort)_glyphs.Count;
     }
 

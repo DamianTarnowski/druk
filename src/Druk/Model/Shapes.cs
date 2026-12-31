@@ -1,3 +1,5 @@
+using Druk.Pdf;
+
 namespace Druk;
 
 /// <summary>Something on the canvas of a <see cref="Drawing"/>. Places are counted from the top left corner: X across and Y down.</summary>
@@ -226,7 +228,7 @@ public readonly record struct Transform(double A, double B, double C, double D, 
     public static Transform Turn(double degrees, double x = 0, double y = 0)
     {
         var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
-        (sin, cos) = (Math.Round(sin, 9), Math.Round(cos, 9)); // sine and cosine may differ in the last digit from one processor to another
+        (sin, cos) = (Rounding.To(sin, 9), Rounding.To(cos, 9)); // sine and cosine may differ in the last digit from one processor to another
         return new(cos, -sin, sin, cos, x - x * cos - y * sin, y + x * sin - y * cos);
     }
 

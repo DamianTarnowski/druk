@@ -259,7 +259,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
 
     private void Draw(Shape.Group group, Sheet sheet, TextStyle around, int depth)
     {
-        var opacity = Math.Round(Check(group.Opacity, "The opacity of a group", 0, 1), 3);
+        var opacity = Rounding.To(Check(group.Opacity, "The opacity of a group", 0, 1), 3);
         var transform = group.Transform;
         foreach (var number in (ReadOnlySpan<double>)[transform.A, transform.B, transform.C, transform.D, transform.E, transform.F]) Check(number, "A number in a transform", -Scanner.Most, Scanner.Most);
         if (transform.IsFlat) throw new RefusedException(PdfRejection.WrongNumber, "A transform makes everything in a group flat, so nothing of it could be seen.");
@@ -429,7 +429,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
             case null:
                 return null;
             case Paint.Solid { Colour: var colour }:
-                colour = colour with { Opacity = Math.Round(Check(colour.Opacity, "The opacity of a colour", 0, 1), 3) };
+                colour = colour with { Opacity = Rounding.To(Check(colour.Opacity, "The opacity of a colour", 0, 1), 3) };
                 return colour.Opacity == 0 ? null : (colour, colour.Opacity);
         }
         var (stops, transform) = paint switch { Paint.Linear line => (line.Stops, line.Transform), Paint.Radial circle => (circle.Stops, circle.Transform), _ => throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {paint.GetType().Name}.") };
@@ -439,7 +439,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         {
             if (!(stop.Offset >= at && stop.Offset <= 1)) throw new RefusedException(PdfRejection.WrongNumber, FormattableString.Invariant($"A gradient has a stop at {stop.Offset} after one at {at}; they go from 0 to 1 in this order."));
             at = stop.Offset;
-            var opacity = Math.Round(Check(stop.Colour.Opacity, "The opacity of a colour", 0, 1), 3);
+            var opacity = Rounding.To(Check(stop.Colour.Opacity, "The opacity of a colour", 0, 1), 3);
             (least, most) = (Math.Min(least, opacity), Math.Max(most, opacity));
         }
         var flat = transform.IsFlat;
@@ -487,7 +487,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         foreach (var one in shape.Runs)
         {
             sheet.Form.Uses(one.Font);
-            var opacity = Math.Round(one.Colour.Opacity, 3);
+            var opacity = Rounding.To(one.Colour.Opacity, 3);
             if (opacity == 1) continue;
             sheet.Form.Uses(opacity);
             sheet.Whole.Transparent = true;

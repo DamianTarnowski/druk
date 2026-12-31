@@ -160,7 +160,7 @@ internal static class Gradients
         var before = stops[0].Colour;
         foreach (var stop in stops)
         {
-            var offset = Math.Round((stop.Offset - start) / (end - start), 6);
+            var offset = Rounding.To((stop.Offset - start) / (end - start), 6);
             if (offset > at) parts.Add((offset, before, stop.Colour));
             (at, before) = (Math.Max(at, offset), stop.Colour);
         }

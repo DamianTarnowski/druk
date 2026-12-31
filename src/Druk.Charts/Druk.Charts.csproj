@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Druk/Druk.csproj" />
+    <Compile Include="../Druk/Pdf/Rounding.cs" Link="Rounding.cs" />
     <None Include="README.md" Pack="true" PackagePath="/" />
     <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
     <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />

@@ -1,3 +1,4 @@
+using Druk.Pdf;
 using System.Globalization;
 using System.Text;
 using Druk.Typography;
@@ -896,7 +897,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         RefusedException.Check(full.LetterSpacing!.Value, "Letter spacing", -100, 1000);
         RefusedException.Check(full.Rise!.Value, "The rise of text", -2000, 2000);
         // The file has two decimals, and text measured with more of them would run away from its place.
-        var size = Math.Round(full.Size!.Value, 2);
+        var size = Rounding.To(full.Size!.Value, 2);
         return size == full.Size ? full : full with { Size = size };
     }
 

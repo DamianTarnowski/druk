@@ -1,3 +1,4 @@
+using Druk.Pdf;
 using Druk.Vector;
 using static Druk.Shape;
 
@@ -130,11 +131,11 @@ internal sealed class ColourGlyphs
         if (number == OfText)
         {
             _usesText = true;
-            return _text with { Opacity = Math.Round(_text.Opacity * alpha, 3) };
+            return _text with { Opacity = Rounding.To(_text.Opacity * alpha, 3) };
         }
         if (number >= _colours) throw Damaged();
         var colour = _palette.Slice(4 * number, 4); // from blue to red
-        return new(colour[2], colour[1], colour[0]) { Opacity = Math.Round(colour[3] / 255.0 * alpha, 3) };
+        return new(colour[2], colour[1], colour[0]) { Opacity = Rounding.To(colour[3] / 255.0 * alpha, 3) };
     }
 
     private Bounds Around(List<Shape> shapes)
@@ -255,7 +256,7 @@ internal sealed class ColourGlyphs
         }
         throw Damaged();
 
-        static double Slope(double half) => Math.Round(Math.Tan(half * Math.PI), 9);
+        static double Slope(double half) => Rounding.To(Math.Tan(half * Math.PI), 9);
     }
 
     /// <summary>What an outline is filled with, or null when nothing would be seen.</summary>
@@ -315,7 +316,7 @@ internal sealed class ColourGlyphs
         {
             var share = (at - one.Offset) / (two.Offset - one.Offset);
             byte Mix(byte from, byte to) => (byte)Math.Round(from + share * (to - from));
-            return new(Mix(one.Colour.Red, two.Colour.Red), Mix(one.Colour.Green, two.Colour.Green), Mix(one.Colour.Blue, two.Colour.Blue)) { Opacity = Math.Round(one.Colour.Opacity + share * (two.Colour.Opacity - one.Colour.Opacity), 3) };
+            return new(Mix(one.Colour.Red, two.Colour.Red), Mix(one.Colour.Green, two.Colour.Green), Mix(one.Colour.Blue, two.Colour.Blue)) { Opacity = Rounding.To(one.Colour.Opacity + share * (two.Colour.Opacity - one.Colour.Opacity), 3) };
         }
     }
 

@@ -1,3 +1,5 @@
+using Druk.Pdf;
+
 namespace Druk.Charts;
 
 /// <summary>
@@ -137,7 +139,7 @@ internal static class Ring
         var steps = new List<Shape.Step>();
         var parts = Math.Max(1, (int)Math.Ceiling(Math.Abs(to - from) * 4 - 1e-9));
         var sweep = (to - from) * 2 * Math.PI / parts;
-        var handle = Math.Round(4.0 / 3 * Math.Tan(sweep / 4), 9) * radius;
+        var handle = Rounding.To(4.0 / 3 * Math.Tan(sweep / 4), 9) * radius;
         var (sin, cos) = At(0);
         steps.Add(starts ? Shape.Step.Move(x + radius * sin, y - radius * cos) : Shape.Step.Line(x + radius * sin, y - radius * cos));
         for (var i = 1; i <= parts; i++)
@@ -149,6 +151,6 @@ internal static class Ring
         return steps;
 
         // Sine and cosine may differ in the last digit from one processor to another.
-        (double Sin, double Cos) At(int i) => Math.SinCos(from * 2 * Math.PI + sweep * i) is var (s, c) ? (Math.Round(s, 9), Math.Round(c, 9)) : default;
+        (double Sin, double Cos) At(int i) => Math.SinCos(from * 2 * Math.PI + sweep * i) is var (s, c) ? (Rounding.To(s, 9), Rounding.To(c, 9)) : default;
     }
 }

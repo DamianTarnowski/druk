@@ -1,3 +1,4 @@
+using Druk.Pdf;
 using Druk.Codes;
 using Druk.Typography;
 using Druk.Vector;
@@ -68,7 +69,7 @@ internal sealed class Tracer(Shaper shaper, Effort effort)
                         Several several => several.Figures.Select(one => (Outline.Of(one), one.EvenOdd)).ToArray(),
                         var one => [(Outline.Of(one), one.EvenOdd)],
                     };
-                    var opacity = Math.Round(group.Opacity, 3);
+                    var opacity = Rounding.To(group.Opacity, 3);
                     if (opacity == 0 || clip is not null && clip.All(one => one.Item1.Count == 0)) break;
                     var inside = Trace(group.Shapes, around);
                     if (inside.Count == 0) break;

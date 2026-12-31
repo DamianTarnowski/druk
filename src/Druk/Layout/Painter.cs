@@ -309,7 +309,7 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
     public void Turned(double x, double y, double degrees, Action draw)
     {
         var (sin, cos) = Math.SinCos(degrees * Math.PI / 180);
-        (sin, cos) = (Math.Round(sin, 5), Math.Round(cos, 5)); // sine and cosine may differ in the last digit from one processor to another
+        (sin, cos) = (Rounding.To(sin, 5), Rounding.To(cos, 5)); // sine and cosine may differ in the last digit from one processor to another
         double px = x, py = pageHeight - y;
         Mark(); // all of it is one piece, so none starts or ends while the paper is turned
         _saved.Push(_state);
@@ -374,7 +374,7 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
 
     private void Opacity(double opacity)
     {
-        opacity = Math.Round(RefusedException.Check(opacity, "The opacity of a colour", 0, 1), 3);
+        opacity = Rounding.To(RefusedException.Check(opacity, "The opacity of a colour", 0, 1), 3);
         if (opacity < 1) Transparent = true;
         if (_state.Opacity == opacity) return;
         _ops.Text("/G").Int(resources.Opacity(opacity)).Text(" gs\n");

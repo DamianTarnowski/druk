@@ -198,7 +198,7 @@ internal sealed partial class Binder
                 do name = $"Druk{next++}"; while (taken?.Has(name) ?? false);
                 names.Add((name, form));
                 text.Append("q ");
-                foreach (var value in (ReadOnlySpan<double>)[way.A, way.B, way.C, way.D, way.E, way.F]) text.Append(Written(Math.Round(value, 6))).Append(' ');
+                foreach (var value in (ReadOnlySpan<double>)[way.A, way.B, way.C, way.D, way.E, way.F]) text.Append(Written(Rounding.To(value, 6))).Append(' ');
                 text.Append("cm /").Append(name).Append(" Do Q\n");
             }
         }

@@ -1,3 +1,4 @@
+using Druk.Pdf;
 using System.Globalization;
 
 namespace Druk.Charts;
@@ -38,7 +39,7 @@ internal sealed record Scale(double From, double To, double[] Ticks, int Decimal
         if (axis.From is not null) first = Math.Ceiling(low / step - 1e-9);
         if (axis.To is not null) last = Math.Floor(high / step + 1e-9);
         var ticks = new double[Math.Max(0, (int)(last - first) + 1)];
-        for (var i = 0; i < ticks.Length; i++) ticks[i] = Math.Round((first + i) * step, decimals);
+        for (var i = 0; i < ticks.Length; i++) ticks[i] = Rounding.To((first + i) * step, decimals);
         ticks = Array.FindAll(ticks, tick => tick >= (axis.From ?? tick) - (high - low) * 1e-9 && tick <= (axis.To ?? tick) + (high - low) * 1e-9);
         return new(axis.From ?? (ticks.Length > 0 ? ticks[0] : low), axis.To ?? (ticks.Length > 0 ? ticks[^1] : high), ticks, decimals);
 

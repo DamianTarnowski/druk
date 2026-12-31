@@ -35,10 +35,10 @@ internal sealed class SvgSheet(SvgPress press, Sheet sheet, int number, long mos
         if (press.Options.Paper is { } paper)
         {
             _body.Text("<path d=\"M0 0h").Number(setup.Width).Text("v").Number(setup.Height).Text("H0z\"");
-            Paint("fill", paper with { Opacity = 1 }, null, Math.Round(paper.Opacity, 3));
+            Paint("fill", paper with { Opacity = 1 }, null, Rounding.To(paper.Opacity, 3));
             _body.Text("/>\n");
         }
-        Run(sheet.Operations, null, Fresh with { Outer = new(1, 0, 0, -1, 0, Math.Round(setup.Height, 2)) }, 0);
+        Run(sheet.Operations, null, Fresh with { Outer = new(1, 0, 0, -1, 0, Rounding.To(setup.Height, 2)) }, 0);
         Links();
         if (press.Options.ShowBlocks) Blocks();
 
@@ -469,7 +469,7 @@ internal sealed class SvgSheet(SvgPress press, Sheet sheet, int number, long mos
                         _body.Text(">");
                     }
                     Named(_body.Text("<use xlink:href=\"#"), 'f', name).Text("\"");
-                    var place = Math.Round(pen * unit / 1000, 1);
+                    var place = Rounding.To(pen * unit / 1000, 1);
                     if (place != 0) _body.Text(" x=\"").Number(place, 1).Text("\"");
                     _body.Text("/>");
                 }

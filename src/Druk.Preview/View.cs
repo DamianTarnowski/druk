@@ -1,3 +1,4 @@
+using Druk.Pdf;
 using System.Text.Json;
 using Druk.Layout;
 using Druk.Svg;
@@ -89,8 +90,8 @@ internal sealed class View
             foreach (var (setup, _, _, _) in look.Press?.Sheets ?? [])
             {
                 json.WriteStartArray();
-                json.WriteNumberValue(Math.Round(setup.Width, 2));
-                json.WriteNumberValue(Math.Round(setup.Height, 2));
+                json.WriteNumberValue(Rounding.To(setup.Width, 2));
+                json.WriteNumberValue(Rounding.To(setup.Height, 2));
                 json.WriteEndArray();
             }
             json.WriteEndArray();

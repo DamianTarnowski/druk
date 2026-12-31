@@ -1,3 +1,4 @@
+using Druk.Pdf;
 using static Druk.Shape;
 
 namespace Druk.Vector;
@@ -744,7 +745,7 @@ internal sealed class SvgReader
             return Transform.None;
         }
 
-        static double Slope(double degrees) => Math.Round(Math.Tan(degrees * Math.PI / 180), 9); // the last digits may differ from one processor to another
+        static double Slope(double degrees) => Rounding.To(Math.Tan(degrees * Math.PI / 180), 9); // the last digits may differ from one processor to another
     }
 
     private Bounds? ViewBox(SvgNode node)
