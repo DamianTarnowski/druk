@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <RollForward>Major</RollForward>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>druk</ToolCommandName>
+    <PackageType>McpServer</PackageType>
+    <Description>Makes PDF and Word files from Markdown on the command line, joins and splits PDF files, and does the same for language models as an MCP server. Notes, contents, charts, QR codes, PDF/A. No browser, no LaTeX, no network.</Description>
+    <PackageTags>mcp;markdown;pdf;docx;cli;dotnet-tool;report;ai;llm;pdfa;merge;split</PackageTags>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk.Charts/Druk.Charts.csproj" />
+    <ProjectReference Include="../Druk.Docx/Druk.Docx.csproj" />
+    <ProjectReference Include="../Druk.Fonts.Liberation/Druk.Fonts.Liberation.csproj" />
+    <ProjectReference Include="../Druk.Hyphenation/Druk.Hyphenation.csproj" />
+    <ProjectReference Include="../Druk.Markdown/Druk.Markdown.csproj" />
+    <ProjectReference Include="../Druk.Pages/Druk.Pages.csproj" />
+    <None Include=".mcp/server.json" Pack="true" PackagePath="/.mcp/" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <InternalsVisibleTo Include="Druk.Tests" />
+  </ItemGroup>
+</Project>

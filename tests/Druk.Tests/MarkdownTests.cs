@@ -147,7 +147,8 @@ public class MarkdownTests
         Assert.Equal(["Paragraph", "Paragraph", "Frame"], blocks.Select(block => block.GetType().Name));
         Assert.Equal(["Line 15: Nothing refers to the note 'c', so it is left out."], losses);
         var lines = Document([.. blocks]).Read().Lines(1);
-        Assert.Contains("One1 two2 one again1, none[^b] and [^a].", lines.Select(line => line));
+        Assert.Contains("121", lines); // the raised numbers, two of them the same
+        Assert.Contains("One two one again, none[^b] and [^a].", lines);
         Assert.Equal(["1\u00A0First note goes on.", "2\u00A0Second", "•\u00A0with [^a] and a link", "code", "3\u00A0inside"], lines.TakeLast(5));
         Assert.Equal("a[^b]", string.Concat(((Paragraph)Markdown.Read("a[^b]")[0]).Content.Select(inline => ((Text)inline).Value)));
     }

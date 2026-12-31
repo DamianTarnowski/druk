@@ -1,0 +1,169 @@
+using System.Text;
+using System.Text.Json;
+
+namespace Druk.Tool;
+
+/// <summary>Something that a language model may ask for.</summary>
+/// <param name="Name">Its name.</param>
+/// <param name="Title">Its name for people.</param>
+/// <param name="About">What it does, for the model.</param>
+/// <param name="ReadsOnly">Whether it changes nothing.</param>
+/// <param name="Inputs">What it wants to know: name, kind, description and choices.</param>
+/// <param name="Call">Does it.</param>
+internal sealed record Tools(string Name, string Title, string About, bool ReadsOnly, Input[] Inputs, Func<Files, JsonElement, Outcome> Call)
+{
+    private const string Language = """
+        The text is Markdown as on GitHub: headings, lists, things to do, tables, code, quotes, links and pictures (PNG, JPEG or SVG files beside the text). Besides:
+        notes at the foot of the page are written [^name] with [^name]: text below; <!-- pagebreak --> begins a new page; a block of code with the language qr or barcode
+        prints its text as a code to scan; a block with the language chart is a chart written in JSON, such as
+        {"kind":"bars","names":["May","June"],"series":[{"name":"Sold","values":[12,15.5]}],"unit":"kg","description":"Sales rose in June"}.
+        kind is bars, line, area or shares (parts of a whole: names and values). Also: stacked, sideways, labels (key, all, none), highlight (a name),
+        target {"name","value"}, height. Colours, sizes and page numbers are chosen well without asking. The answer lists what could not be printed as written.
+        """;
+
+    public static readonly Tools[] All =
+    [
+        new("make_document", "Make a PDF or Word file", "Makes a finished PDF or Word (.docx) file from Markdown.\n" + Language, false,
+        [
+            new("output", "string", "Name of the new file. It ends with .pdf or .docx.") { IsNeeded = true },
+            new("markdown", "string", "The text. Give either this or source."),
+            new("source", "string", "Name of a file with the text."),
+            .. Setting.OfDocuments.Select(setting => new Input(setting.Name, setting.IsFlag ? "boolean" : setting.Name == "size" ? "number" : "string", setting.About) { Choices = setting.Choices }),
+            new("replace", "boolean", "Whether a file of that name may be replaced."),
+        ], Make),
+        new("join_pdf", "Join, split and stamp PDF files", "Makes a PDF file of pages of others: joins whole files, takes pages out, puts them in another order, turns them, draws a stamp over them or a letterhead under them. Pages stay as they are.", false,
+        [
+            new("output", "string", "Name of the new file. It ends with .pdf.") { IsNeeded = true },
+            new("files", "array", "The files in their order.") { IsNeeded = true },
+            .. Setting.OfPages.Select(setting => new Input(setting.Name, "string", setting.About)),
+            new("replace", "boolean", "Whether a file of that name may be replaced."),
+        ], Join),
+        new("describe_pdf", "Describe a PDF file", "Says how many pages a PDF file has, how large they are, and whether it is locked or damaged.", true,
+        [
+            new("file", "string", "Name of the file.") { IsNeeded = true },
+            new("password", "string", "What opens it, if it is locked."),
+        ], (files, said) => Text(said, "file") is { } file ? Joining.Describe(files, file, Text(said, "password")) : new(false, "The name of the file is missing.")),
+    ];
+
+    public void Write(Utf8JsonWriter json)
+    {
+        json.WriteStartObject();
+        json.WriteString("name", Name);
+        json.WriteString("title", Title);
+        json.WriteString("description", About);
+        json.WriteStartObject("inputSchema");
+        json.WriteString("type", "object");
+        json.WriteStartObject("properties");
+        foreach (var input in Inputs) input.Write(json);
+        json.WriteEndObject();
+        json.WriteStartArray("required");
+        foreach (var input in Inputs) if (input.IsNeeded) json.WriteStringValue(input.Name);
+        json.WriteEndArray();
+        json.WriteBoolean("additionalProperties", false);
+        json.WriteEndObject();
+        json.WriteStartObject("annotations");
+        json.WriteBoolean("readOnlyHint", ReadsOnly);
+        if (!ReadsOnly) json.WriteBoolean("destructiveHint", false);
+        json.WriteBoolean("idempotentHint", true);
+        json.WriteBoolean("openWorldHint", false);
+        json.WriteEndObject();
+        json.WriteEndObject();
+    }
+
+    private static Outcome Make(Files files, JsonElement said)
+    {
+        if (Text(said, "output") is not { } output) return new(false, "The name of the new file, output, is missing.");
+        if (Unknown(said, "make_document") is { } unknown) return unknown;
+        var (text, source, pictures) = (Text(said, "markdown"), Text(said, "source"), files);
+        if (text is null == source is null) return new(false, "Give the text either as markdown or as the name of a file, source.");
+        if (source is not null)
+        {
+            if (files.Read(source, out var problem) is not { } bytes) return new(false, problem);
+            (text, pictures) = (Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), files.Beside(source));
+        }
+        return Settings(said, Setting.OfDocuments, out var settings) ?? Report.Make(files, pictures, text!, output, settings, Is(said, "replace"));
+    }
+
+    private static Outcome Join(Files files, JsonElement said)
+    {
+        if (Text(said, "output") is not { } output) return new(false, "The name of the new file, output, is missing.");
+        if (Unknown(said, "join_pdf") is { } unknown) return unknown;
+        var pieces = new List<Piece>();
+        if (said.TryGetProperty("files", out var list) && list.ValueKind == JsonValueKind.Array)
+            foreach (var one in list.EnumerateArray())
+            {
+                if (one.ValueKind == JsonValueKind.String) pieces.Add(new(one.GetString()!));
+                else if (Text(one, "file") is { } file) pieces.Add(new(file, Text(one, "pages"), one.TryGetProperty("turn", out var turn) && turn.TryGetInt32(out var degrees) ? degrees : 0, Text(one, "password")));
+                else return new(false, "Every one of the files needs a name, file.");
+                if (pieces.Count > 10_000) return new(false, "There are more than 10,000 files.");
+            }
+        return Settings(said, Setting.OfPages, out var settings) ?? Joining.Join(files, pieces, output, settings, Is(said, "replace"));
+    }
+
+    /// <summary>A model that makes up a setting should hear about it, or it believes that it worked.</summary>
+    private static Outcome? Unknown(JsonElement said, string tool)
+    {
+        var known = Array.Find(All, one => one.Name == tool)!.Inputs;
+        foreach (var one in said.EnumerateObject())
+            if (!Array.Exists(known, input => input.Name == one.Name)) return new(false, $"There is no setting called '{one.Name}'. There are: {string.Join(", ", known.Select(input => input.Name))}.");
+        return null;
+    }
+
+    private static Outcome? Settings(JsonElement said, Setting[] known, out Dictionary<string, string> settings)
+    {
+        settings = [];
+        foreach (var setting in known)
+        {
+            if (!said.TryGetProperty(setting.Name, out var value) || value.ValueKind == JsonValueKind.Null) continue;
+            if (setting.IsFlag)
+            {
+                if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return new(false, $"'{setting.Name}' is either true or false.");
+                if (value.ValueKind == JsonValueKind.True) settings[setting.Name] = "";
+            }
+            else if (value.ValueKind is JsonValueKind.String or JsonValueKind.Number) settings[setting.Name] = value.ToString();
+            else return new(false, $"'{setting.Name}' is a text.");
+        }
+        return null;
+    }
+
+    private static string? Text(JsonElement element, string name) => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
+
+    private static bool Is(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
+}
+
+/// <summary>Something that a tool wants to know.</summary>
+internal sealed record Input(string Name, string Kind, string About)
+{
+    public string[]? Choices { get; init; }
+
+    public bool IsNeeded { get; init; }
+
+    public void Write(Utf8JsonWriter json)
+    {
+        json.WriteStartObject(Name);
+        json.WriteString("type", Kind);
+        json.WriteString("description", About);
+        if (Choices is not null)
+        {
+            json.WriteStartArray("enum");
+            foreach (var choice in Choices) json.WriteStringValue(choice);
+            json.WriteEndArray();
+        }
+        if (Kind == "array")
+        {
+            json.WriteStartObject("items");
+            json.WriteString("type", "object");
+            json.WriteStartObject("properties");
+            new Input("file", "string", "Name of the file.").Write(json);
+            new Input("pages", "string", "Which pages, such as 1-3,7,9-. Left out, all of them. 5-1 puts them the other way round.").Write(json);
+            new Input("turn", "integer", "By how many degrees they are turned to the right: 90, 180 or 270.").Write(json);
+            new Input("password", "string", "What opens it, if it is locked.").Write(json);
+            json.WriteEndObject();
+            json.WriteStartArray("required");
+            json.WriteStringValue("file");
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+        json.WriteEndObject();
+    }
+}
