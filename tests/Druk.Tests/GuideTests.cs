@@ -264,7 +264,7 @@ public partial class GuideTests
     public void Notes_at_the_foot()
     {
         // guide: notes
-        var paragraph = new Paragraph("The first cut is never deeper than half a millimetre", new Footnote("On hard steel a quarter is enough."), ".");
+        var paragraph = new Paragraph("The first cut is never deeper than half a millimetre.", new Footnote("On hard steel a quarter is enough."));
         // end
         Assert.Contains("On hard steel a quarter is enough.", Lines(Printing.Document(paragraph).Read(), 1)[^1]);
     }

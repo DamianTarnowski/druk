@@ -329,7 +329,7 @@ A note at the bottom of the page:
 
 <!-- druk: notes -->
 ```csharp
-var paragraph = new Paragraph("The first cut is never deeper than half a millimetre", new Footnote("On hard steel a quarter is enough."), ".");
+var paragraph = new Paragraph("The first cut is never deeper than half a millimetre.", new Footnote("On hard steel a quarter is enough."));
 ```
 
 A word across every page:
