@@ -254,11 +254,10 @@ internal sealed class Setter(MathTable table, double points, Colour colour, Font
         var glyph = box as GlyphBox ?? (body is Accent { IsUnder: false } && Reader.Alone(((Accent)body).Body) is Letter ? box : null); // an accent does not lift the scripts of its letter
         var (above, below) = (scripts.Above is { } up ? Set(up, look.Above) : null, scripts.Below is { } down ? Set(down, look.Below) : null);
         double rise = Of(look.Cramped ? SuperscriptShiftUpCramped : SuperscriptShiftUp, look), drop = Of(SubscriptShiftDown, look);
-        if (glyph is null)
+        if (glyph is null) // the font measures this at the size of the letter, where TeX takes that of the scripts
         {
-            // Measured at the size of the scripts, as TeX does.
-            rise = Math.Max(rise, box.Height - Of(SuperscriptBaselineDropMax, look.Above));
-            drop = Math.Max(drop, box.Depth + Of(SubscriptBaselineDropMin, look.Below));
+            rise = Math.Max(rise, box.Height - Of(SuperscriptBaselineDropMax, look));
+            drop = Math.Max(drop, box.Depth + Of(SubscriptBaselineDropMin, look));
         }
         if (above is not null) rise = Math.Max(rise, above.Depth + Of(SuperscriptBottomMin, look));
         if (below is not null) drop = Math.Max(drop, below.Height - Of(SubscriptTopMax, look));
