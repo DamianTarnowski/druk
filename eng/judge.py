@@ -386,7 +386,10 @@ def sketches(job):
     file, source = job
     problems = []
     known = excused(source)
-    quirks = {"painting/stroke-dasharray/n-0.svg"}  # dashes with nothing between them: resvg joins the first two at a corner, and PDFium, Poppler and Druk do not
+    quirks = {
+        "painting/stroke-dasharray/n-0.svg",  # dashes with nothing between them: resvg joins the first two at a corner, and PDFium, Poppler and Druk do not
+        "painting/shape-rendering/inheritance.svg", "painting/shape-rendering/on-horizontal-line.svg",  # ask for hard edges, and Druk always has soft ones
+    }
 
     def drawn(**what):
         with Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(**what, dpi=96, background="white", skip_system_fonts=True)))) as image:
@@ -399,7 +402,7 @@ def sketches(job):
         pulled = re.sub(r'^(<svg [^>]*?)width="[^"]*" height="[^"]*"', rf'\1width="{wide}" height="{high}" preserveAspectRatio="none"', svg)
         compared = {"the pixels and the SVG": (found, drawn(svg_string=pulled))}
         if name and name not in known and (source / name).is_file():
-            # Larger, as with PDF files above, because a file may ask for hard edges.
+            # Larger, as with PDF files above, so that edges count for less.
             compared["the SVG and the file"] = (drawn(svg_string=svg, width=2 * wide, height=2 * high), drawn(svg_path=str(source / name), width=2 * wide, height=2 * high))
         for who, (one, other) in compared.items():
             if one.shape != other.shape:
