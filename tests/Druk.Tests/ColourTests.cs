@@ -105,6 +105,13 @@ public class ColourTests
     }
 
     [Fact]
+    public void Letters_can_stand_apart()
+    {
+        var wide = new TextStyle { LetterSpacing = 2, Underline = true };
+        Assert.Equal([$"a{Flag}b{Family}"], With(new Paragraph(new Text($"a{Flag}b{Family}", wide)), new Paragraph(new Text(string.Concat(Enumerable.Repeat($"{Flag} {Family} ", 60)), wide)) { Align = Align.Justify }).Read().Lines(1).Take(1));
+    }
+
+    [Fact]
     public void Lines_divide_beside_pictures_and_not_in_them()
     {
         var narrow = With(string.Concat(Enumerable.Repeat(Family, 40))) with { Page = new() { Width = 120, Height = 400, Margins = 10 } };
@@ -119,6 +126,16 @@ public class ColourTests
         // The points as fontTools works them out: the pair inside counts its own from nought.
         var steps = new GlyphReader(Colours).Outline(Colours.Glyph(0xE000));
         Assert.Equal([(100, 0), (900, 800), (1100, 600)], steps.Where(step => step.Kind == StepKind.Move).Select(step => ((int)step.End.X, (int)step.End.Y)));
+    }
+
+    [Fact]
+    public void It_stands_on_a_page_of_SVG()
+    {
+        var page = Encoding.UTF8.GetString(Assert.IsType<SvgResult.Done>(With($"Up {Flag} \U0001F308").ToSvg()).Pages[0].Bytes);
+        Assert.Contains($">{Flag}<", page);
+        Assert.Contains("mix-blend-mode:multiply", page);
+        Assert.Contains("isolation:isolate", page);
+        Assert.Contains("linearGradient", page);
     }
 
     [Fact]

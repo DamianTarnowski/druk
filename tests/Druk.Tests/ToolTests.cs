@@ -27,7 +27,7 @@ public sealed class ToolTests : IDisposable
         const string text = """
             # Report
 
-            Sales rose[^1] by **12%** ✅️.
+            Sales rose[^1] by **12%** ✅️ 𒀀.
 
             ```chart
             {"kind": "bars", "names": ["May", "June"], "series": [{"name": "Sold", "values": [1200, 1500.5]}], "unit": "kg", "highlight": "May", "description": "More", "target": {"name": "Plan", "value": 1000}}
@@ -54,7 +54,7 @@ public sealed class ToolTests : IDisposable
         Assert.True(outcome.Done, outcome.Text);
         Assert.StartsWith("out/report.pdf: ", outcome.Text);
         Assert.Contains("There is no chart called 'pie'", outcome.Text);
-        Assert.Contains("✅", outcome.Text);
+        Assert.Contains("𒀀", outcome.Text);
         Assert.DoesNotContain("\uFE0F", outcome.Text, StringComparison.Ordinal);
         var said = string.Join('\n', Enumerable.Range(1, Printed("out/report.pdf").Pages.Count).SelectMany(page => Printed("out/report.pdf").Lines(page)));
         foreach (var part in new[] { "Report", "1 Where", "2 Why", "Above", "Below", "1 / ", "DRAFT", "{\"kind\": \"pie\"}", "Again.", "[x]here" }) Assert.True(said.Contains(part, StringComparison.Ordinal), $"{part} is not in\n{said}");

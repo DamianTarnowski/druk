@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Shows Druk documents without a PDF viewer: every page as an SVG picture for browsers and thumbnails, and a live preview that follows your changes while you write a template. Plain C#, no dependencies but Druk.</Description>
+    <PackageTags>pdf;svg;preview;thumbnail;hot-reload;invoice;report;nativeaot</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Druk/Druk.csproj" />
+    <Compile Include="../Druk.Docx/PictureFile.cs" Link="PictureFile.cs" />
+    <EmbeddedResource Include="Preview.html" LogicalName="Preview.html" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../Druk/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" Visible="false" />
+    <InternalsVisibleTo Include="Druk.Tests" />
+  </ItemGroup>
+  <!-- This package uses parts of Druk that are not public and may change with every version, so it goes only with the Druk it was built with. -->
+  <Target Name="AskForThisVersionOfDruk" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_Exact Include="@(_ProjectReferencesWithVersions)" ProjectVersion="[%(_ProjectReferencesWithVersions.ProjectVersion)]" />
+      <_ProjectReferencesWithVersions Remove="@(_ProjectReferencesWithVersions)" />
+      <_ProjectReferencesWithVersions Include="@(_Exact)" />
+    </ItemGroup>
+  </Target>
+</Project>

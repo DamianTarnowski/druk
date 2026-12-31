@@ -127,7 +127,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         Check(block.LinesBefore, nameof(Block.LinesBefore), 0, 1000);
         box.LinesBefore = Math.Max(block.LinesBefore, box is ColumnBox start ? start.StartWants : 0);
         box.Solid = block.KeepTogether || block is Heading;
-        if (block.Id is not null || ShowBlocks) box.Marks = (box.Marks ?? new(null, width)) with { Id = block.Id };
+        if (block.Id is not null || ShowBlocks) box.Marks = (box.Marks ?? new(null, width)) with { Id = block.Id, Way = ShowBlocks ? Way.ToString() : null };
         _depth--;
         return box;
     }

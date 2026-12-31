@@ -186,7 +186,10 @@ internal sealed class FontUse(Font font, int index)
     }
 
     /// <summary>The character a number stands for, or the first of a ligature.</summary>
-    public Rune Character(ushort slot) => _characters[slot - 1] < 0 ? new(Meaning(slot - 1)[0]) : new(_characters[slot - 1]);
+    public Rune Character(ushort slot) => _characters[slot - 1] < 0 ? Rune.GetRuneAt(Meaning(slot - 1), 0) : new(_characters[slot - 1]);
+
+    /// <summary>All the characters a number stands for.</summary>
+    public string Characters(ushort slot) => Meaning(slot - 1);
 
     private string Meaning(int index) => _characters[index] is var character && character < 0 ? _ligatures[-1 - character] : new Rune(character).ToString();
 

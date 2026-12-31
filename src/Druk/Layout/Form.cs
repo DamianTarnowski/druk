@@ -23,6 +23,18 @@ internal sealed class Form(Vector.Bounds box, bool together)
     private readonly Dictionary<(Paint Paint, Transform Transform), int> _gradients = [];
     private readonly Dictionary<(Paint Paint, Transform Transform, Vector.Bounds Box), int> _masks = [];
 
+    /// <summary>What is seen of it.</summary>
+    public Vector.Bounds Bounds => box;
+
+    /// <summary>Whether it is seen through as one picture, and its colours mix only with each other.</summary>
+    public bool IsTogether => together;
+
+    /// <summary>The ways to mix colours, which start at 1 as well.</summary>
+    public IReadOnlyList<string> Blends => _blends;
+
+    /// <summary>What the operators call by numbers, which start at 1.</summary>
+    public (IReadOnlyList<Form> Parts, IReadOnlyList<Form> Covers, Paint[] Gradients, Paint[] Masks) All => (_parts, _covers, [.. _gradients.Keys.Select(key => key.Paint)], [.. _masks.Keys.Select(key => key.Paint)]);
+
     public void Uses(FontUse font)
     {
         if (!_fonts.Contains(font)) _fonts.Add(font);
