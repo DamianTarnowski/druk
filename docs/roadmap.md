@@ -35,7 +35,22 @@ Tests compare Druk with what we think is right. `eng/judge.py` shows its output 
 
 | Judge | What it looked at | Result |
 |---|---|---|
-@@JUDGE@@
+| veraPDF 1.30 | 634 files: 231 as PDF/A-2b, 76 as 2u, 165 as 2a, 47 as 3b, 28 as 3u, 87 as 3a, and the 252 of 2a and 3a as PDF/UA-1 too | all pass |
+| qpdf 11.9, Poppler, PDFium | structure and drawing of 1,081 files | no error and no warning |
+| Poppler | text of 4 documents, taken out again, in prose with every space, and 160 documents read in the order of their structure | the text that went in |
+| Poppler | attached files in 2 documents, taken out again | the bytes that went in |
+| Mustang 2.27 | electronic invoices: 7 as PDF, 280 as XML, 4 with a mistake | valid, and the mistakes found |
+| zxing-cpp | 160 QR codes: versions 1 to 40, four levels each, as modules and from a page drawn by PDFium; four kinds of barcodes; codes for transfers on 6 invoices | all read |
+| HarfBuzz, fontTools | kerning, ligatures and other features, outlines and widths in the cut-down fonts, 56 fonts | the same |
+| PDFium | 176 pictures: PngSuite and JPEG files of every kind | at most 3 of 255 per channel from what Pillow shows |
+| resvg, PDFium, Poppler | 806 SVG files | see below |
+| resvg | 1,231 documents as SVG, against PDFium's drawing of the PDF | the same picture |
+| Skia, HarfBuzz, PDFium | every emoji of Unicode in two fonts, 27 files | see below |
+| pikepdf, PDFium, Poppler | 26 files with a password. `pdftotext` was asked only up to 32 characters, because it takes no more | they open, and hold what they hold without one |
+| pdfsig, OpenSSL, pyHanko, EU DSS 6.5 | 149 signed files | whole, and of the level they claim |
+| LibreOffice, python-docx | 168 Word files printed, 14 read | the text of the PDF, the same headings and tables |
+| cmark-gfm, Pyphen | 20,000 random texts in Markdown; words divided in 12 languages | see below; the same |
+| Little CMS | the sRGB profile we put into PDF/A | agrees with its own |
 
 Whole invoices were checked in the profiles Basic and EN 16931 and as XRechnung. For the others of Factur-X we compared what the file says about its attachment with what Mustang writes itself: the same words in all six.
 
