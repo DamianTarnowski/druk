@@ -108,6 +108,21 @@ public class KsefTests
         Assert.Contains("17.02.2026", Text(done.ToDocument(Liberation.Sans, new() { Accepted = new(2026, 2, 17) })));
     }
 
+    [Fact]
+    public void A_long_address_of_e_mail_is_divided_before_it_leaves_the_others_a_strip()
+    {
+        // Three stand side by side, and the seller has an address of 81 letters.
+        double Buyer(string email)
+        {
+            var file = Fine(Change("foreign", "<Email>biuro@drogowskaz.example<", $"<Email>{email}<")).ToDocument(Liberation.Sans, new()).Read();
+            Assert.Contains(email, string.Concat(file.Text(1).Where(piece => piece.X < 170).Select(piece => piece.Text)));
+            return file.Text(1).First(piece => piece.Text == "Nabywca").X;
+        }
+        var usual = Buyer("biuro@drogowskaz.example");
+        Assert.Equal(usual, Buyer(new string('a', 40) + "@" + new string('b', 40)), 0.01);
+        Assert.InRange(Buyer(new string('a', 35) + "@example.com"), usual + 1, usual + 60); // one that fits when the others give a little
+    }
+
     private static IEnumerable<Block> Every(IEnumerable<Block> blocks) => blocks.SelectMany(block => Every(block switch
     {
         Column column => column.Blocks,

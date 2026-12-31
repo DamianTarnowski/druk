@@ -150,7 +150,7 @@ internal sealed partial class InvoiceSheet(KsefResult.Done done, KsefLook look) 
             all.Add(new Column(Party(role ?? Take(party, "OpisRoli") ?? Say("Inny podmiot", "Another party"), party)) { Gap = 1.5 });
         }
         if (In(Root, "PodmiotUpowazniony") is { } entitled) all.Add(new Column(Party(Coded(entitled, "RolaPU", KsefCodes.EntitledRole) ?? Say("Podmiot upoważniony", "Authorised party"), entitled)) { Gap = 1.5 });
-        if (all.Count == 2) body.Add(new Row(all[0], all[1]) { Gap = 18 });
+        if (all.Count == 2) body.Add(new Row([.. all.Select(one => new RowItem(one, Beside(2)))]) { Gap = 18 });
         else Threes(body, all);
     }
 
@@ -158,8 +158,8 @@ internal sealed partial class InvoiceSheet(KsefResult.Done done, KsefLook look) 
     {
         for (var i = 0; i < all.Count; i += 3)
         {
-            var row = all.Skip(i).Take(3).Select(one => (RowItem)one).ToList();
-            while (row.Count < 3) row.Add(new Spacer(0));
+            var row = all.Skip(i).Take(3).Select(one => new RowItem(one, Beside(3))).ToList();
+            while (row.Count < 3) row.Add(new RowItem(new Spacer(0), Beside(3)));
             body.Add(new Row(row) { Gap = 18 });
         }
     }

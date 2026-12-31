@@ -289,10 +289,11 @@ def ksef(job):
         return re.sub(r"[\s\u00ad]", "", said).lower()
 
     said = subprocess.run(["pdftotext", "-raw", "-enc", "UTF-8", str(file), "-"], capture_output=True).stdout.decode()
-    page = tight(said)
+    # A text that goes on on the next page has the foot of that page in the middle of it, which is drawn first. So it is read once without and once with the feet.
+    page = "\0".join(tight(one) for one in ("".join(re.sub(r"^.{0,400}?(Strona|Page)\s+\d+\s*/\s*\d+", "", one, count=1, flags=re.S) for one in said.split("\f")), said))
 
     def there(value):
-        # A text that goes on on the next page has the foot of the page in the middle of it.
+        # Columns that go on on the next page do so in turn, and then only the words are together.
         return tight(value) in page or len(value) > 30 and all(tight(word) in page for word in value.split())
 
     def number(value):

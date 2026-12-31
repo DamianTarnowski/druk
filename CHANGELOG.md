@@ -5,6 +5,7 @@
 For rows, tables and text:
 
 - `Width.Auto.AtMost(200)`: as wide as the contents ask for, but no wider than that. It works with shares and together with `AtLeast`.
+- On invoices a long address of e-mail is divided in its own column. Since shares make room for long words, it would have left the seller and the buyer beside it a strip.
 - A cell over several columns that is wider than they are, such as the words before a sum, takes what it lacks from the column with `Width.Share` among them. Before, narrow columns beside it, such as the numbers of the rows, became wider too.
 - `Width.Share` makes room for an amount or a word that does not fit, as long as the other shares have some to give. Before, columns kept their proportions and cut `1 234 567,89` in the middle.
 - `VerticalAlign.Stretch`: frames side by side in a row, or in the cells of a table, become equally high, so that cards end on one line.

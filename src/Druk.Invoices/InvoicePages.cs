@@ -73,8 +73,9 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
             if (Clean(place.Name) is { } name) buyer.Add(new Paragraph(name) { Style = TextStyle.Strong });
             buyer.Add(Address(place.Address));
         }
-        return new(new Column(Party(_labels.Seller, _invoice.Seller)) { Gap = 1.5 }, new Column(buyer) { Gap = 1.5 },
-            new RowItem(new Table(Width.Auto, Width.Share()) { Rows = details, Padding = new(0, 0, 8, 2.5) }, Width.Share(1.15))) { Gap = 18 };
+        const double Least = 90; // so that a long address of e-mail is divided and does not leave the others with a strip
+        return new(new RowItem(new Column(Party(_labels.Seller, _invoice.Seller)) { Gap = 1.5 }, Width.Share().AtLeast(Least)), new RowItem(new Column(buyer) { Gap = 1.5 }, Width.Share().AtLeast(Least)),
+            new RowItem(new Table(Width.Auto, Width.Share()) { Rows = details, Padding = new(0, 0, 8, 2.5) }, Width.Share(1.15).AtLeast(Least))) { Gap = 18 };
     }
 
     private List<Block> Party(string role, InvoiceParty party)

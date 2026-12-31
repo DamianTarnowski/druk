@@ -65,6 +65,9 @@ internal abstract class Sheet(KsefResult.Done done, KsefLook look)
         Page = Page,
     };
 
+    /// <summary>The width of one of several parts of a line that weigh the same. A long address of e-mail may take a little from the others, and is then divided, so that nobody is left with a strip.</summary>
+    protected static Width Beside(int parts) => Width.Share().AtLeast(parts > 2 ? 90 : 130);
+
     protected PageSetup Page => new()
     {
         Margins = new(Units.Mm(16), Units.Mm(14), Units.Mm(16), Units.Mm(12)),

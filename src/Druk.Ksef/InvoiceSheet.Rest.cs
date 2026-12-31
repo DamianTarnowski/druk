@@ -236,7 +236,7 @@ internal sealed partial class InvoiceSheet
             rows.Add(new([.. Enumerable.Range(i, across).Select(at => at < data.Length
                 ? (Cell)new Column(new Paragraph(data[at].Key) { Style = Quiet, KeepWithNext = true }, new Paragraph(data[at].Value)) { Gap = 1 }
                 : new Cell(null))]));
-        return new([.. Enumerable.Repeat(new TableColumn(Width.Share()), across)]) { Rows = rows, Padding = new(0, 2.5, 10, 2.5) };
+        return new([.. Enumerable.Repeat(new TableColumn(Beside(across)), across)]) { Rows = rows, Padding = new(0, 2.5, 10, 2.5) };
     }
 
     private Column Given(Node table)

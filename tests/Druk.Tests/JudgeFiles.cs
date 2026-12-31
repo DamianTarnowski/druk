@@ -280,7 +280,7 @@ public class JudgeFiles
             {
                 title = document.Title,
                 author = document.Author ?? "",
-                headings = document.Body.SelectMany(block => block is Column column ? column.Blocks : [block]).OfType<Heading>().Where(heading => heading.Bookmark).Select(heading => new { level = heading.Level, text = Plain(heading) }),
+                headings = InTheText(document.Body).OfType<Heading>().Where(heading => heading.Bookmark).Select(heading => new { level = heading.Level, text = Plain(heading) }),
                 tables = document.Body.OfType<Table>().Select(table => new { rows = table.Header.Count + table.Rows.Count + (table.Footer?.Invoke(new(0, table.Rows.Count, true)).Count ?? 0), columns = table.Columns.Count }),
                 sections = document.Body.OfType<PageBreak>().Where(one => one.Page is not null).Select(one => one.Page!).Prepend(document.Page).Select(page => new { width = page.Width, height = page.Height }),
             }));
@@ -832,4 +832,12 @@ public class JudgeFiles
             File.WriteAllText(Path.Combine(folder, $"{part}.json"), System.Text.Json.JsonSerializer.Serialize(texts.Select(text => new[] { text, MarkdownTests.Html(text, true) })));
         });
     }
+
+    /// <summary>The blocks that stand in the text itself in Word, and not in a cell or a frame.</summary>
+    private static IEnumerable<Block> InTheText(IEnumerable<Block> blocks) => blocks.SelectMany(block => block switch
+    {
+        Column column => InTheText(column.Blocks),
+        MultiColumn columns => InTheText(columns.Blocks),
+        _ => [block],
+    });
 }
