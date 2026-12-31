@@ -1,12 +1,10 @@
-using System.Collections.Frozen;
-
 namespace Druk;
 
-/// <summary>Long lists of codes, apart from the others so that they are made only when an invoice asks for them.</summary>
+/// <summary>Long lists of codes, apart from the others so that they are made only when an invoice asks for them. A frozen set would take longer to make than it ever saves.</summary>
 internal static class LongCodes
 {
     /// <summary>Units: UN/ECE Recommendation 20, and with an X in front the packages of Recommendation 21, as EN 16931 takes them.</summary>
-    public static readonly FrozenSet<string> Units = Of(
+    public static readonly HashSet<string> Units = Of(
         "10 11 13 14 15 20 21 22 23 24 25 27 28 33 34 35 37 38 40 41 56 57 58 59 60 61 74 77 80 81 85 87 89 91 1I 2A 2B 2C 2G 2H 2I 2J 2K 2L 2M 2N 2P 2Q 2R 2U " +
         "2X 2Y 2Z 3B 3C 4C 4G 4H 4K 4L 4M 4N 4O 4P 4Q 4R 4T 4U 4W 4X 5A 5B 5E 5J A10 A11 A12 A13 A14 A15 A16 A17 A18 A19 A2 A20 A21 A22 A23 A24 A26 A27 A28 A29 " +
         "A3 A30 A31 A32 A33 A34 A35 A36 A37 A38 A39 A4 A40 A41 A42 A43 A44 A45 A47 A48 A49 A5 A53 A54 A55 A56 A59 A6 A68 A69 A7 A70 A71 A73 A74 A75 A76 A8 A84 " +
@@ -65,13 +63,13 @@ internal static class LongCodes
         "XXJ XXK XYA XYB XYC XYD XYF XYG XYH XYJ XYK XYL XYM XYN XYP XYQ XYR XYS XYT XYV XYW XYX XYY XYZ XZA XZB XZC XZD XZF XZG XZH XZJ XZK XZL XZM XZN XZP " +
         "XZQ XZR XZS XZT XZU XZV XZW XZX XZY XZZ");
 
-    private static FrozenSet<string> Of(string codes) => codes.Split(' ').ToFrozenSet(StringComparer.Ordinal);
+    private static HashSet<string> Of(string codes) => codes.Split(' ').ToHashSet(StringComparer.Ordinal);
 }
 
 /// <summary>Reasons why there is no VAT: the list VATEX of the European Commission.</summary>
 internal static class ExemptionCodes
 {
-    public static readonly FrozenSet<string> All = Of(
+    public static readonly HashSet<string> All = Of(
         "EU-79-C EU-132 EU-132-1A EU-132-1B EU-132-1C EU-132-1D EU-132-1E EU-132-1F EU-132-1G EU-132-1H EU-132-1I EU-132-1J EU-132-1K EU-132-1L EU-132-1M " +
         "EU-132-1N EU-132-1O EU-132-1P EU-132-1Q EU-135-1 EU-143 EU-143-1A EU-143-1B EU-143-1C EU-143-1D EU-143-1E EU-143-1F EU-143-1FA EU-143-1G EU-143-1H " +
         "EU-143-1I EU-143-1J EU-143-1K EU-143-1L EU-144 EU-146-1E EU-159 EU-309 EU-148 EU-148-A EU-148-B EU-148-C EU-148-D EU-148-E EU-148-F EU-148-G EU-151 " +
@@ -81,5 +79,5 @@ internal static class ExemptionCodes
         "IVA20 ES-IVA21 ES-IVA22 ES-IVA23/24 ES-IVA25 ES-IVA140BIS ES-OTROS ES-IGIC1TR ES-IGIC11 ES-IGIC12 ES-IGIC13 ES-IGIC25 ES-IGIC47 ES-IGIC90 ES-IPSI7 ES- " +
         "IPSI8");
 
-    private static FrozenSet<string> Of(string codes) => codes.Split(' ').Select(code => "VATEX-" + code).ToFrozenSet(StringComparer.Ordinal);
+    private static HashSet<string> Of(string codes) => codes.Split(' ').Select(code => "VATEX-" + code).ToHashSet(StringComparer.Ordinal);
 }
