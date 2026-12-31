@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = {"README.md", "LICENSE", "NOTICE", "icon.png"}
 WANTED = {
-    "Druk": COMMON | {"UNICODE-LICENSE.txt"} | {f"lib/{net}/Druk.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
+    "Druk": COMMON | {"llms.txt"} | {"UNICODE-LICENSE.txt"} | {f"lib/{net}/Druk.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Hyphenation": COMMON | {"LICENSES.txt"} | {f"lib/net10.0/Druk.Hyphenation.{kind}" for kind in ("dll", "xml")},
     "Druk.Docx": COMMON | {f"lib/{net}/Druk.Docx.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
     "Druk.Signing": COMMON | {f"lib/{net}/Druk.Signing.{kind}" for net in ("net10.0", "net11.0") for kind in ("dll", "xml")},
