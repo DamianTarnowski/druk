@@ -65,7 +65,7 @@ internal readonly record struct Marks(string Format, string Before, string After
 internal sealed class Numbers(int taken)
 {
     /// <summary>Versions of Word differ in how many lists they take. This many are safe.</summary>
-    private const int Most = 2000;
+    public const int Most = 2000;
 
     public const int Levels = 9;
 

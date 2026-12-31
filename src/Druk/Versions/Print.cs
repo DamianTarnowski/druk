@@ -47,8 +47,8 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
     private readonly Chapters _chapters = new(document, new(10_000, default));
     private bool _lost;
 
-    /// <summary>The number of the heading with this name. Nothing when there is none, and when the document cannot be laid out anyway.</summary>
-    public string? Number(string? id) => Ask(() => _chapters.Number(id));
+    /// <summary>What a reference to a heading or a point says. Nothing when there is no such place, and when the document cannot be laid out anyway.</summary>
+    public string? Number(NumberOf asked) => Ask(() => _chapters.Find(asked));
 
     /// <summary>A heading with its number, as a list of contents has it.</summary>
     public string Title(Heading heading) => Chapters.Title(heading, Ask(() => _chapters.Number(heading)));
@@ -245,7 +245,7 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
                     to.Add(new("\u0003" + inline switch
                     {
                         Blank blank => "b" + blank.Name + "\u0004" + blank.Text,
-                        NumberOf number => "n" + Number(number.Id),
+                        NumberOf number => "n" + Number(number),
                         PageOf page => "p" + page.Id,
                         Footnote note => "f" + note.Mark + "\u0004" + string.Concat(Notes(note, depth)),
                         InlineDrawing drawing => "d" + (drawing.Drawing is { } drawn ? Opaque(drawn) : ""),

@@ -10,7 +10,7 @@ namespace Druk.Layout;
 /// <param name="document">The document.</param>
 /// <param name="effort">What it may cost.</param>
 /// <param name="all">Whether what is gone is counted like everything else, as Word does it.</param>
-internal sealed class Chapters(Document document, Effort effort, bool all = false)
+internal sealed partial class Chapters(Document document, Effort effort, bool all = false)
 {
     private readonly record struct Entry(Heading Heading, string? Number);
 
@@ -74,9 +74,6 @@ internal sealed class Chapters(Document document, Effort effort, bool all = fals
         Find();
         return _named.GetValueOrDefault(id)?.TrimEnd('.', ' ');
     }
-
-    /// <summary>The same, for a text that cannot do without it.</summary>
-    public string Number(NumberOf asked) => Number(asked.Id) ?? throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{asked.Id}', and no numbered heading has this Id.");
 
     /// <summary>The place of a note among all of them, counted from 1, or 0 when it is not in the body of the document.</summary>
     public int Place(Footnote note)

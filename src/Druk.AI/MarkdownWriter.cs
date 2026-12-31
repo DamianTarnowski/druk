@@ -301,7 +301,7 @@ internal sealed class MarkdownWriter
                     break;
                 case NumberOf number:
                     look = Look(number.Style, marks);
-                    Put(new(Known(() => _chapters.Number(number.Id)) ?? "?", look.Marks), look);
+                    Put(new(Known(() => _chapters.Find(number)) ?? "?", look.Marks), look);
                     break;
                 case PageOf page:
                     look = Look(page.Style, marks);

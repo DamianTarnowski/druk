@@ -161,6 +161,58 @@ public class DocxStructureTests
         Assert.Equal(DocxRejection.WrongLink, Assert.IsType<DocxResult.Rejected>(Document(body).ToDocx()).Reason);
     }
 
+    private static string[] Fields(XElement part) => [.. part.Descendants(W + "instrText").Select(one => one.Value.Trim())];
+
+    [Fact]
+    public void A_text_speaks_of_the_points_of_a_list()
+    {
+        var see = new Paragraph("See ", new NumberOf("light"), ", ", new NumberOf("last"), " and ", new NumberOf("rent"), ".");
+        var done = DocxTests.Word(ChapterTests.Clauses(see));
+        var body = Part(done, "document")!;
+        var first = body.Descendants(W + "p").First();
+        Assert.Equal("See § 1 ust. 1 pkt 2 lit. b, § 2 ust. 2 and § 1.", Said(first).Replace('\u00A0', ' '));
+        // Every number is one that Word finds, and the words between them are words.
+        Assert.Equal(["REF _Ref000000001 \\n \\h", "REF _Ref000000002 \\n \\h", "REF _Ref000000003 \\n \\h", "REF _Ref000000004 \\n \\h", "REF _Ref000000005 \\n \\h", "REF _Ref000000006 \\n \\h", "REF rent \\n \\h"], Fields(first));
+        Assert.Equal(["§ 1", "The tenant pays:", "these too:", "light", "§ 2", "Last"], Enumerable.Range(1, 6).Select(i => body.Descendants(W + "bookmarkStart").Single(one => Value(one, "name") == $"_Ref{i:D9}")).Select(one => Said(one.Parent!)).Select(line => line is "Rent" ? "§ 1" : line is "End" ? "§ 2" : line));
+        Assert.Equal((DocxChangeKind.Numbering, 2), (Assert.Single(done.Changes).Kind, done.Changes[0].Count)); // pkt 2) lit. b) in Word
+        // What nothing refers to has no bookmark.
+        Assert.DoesNotContain(Part(DocxTests.Word(ChapterTests.Clauses("x")), "document")!.Descendants(W + "bookmarkStart"), one => Value(one, "name")!.StartsWith("_Ref", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("({0})", "%", true, "(2)|(2)")] // the marker, how the text calls it, whether Word can count it, what it says and what of that is a field
+    [InlineData("{0}.", "ust. %", true, "ust. 2|2")]
+    [InlineData("{0})", "pkt %)", true, "pkt 2)|2)")]
+    [InlineData("§ {0}.", "§ %", true, "§ 2|§ 2")]
+    [InlineData("§ {0}.", "clause %", false, "clause 2|")]
+    [InlineData("x{0}y{0}", "%", false, "x2y2|")]
+    [InlineData("§ {0}.", null, true, "§ 2|§ 2")]
+    [InlineData("{0})", null, true, "2)|2)")]
+    public void What_Word_finds_is_what_stood_there(string marker, string? reference, bool counts, string expected)
+    {
+        var list = new List("a", new Paragraph("b") { Id = "x" }) { Marker = n => marker.Replace("{0}", $"{n}", StringComparison.Ordinal), Reference = reference?.Replace("%", "{0}", StringComparison.Ordinal) };
+        if (marker[0] is '(') list = list with { Reference = "({0})" };
+        var first = Part(DocxTests.Word(Document(new Paragraph(new NumberOf("x")), list)), "document")!.Descendants(W + "p").First();
+        var runs = first.Elements(W + "r").ToArray();
+        var from = Array.FindIndex(runs, run => (string?)run.Element(W + "fldChar")?.Attribute(W + "fldCharType") == "separate");
+        var to = Array.FindIndex(runs, run => (string?)run.Element(W + "fldChar")?.Attribute(W + "fldCharType") == "end");
+        Assert.Equal(expected, $"{Said(first)}|{string.Concat(runs.Take(Math.Max(0, to)).Skip(from + 1).Select(run => run.Value))}".Replace('\u00A0', ' '));
+        Assert.Equal(counts, from >= 0);
+    }
+
+    [Fact]
+    public void Points_that_Word_does_not_count_are_spoken_of_in_words()
+    {
+        var point = new Paragraph("b") { Id = "x" };
+        var many = Document([.. Enumerable.Repeat(new List("a") { Marker = List.Numbers }, 3000), new List("a", point) { Marker = List.Numbers }, new Paragraph("see ", new NumberOf("x"))]);
+        var last = Part(DocxTests.Word(many), "document")!.Descendants(W + "p").Last(one => Said(one).Length > 0);
+        Assert.Equal(("see 2", 0), (Said(last), Fields(last).Length));
+        // In a header the number is a word.
+        var done = DocxTests.Word(Document(new List("a", point) { Marker = List.Numbers }, new Paragraph("see ", new NumberOf("x"))) with { Page = new() { Header = new Paragraph("top ", new NumberOf("x")) } });
+        Assert.Single(Part(done, "document")!.Descendants(W + "bookmarkStart"), one => Value(one, "name")!.StartsWith("_Ref", StringComparison.Ordinal));
+        Assert.Equal("top 2", Said(Part(done, "header1")!));
+    }
+
     [Fact]
     public void Titles_of_sections_are_fields()
     {

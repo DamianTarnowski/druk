@@ -628,7 +628,7 @@ internal sealed class Comparer
     private static string Words(Prints prints, Atom atom) => atom.Text ?? atom.Source switch
     {
         Blank blank => blank.Shown,
-        NumberOf number => prints.Number(number.Id) ?? "",
+        NumberOf number => prints.Number(number) ?? "",
         PageOf => "…",
         InlineDrawing drawing => drawing.Drawing?.Description ?? "",
         Footnote note => $"[{string.Concat(prints.Atoms(note.Content).Select(one => one.Source is Footnote ? "" : Words(prints, one)))}]",
@@ -756,7 +756,7 @@ internal sealed class Eraser(Prints prints) : Rewriter
                 to.Add(new Text(blank.Shown, Style(blank.Style)));
                 break;
             case NumberOf number:
-                to.Add(new Text(prints.Number(number.Id) ?? "", Style(number.Style)));
+                to.Add(new Text(prints.Number(number) ?? "", Style(number.Style)));
                 break;
             case PageOf place:
                 to.Add(new Text("…", Style(place.Style)));

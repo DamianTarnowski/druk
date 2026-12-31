@@ -216,6 +216,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 {
                     shared.Passed = ++_headings;
                     if (shared.Lists && listed) _names.Add(Shared.BookmarkOf(_headings));
+                    if (shared.Shaper.Chapters.Bookmark(_headings) is { } asked) _names.Add(Shared.BookmarkOf(asked, "Ref"));
                     number = shared.Shaper.Chapters.Number(_headings);
                 }
                 var content = heading.Content;
@@ -529,6 +530,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             _path.Add(new(nameof(Druk.List.Items), i));
             var (item, end) = (list.Items[i], i == marks.Length - 1);
             _mark = number is null && texts[i].Length == 0 ? null : new(number, Math.Min(place.Lists, Numbers.Levels - 1), texts[i], Shaper.Marked(Builder.ChangeOf(item), place.Around.Style), indent);
+            if (footer is null && _choices == 0 && shared.Shaper.Chapters.Bookmark(list, i) is { } asked && shared.Point(asked)) _names.Add(Shared.BookmarkOf(asked, "Ref"));
             var room = item is null ? default : shared.Room(item);
             var above = i == 0 ? before : room.Before;
             var below = end ? after : gap + room.After;

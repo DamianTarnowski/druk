@@ -289,6 +289,13 @@ public sealed record List : Block
     /// <summary>The number of the first item.</summary>
     public int Start { get; init; } = 1;
 
+    /// <summary>
+    /// What <see cref="NumberOf"/> calls a point of this list, with <c>{0}</c> for its number: <c>ust. {0}</c>, <c>lit. {0}</c> or <c>({0})</c>. The number is that of
+    /// <see cref="Marker"/> without the signs around it, so a for "a)". Left out, it is all that the marker says, without a full stop at its end. What a point stands in is said before
+    /// it, with a space between them unless this begins with a full stop, a dash, a stroke or a bracket: "3.2(a)".
+    /// </summary>
+    public string? Reference { get; init; }
+
     /// <summary>How far the items stand from the left edge, in points. When a mark is wider they all stand further.</summary>
     public double Indent { get; init; } = 18;
 

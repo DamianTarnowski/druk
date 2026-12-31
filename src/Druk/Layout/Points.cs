@@ -1,0 +1,224 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+
+namespace Druk.Layout;
+
+/// <summary>What a text says when it refers to a heading or to a point of a list. The points are looked for only when something asks for one.</summary>
+internal sealed partial class Chapters
+{
+    private const string Hole = "{0}";
+
+    /// <summary>A heading with a number or a point of a list, and the one it stands in.</summary>
+    /// <param name="Within">What it stands in: a point in a point, and the outermost one under its heading.</param>
+    /// <param name="Heading">The number of the heading.</param>
+    /// <param name="Place">The heading by its place among all of them, or the point by its place in the list, from 0.</param>
+    /// <param name="List">The list of a point.</param>
+    /// <param name="Number">The number of a point.</param>
+    public sealed record Spot(Spot? Within, string? Heading, int Place, List? List = null, int Number = 0)
+    {
+        /// <summary>The level of a heading.</summary>
+        public int Level { get; init; }
+    }
+
+    /// <summary>A piece of a reference.</summary>
+    /// <param name="Spot">What it speaks of. Nothing when that is a heading that the text asked for itself.</param>
+    /// <param name="Before">What stands before the number.</param>
+    /// <param name="Number">The number.</param>
+    /// <param name="After">What stands after it.</param>
+    public readonly record struct Cited(Spot? Spot, string Before, string Number, string After);
+
+    private readonly Dictionary<string, Spot> _points = new(StringComparer.Ordinal); // by the Id of a block
+    private readonly Dictionary<NumberOf, (Spot? From, bool IsSure)> _from = new(ReferenceEqualityComparer.Instance); // where the references stand
+    private Spot? _section;
+    private int _at; // of the headings
+    private int _lists;
+    private bool _sought;
+
+    /// <summary>What a text says that refers to a heading or a point, or nothing when there is no such place.</summary>
+    public string? Find(NumberOf asked) => TrySay(asked, out var said) ? Join(said) : null;
+
+    /// <summary>The same, for a text that cannot do without it.</summary>
+    public string Number(NumberOf asked) => Join(Say(asked));
+
+    /// <summary>The same, piece by piece.</summary>
+    public IReadOnlyList<Cited> Say(NumberOf asked) => TrySay(asked, out var said) ? said
+        : throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{asked.Id}', and no numbered heading and no point of a list has this Id.");
+
+    private static string Join(IReadOnlyList<Cited> said) => string.Concat(said.Select(one => one.Before + one.Number + one.After));
+
+    private bool TrySay(NumberOf asked, [NotNullWhen(true)] out IReadOnlyList<Cited>? said)
+    {
+        said = null;
+        if (asked.Id is null) return false;
+        if (Number(asked.Id) is { } heading)
+        {
+            said = [new(null, "", Whole(heading), "")];
+            return true;
+        }
+        Seek();
+        if (!_points.TryGetValue(asked.Id, out var point)) return false;
+        var path = Way(point);
+        var (from, isSure) = _from.GetValueOrDefault(asked);
+        var start = asked.Path == NumberPath.Own ? path.Count - 1 : 0;
+        if (asked.Path == NumberPath.FromHere && isSure)
+        {
+            // What both stand in goes without saying, as long as something is left to say.
+            var here = Way(from);
+            while (start < path.Count - 1 && start < here.Count && ReferenceEquals(path[start], here[start])) start++;
+            if (start == 0 && here is [{ Heading: not null }, ..] && path[0].Heading is null)
+                throw new RefusedException(PdfRejection.WrongLink, $"The text refers to the point '{asked.Id}', which stands under no numbered heading, and the text does. Whoever reads its number would look for it under the same heading. Give {nameof(NumberOf)} another {nameof(NumberOf.Path)} and say where the point is.");
+        }
+        var pieces = new List<Cited>();
+        for (var i = start; i < path.Count; i++)
+        {
+            var one = path[i].Heading is { } number ? new Cited(path[i], "", Whole(number.TrimEnd('.', ' ')), "") : Point(path[i], asked.Id, i == path.Count - 1);
+            if (pieces.Count > 0 && (one.Before + one.Number) is not (['.' or '(' or '-' or '/', ..])) one = one with { Before = " " + one.Before };
+            pieces.Add(one);
+        }
+        said = pieces;
+        return true;
+    }
+
+    private static List<Spot> Way(Spot? spot)
+    {
+        var way = new List<Spot>();
+        for (; spot is not null; spot = spot.Within) way.Add(spot);
+        way.Reverse();
+        return way;
+    }
+
+    private Cited Point(Spot spot, string id, bool isLast)
+    {
+        var mark = MarkOf(spot);
+        var (from, to) = (0, mark.Length);
+        while (from < to && !char.IsLetterOrDigit(mark[from])) from++;
+        while (to > from && !char.IsLetterOrDigit(mark[to - 1])) to--;
+        if (from == to)
+            throw new RefusedException(PdfRejection.WrongLink, isLast ? $"The text asks for the number of '{id}', a point of a list without numbers." : $"The text asks for the number of '{id}', which stands in a point without a number. {nameof(NumberPath)}.{nameof(NumberPath.Own)} says only its own.");
+        if (spot.List!.Reference is not { } words) return new(spot, "", Whole(mark.TrimEnd('.', ' ')), "");
+        var hole = words.IndexOf(Hole, StringComparison.Ordinal);
+        if (hole < 0) throw new RefusedException(PdfRejection.WrongNumber, $"A list is referred to as '{words}', and there is no {Hole} where the number belongs.");
+        return new(spot, Whole(words[..hole]), Whole(mark[from..to]), Whole(words[(hole + Hole.Length)..]));
+    }
+
+    /// <summary>What stands before a point.</summary>
+    public string MarkOf(Spot spot)
+    {
+        var mark = spot.List!.Marker?.Invoke(spot.Number) ?? "";
+        effort.Add(mark.Length);
+        return mark;
+    }
+
+    /// <summary>A number and its word are not parted at the end of a line.</summary>
+    private static string Whole(string text) => text.Replace(' ', '\u00A0');
+
+    private void Seek()
+    {
+        if (_sought) return;
+        _sought = true;
+        Find();
+        foreach (var block in document.Body) Seek(block, 0, document.Style?.Change, null, true);
+    }
+
+    /// <summary>Walks through the document in the same order as <see cref="Collect"/>.</summary>
+    /// <param name="block">Where to look.</param>
+    /// <param name="depth">How deep that is.</param>
+    /// <param name="around">What is said around it of whether it came or went.</param>
+    /// <param name="point">The point it stands in.</param>
+    /// <param name="counts">Whether it is certain to be printed. What is not has no numbers that others could ask for.</param>
+    private void Seek(Block? block, int depth, TextChange? around, Spot? point, bool counts)
+    {
+        if (block is null || depth > Builder.Deepest) return;
+        effort.Add(1);
+        if (counts && point is not null && block.Id is { } id) _points.TryAdd(id, point);
+        switch (block)
+        {
+            case Paragraph paragraph:
+                Seek(paragraph.Content, 0, point ?? _section);
+                break;
+            case Heading heading:
+                if (counts)
+                {
+                    if (_entries[_at++].Number is { } number) _section = new(null, number, _at) { Level = heading.Level };
+                    else if (_section?.Level >= heading.Level) _section = null; // an annex without a number is no part of the last section
+                }
+                Seek(heading.Content, 0, point ?? _section);
+                break;
+            case FirstThatFits choice:
+                foreach (var variant in choice.Variants) Seek(variant, depth + 1, around, point, false);
+                break;
+            case List list when counts:
+                _lists++;
+                around = Builder.ChangeOf(list) ?? around;
+                var (numbers, within) = (all ? null : Builder.Count(list, around), point ?? _section);
+                for (var i = 0; i < list.Items.Count; i++) Seek(list.Items[i], depth + 1, around, new(within, null, i, list, unchecked(list.Start + (numbers?[i] ?? i))), true);
+                break;
+            default:
+                foreach (var (inside, change) in Changed(block, around)) Seek(inside, depth + 1, change, point, counts);
+                break;
+        }
+    }
+
+    private void Seek(IReadOnlyList<Inline> content, int depth, Spot? from)
+    {
+        effort.Add(content.Count);
+        foreach (var inline in content)
+            if (inline is NumberOf asked) _from[asked] = (from, !_from.TryGetValue(asked, out var other) || other.IsSure && ReferenceEquals(other.From, from)); // one that stands in several places says all of it
+            else if (depth < Shaper.Deepest && inline is Link link) Seek(link.Content, depth + 1, from);
+            else if (depth < Shaper.Deepest && inline is Footnote note) Seek(note.Content, depth + 1, from);
+    }
+
+    // ---- for Word, whose references are fields ----
+
+    private Dictionary<(object, int), int>? _marked;
+
+    /// <summary>A number for a point that something refers to, for the bookmark it needs, or nothing.</summary>
+    public int? Bookmark(List list, int index) => Marked.TryGetValue((list, index), out var number) ? number : null;
+
+    /// <summary>The same for a heading, by its place among all of them, that stands in what a text says of a point.</summary>
+    public int? Bookmark(int place) => Marked.TryGetValue((this, place), out var number) ? number : null;
+
+    /// <summary>The same for a piece of a reference.</summary>
+    public int? Bookmark(Spot spot) => spot.List is { } list ? Bookmark(list, spot.Place) : Bookmark(spot.Place);
+
+    /// <summary>How many lists the body has.</summary>
+    public int Lists
+    {
+        get
+        {
+            Seek();
+            return _lists;
+        }
+    }
+
+    private Dictionary<(object, int), int> Marked
+    {
+        get
+        {
+            if (_marked is not null) return _marked;
+            _marked = new(Pairs.Same);
+            Seek();
+            foreach (var asked in _from.Keys)
+                try
+                {
+                    if (TrySay(asked, out var said))
+                        foreach (var one in said) if (one.Spot is { } spot) _marked.TryAdd((spot.List ?? (object)this, spot.Place), _marked.Count + 1);
+                }
+                catch (RefusedException)
+                {
+                    // It is refused where it stands.
+                }
+            return _marked;
+        }
+    }
+
+    /// <summary>The very same object, not one that says the same.</summary>
+    private sealed class Pairs : IEqualityComparer<(object, int)>
+    {
+        public static readonly Pairs Same = new();
+
+        public bool Equals((object, int) one, (object, int) other) => ReferenceEquals(one.Item1, other.Item1) && one.Item2 == other.Item2;
+
+        public int GetHashCode((object, int) one) => HashCode.Combine(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(one.Item1), one.Item2);
+    }
+}

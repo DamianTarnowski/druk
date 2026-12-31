@@ -145,8 +145,22 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
         return Language;
     }
 
-    /// <summary>The name of the bookmark at a heading, such as Word itself gives them for its lists of contents.</summary>
-    public static string BookmarkOf(int heading) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"_Toc{heading:D9}");
+    /// <summary>The name of the bookmark at a heading or a point, such as Word itself gives them for its lists of contents and its references. It does not show them.</summary>
+    public static string BookmarkOf(int number, string kind = "Toc") => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"_{kind}{number:D9}");
+
+    private readonly HashSet<int> _pointed = [];
+    private readonly Dictionary<List, bool> _counted = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Whether the bookmark of a point is still to be written. One list may stand in a document many times.</summary>
+    public bool Point(int number) => _pointed.Add(number);
+
+    /// <summary>Whether Word counts the points of a list itself.</summary>
+    public bool Counted(List list)
+    {
+        if (_counted.TryGetValue(list, out var known)) return known;
+        effort.Add(list.Items.Count);
+        return _counted[list] = Shaper.Chapters.Lists < Numbers.Most / 2 && Marks.Find([.. Enumerable.Range(0, list.Items.Count).Select(i => list.Marker?.Invoke(unchecked(list.Start + i)) ?? "–")], list.Start) is { Format: not "bullet" };
+    }
 
     /// <summary>The name of the bookmark for a block. Word allows letters, digits and underlines, 40 at most, and a letter first.</summary>
     public string Bookmark(string id)

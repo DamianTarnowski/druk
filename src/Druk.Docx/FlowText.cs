@@ -462,10 +462,7 @@ internal sealed partial class Flow
                     _pieces.Add(new(Accents.Compose(blank.Shown), Shaper.Combine(blank.Style, Shaper.Combine(shared.Document.Markup.Blank, style)), target) { Blank = blank });
                     break;
                 case NumberOf number:
-                    var said = shared.Shaper.Chapters.Number(number);
-                    if (said.Length == 0) break;
-                    shared.Want(number.Id);
-                    _pieces.Add(new(said, Shaper.Combine(number.Style, style), target) { Field = shared.Outline is null ? null : $"REF {shared.Bookmark(number.Id)} \\n \\h" });
+                    foreach (var one in shared.Shaper.Chapters.Say(number)) Refer(one, number.Id, Shaper.Combine(number.Style, style));
                     break;
                 case RunningTitle title:
                     Shaper.CheckTitle(title, footer is not null);
@@ -490,6 +487,37 @@ internal sealed partial class Flow
                 default:
                     throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
             }
+        }
+
+        // A piece of a reference: Word finds the number itself when it renews its fields, and the words around it stay.
+        void Refer(Chapters.Cited one, string id, TextStyle look)
+        {
+            var (bookmark, before, number, after) = ((string?)null, one.Before, one.Number, one.After);
+            if (one.Spot is not { } spot)
+            {
+                shared.Want(id);
+                if (shared.Outline is not null) bookmark = shared.Bookmark(id);
+            }
+            else if (shared.Shaper.Chapters.Bookmark(spot) is { } known && (spot.List is { } list ? shared.Counted(list) : shared.Outline is not null))
+            {
+                bookmark = Shared.BookmarkOf(known, "Ref");
+                if (spot.List is not null)
+                {
+                    // Word says all that stands before the point but a full stop at the end, and not only its number: 'a)' and '§ 3'.
+                    var (all, its) = (before + number + after, shared.Shaper.Chapters.MarkOf(spot).TrimEnd('.', ' ').Replace(' ', '\u00A0'));
+                    var at = all.LastIndexOf(its, Math.Min(all.Length, before.Length + its.Length) - 1, StringComparison.Ordinal);
+                    if (at >= 0 && at + its.Length >= before.Length + number.Length) (before, number, after) = (all[..at], its, all[(at + its.Length)..]);
+                    else if (its.StartsWith(number, StringComparison.Ordinal)) _notes.Add(DocxChangeKind.Numbering, "When Word renews a reference to a point, it writes the bracket behind the number as well, as in 'lit. a)'.");
+                    else
+                    {
+                        bookmark = null;
+                        _notes.Add(DocxChangeKind.Numbering, "References to points of a list are plain text, because Word would write the signs before the number as well.");
+                    }
+                }
+            }
+            if (before.Length > 0) _pieces.Add(new(before, look, target));
+            if (number.Length > 0) _pieces.Add(new(number, look, target) { Field = bookmark is null ? null : $"REF {bookmark} \\n \\h" });
+            if (after.Length > 0) _pieces.Add(new(after, look, target));
         }
 
         void Field(string name, TextStyle? own)

@@ -96,10 +96,35 @@ public sealed record Blank(string Name, TextStyle? Style = null) : Inline
     internal string Shown => string.IsNullOrEmpty(Text) ? $"[{Name}]" : Text;
 }
 
-/// <summary>The number of a heading, as in "see section 2.3". A full stop at its end is left out.</summary>
-/// <param name="Id">The <see cref="Block.Id"/> of the heading, whose level has to be among <see cref="Document.HeadingNumbers"/>.</param>
+/// <summary>
+/// The number of a heading or of a point of a list, as in "see section 2.3" or "the sum of § 3 ust. 2 pkt 1". It is always the one that stands there. A full stop at its end
+/// is left out.
+/// </summary>
+/// <param name="Id">
+/// The <see cref="Block.Id"/> of the heading, whose level has to be among <see cref="Document.HeadingNumbers"/>, or of the point: of the block that is the point, or of one
+/// inside it. <see cref="List.Reference"/> says what a point is called.
+/// </param>
 /// <param name="Style">What differs from the paragraph.</param>
-public sealed record NumberOf(string Id, TextStyle? Style = null) : Inline;
+public sealed record NumberOf(string Id, TextStyle? Style = null) : Inline
+{
+    /// <summary>How much is said of where a point is. For a heading it makes no difference.</summary>
+    public NumberPath Path { get; init; }
+}
+
+/// <summary>How much <see cref="NumberOf"/> says of where a point of a list is.</summary>
+public enum NumberPath
+{
+    /// <summary>
+    /// What somebody needs who reads it there: "ust. 2" in the same section, "§ 3 ust. 2" in another one. Where a page repeats something, as in a header, it is all of it.
+    /// </summary>
+    FromHere,
+
+    /// <summary>All of it, from the heading on: "§ 3 ust. 2 pkt 1".</summary>
+    Whole,
+
+    /// <summary>Only the point itself: "pkt 1".</summary>
+    Own,
+}
 
 /// <summary>
 /// The heading that the page is about: the first of its level on the page, or else the last one before, as long as no more important heading has come since, there or on

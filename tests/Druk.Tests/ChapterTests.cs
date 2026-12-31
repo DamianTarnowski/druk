@@ -57,6 +57,75 @@ public class ChapterTests
         Assert.Equal(PdfRejection.WrongLink, (Document(new Paragraph(new NumberOf("money")), money with { Numbered = false }) with { HeadingNumbers = ["{1}", "{2}"] }).Refuse());
     }
 
+    private static List Points(string? reference, Func<int, string>? marker, params Block[] items) => new(items) { Marker = marker, Reference = reference };
+
+    private static NumberOf Of(string id, NumberPath path = NumberPath.FromHere) => new(id) { Path = path };
+
+    /// <summary>Sections, subsections, points and letters as in a Polish contract, and what a text in each place says of the others.</summary>
+    internal static Document Clauses(Block first, Block? inside = null, Block? later = null) => Document(first,
+        new Heading(1, "Rent") { Id = "rent" },
+        Points("ust. {0}", List.Numbers,
+            new Column("The tenant pays:", Points("pkt {0}", n => $"{n})", new Paragraph("the rent") { Id = "sum" }, new Column("these too:", Points("lit. {0}", List.Letters, "water", new Paragraph("light") { Id = "light" }, inside ?? "gas")) { Id = "costs" })) { Id = "pays" },
+            new Paragraph("Interest") { Id = "interest" }),
+        new Heading(1, "End"),
+        Points("ust. {0}", List.Numbers, later ?? "Nothing", new Paragraph("Last") { Id = "last" })) with { HeadingNumbers = ["§ {1}"], Title = "T", Language = "en" };
+
+    private static string Said(Document document, string from) => Assert.Single(document.Read().Lines(1), line => line.Contains(from, StringComparison.Ordinal)).Replace('\u00A0', ' ');
+
+    [Fact]
+    public void A_point_is_called_what_somebody_needs_who_reads_it_there()
+    {
+        Block See() => new Paragraph("see ", Of("sum"), "; ", Of("light"), "; ", Of("costs"), "; ", Of("interest"), "; ", Of("last"), "; ", Of("rent"), ".");
+        Assert.EndsWith("see § 1 ust. 1 pkt 1; § 1 ust. 1 pkt 2 lit. b; § 1 ust. 1 pkt 2; § 1 ust. 2; § 2 ust. 2; § 1.", Said(Clauses(See()), "see "));
+        Assert.EndsWith("see pkt 1; lit. b; pkt 2; ust. 2; § 2 ust. 2; § 1.", Said(Clauses("x", See()), "see "));
+        Assert.EndsWith("see § 1 ust. 1 pkt 1; § 1 ust. 1 pkt 2 lit. b; § 1 ust. 1 pkt 2; § 1 ust. 2; ust. 2; § 1.", Said(Clauses("x", null, See()), "see "));
+        Assert.EndsWith("see § 1 ust. 1 pkt 2 lit. b; lit. b; § 1.", Said(Clauses("x", new Paragraph("see ", Of("light", NumberPath.Whole), "; ", Of("light", NumberPath.Own), "; ", Of("rent", NumberPath.Own), ".")), "see "));
+        // One reference in two places, and one in a footer, say all of it.
+        var one = Of("light");
+        var both = Clauses(new Paragraph("first ", one), new Paragraph("then ", one)) with { Page = Small(20) with { Footer = new Paragraph("foot ", Of("sum")) } };
+        Assert.EndsWith("first § 1 ust. 1 pkt 2 lit. b", Said(both, "first "));
+        Assert.EndsWith("then § 1 ust. 1 pkt 2 lit. b", Said(both, "then "));
+        Assert.EndsWith("foot § 1 ust. 1 pkt 1", Said(both, "foot "));
+        // In a note, in a link and in one of several variants it stands where these do.
+        Assert.Contains(Clauses("x", new Paragraph("gas", new Footnote("note ", Of("light")))).Read().Lines(1), line => line.EndsWith("note lit.\u00A0b", StringComparison.Ordinal));
+        Assert.EndsWith("see lit. b", Said(Clauses("x", new Paragraph("see ", new Link("#light", Of("light")))), "see "));
+        Assert.EndsWith("see lit. b", Said(Clauses("x", new FirstThatFits(new Paragraph("see ", Of("light")))), "see "));
+    }
+
+    [Fact]
+    public void A_point_is_named_as_the_list_says()
+    {
+        string See(NumberOf asked, params Block[] body) => Said(Document([.. body, new Paragraph("see ", asked)]) with { HeadingNumbers = ["{1}."] }, "see ")[4..];
+        var point = new Paragraph("here") { Id = "x" };
+        Assert.Equal("2", See(Of("x"), Points(null, List.Numbers, "a", point)));
+        Assert.Equal("b)", See(Of("x"), Points(null, List.Letters, "a", point)));
+        Assert.Equal("(b)", See(Of("x"), Points("({0})", List.Letters, "a", point)));
+        Assert.Equal("clause 2", See(Of("x"), Points("clause {0}", n => $"§ {n}.", "a", point)));
+        Assert.Equal("7", See(Of("x"), Points(null, List.Numbers, "a", new Column("b", new Frame(point))) with { Start = 6 }));
+        // As in English contracts, and under a heading that has no number any more.
+        Block[] clauses = [new Heading(1, "Rent"), Points(".{0}", List.Numbers, "a", new Column("b", Points("({0})", List.Letters, point)))];
+        Assert.Equal("1.2(a)", See(Of("x", NumberPath.Whole), clauses));
+        Assert.Equal("(a)", See(Of("x", NumberPath.Own), clauses));
+        Assert.Equal("ust. 1", See(Of("x"), new Heading(1, "Rent"), new Heading(1, "Annex") { Numbered = false }, Points("ust. {0}", List.Numbers, point)));
+        Assert.Equal("1 ust. 1", See(Of("x", NumberPath.Whole), new Heading(1, "Rent"), new Heading(2, "Smaller") { Numbered = false }, Points("ust. {0}", List.Numbers, point)));
+    }
+
+    [Fact]
+    public void A_reference_that_would_mislead_is_refused()
+    {
+        PdfRejection See(NumberOf asked, params Block[] body) => (Document([.. body, new Paragraph("see ", asked)]) with { HeadingNumbers = ["{1}."] }).Refuse();
+        var point = new Paragraph("here") { Id = "x" };
+        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, null, point))); // a dash
+        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, _ => "", point)));
+        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, null, new Column("a", Points(null, List.Numbers, point))))); // in which of the dashes?
+        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, List.Numbers, point), new Heading(1, "Other"))); // the reader would look for it under 1
+        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), new FirstThatFits(Points(null, List.Numbers, point))));
+        Assert.Equal(PdfRejection.WrongLink, See(Of("y"), Points(null, List.Numbers, point)));
+        Assert.Equal(PdfRejection.WrongLink, See(new(null!), point));
+        Assert.Equal(PdfRejection.WrongNumber, See(Of("x"), Points("ust.", List.Numbers, point)));
+        Assert.Equal("1", Said(Document(Points(null, List.Numbers, point), new Heading(1, "Other"), new Paragraph("see ", Of("x", NumberPath.Own))) with { HeadingNumbers = ["{1}."] }, "see ")[4..]);
+    }
+
     [Fact]
     public void One_heading_in_many_places_has_a_number_in_each()
     {
