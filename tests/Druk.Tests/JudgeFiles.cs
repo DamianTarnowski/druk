@@ -195,7 +195,7 @@ public class JudgeFiles
             {
                 title = document.Title,
                 author = document.Author ?? "",
-                headings = document.Body.OfType<Heading>().Where(heading => heading.Bookmark).Select(heading => new { level = heading.Level, text = Plain(heading) }),
+                headings = document.Body.SelectMany(block => block is Column column ? column.Blocks : [block]).OfType<Heading>().Where(heading => heading.Bookmark).Select(heading => new { level = heading.Level, text = Plain(heading) }),
                 tables = document.Body.OfType<Table>().Select(table => new { rows = table.Header.Count + table.Rows.Count + (table.Footer?.Invoke(new(0, table.Rows.Count, true)).Count ?? 0), columns = table.Columns.Count }),
                 sections = document.Body.OfType<PageBreak>().Where(one => one.Page is not null).Select(one => one.Page!).Prepend(document.Page).Select(page => new { width = page.Width, height = page.Height }),
             }));
