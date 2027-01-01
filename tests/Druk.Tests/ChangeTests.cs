@@ -308,7 +308,7 @@ public class ChangeTests
         Assert.Equal(["name", "amount", "date", "sum", "number"], template.Blanks());
         Assert.Contains("Dear [name], you owe [amount].", template.Read().Lines(1));
         Assert.Contains("........", template.Read().Lines(1));
-        Assert.Equal(PdfRejection.NotFinal, template.Refuse(new() { Final = true }));
+        Assert.Equal(DocumentRejection.NotFinal, template.Refuse(new() { Final = true }));
         var values = new Dictionary<string, string> { ["name"] = "Anna", ["amount"] = "5 zł", ["date"] = "3 May", ["sum"] = "5", ["number"] = "1/2026" };
         var some = template.Fill(name => name == "name" ? new Text(values[name]) : null);
         Assert.Equal(["amount", "date", "sum", "number"], some.Blanks());
@@ -326,8 +326,8 @@ public class ChangeTests
     public void Nothing_unfinished_goes_out()
     {
         var final = new PdfOptions { Final = true };
-        Assert.Equal(PdfRejection.NotFinal, Document(new Paragraph(new Text("x", new() { Change = new(ChangeKind.Inserted) }))).Refuse(final));
-        Assert.Equal(PdfRejection.NotFinal, Document(new Paragraph(new Text("x", new() { Comment = new("y") }))).Refuse(final));
+        Assert.Equal(DocumentRejection.NotFinal, Document(new Paragraph(new Text("x", new() { Change = new(ChangeKind.Inserted) }))).Refuse(final));
+        Assert.Equal(DocumentRejection.NotFinal, Document(new Paragraph(new Text("x", new() { Comment = new("y") }))).Refuse(final));
         var refused = Assert.IsType<PdfResult.Rejected>(Document("a", new List("b", new Paragraph(new Blank("c"))), new Paragraph(new Blank("d"))).ToPdf(final));
         Assert.Equal("Body[1].Items[1]", refused.Where);
         Assert.Equal("Body[2]", Assert.Single(refused.Others).Where);

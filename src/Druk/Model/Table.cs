@@ -12,7 +12,7 @@ public sealed record Table : Block
     }
 
     /// <summary>The columns, from the left.</summary>
-    public IReadOnlyList<TableColumn> Columns { get; init => field = Fixed<TableColumn>.Of(value); }
+    public IReadOnlyList<TableColumn> Columns { get; internal init => field = Fixed<TableColumn>.Of(value); }
 
     /// <summary>Rows at the top, repeated on every page.</summary>
     public IReadOnlyList<TableRow> Header { get; init => field = Fixed<TableRow>.Of(value); } = Fixed<TableRow>.Empty;
@@ -104,6 +104,13 @@ public sealed record TableRow
     /// <param name="cells">Strings, blocks or <see cref="Cell"/>, from the left; null is an empty one. Together they fill all the columns that cells from above do not reach into.</param>
     public TableRow(params IReadOnlyList<Cell?> cells)
     {
+        ArgumentNullException.ThrowIfNull(cells);
+        for (var i = 0; i < cells.Count; i++)
+            if (cells[i] is null)
+            {
+                Cells = Fixed<Cell>.Of([.. cells.Select(cell => cell ?? Cell.Empty)]);
+                return;
+            }
         Cells = Fixed<Cell>.Of(cells!);
     }
 
@@ -141,6 +148,8 @@ public sealed record TableRow
 /// <param name="Content">What stands there, or nothing.</param>
 public sealed record Cell(Block? Content)
 {
+    internal static Cell Empty { get; } = new((Block?)null);
+
     /// <summary>How many columns it takes.</summary>
     public int Columns { get; init; } = 1;
 

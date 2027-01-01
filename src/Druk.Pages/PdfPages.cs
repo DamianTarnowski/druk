@@ -8,6 +8,9 @@ public sealed record OpenOptions
 {
     /// <summary>The password of the reader or of the owner. A file that everybody may read but not change opens without one.</summary>
     public string? Password { get; init; }
+
+    /// <summary>Without the password, because text like this ends up in logs.</summary>
+    public override string ToString() => $"{nameof(OpenOptions)} {{ {nameof(Password)} = {(Password is null ? "null" : "***")} }}";
 }
 
 /// <summary>What the new file says about itself.</summary>

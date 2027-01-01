@@ -8,7 +8,7 @@ using Druk.Fonts;
 
 var invoice = new Invoice
 {
-    Number = "2026/147", Issued = new(2026, 1, 2), Delivered = new(2026, 1, 2), Due = new(2026, 1, 16),
+    Number = "2026/147", Currency = "EUR", Issued = new(2026, 1, 2), Delivered = new(2026, 1, 2), Due = new(2026, 1, 16),
     Seller = new("Signpost GmbH", new("Mühlenweg 12", "10115", "Berlin", "DE")) { VatNumber = "DE123456789" },
     Buyer = new("Upper Springs Council", new("Kirchplatz 1", "20095", "Hamburg", "DE")),
     Lines =

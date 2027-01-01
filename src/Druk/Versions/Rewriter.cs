@@ -21,6 +21,9 @@ internal abstract class Rewriter
     /// <summary>Whether something with this style stays at all.</summary>
     protected virtual bool Keeps(TextChange? change) => true;
 
+    /// <summary>Another one that does the same and remembers nothing. Footers of tables are made while the document is printed, maybe several times at once.</summary>
+    protected abstract Rewriter Anew();
+
     /// <summary>What becomes of a style. One that says nothing any more is none.</summary>
     protected virtual TextStyle? Style(TextStyle? style) => style;
 
@@ -97,7 +100,7 @@ internal abstract class Rewriter
             Style = style,
             HeaderStyle = over ?? new(),
             FooterStyle = below ?? new(),
-            Footer = footer is null ? null : part => Rows(footer(kept is null ? part : new(Place(part.First), Place(part.End), part.IsLast)), out _),
+            Footer = footer is null ? null : part => Anew().Rows(footer(kept is null ? part : new(Place(part.First), Place(part.End), part.IsLast)), out _),
         };
 
         // The rows that are gone belong to the part before them, except at the very end.
@@ -276,6 +279,8 @@ internal sealed class Settler(ChangeKind goes) : Rewriter
 {
     private static readonly TextStyle Nothing = new();
 
+    protected override Rewriter Anew() => new Settler(goes);
+
     protected override bool Keeps(TextChange? change) => change?.Kind != goes;
 
     protected override TextStyle? Style(TextStyle? style) => style?.Change is null ? style : style with { Change = null } is var plain && plain == Nothing ? null : plain;
@@ -286,6 +291,8 @@ internal sealed class Settler(ChangeKind goes) : Rewriter
 /// <summary>Puts something where there are blanks.</summary>
 internal sealed class Filler(Func<string, Inline?> value) : Rewriter
 {
+    protected override Rewriter Anew() => new Filler(value);
+
     protected override void Add(Inline inline, List<Inline> to)
     {
         if (inline is not Blank blank || value(blank.Name) is not { } found || found is Text { Value: null }) base.Add(inline, to);
@@ -299,6 +306,8 @@ internal sealed class Finder : Rewriter
     private readonly HashSet<string> _known = new(StringComparer.Ordinal);
 
     public List<string> Names { get; } = [];
+
+    protected override Rewriter Anew() => new Finder();
 
     protected override void Add(Inline inline, List<Inline> to)
     {

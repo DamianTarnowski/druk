@@ -10,7 +10,7 @@ namespace Druk;
 public sealed class Picture
 {
     /// <summary>The most pixels a picture may have.</summary>
-    public const int MaxPixels = 100_000_000;
+    public static int MaxPixels => 100_000_000;
 
     internal Picture(int width, int height, PictureData data, byte turn = 1)
     {

@@ -76,8 +76,8 @@ public sealed class CanvasSpace
 
     /// <summary>
     /// For what cannot be drawn: <c>throw space.Refuse("There are more parts than colours.")</c>. The document is then refused as
-    /// <see cref="PdfRejection.CannotDraw"/>, with this message and the place of the block.
+    /// <see cref="DocumentRejection.CannotDraw"/>, with this message and the place of the block.
     /// </summary>
     /// <param name="message">What is wrong, and what would help.</param>
-    public Exception Refuse(string message) => new RefusedException(PdfRejection.CannotDraw, message);
+    public Exception Refuse(string message) => new RefusedException(DocumentRejection.CannotDraw, message);
 }

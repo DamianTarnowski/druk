@@ -79,17 +79,18 @@ public static class DocumentJson
 
     /// <summary>
     /// What a model has to know about <see cref="DocumentLook.Sources"/> and <see cref="DocumentLook.Blanks"/>, in English, to be put into the instructions: which ones there are
-    /// and how they are written. Empty when there are none of both. What the sources say is for you to give.
+    /// and how they are written. Empty when neither of them is set. What the sources say is for you to give.
     /// </summary>
     /// <param name="look">The same as for <see cref="Read"/>.</param>
     public static string Instructions(DocumentLook look)
     {
         ArgumentNullException.ThrowIfNull(look);
         var text = new System.Text.StringBuilder();
-        if (look.Sources.Count > 0)
+        if (look.Sources is { Count: 0 }) text.Append("There are no sources. Refer to none, give no block of the type sources, and do not claim what would need one.\n");
+        else if (look.Sources is { } sources)
         {
             text.Append("Write [^id] right behind everything that you take from a source, with the id of that source. These are all the sources there are. What none of them says, do not claim. The program writes the list of those you refer to, so give a block of the type sources only to say where it stands, with an empty list of items.\n");
-            foreach (var source in look.Sources) text.Append("- [^").Append(source.Id).Append("] ").Append(source.Title).Append(source.Details is { Length: > 0 } details ? $" ({details})" : "").Append('\n');
+            foreach (var source in sources) text.Append("- [^").Append(source.Id).Append("] ").Append(source.Title).Append(source.Details is { Length: > 0 } details ? $" ({details})" : "").Append('\n');
         }
         if (look.Blanks is { Count: > 0 } blanks)
             text.Append("Some things are filled in later by the program. Write their names in double braces where they belong, do not ask for them and never invent them. There are only these: ").AppendJoin(", ", blanks.Select(name => $"{{{{{name}}}}}")).Append(".\n");
@@ -118,16 +119,22 @@ public sealed record DocumentCitation(string Path, DocumentSource Source);
 public sealed record DocumentLook
 {
     /// <summary>
-    /// What the model may refer to. When there are some, there are no others: a reference to anything else is a problem that the model has to mend. The document lists the
-    /// ones that its texts refer to, with your titles and addresses and not with those the model remembers. Tell the model with <see cref="DocumentJson.Instructions"/>.
+    /// What the model may refer to, and nothing else: a reference to anything else is a problem that the model has to mend. The document lists the ones that its texts refer to,
+    /// with your titles and addresses and not with those the model remembers. Tell the model with <see cref="DocumentJson.Instructions"/>. Null, as it is unless set, lets
+    /// the model name sources of its own, which nobody has looked at; an empty list allows none, so a search that finds nothing does not open the door to invented ones.
     /// </summary>
     /// <exception cref="ArgumentException">A source has no id, one that cannot stand in a text, or the same as another; or its address is none.</exception>
-    public IReadOnlyList<DocumentSource> Sources
+    public IReadOnlyList<DocumentSource>? Sources
     {
         get;
         init
         {
-            DocumentSource[] all = [.. value];
+            if (value is null)
+            {
+                field = null;
+                return;
+            }
+            var all = Fixed<DocumentSource>.Of(value);
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var source in all)
             {
@@ -139,7 +146,7 @@ public sealed record DocumentLook
             }
             field = all;
         }
-    } = [];
+    }
 
     /// <summary>
     /// The names of the <see cref="Blank"/>s that the model may use. It writes <c>{{date of signing}}</c> where something is missing, and <see cref="Document.Fill(IReadOnlyDictionary{string, string})"/> puts
@@ -218,6 +225,9 @@ public abstract record DocumentJsonResult
         public IReadOnlyList<string> Uncited { get; init; } = [];
 
         internal AI.Places Places { get; init; } = new();
+
+        /// <summary>The title and how much was read, without the texts of the document.</summary>
+        public override string ToString() => $"{Document.Title ?? "Done"}, {Document.Body.Count} blocks, {Notices.Count} notices";
 
         /// <summary>
         /// Says a refusal of <see cref="Document.ToPdf"/> in the words of the answer: a character that no font has, a table or a chart that does not fit. It works as long as the

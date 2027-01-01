@@ -39,7 +39,7 @@ public class OriginTests
         Assert.Equal(Document("a").Print().Bytes, (Document("a") with { Origin = DocumentOrigin.Unspecified, AISystem = "" }).Print().Bytes);
         Assert.DoesNotContain("AISystemUsed", Xmp(Document("a") with { Origin = DocumentOrigin.WrittenByAI }));
         Assert.DoesNotContain("DigitalSourceType", Xmp(Document("a") with { AISystem = "Model" }));
-        Assert.Equal(PdfRejection.WrongNumber, (Document("a") with { Origin = (DocumentOrigin)7 }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, (Document("a") with { Origin = (DocumentOrigin)7 }).Refuse());
     }
 
     [Fact]

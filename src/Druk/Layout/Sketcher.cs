@@ -84,7 +84,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         {
             var here = transform.Then(_state.Here);
             CheckNumbers(here);
-            if (here.Then(outside).IsFlat) throw new RefusedException(PdfRejection.WrongNumber, "The transforms together make everything flat, so nothing of it could be seen.");
+            if (here.Then(outside).IsFlat) throw new RefusedException(DocumentRejection.WrongNumber, "The transforms together make everything flat, so nothing of it could be seen.");
             _state = _state with { Here = here, Decimals = Decimals(here.Then(outside), canvas) };
             Ops.Matrix(transform).Text(" cm\n");
         }
@@ -254,7 +254,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
 
     private void Draw(IReadOnlyList<Shape> shapes, string name, Sheet sheet, TextStyle around, int depth)
     {
-        if (depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Groups of shapes stand inside groups over {Deepest} deep.");
+        if (depth > Deepest) throw new RefusedException(DocumentRejection.Misplaced, $"Groups of shapes stand inside groups over {Deepest} deep.");
         var length = way.Length;
         for (var i = 0; i < shapes.Count; i++)
         {
@@ -290,7 +290,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
                     Write(set, all, x, y, sheet);
                     break;
                 default:
-                    throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {shapes[i].GetType().Name}.");
+                    throw new RefusedException(DocumentRejection.Misplaced, $"Druk does not know {shapes[i].GetType().Name}.");
             }
             way.Back(length);
         }
@@ -301,7 +301,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         var opacity = Rounding.To(Check(group.Opacity, "The opacity of a group", 0, 1), 3);
         var transform = group.Transform;
         foreach (var number in (ReadOnlySpan<double>)[transform.A, transform.B, transform.C, transform.D, transform.E, transform.F]) Check(number, "A number in a transform", -Scanner.Most, Scanner.Most);
-        if (transform.IsFlat) throw new RefusedException(PdfRejection.WrongNumber, "A transform makes everything in a group flat, so nothing of it could be seen.");
+        if (transform.IsFlat) throw new RefusedException(DocumentRejection.WrongNumber, "A transform makes everything in a group flat, so nothing of it could be seen.");
         var several = group.Clip as Shape.Several;
         var steps = several is null && group.Clip is { } clip ? Steps(clip) : null;
         if (group.Shapes.Count == 0 || opacity == 0 || steps is { Count: 0 }) return;
@@ -378,7 +378,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         }
         var steps = Outline.Of(figure);
         effort.Add((int)Math.Min(int.MaxValue, 4L * steps.Count));
-        if (steps.Count > 0 && steps[0].Kind != StepKind.Move) throw new RefusedException(PdfRejection.Misplaced, "A path has to start with a move.");
+        if (steps.Count > 0 && steps[0].Kind != StepKind.Move) throw new RefusedException(DocumentRejection.Misplaced, "A path has to start with a move.");
         for (var i = 0; i < steps.Count; i++)
         {
             var step = steps[i];
@@ -452,12 +452,12 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         Check(pen.Width, "The thickness of a line", 0, 1_000_000);
         Check(pen.MiterLimit, nameof(Pen.MiterLimit), 1, 1_000_000);
         Check(pen.DashStart, nameof(Pen.DashStart), -1_000_000, 1_000_000);
-        if (!Enum.IsDefined(pen.Cap) || !Enum.IsDefined(pen.Join)) throw new RefusedException(PdfRejection.WrongNumber, "A line has an end or a corner there is no name for.");
+        if (!Enum.IsDefined(pen.Cap) || !Enum.IsDefined(pen.Join)) throw new RefusedException(DocumentRejection.WrongNumber, "A line has an end or a corner there is no name for.");
         if (pen.Dashes.Count == 0) return;
         double sum = 0;
         foreach (var dash in pen.Dashes) sum += Check(dash, "A dash", 0, 1_000_000);
         // With dashes too small to be seen, a program that shows the file would draw millions of them.
-        if (!(sum * sheet.ToCanvas.Growth * 20_000 >= Math.Max(sheet.Canvas.Width, sheet.Canvas.Height))) throw new RefusedException(PdfRejection.WrongNumber, "The dashes of a line are too short to be seen.");
+        if (!(sum * sheet.ToCanvas.Growth * 20_000 >= Math.Max(sheet.Canvas.Width, sheet.Canvas.Height))) throw new RefusedException(DocumentRejection.WrongNumber, "The dashes of a line are too short to be seen.");
     }
 
     /// <summary>A paint with numbers that make sense, and its opacity when that is the same everywhere. Nothing when it cannot be seen.</summary>
@@ -471,12 +471,12 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
                 colour = colour with { Opacity = Rounding.To(Check(colour.Opacity, "The opacity of a colour", 0, 1), 3) };
                 return colour.Opacity == 0 ? null : (colour, colour.Opacity);
         }
-        var (stops, transform) = paint switch { Paint.Linear line => (line.Stops, line.Transform), Paint.Radial circle => (circle.Stops, circle.Transform), _ => throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {paint.GetType().Name}.") };
+        var (stops, transform) = paint switch { Paint.Linear line => (line.Stops, line.Transform), Paint.Radial circle => (circle.Stops, circle.Transform), _ => throw new RefusedException(DocumentRejection.Misplaced, $"Druk does not know {paint.GetType().Name}.") };
         if (stops.Count == 0) return null;
         double at = 0, least = 1, most = 0;
         foreach (var stop in stops)
         {
-            if (!(stop.Offset >= at && stop.Offset <= 1)) throw new RefusedException(PdfRejection.WrongNumber, FormattableString.Invariant($"A gradient has a stop at {stop.Offset} after one at {at}; they go from 0 to 1 in this order."));
+            if (!(stop.Offset >= at && stop.Offset <= 1)) throw new RefusedException(DocumentRejection.WrongNumber, FormattableString.Invariant($"A gradient has a stop at {stop.Offset} after one at {at}; they go from 0 to 1 in this order."));
             at = stop.Offset;
             var opacity = Rounding.To(Check(stop.Colour.Opacity, "The opacity of a colour", 0, 1), 3);
             (least, most) = (Math.Min(least, opacity), Math.Max(most, opacity));
@@ -509,7 +509,7 @@ internal sealed class Sketcher(Shaper shaper, Effort effort, Way way)
         var spare = 0.05 + Math.Max(canvas.Width, canvas.Height) / 10_000;
         var text = label.Text.ReplaceLineEndings(" ");
         foreach (var (over, edge) in (ReadOnlySpan<(double, string)>)[(canvas.Left - seen.Left, "left"), (seen.Right - canvas.Right, "right"), (canvas.Top - seen.Top, "upper"), (seen.Bottom - canvas.Bottom, "lower")])
-            if (!(over <= spare)) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"The label '{(text.Length > 40 ? text[..40] + "..." : text)}' goes {over:0.#} points past the {edge} edge of the drawing. Make room, or set {nameof(Shape.Label.MaxWidth)}."));
+            if (!(over <= spare)) throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"The label '{(text.Length > 40 ? text[..40] + "..." : text)}' goes {over:0.#} points past the {edge} edge of the drawing. Make room, or set {nameof(Shape.Label.MaxWidth)}."));
 
         Write(shape, line, left, baseline, sheet);
         sheet.Whole.HasLabels = true;

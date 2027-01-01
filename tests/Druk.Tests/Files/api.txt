@@ -6,15 +6,16 @@ enum Druk.Align
   Right = 2
   Justify = 3
 
-struct Druk.Area
+readonly record struct Druk.Area
   double Height { get; init; }
   double Left { get; init; }
   double Top { get; init; }
   double Width { get; init; }
   int Page { get; init; }
   new(int Page, double Left, double Top, double Width, double Height)
+  void Deconstruct(out int Page, out double Left, out double Top, out double Width, out double Height)
 
-sealed class Druk.Attachment
+sealed record Druk.Attachment
   AttachmentRole Role { get; init; }
   DateTimeOffset? Modified { get; init; }
   ReadOnlySpan<byte> Content { get; }
@@ -31,7 +32,7 @@ enum Druk.AttachmentRole
   Alternative = 3
   Supplement = 4
 
-sealed class Druk.Barcode : Block, IEquatable<Block>
+sealed record Druk.Barcode : Block, IEquatable<Block>
   Align? Align { get; init; }
   BarcodeKind Kind { get; init; }
   Colour Colour { get; init; }
@@ -44,6 +45,7 @@ sealed class Druk.Barcode : Block, IEquatable<Block>
   new(string Text, BarcodeKind Kind = Code128)
   string Text { get; init; }
   string? Description { get; init; }
+  void Deconstruct(out string Text, out BarcodeKind Kind)
 
 enum Druk.BarcodeKind
   Code128 = 0
@@ -51,13 +53,14 @@ enum Druk.BarcodeKind
   Ean13 = 2
   Ean8 = 3
 
-sealed class Druk.Blank : Inline, IEquatable<Inline>
+sealed record Druk.Blank : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   new(string Name, TextStyle? Style = default)
   string Name { get; init; }
   string? Text { get; init; }
+  void Deconstruct(out string Name, out TextStyle? Style)
 
-abstract class Druk.Block
+abstract record Druk.Block
   bool KeepTogether { get; init; }
   bool KeepWithNext { get; init; }
   double SpaceAfter { get; init; }
@@ -67,7 +70,7 @@ abstract class Druk.Block
   static Block op_Implicit(string text)
   string? Id { get; init; }
 
-abstract class Druk.Canvas : Block, IEquatable<Block>
+abstract record Druk.Canvas : Block, IEquatable<Block>
   Align? Align { get; init; }
   double? Width { get; init; }
   protected abstract Drawing Draw(CanvasSpace space)
@@ -83,7 +86,7 @@ sealed class Druk.CanvasSpace
   double Width { get; }
   string? Language { get; }
 
-sealed class Druk.Cell
+sealed record Druk.Cell
   Align? Align { get; init; }
   Block? Content { get; init; }
   Colour? Background { get; init; }
@@ -96,12 +99,13 @@ sealed class Druk.Cell
   static Cell op_Implicit(Block content)
   static Cell op_Implicit(Inline content)
   static Cell op_Implicit(string? text)
+  void Deconstruct(out Block? Content)
 
 enum Druk.ChangeKind
   Inserted = 0
   Deleted = 1
 
-struct Druk.Colour
+readonly record struct Druk.Colour
   byte Blue { get; init; }
   byte Green { get; init; }
   byte Red { get; init; }
@@ -111,25 +115,29 @@ struct Druk.Colour
   static Colour Grey(byte shade)
   static Colour Hex(string text)
   static Colour White { get; }
+  void Deconstruct(out byte Red, out byte Green, out byte Blue, out double Opacity)
 
-sealed class Druk.Column : Block, IEquatable<Block>
+sealed record Druk.Column : Block, IEquatable<Block>
   IReadOnlyList<Block> Blocks { get; }
   TextStyle? Style { get; init; }
   double Gap { get; init; }
   new(params IReadOnlyList<Block> blocks)
 
-sealed class Druk.Comment
+sealed record Druk.Comment
   DateTimeOffset? Time { get; init; }
   new(string Text)
   string Text { get; init; }
   string? Author { get; init; }
+  void Deconstruct(out string Text)
 
-sealed class Druk.Comparison
+sealed record Druk.Comparison
   Document Document { get; init; }
   IReadOnlyList<DocumentChange> Changes { get; init; }
+  bool IsTruncated { get; init; }
   new(Document Document, IReadOnlyList<DocumentChange> Changes)
+  void Deconstruct(out Document Document, out IReadOnlyList<DocumentChange> Changes)
 
-sealed class Druk.Contents : Block, IEquatable<Block>
+sealed record Druk.Contents : Block, IEquatable<Block>
   IReadOnlyList<TextStyle> Styles { get; init; }
   IReadOnlyList<double> LevelGaps { get; init; }
   char Leader { get; init; }
@@ -138,7 +146,7 @@ sealed class Druk.Contents : Block, IEquatable<Block>
   int Levels { get; init; }
   new()
 
-sealed class Druk.Document
+sealed record Druk.Document
   Comparison ChangesSince(Document older, string? author = default, DateTimeOffset? time = default)
   DateTimeOffset? Created { get; init; }
   Document AcceptChanges()
@@ -169,20 +177,41 @@ sealed class Druk.Document
   string? Subject { get; init; }
   string? Title { get; init; }
 
-sealed class Druk.DocumentChange
+sealed record Druk.DocumentChange
   new(string Before, string After)
   string After { get; init; }
   string Before { get; init; }
   string? Section { get; init; }
   string? Text { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out string Before, out string After)
 
 enum Druk.DocumentOrigin
   Unspecified = 0
   WrittenByAI = 1
   WrittenWithAI = 2
 
-sealed class Druk.Drawing : Block, IEquatable<Block>
+enum Druk.DocumentRejection
+  MissingCharacter = 0
+  MissingFont = 1
+  DamagedFont = 2
+  TooLarge = 3
+  WrongTable = 4
+  WrongLink = 5
+  Misplaced = 6
+  WrongNumber = 7
+  TooMuchForQrCode = 8
+  TooManyPages = 9
+  TooMuchWork = 10
+  WrongAttachment = 11
+  WrongBarcode = 12
+  CannotDraw = 13
+  WrongPassword = 14
+  UnknownScript = 15
+  NotAccessible = 16
+  NotFinal = 17
+
+sealed record Druk.Drawing : Block, IEquatable<Block>
   Align? Align { get; init; }
   IReadOnlyList<Shape> Shapes { get; }
   double CanvasHeight { get; }
@@ -202,13 +231,13 @@ enum Druk.FacturXProfile
   Extended = 4
   XRechnung = 5
 
-sealed class Druk.FirstThatFits : Block, IEquatable<Block>
+sealed record Druk.FirstThatFits : Block, IEquatable<Block>
   IReadOnlyList<Block> Variants { get; }
   double? MaxHeight { get; init; }
   new(params IReadOnlyList<Block> variants)
 
 sealed class Druk.Font
-  Font At(params IReadOnlyList<(string, double)> places)
+  Font At(params IReadOnlyList<(string Axis, double Value)> places)
   IReadOnlyList<FontAxis> Axes { get; }
   bool Has(Rune character)
   bool IsBold { get; }
@@ -220,23 +249,25 @@ sealed class Druk.Font
   static bool TryLoad(ReadOnlySpan<byte> data, string name, out Font? font, out string? problem)
   string Name { get; }
 
-sealed class Druk.FontAxis
+sealed record Druk.FontAxis
   double Least { get; init; }
   double Most { get; init; }
   double Usual { get; init; }
   new(string Tag, string Name, double Least, double Usual, double Most)
   string Name { get; init; }
   string Tag { get; init; }
+  void Deconstruct(out string Tag, out string Name, out double Least, out double Usual, out double Most)
 
-sealed class Druk.FontFamily
+sealed record Druk.FontFamily
   Font Regular { get; init; }
   Font? Bold { get; init; }
   Font? BoldItalic { get; init; }
   Font? Italic { get; init; }
   new(Font Regular)
   static FontFamily Of(Font upright, Font? italic = default)
+  void Deconstruct(out Font Regular)
 
-enum Druk.FontFeatures
+[Flags] enum Druk.FontFeatures
   None = 0
   Ligatures = 1
   TabularFigures = 2
@@ -245,13 +276,13 @@ enum Druk.FontFeatures
   SmallCapitals = 16
   SlashedZero = 32
 
-sealed class Druk.Footnote : Inline, IEquatable<Inline>
+sealed record Druk.Footnote : Inline, IEquatable<Inline>
   IReadOnlyList<Inline> Content { get; }
   TextChange? Change { get; init; }
   new(params IReadOnlyList<Inline> content)
   string? Mark { get; init; }
 
-sealed class Druk.Frame : Block, IEquatable<Block>
+sealed record Druk.Frame : Block, IEquatable<Block>
   Align? Align { get; init; }
   Block Content { get; init; }
   Colour? Background { get; init; }
@@ -263,8 +294,9 @@ sealed class Druk.Frame : Block, IEquatable<Block>
   double MinHeight { get; init; }
   double? Width { get; init; }
   new(Block Content)
+  void Deconstruct(out Block Content)
 
-sealed class Druk.Heading : Block, IEquatable<Block>
+sealed record Druk.Heading : Block, IEquatable<Block>
   Align? Align { get; init; }
   IReadOnlyList<Inline> Content { get; }
   TextStyle? Style { get; init; }
@@ -273,48 +305,54 @@ sealed class Druk.Heading : Block, IEquatable<Block>
   int Level { get; }
   new(int level, params IReadOnlyList<Inline> content)
 
-sealed class Druk.HeadingNumber
+sealed record Druk.HeadingNumber
   bool Restarts { get; init; }
   new(string Format)
   static HeadingNumber op_Implicit(string format)
   string Format { get; init; }
+  void Deconstruct(out string Format)
 
-sealed class Druk.HeadingSpace
+sealed record Druk.HeadingSpace
   double After { get; init; }
   double Before { get; init; }
   new(double Before, double After = 0)
+  void Deconstruct(out double Before, out double After)
 
 sealed class Druk.Hyphenation
   static Hyphenation Load(string patterns, string exceptions = "", int left = 2, int right = 2)
   string Divide(string word)
 
-sealed class Druk.Image : Block, IEquatable<Block>
+sealed record Druk.Image : Block, IEquatable<Block>
   Align? Align { get; init; }
   Picture Picture { get; init; }
   double? Height { get; init; }
   double? Width { get; init; }
   new(Picture Picture)
   string? Description { get; init; }
+  void Deconstruct(out Picture Picture)
 
-abstract class Druk.Inline
+abstract record Druk.Inline
   static Inline op_Implicit(string text)
 
-sealed class Druk.InlineDrawing : Inline, IEquatable<Inline>
+sealed record Druk.InlineDrawing : Inline, IEquatable<Inline>
   Drawing Drawing { get; init; }
   TextChange? Change { get; init; }
   double Depth { get; init; }
   double? TextSize { get; init; }
   new(Drawing Drawing, double Depth = 0)
+  void Deconstruct(out Drawing Drawing, out double Depth)
 
-sealed class Druk.Leader : Inline, IEquatable<Inline>
+sealed record Druk.Leader : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   char Mark { get; init; }
   new(char Mark = ., TextStyle? Style = default)
+  void Deconstruct(out char Mark, out TextStyle? Style)
 
-struct Druk.Line
+readonly record struct Druk.Line
   Colour Colour { get; init; }
   double Width { get; init; }
   new(double Width, Colour Colour)
+  void Deconstruct(out double Width, out Colour Colour)
 
 enum Druk.LineCap
   Flat = 0
@@ -326,14 +364,14 @@ enum Druk.LineJoin
   Round = 1
   Bevel = 2
 
-sealed class Druk.Link : Inline, IEquatable<Inline>
+sealed record Druk.Link : Inline, IEquatable<Inline>
   IReadOnlyList<Inline> Content { get; }
   TextStyle? Style { get; init; }
   new(string target, params IReadOnlyList<Inline> content)
   static bool IsAddress(string? text)
   string Target { get; }
 
-sealed class Druk.List : Block, IEquatable<Block>
+sealed record Druk.List : Block, IEquatable<Block>
   Func<int, string>? Marker { get; init; }
   IReadOnlyList<Block> Items { get; }
   TextStyle? Style { get; init; }
@@ -345,14 +383,14 @@ sealed class Druk.List : Block, IEquatable<Block>
   static string Numbers(int number)
   string? Reference { get; init; }
 
-sealed class Druk.MarkupStyles
+sealed record Druk.MarkupStyles
   TextStyle Blank { get; init; }
   TextStyle Comment { get; init; }
   TextStyle Deleted { get; init; }
   TextStyle Inserted { get; init; }
   new()
 
-sealed class Druk.MultiColumn : Block, IEquatable<Block>
+sealed record Druk.MultiColumn : Block, IEquatable<Block>
   IReadOnlyList<Block> Blocks { get; }
   Line? Line { get; init; }
   TextStyle? Style { get; init; }
@@ -361,11 +399,12 @@ sealed class Druk.MultiColumn : Block, IEquatable<Block>
   int Count { get; init; }
   new(int count, params IReadOnlyList<Block> blocks)
 
-sealed class Druk.NumberOf : Inline, IEquatable<Inline>
+sealed record Druk.NumberOf : Inline, IEquatable<Inline>
   NumberPath Path { get; init; }
   TextStyle? Style { get; init; }
   new(string Id, TextStyle? Style = default)
   string Id { get; init; }
+  void Deconstruct(out string Id, out TextStyle? Style)
 
 enum Druk.NumberPath
   FromHere = 0
@@ -379,26 +418,30 @@ enum Druk.NumberStyle
   LowerLetter = 3
   UpperLetter = 4
 
-sealed class Druk.PageBreak : Block, IEquatable<Block>
+sealed record Druk.PageBreak : Block, IEquatable<Block>
   PageSetup? Page { get; init; }
   PageSide? Side { get; init; }
   bool StartsAnew { get; init; }
   new(PageSetup? Page = default)
+  void Deconstruct(out PageSetup? Page)
 
-sealed class Druk.PageCount : Inline, IEquatable<Inline>
+sealed record Druk.PageCount : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   new(TextStyle? Style = default)
+  void Deconstruct(out TextStyle? Style)
 
-sealed class Druk.PageNumber : Inline, IEquatable<Inline>
+sealed record Druk.PageNumber : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   new(TextStyle? Style = default)
+  void Deconstruct(out TextStyle? Style)
 
-sealed class Druk.PageOf : Inline, IEquatable<Inline>
+sealed record Druk.PageOf : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   new(string Id, TextStyle? Style = default)
   string Id { get; init; }
+  void Deconstruct(out string Id, out TextStyle? Style)
 
-sealed class Druk.PageSetup
+sealed record Druk.PageSetup
   Block? Background { get; init; }
   Block? EvenFooter { get; init; }
   Block? EvenHeader { get; init; }
@@ -425,10 +468,10 @@ enum Druk.PageSide
   Right = 0
   Left = 1
 
-abstract class Druk.Paint
+abstract record Druk.Paint
   static Paint op_Implicit(Colour colour)
 
-sealed class Druk.Paint.Linear : Paint, IEquatable<Paint>
+sealed record Druk.Paint.Linear : Paint, IEquatable<Paint>
   IReadOnlyList<Paint.Stop> Stops { get; }
   Transform Transform { get; init; }
   double X1 { get; }
@@ -437,7 +480,7 @@ sealed class Druk.Paint.Linear : Paint, IEquatable<Paint>
   double Y2 { get; }
   new(double x1, double y1, double x2, double y2, params IReadOnlyList<Paint.Stop> stops)
 
-sealed class Druk.Paint.Radial : Paint, IEquatable<Paint>
+sealed record Druk.Paint.Radial : Paint, IEquatable<Paint>
   IReadOnlyList<Paint.Stop> Stops { get; }
   Shape.Point? Focus { get; init; }
   Transform Transform { get; init; }
@@ -446,16 +489,18 @@ sealed class Druk.Paint.Radial : Paint, IEquatable<Paint>
   double Y { get; }
   new(double x, double y, double radius, params IReadOnlyList<Paint.Stop> stops)
 
-sealed class Druk.Paint.Solid : Paint, IEquatable<Paint>
+sealed record Druk.Paint.Solid : Paint, IEquatable<Paint>
   Colour Colour { get; init; }
   new(Colour Colour)
+  void Deconstruct(out Colour Colour)
 
-struct Druk.Paint.Stop
+readonly record struct Druk.Paint.Stop
   Colour Colour { get; init; }
   double Offset { get; init; }
   new(double Offset, Colour Colour)
+  void Deconstruct(out double Offset, out Colour Colour)
 
-sealed class Druk.Paragraph : Block, IEquatable<Block>
+sealed record Druk.Paragraph : Block, IEquatable<Block>
   Align? Align { get; init; }
   IReadOnlyList<Inline> Content { get; }
   TextStyle? Style { get; init; }
@@ -465,7 +510,7 @@ sealed class Druk.Paragraph : Block, IEquatable<Block>
   new(params IReadOnlyList<Inline> content)
   string? StyleName { get; init; }
 
-sealed class Druk.PdfOptions
+sealed record Druk.PdfOptions
   PdfStandard Standard { get; init; }
   Rune? Replacement { get; init; }
   bool Accessible { get; init; }
@@ -477,43 +522,25 @@ sealed class Druk.PdfOptions
   string? Password { get; init; }
   virtual string ToString()
 
-enum Druk.PdfRejection
-  MissingCharacter = 0
-  MissingFont = 1
-  DamagedFont = 2
-  TooLarge = 3
-  WrongTable = 4
-  WrongLink = 5
-  Misplaced = 6
-  WrongNumber = 7
-  TooMuchForQrCode = 8
-  TooManyPages = 9
-  TooMuchWork = 10
-  WrongAttachment = 11
-  WrongBarcode = 12
-  CannotDraw = 13
-  WrongPassword = 14
-  UnknownScript = 15
-  NotAccessible = 16
-  NotFinal = 17
+abstract record Druk.PdfResult
 
-abstract class Druk.PdfResult
-
-sealed class Druk.PdfResult.Done : PdfResult, IEquatable<PdfResult>
+sealed record Druk.PdfResult.Done : PdfResult, IEquatable<PdfResult>
   IReadOnlyDictionary<string, IReadOnlyList<Area>> Areas { get; init; }
   IReadOnlyDictionary<string, int> Places { get; init; }
   IReadOnlyList<Rune> Replaced { get; init; }
   IReadOnlyList<string> Shortened { get; init; }
   byte[] Bytes { get; init; }
   int Pages { get; init; }
-  new(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<Rune> Replaced)
+  new(byte[] Bytes, int Pages)
+  void Deconstruct(out byte[] Bytes, out int Pages)
 
-sealed class Druk.PdfResult.Rejected : PdfResult, IEquatable<PdfResult>
+sealed record Druk.PdfResult.Rejected : PdfResult, IEquatable<PdfResult>
+  DocumentRejection Reason { get; init; }
   IReadOnlyList<PdfResult.Rejected> Others { get; init; }
-  PdfRejection Reason { get; init; }
-  new(PdfRejection Reason, string Message)
+  new(DocumentRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out DocumentRejection Reason, out string Message)
 
 enum Druk.PdfStandard
   Pdf17 = 0
@@ -524,7 +551,7 @@ enum Druk.PdfStandard
   PdfA2a = 5
   PdfA3a = 6
 
-sealed class Druk.Pen
+sealed record Druk.Pen
   IReadOnlyList<double> Dashes { get; init; }
   LineCap Cap { get; init; }
   LineJoin Join { get; init; }
@@ -534,16 +561,17 @@ sealed class Druk.Pen
   double Width { get; init; }
   new(double Width, Paint Paint)
   static Pen op_Implicit(Line line)
+  void Deconstruct(out double Width, out Paint Paint)
 
 sealed class Druk.Picture
-  const int MaxPixels = 100000000
   int Height { get; }
   int Width { get; }
   static Picture FromPixels(int width, int height, ReadOnlySpan<byte> rgba)
   static Picture Load(ReadOnlySpan<byte> file)
   static bool TryLoad(ReadOnlySpan<byte> file, out Picture? picture, out string? problem)
+  static int MaxPixels { get; }
 
-sealed class Druk.QrCode : Block, IEquatable<Block>
+sealed record Druk.QrCode : Block, IEquatable<Block>
   Align? Align { get; init; }
   Colour Colour { get; init; }
   Colour? Background { get; init; }
@@ -553,6 +581,7 @@ sealed class Druk.QrCode : Block, IEquatable<Block>
   new(string Text)
   string Text { get; init; }
   string? Description { get; init; }
+  void Deconstruct(out string Text)
 
 enum Druk.QrCorrection
   Low = 0
@@ -560,55 +589,59 @@ enum Druk.QrCorrection
   Quartile = 2
   High = 3
 
-sealed class Druk.Row : Block, IEquatable<Block>
+sealed record Druk.Row : Block, IEquatable<Block>
   IReadOnlyList<RowItem> Items { get; }
   VerticalAlign Align { get; init; }
   double Gap { get; init; }
   new(params IReadOnlyList<RowItem> items)
 
-sealed class Druk.RowItem
+sealed record Druk.RowItem
   Block Content { get; init; }
   Width Width { get; init; }
   new(Block Content, Width Width)
   static RowItem op_Implicit(Block content)
   static RowItem op_Implicit(Inline content)
   static RowItem op_Implicit(string text)
+  void Deconstruct(out Block Content, out Width Width)
 
-sealed class Druk.Rule : Block, IEquatable<Block>
+sealed record Druk.Rule : Block, IEquatable<Block>
   Align? Align { get; init; }
   Line Line { get; init; }
   double? Width { get; init; }
   new(Line Line)
+  void Deconstruct(out Line Line)
 
-sealed class Druk.RunningTitle : Inline, IEquatable<Inline>
+sealed record Druk.RunningTitle : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   bool Last { get; init; }
   int Level { get; init; }
   new(int Level = 1, TextStyle? Style = default)
+  void Deconstruct(out int Level, out TextStyle? Style)
 
-abstract class Druk.Shape
+abstract record Druk.Shape
 
-sealed class Druk.Shape.Ellipse : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+sealed record Druk.Shape.Ellipse : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
   double RadiusX { get; init; }
   double RadiusY { get; init; }
   double X { get; init; }
   double Y { get; init; }
   new(double X, double Y, double RadiusX, double RadiusY)
   new(double x, double y, double radius)
+  void Deconstruct(out double X, out double Y, out double RadiusX, out double RadiusY)
 
-abstract class Druk.Shape.Figure : Shape, IEquatable<Shape>
+abstract record Druk.Shape.Figure : Shape, IEquatable<Shape>
   Paint? Fill { get; init; }
   Pen? Stroke { get; init; }
   bool EvenOdd { get; init; }
 
-sealed class Druk.Shape.Group : Shape, IEquatable<Shape>
+sealed record Druk.Shape.Group : Shape, IEquatable<Shape>
   IReadOnlyList<Shape> Shapes { get; }
   Shape.Figure? Clip { get; init; }
   Transform Transform { get; init; }
   double Opacity { get; init; }
   new(params IReadOnlyList<Shape> shapes)
 
-sealed class Druk.Shape.Label : Shape, IEquatable<Shape>
+sealed record Druk.Shape.Label : Shape, IEquatable<Shape>
   Align Anchor { get; init; }
   TextStyle? Style { get; init; }
   VerticalAlign Vertical { get; init; }
@@ -617,45 +650,49 @@ sealed class Druk.Shape.Label : Shape, IEquatable<Shape>
   double? MaxWidth { get; init; }
   new(string Text, double X, double Y)
   string Text { get; init; }
+  void Deconstruct(out string Text, out double X, out double Y)
 
-sealed class Druk.Shape.Line : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+sealed record Druk.Shape.Line : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
   double X1 { get; init; }
   double X2 { get; init; }
   double Y1 { get; init; }
   double Y2 { get; init; }
   new(double X1, double Y1, double X2, double Y2)
+  void Deconstruct(out double X1, out double Y1, out double X2, out double Y2)
 
-sealed class Druk.Shape.Path : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+sealed record Druk.Shape.Path : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
   IReadOnlyList<Shape.Step> Steps { get; }
   new(params IReadOnlyList<Shape.Step> steps)
   static Shape.Path Parse(string text)
 
-struct Druk.Shape.Point
+readonly record struct Druk.Shape.Point
   double X { get; init; }
   double Y { get; init; }
   new(double X, double Y)
-  static Shape.Point op_Implicit((double, double) place)
+  static Shape.Point op_Implicit((double X, double Y) place)
+  void Deconstruct(out double X, out double Y)
 
-sealed class Druk.Shape.Polyline : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+sealed record Druk.Shape.Polyline : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
   IReadOnlyList<Shape.Point> Points { get; }
   bool Closed { get; init; }
   new(params IReadOnlyList<Shape.Point> points)
 
-sealed class Druk.Shape.Rectangle : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
+sealed record Druk.Shape.Rectangle : Shape.Figure, IEquatable<Shape.Figure>, IEquatable<Shape>
   double CornerRadius { get; init; }
   double Height { get; init; }
   double Width { get; init; }
   double X { get; init; }
   double Y { get; init; }
   new(double X, double Y, double Width, double Height)
+  void Deconstruct(out double X, out double Y, out double Width, out double Height)
 
-struct Druk.Shape.Step
+readonly record struct Druk.Shape.Step
   static Shape.Step Close { get; }
   static Shape.Step Curve(double x1, double y1, double x2, double y2, double x, double y)
   static Shape.Step Line(double x, double y)
   static Shape.Step Move(double x, double y)
 
-struct Druk.Sides
+readonly record struct Druk.Sides
   double Bottom { get; init; }
   double Left { get; init; }
   double Right { get; init; }
@@ -664,17 +701,19 @@ struct Druk.Sides
   new(double all)
   new(double horizontal, double vertical)
   static Sides op_Implicit(double all)
+  void Deconstruct(out double Left, out double Top, out double Right, out double Bottom)
 
-sealed class Druk.Spacer : Block, IEquatable<Block>
+sealed record Druk.Spacer : Block, IEquatable<Block>
   double Height { get; init; }
   new(double Height)
+  void Deconstruct(out double Height)
 
-sealed class Druk.Table : Block, IEquatable<Block>
+sealed record Druk.Table : Block, IEquatable<Block>
   Colour? FooterBackground { get; init; }
   Colour? HeaderBackground { get; init; }
   Colour? Stripe { get; init; }
   Func<TablePart, IReadOnlyList<TableRow>>? Footer { get; init; }
-  IReadOnlyList<TableColumn> Columns { get; init; }
+  IReadOnlyList<TableColumn> Columns { get; }
   IReadOnlyList<TableRow> Header { get; init; }
   IReadOnlyList<TableRow> Rows { get; init; }
   Line? BottomLine { get; init; }
@@ -690,7 +729,7 @@ sealed class Druk.Table : Block, IEquatable<Block>
   TextStyle? Style { get; init; }
   new(params IReadOnlyList<TableColumn> columns)
 
-sealed class Druk.TableColumn
+sealed record Druk.TableColumn
   Align Align { get; init; }
   TextStyle? Style { get; init; }
   Width Width { get; init; }
@@ -699,8 +738,9 @@ sealed class Druk.TableColumn
   new(Width Width, Align Align = Left)
   static TableColumn op_Implicit(Width width)
   static TableColumn op_Implicit(double points)
+  void Deconstruct(out Width Width, out Align Align)
 
-struct Druk.TablePart
+readonly record struct Druk.TablePart
   Range Before { get; }
   Range Rows { get; }
   Range SoFar { get; }
@@ -708,8 +748,9 @@ struct Druk.TablePart
   int End { get; init; }
   int First { get; init; }
   new(int First, int End, bool IsLast)
+  void Deconstruct(out int First, out int End, out bool IsLast)
 
-sealed class Druk.TableRow
+sealed record Druk.TableRow
   Colour? Background { get; init; }
   IReadOnlyList<Cell> Cells { get; }
   Line? LineAbove { get; init; }
@@ -720,23 +761,25 @@ sealed class Druk.TableRow
   int GroupLevel { get; init; }
   new(params IReadOnlyList<Cell?> cells)
 
-sealed class Druk.Text : Inline, IEquatable<Inline>
+sealed record Druk.Text : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   new(string Value, TextStyle? Style = default)
   string Value { get; init; }
+  void Deconstruct(out string Value, out TextStyle? Style)
 
-sealed class Druk.TextChange
+sealed record Druk.TextChange
   ChangeKind Kind { get; init; }
   DateTimeOffset? Time { get; init; }
   new(ChangeKind Kind)
   string? Author { get; init; }
+  void Deconstruct(out ChangeKind Kind)
 
 enum Druk.TextScript
   Normal = 0
   Superscript = 1
   Subscript = 2
 
-sealed class Druk.TextStyle
+sealed record Druk.TextStyle
   Colour? Colour { get; init; }
   Colour? Highlight { get; init; }
   Comment? Comment { get; init; }
@@ -762,7 +805,7 @@ sealed class Druk.TextStyle
   static TextStyle Superscript { get; }
   string? Language { get; init; }
 
-struct Druk.Transform
+readonly record struct Druk.Transform
   Transform Then(Transform next)
   double A { get; init; }
   double B { get; init; }
@@ -776,6 +819,7 @@ struct Druk.Transform
   static Transform Scale(double size)
   static Transform Scale(double x, double y)
   static Transform Turn(double degrees, double x = 0, double y = 0)
+  void Deconstruct(out double A, out double B, out double C, out double D, out double E, out double F)
 
 static class Druk.Units
   static double Cm(double centimetres)
@@ -788,14 +832,15 @@ enum Druk.VerticalAlign
   Bottom = 2
   Stretch = 3
 
-sealed class Druk.Watermark
+sealed record Druk.Watermark
   TextStyle Style { get; init; }
   bool Over { get; init; }
   double Angle { get; init; }
   new(string Text)
   string Text { get; init; }
+  void Deconstruct(out string Text)
 
-struct Druk.Width
+readonly record struct Druk.Width
   Width AtLeast(double points)
   Width AtMost(double points)
   static Width Auto { get; }
@@ -809,24 +854,27 @@ static class Druk.AINotice
   static Block For(Document document)
   static string Words(DocumentOrigin origin, string? language, string? system = default)
 
-sealed class Druk.ClauseLevel
+sealed record Druk.ClauseLevel
   Func<int?, int, string> Marker { get; init; }
   new(Func<int, string> marker, string? reference = default)
   new(Func<int?, int, string> Marker, string? Reference = default)
   string? Reference { get; init; }
+  void Deconstruct(out Func<int?, int, string> Marker, out string? Reference)
 
-sealed class Druk.ClauseLook
+sealed record Druk.ClauseLook
   IReadOnlyList<ClauseLevel> Levels { get; init; }
   NumberPath Path { get; init; }
   new(string Heading, params IReadOnlyList<ClauseLevel> Levels)
   static ClauseLook English { get; }
   static ClauseLook Polish { get; }
   string Heading { get; init; }
+  void Deconstruct(out string Heading, out IReadOnlyList<ClauseLevel> Levels)
 
-sealed class Druk.DocumentCitation
+sealed record Druk.DocumentCitation
   DocumentSource Source { get; init; }
   new(string Path, DocumentSource Source)
   string Path { get; init; }
+  void Deconstruct(out string Path, out DocumentSource Source)
 
 static class Druk.DocumentJson
   static DocumentJsonResult Edit(string json, string edits, DocumentLook look)
@@ -838,9 +886,9 @@ static class Druk.DocumentJson
   static string Schema { get; }
   static string SchemaFor(DocumentLook look)
 
-abstract class Druk.DocumentJsonResult
+abstract record Druk.DocumentJsonResult
 
-sealed class Druk.DocumentJsonResult.Done : DocumentJsonResult, IEquatable<DocumentJsonResult>
+sealed record Druk.DocumentJsonResult.Done : DocumentJsonResult, IEquatable<DocumentJsonResult>
   Document Document { get; init; }
   DocumentJsonResult.Rejected Explain(PdfResult.Rejected refused)
   IReadOnlyList<DocumentCitation> Citations { get; init; }
@@ -849,18 +897,20 @@ sealed class Druk.DocumentJsonResult.Done : DocumentJsonResult, IEquatable<Docum
   new(Document Document, IReadOnlyList<DocumentProblem> Notices)
   string Json { get; init; }
   string PathOf(string? where)
+  void Deconstruct(out Document Document, out IReadOnlyList<DocumentProblem> Notices)
 
-sealed class Druk.DocumentJsonResult.Rejected : DocumentJsonResult, IEquatable<DocumentJsonResult>
+sealed record Druk.DocumentJsonResult.Rejected : DocumentJsonResult, IEquatable<DocumentJsonResult>
   IReadOnlyList<DocumentProblem> Problems { get; init; }
   new(IReadOnlyList<DocumentProblem> Problems)
   string Message { get; }
+  void Deconstruct(out IReadOnlyList<DocumentProblem> Problems)
 
-sealed class Druk.DocumentLook
+sealed record Druk.DocumentLook
   Block? Logo { get; init; }
   ClauseLook? Clauses { get; init; }
   Colour Accent { get; init; }
   DocumentOrigin Origin { get; init; }
-  IReadOnlyList<DocumentSource> Sources { get; init; }
+  IReadOnlyList<DocumentSource>? Sources { get; init; }
   IReadOnlyList<FontFamily> Fallback { get; init; }
   IReadOnlyList<string>? Blanks { get; init; }
   PageSetup Page { get; init; }
@@ -871,18 +921,20 @@ sealed class Druk.DocumentLook
   required FontFamily Font { get; init; }
   string? AISystem { get; init; }
 
-sealed class Druk.DocumentProblem
+sealed record Druk.DocumentProblem
   new(string Path, string Message)
   string Message { get; init; }
   string Path { get; init; }
   virtual string ToString()
+  void Deconstruct(out string Path, out string Message)
 
-sealed class Druk.DocumentSource
+sealed record Druk.DocumentSource
   new(string Id, string Title)
   string Id { get; init; }
   string Title { get; init; }
   string? Address { get; init; }
   string? Details { get; init; }
+  void Deconstruct(out string Id, out string Title)
 
 static class Druk.MarkdownExport
   static Document WithMarkdown(this Document document, string fileName = "document.md", MarkdownLook? look = default)
@@ -894,21 +946,23 @@ static class Druk.WordJson
   static string Numbered(WordFile file, int first = 1, int? last = default)
   static string Schema { get; }
 
-abstract class Druk.WordJsonResult
+abstract record Druk.WordJsonResult
 
-sealed class Druk.WordJsonResult.Done : WordJsonResult, IEquatable<WordJsonResult>
+sealed record Druk.WordJsonResult.Done : WordJsonResult, IEquatable<WordJsonResult>
   IReadOnlyList<DocumentProblem> Notices { get; init; }
   IReadOnlyList<WordEdit> Edits { get; init; }
   new(IReadOnlyList<WordEdit> Edits, IReadOnlyList<DocumentProblem> Notices)
+  void Deconstruct(out IReadOnlyList<WordEdit> Edits, out IReadOnlyList<DocumentProblem> Notices)
 
-sealed class Druk.WordJsonResult.Rejected : WordJsonResult, IEquatable<WordJsonResult>
+sealed record Druk.WordJsonResult.Rejected : WordJsonResult, IEquatable<WordJsonResult>
   IReadOnlyList<DocumentProblem> Problems { get; init; }
   new(IReadOnlyList<DocumentProblem> Problems)
   string Message { get; }
+  void Deconstruct(out IReadOnlyList<DocumentProblem> Problems)
 
 # Druk.Charts
 
-sealed class Druk.Charts.Axis
+sealed record Druk.Charts.Axis
   Func<double, string>? Format { get; init; }
   bool Hidden { get; init; }
   double? From { get; init; }
@@ -916,12 +970,12 @@ sealed class Druk.Charts.Axis
   double? To { get; init; }
   new()
 
-sealed class Druk.Charts.Bars : Series, IEquatable<Series>
+sealed record Druk.Charts.Bars : Series, IEquatable<Series>
   Colour? BelowZero { get; init; }
   int? Highlight { get; init; }
   new(string name, IReadOnlyList<double> values)
 
-sealed class Druk.Charts.Chart : Canvas, IEquatable<Block>, IEquatable<Canvas>
+sealed record Druk.Charts.Chart : Canvas, IEquatable<Block>, IEquatable<Canvas>
   Axis Axis { get; init; }
   Func<double, string>? Format { get; init; }
   IReadOnlyList<Limit> Limits { get; init; }
@@ -940,13 +994,14 @@ enum Druk.Charts.Labels
   None = 1
   All = 2
 
-sealed class Druk.Charts.Limit
+sealed record Druk.Charts.Limit
   Colour? Colour { get; init; }
   double Value { get; init; }
   new(string Name, double Value)
   string Name { get; init; }
+  void Deconstruct(out string Name, out double Value)
 
-sealed class Druk.Charts.Look
+sealed record Druk.Charts.Look
   Colour Base { get; init; }
   Colour Grid { get; init; }
   Colour Paper { get; init; }
@@ -957,18 +1012,19 @@ sealed class Druk.Charts.Look
   double LineWidth { get; init; }
   new()
 
-sealed class Druk.Charts.Part
+sealed record Druk.Charts.Part
   Colour? Colour { get; init; }
   double Value { get; init; }
   new(string Name, double Value)
   string Name { get; init; }
+  void Deconstruct(out string Name, out double Value)
 
-abstract class Druk.Charts.Series
+abstract record Druk.Charts.Series
   Colour? Colour { get; init; }
   IReadOnlyList<double> Values { get; }
   string Name { get; }
 
-sealed class Druk.Charts.Shares : Canvas, IEquatable<Block>, IEquatable<Canvas>
+sealed record Druk.Charts.Shares : Canvas, IEquatable<Block>, IEquatable<Canvas>
   Func<double, string>? Format { get; init; }
   IReadOnlyList<Part> Parts { get; }
   Look Look { get; init; }
@@ -979,7 +1035,7 @@ sealed class Druk.Charts.Shares : Canvas, IEquatable<Block>, IEquatable<Canvas>
   protected virtual Drawing Draw(CanvasSpace space)
   string? Middle { get; init; }
 
-sealed class Druk.Charts.Sparkline : Canvas, IEquatable<Block>, IEquatable<Canvas>
+sealed record Druk.Charts.Sparkline : Canvas, IEquatable<Block>, IEquatable<Canvas>
   Colour Colour { get; init; }
   IReadOnlyList<double> Values { get; }
   double Height { get; init; }
@@ -987,19 +1043,20 @@ sealed class Druk.Charts.Sparkline : Canvas, IEquatable<Block>, IEquatable<Canva
   new(IReadOnlyList<double> values)
   protected virtual Drawing Draw(CanvasSpace space)
 
-sealed class Druk.Charts.Trend : Series, IEquatable<Series>
+sealed record Druk.Charts.Trend : Series, IEquatable<Series>
   bool Dashed { get; init; }
   bool Filled { get; init; }
   new(string name, IReadOnlyList<double> values)
 
 # Druk.Docx
 
-sealed class Druk.DocxChange
+sealed record Druk.DocxChange
   DocxChangeKind Kind { get; init; }
   int Count { get; init; }
   new(DocxChangeKind Kind, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out DocxChangeKind Kind, out string Message)
 
 enum Druk.DocxChangeKind
   Character = 0
@@ -1031,105 +1088,99 @@ enum Druk.DocxChangeKind
 static class Druk.DocxExport
   static DocxResult ToDocx(this Document document, DocxOptions? options = default, CancellationToken ct = default)
 
-sealed class Druk.DocxOptions
+sealed record Druk.DocxOptions
   IReadOnlyDictionary<string, string> FontNames { get; init; }
   IReadOnlyDictionary<string, string> Substitutes { get; init; }
   bool TrackChanges { get; init; }
   int MaxPages { get; init; }
   new()
 
-enum Druk.DocxRejection
-  MissingFont = 0
-  DamagedFont = 1
-  TooLarge = 2
-  WrongTable = 3
-  WrongLink = 4
-  Misplaced = 5
-  WrongNumber = 6
-  TooMuchForQrCode = 7
-  TooMuchWork = 8
-  WrongBarcode = 9
-  CannotDraw = 10
+abstract record Druk.DocxResult
 
-abstract class Druk.DocxResult
-
-sealed class Druk.DocxResult.Done : DocxResult, IEquatable<DocxResult>
+sealed record Druk.DocxResult.Done : DocxResult, IEquatable<DocxResult>
   IReadOnlyList<DocxChange> Changes { get; init; }
   byte[] Bytes { get; init; }
   new(byte[] Bytes, IReadOnlyList<DocxChange> Changes)
+  void Deconstruct(out byte[] Bytes, out IReadOnlyList<DocxChange> Changes)
 
-sealed class Druk.DocxResult.Rejected : DocxResult, IEquatable<DocxResult>
-  DocxRejection Reason { get; init; }
-  new(DocxRejection Reason, string Message)
+sealed record Druk.DocxResult.Rejected : DocxResult, IEquatable<DocxResult>
+  DocumentRejection Reason { get; init; }
+  new(DocumentRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out DocumentRejection Reason, out string Message)
 
-struct Druk.WordCell
+readonly record struct Druk.WordCell
   int Column { get; init; }
   int Row { get; init; }
   int Table { get; init; }
   new(int Table, int Row, int Column)
+  void Deconstruct(out int Table, out int Row, out int Column)
 
-sealed class Druk.WordChange
+sealed record Druk.WordChange
   ChangeKind Kind { get; init; }
   DateTime? Time { get; init; }
   int Paragraph { get; init; }
   new(int Paragraph, ChangeKind Kind, string Text)
   string Text { get; init; }
   string? Author { get; init; }
+  void Deconstruct(out int Paragraph, out ChangeKind Kind, out string Text)
 
-sealed class Druk.WordComment
+sealed record Druk.WordComment
   DateTime? Time { get; init; }
   int Paragraph { get; init; }
   new(int Paragraph, string Quote, string Text)
   string Quote { get; init; }
   string Text { get; init; }
   string? Author { get; init; }
+  void Deconstruct(out int Paragraph, out string Quote, out string Text)
 
-sealed class Druk.WordComparison
+sealed record Druk.WordComparison
   IReadOnlyList<WordEdit> Edits { get; init; }
   IReadOnlyList<string> Notices { get; init; }
   new(IReadOnlyList<WordEdit> Edits, IReadOnlyList<string> Notices)
+  void Deconstruct(out IReadOnlyList<WordEdit> Edits, out IReadOnlyList<string> Notices)
 
-abstract class Druk.WordEdit
+abstract record Druk.WordEdit
+  int Paragraph { get; init; }
   string? Comment { get; init; }
 
-sealed class Druk.WordEdit.Delete : WordEdit, IEquatable<WordEdit>
-  int Paragraph { get; init; }
+sealed record Druk.WordEdit.Delete : WordEdit, IEquatable<WordEdit>
   new(int Paragraph)
+  void Deconstruct(out int Paragraph)
 
-sealed class Druk.WordEdit.DeleteRow : WordEdit, IEquatable<WordEdit>
-  int Paragraph { get; init; }
+sealed record Druk.WordEdit.DeleteRow : WordEdit, IEquatable<WordEdit>
   new(int Paragraph)
+  void Deconstruct(out int Paragraph)
 
-sealed class Druk.WordEdit.Insert : WordEdit, IEquatable<WordEdit>
+sealed record Druk.WordEdit.Insert : WordEdit, IEquatable<WordEdit>
   bool Before { get; init; }
   bool Restarts { get; init; }
-  int Paragraph { get; init; }
   int? Like { get; init; }
   new(int Paragraph, string Text)
   string Text { get; init; }
+  void Deconstruct(out int Paragraph, out string Text)
 
-sealed class Druk.WordEdit.InsertRow : WordEdit, IEquatable<WordEdit>
+sealed record Druk.WordEdit.InsertRow : WordEdit, IEquatable<WordEdit>
   IReadOnlyList<string> Cells { get; init; }
   bool Before { get; init; }
-  int Paragraph { get; init; }
   int? Like { get; init; }
   new(int Paragraph, IReadOnlyList<string> Cells)
+  void Deconstruct(out int Paragraph, out IReadOnlyList<string> Cells)
 
-sealed class Druk.WordEdit.Remark : WordEdit, IEquatable<WordEdit>
-  int Paragraph { get; init; }
+sealed record Druk.WordEdit.Remark : WordEdit, IEquatable<WordEdit>
   int? At { get; init; }
   new(int Paragraph, string Text)
   string Text { get; init; }
   string? Quote { get; init; }
+  void Deconstruct(out int Paragraph, out string Text)
 
-sealed class Druk.WordEdit.Replace : WordEdit, IEquatable<WordEdit>
-  int Paragraph { get; init; }
+sealed record Druk.WordEdit.Replace : WordEdit, IEquatable<WordEdit>
   int? At { get; init; }
   new(int Paragraph, string Text)
   string Text { get; init; }
   string? Old { get; init; }
+  void Deconstruct(out int Paragraph, out string Text)
 
 sealed class Druk.WordFile
   IReadOnlyList<WordChange> Changes { get; }
@@ -1142,18 +1193,20 @@ sealed class Druk.WordFile
   string? Lock { get; }
   string? Unread { get; }
 
-abstract class Druk.WordOpenResult
+abstract record Druk.WordOpenResult
 
-sealed class Druk.WordOpenResult.Opened : WordOpenResult, IEquatable<WordOpenResult>
+sealed record Druk.WordOpenResult.Opened : WordOpenResult, IEquatable<WordOpenResult>
   WordFile File { get; init; }
   new(WordFile File)
+  void Deconstruct(out WordFile File)
 
-sealed class Druk.WordOpenResult.Rejected : WordOpenResult, IEquatable<WordOpenResult>
+sealed record Druk.WordOpenResult.Rejected : WordOpenResult, IEquatable<WordOpenResult>
   WordRejection Reason { get; init; }
   new(WordRejection Reason, string Message)
   string Message { get; init; }
+  void Deconstruct(out WordRejection Reason, out string Message)
 
-sealed class Druk.WordParagraph
+sealed record Druk.WordParagraph
   WordCell? Cell { get; init; }
   WordPlace Place { get; init; }
   bool HasMore { get; init; }
@@ -1166,6 +1219,7 @@ sealed class Druk.WordParagraph
   string? Hidden { get; init; }
   string? Label { get; init; }
   string? Lock { get; init; }
+  void Deconstruct(out int Number, out string Text)
 
 enum Druk.WordPlace
   Body = 0
@@ -1175,11 +1229,12 @@ enum Druk.WordPlace
   Footer = 4
   TextBox = 5
 
-sealed class Druk.WordProblem
+sealed record Druk.WordProblem
   WordProblemKind Kind { get; init; }
   int Edit { get; init; }
   new(WordProblemKind Kind, int Edit, string Message)
   string Message { get; init; }
+  void Deconstruct(out WordProblemKind Kind, out int Edit, out string Message)
 
 enum Druk.WordProblemKind
   NoParagraph = 0
@@ -1191,33 +1246,38 @@ enum Druk.WordProblemKind
   Table = 6
   Locked = 7
   Protected = 8
-  Same = 9
-  Field = 10
-  Thing = 11
-  Empty = 12
-  Joined = 13
+  Damaged = 9
+  Same = 10
+  Field = 11
+  Thing = 12
+  Note = 13
+  Formula = 14
+  Empty = 15
+  Joined = 16
 
 enum Druk.WordRejection
   Damaged = 0
   LockedOrOld = 1
   TooLarge = 2
 
-sealed class Druk.WordReviseOptions
+sealed record Druk.WordReviseOptions
   DateTimeOffset? Time { get; init; }
   new()
   required string Author { get; init; }
   string? Initials { get; init; }
 
-abstract class Druk.WordReviseResult
+abstract record Druk.WordReviseResult
 
-sealed class Druk.WordReviseResult.Done : WordReviseResult, IEquatable<WordReviseResult>
+sealed record Druk.WordReviseResult.Done : WordReviseResult, IEquatable<WordReviseResult>
   IReadOnlyList<WordProblem> Notices { get; init; }
   byte[] Bytes { get; init; }
   new(byte[] Bytes, IReadOnlyList<WordProblem> Notices)
+  void Deconstruct(out byte[] Bytes, out IReadOnlyList<WordProblem> Notices)
 
-sealed class Druk.WordReviseResult.Rejected : WordReviseResult, IEquatable<WordReviseResult>
+sealed record Druk.WordReviseResult.Rejected : WordReviseResult, IEquatable<WordReviseResult>
   IReadOnlyList<WordProblem> Problems { get; init; }
   new(IReadOnlyList<WordProblem> Problems)
+  void Deconstruct(out IReadOnlyList<WordProblem> Problems)
 
 # Druk.Fonts.Emoji
 
@@ -1252,10 +1312,9 @@ static class Druk.Hyphenations
 
 static class Druk.ImageExport
   static ImageResult ToImages(this Document document, ImageOptions? options = default, CancellationToken ct = default)
-  static ImageResult ToThumbnail(this Document document, ImageOptions options, CancellationToken ct = default)
-  static ImageResult ToThumbnail(this Document document, int width = 300, CancellationToken ct = default)
+  static ImageResult ToThumbnail(this Document document, int width = 300, ImageOptions? options = default, CancellationToken ct = default)
 
-sealed class Druk.ImageOptions
+sealed record Druk.ImageOptions
   Colour? Paper { get; init; }
   Range Pages { get; init; }
   Rune? Replacement { get; init; }
@@ -1267,20 +1326,22 @@ sealed class Druk.ImageOptions
   long MaxPixels { get; init; }
   new()
 
-abstract class Druk.ImageResult
+abstract record Druk.ImageResult
 
-sealed class Druk.ImageResult.Done : ImageResult, IEquatable<ImageResult>
+sealed record Druk.ImageResult.Done : ImageResult, IEquatable<ImageResult>
   IReadOnlyList<PageImage> Pages { get; init; }
   IReadOnlyList<Rune> Replaced { get; init; }
-  int? Count { get; init; }
-  new(IReadOnlyList<PageImage> Pages, int? Count, IReadOnlyList<Rune> Replaced)
+  int? TotalPages { get; init; }
+  new(IReadOnlyList<PageImage> Pages)
+  void Deconstruct(out IReadOnlyList<PageImage> Pages)
 
-sealed class Druk.ImageResult.Rejected : ImageResult, IEquatable<ImageResult>
+sealed record Druk.ImageResult.Rejected : ImageResult, IEquatable<ImageResult>
+  DocumentRejection Reason { get; init; }
   IReadOnlyList<ImageResult.Rejected> Others { get; init; }
-  PdfRejection Reason { get; init; }
-  new(PdfRejection Reason, string Message)
+  new(DocumentRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out DocumentRejection Reason, out string Message)
 
 sealed class Druk.PageImage
   ReadOnlyMemory<byte> Pixels { get; }
@@ -1291,22 +1352,25 @@ sealed class Druk.PageImage
 
 # Druk.Invoices
 
-sealed class Druk.EarlierInvoice
+sealed record Druk.EarlierInvoice
   DateOnly? Issued { get; init; }
   new(string Number, DateOnly? Issued = default)
   string Number { get; init; }
+  void Deconstruct(out string Number, out DateOnly? Issued)
 
-sealed class Druk.EarlyPayment
+sealed record Druk.EarlyPayment
   decimal Percent { get; init; }
   int Days { get; init; }
   new(int Days, decimal Percent)
+  void Deconstruct(out int Days, out decimal Percent)
 
-sealed class Druk.ElectronicAddress
+sealed record Druk.ElectronicAddress
   new(string Value, string Scheme = "EM")
   string Scheme { get; init; }
   string Value { get; init; }
+  void Deconstruct(out string Value, out string Scheme)
 
-sealed class Druk.Invoice
+sealed record Druk.Invoice
   DateOnly? Delivered { get; init; }
   DateOnly? Due { get; init; }
   IReadOnlyList<EarlierInvoice> Earlier { get; init; }
@@ -1325,14 +1389,15 @@ sealed class Druk.Invoice
   required IReadOnlyList<InvoiceLine> Lines { get; init; }
   required InvoiceParty Buyer { get; init; }
   required InvoiceParty Seller { get; init; }
+  required string Currency { get; init; }
   required string Number { get; init; }
-  string Currency { get; init; }
   string? BuyerReference { get; init; }
   string? ContractNumber { get; init; }
   string? OrderNumber { get; init; }
   string? Terms { get; init; }
+  virtual string ToString()
 
-sealed class Druk.InvoiceAddress
+sealed record Druk.InvoiceAddress
   new(string Street, string PostCode, string City, string Country)
   string City { get; init; }
   string Country { get; init; }
@@ -1340,8 +1405,9 @@ sealed class Druk.InvoiceAddress
   string Street { get; init; }
   string? Region { get; init; }
   string? SecondLine { get; init; }
+  void Deconstruct(out string Street, out string PostCode, out string City, out string Country)
 
-sealed class Druk.InvoiceAdjustment
+sealed record Druk.InvoiceAdjustment
   Vat? Vat { get; init; }
   decimal Amount { get; }
   decimal? Base { get; }
@@ -1350,18 +1416,19 @@ sealed class Druk.InvoiceAdjustment
   static InvoiceAdjustment OfPercent(string reason, decimal percent, decimal of)
   string Reason { get; }
 
-sealed class Druk.InvoiceContact
+sealed record Druk.InvoiceContact
   new(string? Name, string? Phone, string? Email)
   string? Email { get; init; }
   string? Name { get; init; }
   string? Phone { get; init; }
+  void Deconstruct(out string? Name, out string? Phone, out string? Email)
 
 enum Druk.InvoiceKind
   Invoice = 0
   Correction = 1
   CreditNote = 2
 
-sealed class Druk.InvoiceLabels
+sealed record Druk.InvoiceLabels
   Func<DateOnly, string> Date { get; init; }
   IReadOnlyDictionary<string, string> Units { get; init; }
   bool CurrencyFirst { get; init; }
@@ -1424,7 +1491,7 @@ sealed class Druk.InvoiceLabels
   string VatNumber { get; init; }
   string WithinEUNote { get; init; }
 
-sealed class Druk.InvoiceLine
+sealed record Druk.InvoiceLine
   IReadOnlyList<InvoiceAdjustment> Discounts { get; init; }
   IReadOnlyList<InvoiceAdjustment> Surcharges { get; init; }
   InvoicePeriod? Period { get; init; }
@@ -1440,8 +1507,9 @@ sealed class Druk.InvoiceLine
   string? Gtin { get; init; }
   string? ItemNumber { get; init; }
   string? Note { get; init; }
+  void Deconstruct(out string Name, out decimal Quantity, out decimal Price, out Vat Vat)
 
-sealed class Druk.InvoiceLook
+sealed record Druk.InvoiceLook
   Block? Logo { get; init; }
   Colour Accent { get; init; }
   InvoiceLabels Labels { get; init; }
@@ -1449,7 +1517,7 @@ sealed class Druk.InvoiceLook
   double LogoWidth { get; init; }
   new()
 
-sealed class Druk.InvoiceParty
+sealed record Druk.InvoiceParty
   ElectronicAddress? ElectronicAddress { get; init; }
   InvoiceAddress Address { get; init; }
   InvoiceContact? Contact { get; init; }
@@ -1460,49 +1528,56 @@ sealed class Druk.InvoiceParty
   string? RegistrationNumber { get; init; }
   string? TaxNumber { get; init; }
   string? VatNumber { get; init; }
+  void Deconstruct(out string Name, out InvoiceAddress Address)
 
-abstract class Druk.InvoicePayment
+abstract record Druk.InvoicePayment
 
-sealed class Druk.InvoicePayment.Card : InvoicePayment, IEquatable<InvoicePayment>
+sealed record Druk.InvoicePayment.Card : InvoicePayment, IEquatable<InvoicePayment>
   new(string LastDigits)
   string LastDigits { get; init; }
+  void Deconstruct(out string LastDigits)
 
-sealed class Druk.InvoicePayment.Cash : InvoicePayment, IEquatable<InvoicePayment>
+sealed record Druk.InvoicePayment.Cash : InvoicePayment, IEquatable<InvoicePayment>
   new()
 
-sealed class Druk.InvoicePayment.DirectDebit : InvoicePayment, IEquatable<InvoicePayment>
+sealed record Druk.InvoicePayment.DirectDebit : InvoicePayment, IEquatable<InvoicePayment>
   new(string Mandate, string CreditorId, string Iban)
   string CreditorId { get; init; }
   string Iban { get; init; }
   string Mandate { get; init; }
+  void Deconstruct(out string Mandate, out string CreditorId, out string Iban)
 
-sealed class Druk.InvoicePayment.Transfer : InvoicePayment, IEquatable<InvoicePayment>
+sealed record Druk.InvoicePayment.Transfer : InvoicePayment, IEquatable<InvoicePayment>
   new(string Iban)
   string Iban { get; init; }
   string? Bic { get; init; }
   string? Holder { get; init; }
   string? Reference { get; init; }
+  void Deconstruct(out string Iban)
 
-struct Druk.InvoicePeriod
+readonly record struct Druk.InvoicePeriod
   DateOnly From { get; init; }
   DateOnly To { get; init; }
   new(DateOnly From, DateOnly To)
+  void Deconstruct(out DateOnly From, out DateOnly To)
 
-sealed class Druk.InvoicePlace
+sealed record Druk.InvoicePlace
   InvoiceAddress Address { get; init; }
   new(InvoiceAddress Address, string? Name = default)
   string? Name { get; init; }
+  void Deconstruct(out InvoiceAddress Address, out string? Name)
 
-sealed class Druk.InvoiceProblem
+sealed record Druk.InvoiceProblem
   new(string Where, string Message, string? Rule = default)
   string Message { get; init; }
   string Where { get; init; }
   string? Rule { get; init; }
   virtual string ToString()
+  void Deconstruct(out string Where, out string Message, out string? Rule)
 
-abstract class Druk.InvoiceResult
+abstract record Druk.InvoiceResult
 
-sealed class Druk.InvoiceResult.Done : InvoiceResult, IEquatable<InvoiceResult>
+sealed record Druk.InvoiceResult.Done : InvoiceResult, IEquatable<InvoiceResult>
   Attachment Attachment { get; }
   Document ToDocument(FontFamily font, InvoiceLook? look = default)
   FacturXProfile Profile { get; }
@@ -1512,10 +1587,10 @@ sealed class Druk.InvoiceResult.Done : InvoiceResult, IEquatable<InvoiceResult>
   byte[] Xml { get; }
   string? PaymentCode { get; }
 
-sealed class Druk.InvoiceResult.Rejected : InvoiceResult, IEquatable<InvoiceResult>
+sealed record Druk.InvoiceResult.Rejected : InvoiceResult, IEquatable<InvoiceResult>
   IReadOnlyList<InvoiceProblem> Problems { get; }
 
-sealed class Druk.InvoiceTotals
+sealed record Druk.InvoiceTotals
   IReadOnlyList<VatTotal> Vat { get; }
   IReadOnlyList<decimal> LineNets { get; }
   decimal Discounts { get; }
@@ -1552,54 +1627,59 @@ static class Druk.TransferCode
   static string? InEuros(string name, string iban, decimal amount, string reference, string? bic = default)
   static string? InZlotys(string name, string iban, decimal amount, string title, string? taxNumber = default)
 
-abstract class Druk.Vat
+abstract record Druk.Vat
   decimal Rate { get; }
 
-sealed class Druk.Vat.Exempt : Vat, IEquatable<Vat>
+sealed record Druk.Vat.Exempt : Vat, IEquatable<Vat>
   new(string Reason, string? Code = default)
   string Reason { get; init; }
   string? Code { get; init; }
+  void Deconstruct(out string Reason, out string? Code)
 
-sealed class Druk.Vat.Export : Vat, IEquatable<Vat>
+sealed record Druk.Vat.Export : Vat, IEquatable<Vat>
   new()
 
-sealed class Druk.Vat.OutOfScope : Vat, IEquatable<Vat>
+sealed record Druk.Vat.OutOfScope : Vat, IEquatable<Vat>
   new(string? Reason = default)
   string? Reason { get; init; }
+  void Deconstruct(out string? Reason)
 
-sealed class Druk.Vat.ReverseCharge : Vat, IEquatable<Vat>
+sealed record Druk.Vat.ReverseCharge : Vat, IEquatable<Vat>
   new()
 
-sealed class Druk.Vat.Standard : Vat, IEquatable<Vat>
+sealed record Druk.Vat.Standard : Vat, IEquatable<Vat>
   decimal Percent { get; init; }
   new(decimal Percent)
+  void Deconstruct(out decimal Percent)
 
-sealed class Druk.Vat.WithinEU : Vat, IEquatable<Vat>
+sealed record Druk.Vat.WithinEU : Vat, IEquatable<Vat>
   new()
 
-sealed class Druk.Vat.Zero : Vat, IEquatable<Vat>
+sealed record Druk.Vat.Zero : Vat, IEquatable<Vat>
   new()
 
-sealed class Druk.VatTotal
+sealed record Druk.VatTotal
   Vat Vat { get; init; }
   decimal Net { get; init; }
   decimal Tax { get; init; }
   new(Vat Vat, decimal Net, decimal Tax)
+  void Deconstruct(out Vat Vat, out decimal Net, out decimal Tax)
 
 # Druk.Ksef
 
-sealed class Druk.KsefAccount
+sealed record Druk.KsefAccount
   bool IsFactor { get; init; }
   new(string Number, string? Bank, string? Swift, bool IsFactor)
   string Number { get; init; }
   string? Bank { get; init; }
   string? Swift { get; init; }
+  void Deconstruct(out string Number, out string? Bank, out string? Swift, out bool IsFactor)
 
 static class Druk.KsefFile
-  const int MaxBytes = 10000000
   static KsefResult Read(ReadOnlySpan<byte> xml)
+  static int MaxBytes { get; }
 
-sealed class Druk.KsefInvoice
+sealed record Druk.KsefInvoice
   DateOnly Issued { get; }
   DateOnly? Delivered { get; }
   DateOnly? PeriodFrom { get; }
@@ -1614,7 +1694,7 @@ sealed class Druk.KsefInvoice
   KsefInvoiceKind Kind { get; }
   KsefParty Buyer { get; }
   KsefParty Seller { get; }
-  bool Paid { get; }
+  bool IsPaid { get; }
   bool SplitPayment { get; }
   decimal Net { get; }
   decimal Tax { get; }
@@ -1638,7 +1718,7 @@ enum Druk.KsefLanguage
   English = 1
   PolishAndEnglish = 2
 
-sealed class Druk.KsefLine
+sealed record Druk.KsefLine
   bool Before { get; }
   decimal? Discount { get; }
   decimal? Gross { get; }
@@ -1654,7 +1734,7 @@ sealed class Druk.KsefLine
   string? Rate { get; }
   string? Unit { get; }
 
-sealed class Druk.KsefLook
+sealed record Druk.KsefLook
   Block? Logo { get; init; }
   Colour Accent { get; init; }
   DateOnly? Accepted { get; init; }
@@ -1667,7 +1747,7 @@ sealed class Druk.KsefLook
   string? CertificateLink { get; init; }
   string? KsefNumber { get; init; }
 
-sealed class Druk.KsefParty
+sealed record Druk.KsefParty
   KsefRole Role { get; }
   string? Address { get; }
   string? Country { get; }
@@ -1678,11 +1758,11 @@ sealed class Druk.KsefParty
   string? OtherRole { get; }
   string? Phone { get; }
 
-sealed class Druk.KsefReceipt
+sealed record Druk.KsefReceipt
   IReadOnlyList<KsefReceived> Invoices { get; }
   string Session { get; }
 
-sealed class Druk.KsefReceived
+sealed record Druk.KsefReceived
   DateOnly Issued { get; init; }
   DateTimeOffset Accepted { get; init; }
   DateTimeOffset Sent { get; init; }
@@ -1691,12 +1771,14 @@ sealed class Druk.KsefReceived
   string KsefNumber { get; init; }
   string Number { get; init; }
   string SellerNip { get; init; }
+  void Deconstruct(out string KsefNumber, out string Number, out string SellerNip, out DateOnly Issued, out DateTimeOffset Sent, out DateTimeOffset Accepted, out string Hash)
 
-sealed class Druk.KsefReference
+sealed record Druk.KsefReference
   DateOnly Issued { get; init; }
   new(string Number, DateOnly Issued, string? KsefNumber)
   string Number { get; init; }
   string? KsefNumber { get; init; }
+  void Deconstruct(out string Number, out DateOnly Issued, out string? KsefNumber)
 
 enum Druk.KsefRejection
   NotXml = 0
@@ -1706,9 +1788,9 @@ enum Druk.KsefRejection
   Missing = 4
   WrongValue = 5
 
-abstract class Druk.KsefResult
+abstract record Druk.KsefResult
 
-sealed class Druk.KsefResult.Done : KsefResult, IEquatable<KsefResult>
+sealed record Druk.KsefResult.Done : KsefResult, IEquatable<KsefResult>
   Document ToDocument(FontFamily font, KsefLook? look = default)
   IReadOnlyList<Block> ToBlocks(KsefLook? look = default)
   IReadOnlyList<KsefUnshown> Unshown { get; }
@@ -1720,11 +1802,12 @@ sealed class Druk.KsefResult.Done : KsefResult, IEquatable<KsefResult>
   string Schema { get; }
   string? InvoiceLink(KsefSystem environment = Production)
 
-sealed class Druk.KsefResult.Rejected : KsefResult, IEquatable<KsefResult>
+sealed record Druk.KsefResult.Rejected : KsefResult, IEquatable<KsefResult>
   KsefRejection Reason { get; init; }
   new(KsefRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out KsefRejection Reason, out string Message)
 
 enum Druk.KsefRole
   Seller = 0
@@ -1750,18 +1833,20 @@ enum Druk.KsefSystem
   Demo = 1
   Test = 2
 
-sealed class Druk.KsefUnshown
+sealed record Druk.KsefUnshown
   new(string Where, string Value)
   string Value { get; init; }
   string Where { get; init; }
   virtual string ToString()
+  void Deconstruct(out string Where, out string Value)
 
-sealed class Druk.KsefVat
+sealed record Druk.KsefVat
   KsefVatKind Kind { get; init; }
   decimal Net { get; init; }
   decimal? Tax { get; init; }
   decimal? TaxInZloty { get; init; }
   new(KsefVatKind Kind, decimal Net, decimal? Tax, decimal? TaxInZloty)
+  void Deconstruct(out KsefVatKind Kind, out decimal Net, out decimal? Tax, out decimal? TaxInZloty)
 
 enum Druk.KsefVatKind
   Standard = 0
@@ -1789,8 +1874,8 @@ static class Druk.Markdown
   static IReadOnlyList<Inline> ReadInline(string text, MarkdownLook? look = default)
   static IReadOnlyList<Inline> ReadInline(string text, MarkdownLook? look, out IReadOnlyList<string> losses)
 
-sealed class Druk.MarkdownLook
-  (string, string) Tasks { get; init; }
+sealed record Druk.MarkdownLook
+  (string Open, string Done) Tasks { get; init; }
   Colour? CodeBackground { get; init; }
   FormulaReader? Formulas { get; init; }
   Func<Table, Table>? Table { get; init; }
@@ -1820,7 +1905,7 @@ sealed class Druk.Formula
   static bool TryRead(string source, FormulaOptions? options, out Formula? formula, out string? problem)
   string Source { get; }
 
-sealed class Druk.FormulaOptions
+sealed record Druk.FormulaOptions
   Colour Colour { get; init; }
   Font? Font { get; init; }
   FontFamily? Words { get; init; }
@@ -1831,7 +1916,7 @@ sealed class Druk.FormulaOptions
 
 # Druk.Pages
 
-sealed class Druk.Pages.Bundle
+sealed record Druk.Pages.Bundle
   BundleResult ToPdf(CancellationToken ct = default)
   BundleWords Words { get; init; }
   Func<BundleContents, Document?>? Contents { get; init; }
@@ -1846,14 +1931,14 @@ sealed class Druk.Pages.Bundle
   string? Language { get; init; }
   string? Title { get; init; }
 
-sealed class Druk.Pages.BundleContents
+sealed record Druk.Pages.BundleContents
   Document ToDocument()
   IReadOnlyList<BundleEntry> Entries { get; }
   int Pages { get; }
   int Part { get; }
   int Parts { get; }
 
-sealed class Druk.Pages.BundleEntry
+sealed record Druk.Pages.BundleEntry
   bool Repaired { get; init; }
   bool Restricted { get; init; }
   new()
@@ -1865,7 +1950,7 @@ sealed class Druk.Pages.BundleEntry
   required string Name { get; init; }
   string? Address { get; init; }
 
-sealed class Druk.Pages.BundlePage
+sealed record Druk.Pages.BundlePage
   new()
   required PageSize Size { get; init; }
   required int Count { get; init; }
@@ -1875,13 +1960,14 @@ sealed class Druk.Pages.BundlePage
   required int NumberInBundle { get; init; }
   required string Name { get; init; }
 
-sealed class Druk.Pages.BundlePart
+sealed record Druk.Pages.BundlePart
   bool TooLarge { get; init; }
   byte[] Bytes { get; init; }
   int FirstPage { get; init; }
   int LastPage { get; init; }
   int Pages { get; init; }
   new(byte[] Bytes, int Pages, int FirstPage, int LastPage)
+  void Deconstruct(out byte[] Bytes, out int Pages, out int FirstPage, out int LastPage)
 
 enum Druk.Pages.BundleRejection
   Unopened = 0
@@ -1892,22 +1978,24 @@ enum Druk.Pages.BundleRejection
   TooMuchWork = 5
   TooLarge = 6
 
-abstract class Druk.Pages.BundleResult
+abstract record Druk.Pages.BundleResult
 
-sealed class Druk.Pages.BundleResult.Done : BundleResult, IEquatable<BundleResult>
+sealed record Druk.Pages.BundleResult.Done : BundleResult, IEquatable<BundleResult>
   IReadOnlyDictionary<int, IReadOnlyList<PagesLoss>> Lost { get; init; }
   IReadOnlyList<BundleEntry> Entries { get; init; }
   IReadOnlyList<BundlePart> Parts { get; init; }
   new(IReadOnlyList<BundlePart> Parts, IReadOnlyList<BundleEntry> Entries, IReadOnlyDictionary<int, IReadOnlyList<PagesLoss>> Lost)
+  void Deconstruct(out IReadOnlyList<BundlePart> Parts, out IReadOnlyList<BundleEntry> Entries, out IReadOnlyDictionary<int, IReadOnlyList<PagesLoss>> Lost)
 
-sealed class Druk.Pages.BundleResult.Rejected : BundleResult, IEquatable<BundleResult>
+sealed record Druk.Pages.BundleResult.Rejected : BundleResult, IEquatable<BundleResult>
   BundleRejection Reason { get; init; }
   IReadOnlyList<UnopenedEnclosure> Unopened { get; init; }
   PdfResult.Rejected? Document { get; init; }
   new(BundleRejection Reason, string Message)
   string Message { get; init; }
+  void Deconstruct(out BundleRejection Reason, out string Message)
 
-sealed class Druk.Pages.BundleWords
+sealed record Druk.Pages.BundleWords
   Func<BundlePage, string> Stamp { get; init; }
   Func<int, int, string> PartOf { get; init; }
   new()
@@ -1918,7 +2006,7 @@ sealed class Druk.Pages.BundleWords
   string Pages { get; init; }
   string Part { get; init; }
 
-sealed class Druk.Pages.Enclosure
+sealed record Druk.Pages.Enclosure
   new(string name, PdfPages pages)
   new(string name, ReadOnlyMemory<byte> file)
   string Name { get; }
@@ -1926,28 +2014,32 @@ sealed class Druk.Pages.Enclosure
   string? Password { get; init; }
   virtual string ToString()
 
-sealed class Druk.Pages.OpenOptions
+sealed record Druk.Pages.OpenOptions
   new()
   string? Password { get; init; }
+  virtual string ToString()
 
-abstract class Druk.Pages.OpenResult
+abstract record Druk.Pages.OpenResult
 
-sealed class Druk.Pages.OpenResult.Opened : OpenResult, IEquatable<OpenResult>
+sealed record Druk.Pages.OpenResult.Opened : OpenResult, IEquatable<OpenResult>
   PdfPages Pages { get; init; }
   bool Encrypted { get; init; }
   bool Repaired { get; init; }
   bool Restricted { get; init; }
   new(PdfPages Pages)
+  void Deconstruct(out PdfPages Pages)
 
-sealed class Druk.Pages.OpenResult.Rejected : OpenResult, IEquatable<OpenResult>
+sealed record Druk.Pages.OpenResult.Rejected : OpenResult, IEquatable<OpenResult>
   PagesRejection Reason { get; init; }
   new(PagesRejection Reason, string Message)
   string Message { get; init; }
+  void Deconstruct(out PagesRejection Reason, out string Message)
 
-struct Druk.Pages.PageSize
+readonly record struct Druk.Pages.PageSize
   double Height { get; init; }
   double Width { get; init; }
   new(double Width, double Height)
+  void Deconstruct(out double Width, out double Height)
 
 enum Druk.Pages.PagesLoss
   Signatures = 0
@@ -1962,7 +2054,7 @@ enum Druk.Pages.PagesLoss
   Bookmarks = 9
   PageNumbers = 10
 
-sealed class Druk.Pages.PagesOptions
+sealed record Druk.Pages.PagesOptions
   new()
   string? Title { get; init; }
 
@@ -1975,18 +2067,20 @@ enum Druk.Pages.PagesRejection
   TooLarge = 5
   NoPages = 6
 
-abstract class Druk.Pages.PagesResult
+abstract record Druk.Pages.PagesResult
 
-sealed class Druk.Pages.PagesResult.Done : PagesResult, IEquatable<PagesResult>
+sealed record Druk.Pages.PagesResult.Done : PagesResult, IEquatable<PagesResult>
   IReadOnlyList<PagesLoss> Lost { get; init; }
   byte[] Bytes { get; init; }
   int Pages { get; init; }
   new(byte[] Bytes, int Pages, IReadOnlyList<PagesLoss> Lost)
+  void Deconstruct(out byte[] Bytes, out int Pages, out IReadOnlyList<PagesLoss> Lost)
 
-sealed class Druk.Pages.PagesResult.Rejected : PagesResult, IEquatable<PagesResult>
+sealed record Druk.Pages.PagesResult.Rejected : PagesResult, IEquatable<PagesResult>
   PagesRejection Reason { get; init; }
   new(PagesRejection Reason, string Message)
   string Message { get; init; }
+  void Deconstruct(out PagesRejection Reason, out string Message)
 
 sealed class Druk.Pages.PdfPage
   PageSize Size { get; }
@@ -2006,19 +2100,20 @@ sealed class Druk.Pages.PdfPages : IEnumerable, IEnumerable<PdfPage>, IReadOnlyC
   static PdfPages Of(params ReadOnlySpan<PdfPage> pages)
   static PdfPages op_Implicit(PdfPage page)
 
-sealed class Druk.Pages.UnopenedEnclosure
+sealed record Druk.Pages.UnopenedEnclosure
   Enclosure Enclosure { get; init; }
   PagesRejection Reason { get; init; }
   int Number { get; init; }
   new(int Number, Enclosure Enclosure, PagesRejection Reason, string Message)
   string Message { get; init; }
+  void Deconstruct(out int Number, out Enclosure Enclosure, out PagesRejection Reason, out string Message)
 
 # Druk.Preview
 
 static class Druk.Preview
-  static Task Show(Func<Document> make, PreviewOptions? options = default, CancellationToken ct = default)
+  static Task ShowAsync(Func<Document> make, PreviewOptions? options = default, CancellationToken ct = default)
 
-sealed class Druk.PreviewOptions
+sealed record Druk.PreviewOptions
   Action<Uri>? Started { get; init; }
   PdfOptions Pdf { get; init; }
   bool OpenBrowser { get; init; }
@@ -2028,7 +2123,7 @@ sealed class Druk.PreviewOptions
 static class Druk.SvgExport
   static SvgResult ToSvg(this Document document, SvgOptions? options = default, CancellationToken ct = default)
 
-sealed class Druk.SvgOptions
+sealed record Druk.SvgOptions
   Colour? Paper { get; init; }
   Range Pages { get; init; }
   Rune? Replacement { get; init; }
@@ -2046,20 +2141,22 @@ sealed class Druk.SvgPage
   int Number { get; }
   virtual string ToString()
 
-abstract class Druk.SvgResult
+abstract record Druk.SvgResult
 
-sealed class Druk.SvgResult.Done : SvgResult, IEquatable<SvgResult>
+sealed record Druk.SvgResult.Done : SvgResult, IEquatable<SvgResult>
   IReadOnlyList<Rune> Replaced { get; init; }
   IReadOnlyList<SvgPage> Pages { get; init; }
-  int Count { get; init; }
-  new(IReadOnlyList<SvgPage> Pages, int Count, IReadOnlyList<Rune> Replaced)
+  int TotalPages { get; init; }
+  new(IReadOnlyList<SvgPage> Pages)
+  void Deconstruct(out IReadOnlyList<SvgPage> Pages)
 
-sealed class Druk.SvgResult.Rejected : SvgResult, IEquatable<SvgResult>
+sealed record Druk.SvgResult.Rejected : SvgResult, IEquatable<SvgResult>
+  DocumentRejection Reason { get; init; }
   IReadOnlyList<SvgResult.Rejected> Others { get; init; }
-  PdfRejection Reason { get; init; }
-  new(PdfRejection Reason, string Message)
+  new(DocumentRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out DocumentRejection Reason, out string Message)
 
 # Druk.Signing
 
@@ -2069,8 +2166,8 @@ enum Druk.Certification
   SignaturesAndNotes = 3
 
 static class Druk.PdfSigner
-  static SigningResult Sign(byte[] pdf, Signer signer, SignatureOptions? options = default)
-  static ValueTask<SigningResult> SignAsync(byte[] pdf, Signer signer, SignatureOptions? options = default, CancellationToken ct = default)
+  static SigningResult Sign(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default)
+  static ValueTask<SigningResult> SignAsync(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default, CancellationToken ct = default)
 
 enum Druk.SignatureAlgorithm
   RsaSha256 = 0
@@ -2083,7 +2180,7 @@ enum Druk.SignatureAlgorithm
   EcdsaSha384 = 7
   EcdsaSha512 = 8
 
-sealed class Druk.SignatureOptions
+sealed record Druk.SignatureOptions
   Area? Area { get; init; }
   Certification? Certify { get; init; }
   DateTimeOffset? Time { get; init; }
@@ -2117,26 +2214,28 @@ enum Druk.SigningRejection
   WrongTimeStamp = 7
   TooLarge = 8
 
-abstract class Druk.SigningResult
+abstract record Druk.SigningResult
 
-sealed class Druk.SigningResult.Done : SigningResult, IEquatable<SigningResult>
+sealed record Druk.SigningResult.Done : SigningResult, IEquatable<SigningResult>
   byte[] Bytes { get; init; }
   new(byte[] Bytes)
+  void Deconstruct(out byte[] Bytes)
 
-sealed class Druk.SigningResult.Rejected : SigningResult, IEquatable<SigningResult>
+sealed record Druk.SigningResult.Rejected : SigningResult, IEquatable<SigningResult>
   SigningRejection Reason { get; init; }
   new(SigningRejection Reason, string Message)
   string Message { get; init; }
+  void Deconstruct(out SigningRejection Reason, out string Message)
 
 # Druk.Xsd
 
-sealed class Druk.XsdField
+sealed record Druk.XsdField
   bool Hidden { get; init; }
   int Order { get; init; }
   new()
   string? Label { get; init; }
 
-sealed class Druk.XsdFile
+sealed record Druk.XsdFile
   byte[] Content { get; }
   int Length { get; }
   string Where { get; }
@@ -2147,7 +2246,7 @@ enum Druk.XsdLanguage
   Polish = 0
   English = 1
 
-sealed class Druk.XsdLook
+sealed record Druk.XsdLook
   Block? Logo { get; init; }
   Colour Accent { get; init; }
   IReadOnlyDictionary<string, XsdField> Fields { get; init; }
@@ -2167,9 +2266,9 @@ enum Druk.XsdRejection
   TooLarge = 2
   UnknownKind = 3
 
-abstract class Druk.XsdResult
+abstract record Druk.XsdResult
 
-sealed class Druk.XsdResult.Done : XsdResult, IEquatable<XsdResult>
+sealed record Druk.XsdResult.Done : XsdResult, IEquatable<XsdResult>
   Document ToDocument(FontFamily font, XsdLook? look = default)
   IReadOnlyList<Block> ToBlocks(XsdLook? look = default)
   IReadOnlyList<XsdFile> Files { get; }
@@ -2181,39 +2280,44 @@ sealed class Druk.XsdResult.Done : XsdResult, IEquatable<XsdResult>
   string Namespace { get; }
   string Title { get; }
 
-sealed class Druk.XsdResult.Rejected : XsdResult, IEquatable<XsdResult>
+sealed record Druk.XsdResult.Rejected : XsdResult, IEquatable<XsdResult>
   XsdRejection Reason { get; init; }
   new(XsdRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out XsdRejection Reason, out string Message)
 
 sealed class Druk.XsdSchemas
   IReadOnlyList<string> Missing { get; }
   XsdResult Open(ReadOnlySpan<byte> xml)
-  const int MaxBytes = 100000000
-  const int MaxSchemaBytes = 64000000
   static XsdSchemasResult Read(params IReadOnlyList<byte[]> files)
+  static int MaxBytes { get; }
+  static int MaxSchemaBytes { get; }
 
-abstract class Druk.XsdSchemasResult
+abstract record Druk.XsdSchemasResult
 
-sealed class Druk.XsdSchemasResult.Done : XsdSchemasResult, IEquatable<XsdSchemasResult>
+sealed record Druk.XsdSchemasResult.Done : XsdSchemasResult, IEquatable<XsdSchemasResult>
   XsdSchemas Schemas { get; init; }
   new(XsdSchemas Schemas)
+  void Deconstruct(out XsdSchemas Schemas)
 
-sealed class Druk.XsdSchemasResult.Rejected : XsdSchemasResult, IEquatable<XsdSchemasResult>
+sealed record Druk.XsdSchemasResult.Rejected : XsdSchemasResult, IEquatable<XsdSchemasResult>
   XsdRejection Reason { get; init; }
   int File { get; init; }
   new(XsdRejection Reason, string Message)
   string Message { get; init; }
   string? Where { get; init; }
+  void Deconstruct(out XsdRejection Reason, out string Message)
 
-sealed class Druk.XsdSignature
+sealed record Druk.XsdSignature
   DateTimeOffset? Time { get; init; }
   new(string? Signer, DateTimeOffset? Time)
   string? Signer { get; init; }
+  void Deconstruct(out string? Signer, out DateTimeOffset? Time)
 
-sealed class Druk.XsdUnshown
+sealed record Druk.XsdUnshown
   new(string Where, string Value)
   string Value { get; init; }
   string Where { get; init; }
   virtual string ToString()
+  void Deconstruct(out string Where, out string Value)

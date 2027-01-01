@@ -125,7 +125,7 @@ internal sealed record Bitmap(int Width, int Height, uint[] Pixels, double Acros
             var jpeg = new JpegRows(data.Bytes, shrink, effort);
             (rows, shrink) = (jpeg, jpeg.Shrink);
         }
-        else if (width > Widest) throw new RefusedException(PdfRejection.TooLarge, $"A picture is {width} pixels wide, and only those of up to {Widest} can be drawn.");
+        else if (width > Widest) throw new RefusedException(DocumentRejection.TooLarge, $"A picture is {width} pixels wide, and only those of up to {Widest} can be drawn.");
         else rows = new PackedRows(data, width, height, effort);
 
         var profile = ColourProfile.Read(data.Profile, data.Palette is null ? data.Channels : 3);

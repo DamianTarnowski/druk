@@ -18,36 +18,36 @@ public class RefusalTests
                 new List("a") { Indent = wrong }, new Rule(new(wrong, Colour.Black)), new Spacer(wrong), new QrCode("a") { Size = wrong }, new Table(wrong) { Rows = [new("a")] }, new Table(Width.Share(wrong)) { Rows = [new("a")] },
                 new Table(100) { Rows = [new("a")], Padding = wrong }, new Table(100) { Rows = [new("a")], RowLine = new(wrong, Colour.Black) },
             ];
-            foreach (var block in blocks) Assert.True(Document(block).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge }, $"{wrong}: {block}");
+            foreach (var block in blocks) Assert.True(Document(block).ToPdf() is PdfResult.Rejected { Reason: DocumentRejection.WrongNumber or DocumentRejection.TooLarge }, $"{wrong}: {block}");
             foreach (var page in new PageSetup[] { new() { Width = wrong }, new() { Height = wrong }, new() { Margins = wrong }, new() { Gap = wrong }, new() { Watermark = new("a") { Angle = wrong == -1 ? 1000 : wrong } } })
-                Assert.True((Document("a") with { Page = page }).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge }, $"{wrong}: {page}");
+                Assert.True((Document("a") with { Page = page }).ToPdf() is PdfResult.Rejected { Reason: DocumentRejection.WrongNumber or DocumentRejection.TooLarge }, $"{wrong}: {page}");
         }
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph("a") { Style = new() { Colour = new(0, 0, 0, 2) } }).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph("a") { Style = new() { Colour = new(0, 0, 0, double.NaN) } }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph("a") { Style = new() { Colour = new(0, 0, 0, 2) } }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph("a") { Style = new() { Colour = new(0, 0, 0, double.NaN) } }).Refuse());
     }
 
     [Fact]
     public void Things_that_cannot_fit_are_refused()
     {
-        Assert.Equal(PdfRejection.TooLarge, (Document("a") with { Page = Small(1) with { Height = 25 } }).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, Document(new Frame("a") { Padding = 300 }).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, (Document(new QrCode("a") { Size = 100 }) with { Page = Small(3) }).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, (Document("a") with { Page = Small(3) with { Header = Lines("h", 5) } }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document("a") with { Page = Small(1) with { Height = 25 } }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Frame("a") { Padding = 300 }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document(new QrCode("a") { Size = 100 }) with { Page = Small(3) }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document("a") with { Page = Small(3) with { Header = Lines("h", 5) } }).Refuse());
     }
 
     [Fact]
     public void Blocks_out_of_place_are_refused()
     {
-        Assert.Equal(PdfRejection.Misplaced, Document(new Column(new PageBreak())).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Column(new PageBreak())).Refuse());
         Block deep = "a";
         for (var i = 0; i < 1000; i++) deep = new Column(deep);
-        Assert.Equal(PdfRejection.Misplaced, Document(deep).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(deep).Refuse());
         Block row = "a";
         for (var i = 0; i < 1000; i++) row = new Table(Width.Auto) { Rows = [new(row)] };
-        Assert.Equal(PdfRejection.Misplaced, Document(row).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(row).Refuse());
         Inline link = "a";
         for (var i = 0; i < 1000; i++) link = new Link("https://example.com", link);
-        Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(link)).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Paragraph(link)).Refuse());
     }
 
     [Theory]
@@ -60,7 +60,7 @@ public class RefusalTests
     [InlineData("\u200F1-2")]
     public void Scripts_that_would_come_out_wrong_are_refused(string text)
     {
-        Assert.Equal(PdfRejection.UnknownScript, Document($"So: {text}").Refuse());
+        Assert.Equal(DocumentRejection.UnknownScript, Document($"So: {text}").Refuse());
         Assert.NotEmpty(Document($"So: {text}").Print(new() { Replacement = new('?') }).Replaced);
     }
 
@@ -69,19 +69,19 @@ public class RefusalTests
     [InlineData("৳")]
     [InlineData("៛")]
     [InlineData("๑๒")]
-    public void Signs_and_digits_from_their_blocks_only_need_a_font(string text) => Assert.Equal(PdfRejection.MissingCharacter, (Document($"5 {text}") with { Font = new(OutlineTests.Capitals(false)), Fallback = [new(Fonts.Liberation.Mono.Regular!)] }).Refuse());
+    public void Signs_and_digits_from_their_blocks_only_need_a_font(string text) => Assert.Equal(DocumentRejection.MissingCharacter, (Document($"5 {text}") with { Font = new(OutlineTests.Capitals(false)), Fallback = [new(Fonts.Liberation.Mono.Regular!)] }).Refuse());
 
     [Fact]
     public void Scripts_beside_them_are_not() => Assert.Equal(["Łódź Київ Αθήνα ﬁ ẞ №"], Document("Łódź Київ Αθήνα ﬁ ẞ №").Read().Lines(1));
 
     [Fact]
-    public void Two_blocks_with_one_name_are_refused() => Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph("a") { Id = "x" }, new Paragraph("b") { Id = "x" }).Refuse());
+    public void Two_blocks_with_one_name_are_refused() => Assert.Equal(DocumentRejection.WrongLink, Document(new Paragraph("a") { Id = "x" }, new Paragraph("b") { Id = "x" }).Refuse());
 
     [Fact]
-    public void Too_many_pages_are_refused() => Assert.Equal(PdfRejection.TooManyPages, (Document(Lines("a", 100)) with { Page = Small(4) }).Refuse(new() { MaxPages = 10 }));
+    public void Too_many_pages_are_refused() => Assert.Equal(DocumentRejection.TooManyPages, (Document(Lines("a", 100)) with { Page = Small(4) }).Refuse(new() { MaxPages = 10 }));
 
     [Fact]
-    public void Too_much_for_a_QR_code_is_refused() => Assert.Equal(PdfRejection.TooMuchForQrCode, Document(new QrCode(new string('ą', 1500))).Refuse());
+    public void Too_much_for_a_QR_code_is_refused() => Assert.Equal(DocumentRejection.TooMuchForQrCode, Document(new QrCode(new string('ą', 1500))).Refuse());
 
     [Fact]
     public void A_few_blocks_that_stand_for_very_many_are_refused_quickly()
@@ -93,9 +93,9 @@ public class RefusalTests
         for (var i = 0; i < 50; i++) table = new Table(Width.Auto, Width.Auto) { Rows = [new(table, table)] };
         for (var i = 0; i < 50; i++) row = new Row(new RowItem(row, Width.Auto), new RowItem(row, Width.Auto));
         for (var i = 0; i < 30; i++) (link, nothing) = (new Link("#a", link, link), new Link("#a", nothing, nothing));
-        foreach (var block in new[] { twice, table, row, new Heading(1, link), new Paragraph(nothing) }) Assert.Equal(PdfRejection.TooMuchWork, Document(block).Refuse(new() { MaxPages = 100 }));
-        Assert.Equal(PdfRejection.TooMuchWork, Document(new Table(Width.Auto) { Rows = [.. Enumerable.Repeat(new TableRow(new string('a', 5000)), 1000)] }).Refuse(new() { MaxPages = 100 }));
-        foreach (var none in new[] { 0, -1 }) Assert.Equal(PdfRejection.TooManyPages, Document("a").Refuse(new() { MaxPages = none }));
+        foreach (var block in new[] { twice, table, row, new Heading(1, link), new Paragraph(nothing) }) Assert.Equal(DocumentRejection.TooMuchWork, Document(block).Refuse(new() { MaxPages = 100 }));
+        Assert.Equal(DocumentRejection.TooMuchWork, Document(new Table(Width.Auto) { Rows = [.. Enumerable.Repeat(new TableRow(new string('a', 5000)), 1000)] }).Refuse(new() { MaxPages = 100 }));
+        foreach (var none in new[] { 0, -1 }) Assert.Equal(DocumentRejection.TooManyPages, Document("a").Refuse(new() { MaxPages = none }));
     }
 
     [Fact]
@@ -110,11 +110,11 @@ public class RefusalTests
             ];
             foreach (var block in blocks)
                 foreach (var around in new Block[] { new Row(new RowItem(block, Width.Auto), new RowItem("b", Width.Auto)), new Row(new RowItem(block, Width.Auto), "b"), new Table(Width.Auto, Width.Share()) { Rows = [new(block, "b")] } })
-                    Assert.True(Document(around).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge }, $"{wrong}: {block}");
-            Assert.Equal(PdfRejection.WrongNumber, Document(new Table(100) { Rows = [new("a"), new("b") { LineAbove = new(wrong, Colour.Black) }] }).Refuse());
+                    Assert.True(Document(around).ToPdf() is PdfResult.Rejected { Reason: DocumentRejection.WrongNumber or DocumentRejection.TooLarge }, $"{wrong}: {block}");
+            Assert.Equal(DocumentRejection.WrongNumber, Document(new Table(100) { Rows = [new("a"), new("b") { LineAbove = new(wrong, Colour.Black) }] }).Refuse());
         }
-        Assert.Equal(PdfRejection.WrongNumber, Document(new List("a", "b") { Start = int.MaxValue }).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new QrCode("a") { Correction = (QrCorrection)4 }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new List("a", "b") { Start = int.MaxValue }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new QrCode("a") { Correction = (QrCorrection)4 }).Refuse());
     }
 
     [Fact]
@@ -267,7 +267,7 @@ public class RefusalTests
 
     [Fact]
     public void A_mark_higher_than_the_page_is_refused() =>
-        Assert.Equal(PdfRejection.TooLarge, (Document(new List(new Rule(new(2, Colour.Black)), "a")) with { Page = new() { Width = 200, Height = 28, Margins = 10 } }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document(new List(new Rule(new(2, Colour.Black)), "a")) with { Page = new() { Width = 200, Height = 28, Margins = 10 } }).Refuse());
 
     [Fact]
     public void All_mistakes_are_told_at_once()
@@ -276,7 +276,7 @@ public class RefusalTests
         var refused = Assert.IsType<PdfResult.Rejected>((Document("漢", "fine", new Row("a", new Table(1, 2) { Rows = [new("one")] }), table, new Column(new Paragraph("b") { SpaceBefore = -1 }, new PageBreak())) with { Language = null }).ToPdf(new() { Accessible = true }));
         Assert.Equal(["Title", "Language", "Body[0]", "Body[2].Items[1]", "Body[3].Header[0].Cells[1]", "Body[3].Rows[0].Cells[0]", "Body[3].Rows[0].Cells[1].Items[1]", "Body[3].Rows[1].Cells[0]", "Body[4].Blocks[0]", "Body[4].Blocks[1]"],
             refused.Others.Prepend(refused).Select(one => one.Where));
-        Assert.Equal([PdfRejection.NotAccessible, PdfRejection.NotAccessible, PdfRejection.MissingCharacter, PdfRejection.WrongTable, PdfRejection.MissingCharacter, PdfRejection.MissingCharacter, PdfRejection.WrongNumber, PdfRejection.Misplaced, PdfRejection.WrongNumber, PdfRejection.Misplaced],
+        Assert.Equal([DocumentRejection.NotAccessible, DocumentRejection.NotAccessible, DocumentRejection.MissingCharacter, DocumentRejection.WrongTable, DocumentRejection.MissingCharacter, DocumentRejection.MissingCharacter, DocumentRejection.WrongNumber, DocumentRejection.Misplaced, DocumentRejection.WrongNumber, DocumentRejection.Misplaced],
             refused.Others.Prepend(refused).Select(one => one.Reason));
         // A document wrong all over is given up soon.
         var many = Assert.IsType<PdfResult.Rejected>(Document([.. Enumerable.Repeat<Block>("漢", 100_000)]).ToPdf());
@@ -289,8 +289,8 @@ public class RefusalTests
     public void What_is_not_there_counts_as_empty()
     {
         Document(null!, new Column((Block)null!), new Table(50, 50) { Rows = [new(null!, "a")] }, new Row((RowItem)null!, "a"), new List((Block)null!), new QrCode(null!), new Frame(null!)).Print();
-        Assert.Equal(PdfRejection.Misplaced, Document(new Image(null!)).Refuse());
-        Assert.Equal(PdfRejection.WrongTable, Document(new Table(50) { Rows = [null!] }).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Image(null!)).Refuse());
+        Assert.Equal(DocumentRejection.WrongTable, Document(new Table(50) { Rows = [null!] }).Refuse());
     }
 
     [Fact]
@@ -336,7 +336,7 @@ public class RefusalTests
                     {
                         var changed = Array.CreateInstance(backing.FieldType.GetGenericArguments()[0], items.Length);
                         for (var j = 0; j < items.Length; j++) changed.SetValue(j == i ? other : items[j], j);
-                        yield return With(typeof(Fixed<>).MakeGenericType(backing.FieldType.GetGenericArguments()).GetMethods().First(method => method.Name == "Of" && method.GetParameters().Length == 2).Invoke(null, [changed, null]));
+                        yield return With(typeof(Document).Assembly.GetType("Druk.Fixed`1")!.MakeGenericType(backing.FieldType.GetGenericArguments()).GetMethods().First(method => method.Name == "Of" && method.GetParameters().Length == 2).Invoke(null, [changed, null]));
                     }
                 continue;
             }
@@ -348,8 +348,8 @@ public class RefusalTests
     [Fact]
     public void An_unknown_standard_and_half_a_character_in_a_code_are_refused()
     {
-        Assert.Equal(PdfRejection.WrongNumber, Document("a").Refuse(new() { Standard = (PdfStandard)9 }));
-        Assert.Equal(PdfRejection.MissingCharacter, Document(new QrCode("a\uD83D")).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document("a").Refuse(new() { Standard = (PdfStandard)9 }));
+        Assert.Equal(DocumentRejection.MissingCharacter, Document(new QrCode("a\uD83D")).Refuse());
         Document(new QrCode("\U0001F600")).Print();
     }
 

@@ -499,7 +499,7 @@ internal sealed class SvgReader
                     }
                     node.Figure = new Shape.Path(steps); // shared by all that use it
                 }
-                return node.Figure;
+                return node.Figure is Shape.Path { Steps.Count: 0 } ? null : node.Figure;
             case "rect":
                 double x = X("x"), y = Y("y"), width = X("width"), height = Y("height");
                 double? across = Radius("rx", Way.X), down = Radius("ry", Way.Y);
@@ -517,7 +517,8 @@ internal sealed class SvgReader
             case "line":
                 return new Shape.Line(Attribute("x1", Way.X), Attribute("y1", Way.Y), Attribute("x2", Way.X), Attribute("y2", Way.Y));
             default:
-                return node.Figure ??= new Polyline(Points()) { Closed = node.Name == "polygon" };
+                node.Figure ??= new Polyline(Points()) { Closed = node.Name == "polygon" };
+                return node.Figure is Polyline { Points.Count: 0 } ? null : node.Figure;
         }
 
         List<Point> Points()

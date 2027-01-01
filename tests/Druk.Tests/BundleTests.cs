@@ -229,10 +229,10 @@ public class BundleTests
     {
         var bundle = Of(new Enclosure("名前", Numbered("a", 1)));
         var refused = Refuse(bundle);
-        Assert.Equal((BundleRejection.Contents, PdfRejection.MissingCharacter), (refused.Reason, refused.Document?.Reason));
+        Assert.Equal((BundleRejection.Contents, DocumentRejection.MissingCharacter), (refused.Reason, refused.Document?.Reason));
         Make(bundle with { Replacement = new('?') });
         refused = Refuse(bundle with { Contents = _ => null, Words = new() { Stamp = page => page.Name } });
-        Assert.Equal((BundleRejection.Stamp, PdfRejection.MissingCharacter), (refused.Reason, refused.Document?.Reason));
+        Assert.Equal((BundleRejection.Stamp, DocumentRejection.MissingCharacter), (refused.Reason, refused.Document?.Reason));
         Assert.Equal(BundleRejection.Stamp, Refuse(Of(new Enclosure("a", Numbered("a", 1))) with { Stamp = _ => new Spacer(5000) }).Reason);
         var silent = Of(new Enclosure("", Numbered("a", 1))) with { Words = new() { Stamp = null!, Contents = null!, Number = null!, Name = null!, Pages = null!, Part = null!, PartOf = null! } };
         Assert.Throws<NullReferenceException>(() => silent.ToPdf()); // as with any other function that is not there

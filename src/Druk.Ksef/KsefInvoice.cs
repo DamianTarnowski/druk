@@ -50,11 +50,11 @@ public sealed record KsefInvoice
     /// <summary>The amount of the invoice (P_15): with VAT; for an advance invoice what was paid, for a settlement what is left to pay, for a correction the difference.</summary>
     public decimal Total { get; internal init; }
 
-    /// <summary>What is to be paid after the charges and deductions beside the invoice (DoZaplaty, or DoRozliczenia below zero), and without any the same as <see cref="Total"/>.</summary>
+    /// <summary>What is to be paid after the charges and deductions beside the invoice (DoZaplaty, or DoRozliczenia below zero), and without any the same as <see cref="Total"/>. It is what the invoice asks for, also when <see cref="IsPaid"/> says that it was paid already.</summary>
     public decimal ToPay { get; internal init; }
 
     /// <summary>Whether the invoice says that all of it was paid already.</summary>
-    public bool Paid { get; internal init; }
+    public bool IsPaid { get; internal init; }
 
     /// <summary>The days by which to pay.</summary>
     public IReadOnlyList<DateOnly> Due { get; internal init; } = Fixed<DateOnly>.Empty;

@@ -203,7 +203,7 @@ public class ClauseTests
             }
             if (DocumentJson.Read(json.ToString(), Look) is not DocumentJsonResult.Done done) continue;
             read++;
-            Assert.True(done.Document.ToPdf() is PdfResult.Done or PdfResult.Rejected { Reason: PdfRejection.MissingCharacter }, $"{i}: {done.Document.ToPdf()} {json}");
+            Assert.True(done.Document.ToPdf() is PdfResult.Done or PdfResult.Rejected { Reason: DocumentRejection.MissingCharacter }, $"{i}: {done.Document.ToPdf()} {json}");
         }
         Assert.InRange(read, 100, 1900);
     }

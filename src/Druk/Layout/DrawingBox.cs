@@ -145,8 +145,8 @@ internal sealed partial class Builder
     /// <summary>Has a block draw itself. Works for every kind of file, so that all of them show the same.</summary>
     public Drawing Sketch(Canvas canvas, double room, Around around)
     {
-        if (Check(canvas.Width ?? room, "The width of a canvas", 0.01) > room + 0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A {canvas.GetType().Name.ToLowerInvariant()} is to be {canvas.Width:0.#} points wide, and there is room for {room:0.#}."));
-        var drawing = canvas.Draw(new(shaper, canvas.Width ?? room, around.Style, around.Style.Language ?? document.Language)) ?? throw new RefusedException(PdfRejection.CannotDraw, $"A {canvas.GetType().Name.ToLowerInvariant()} did not draw anything.");
+        if (Check(canvas.Width ?? room, "The width of a canvas", 0.01) > room + 0.01) throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"A {canvas.GetType().Name.ToLowerInvariant()} is to be {canvas.Width:0.#} points wide, and there is room for {room:0.#}."));
+        var drawing = canvas.Draw(new(shaper, canvas.Width ?? room, around.Style, around.Style.Language ?? document.Language)) ?? throw new RefusedException(DocumentRejection.CannotDraw, $"A {canvas.GetType().Name.ToLowerInvariant()} did not draw anything.");
         return drawing with { Align = canvas.Align ?? drawing.Align, Description = canvas.Description ?? drawing.Description };
     }
 
@@ -174,7 +174,7 @@ internal sealed partial class Builder
     {
         var (bars, width) = ReadBarcode(code);
         effort.Add(bars.Widths.Length);
-        if (width > room + 0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A barcode of {bars.Modules} modules with its quiet zones is {width:0.#} points wide, and there is room for {room:0.#}. With a {nameof(Barcode.ModuleWidth)} of {Math.Floor(room / width * code.ModuleWidth * 1000) / 1000} it would fit."));
+        if (width > room + 0.01) throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"A barcode of {bars.Modules} modules with its quiet zones is {width:0.#} points wide, and there is room for {room:0.#}. With a {nameof(Barcode.ModuleWidth)} of {Math.Floor(room / width * code.ModuleWidth * 1000) / 1000} it would fit."));
         var (module, texts, height) = (code.ModuleWidth, new List<(TextShape, TextShape.Line, double, double)>(), code.Height);
         if (code.ShowText && bars.Groups.Length > 0)
         {
@@ -182,10 +182,10 @@ internal sealed partial class Builder
             if (bars.IsEan)
             {
                 // Every digit stands under its seven modules. The mark between them keeps the font from moving them closer together.
-                var font = style.Font!.Pick(style.Bold!.Value, style.Italic!.Value) ?? throw new RefusedException(PdfRejection.MissingFont, "The typeface under a barcode has no such font.");
+                var font = style.Font!.Pick(style.Bold!.Value, style.Italic!.Value) ?? throw new RefusedException(DocumentRejection.MissingFont, "The typeface under a barcode has no such font.");
                 double digit = (double)font.Advance(font.Glyph('0')) / font.UnitsPerEm, cell = BarPattern.Digit * module;
                 var size = code.Style?.Size ?? Math.Max(0.5, Math.Floor(cell * 0.88 / Math.Max(digit, 0.1) * 100) / 100);
-                if (digit * size > cell + 0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Digits of size {size} are wider than their places under the barcode. Leave the size out, or make the {nameof(Barcode.ModuleWidth)} larger."));
+                if (digit * size > cell + 0.01) throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"Digits of size {size} are wider than their places under the barcode. Leave the size out, or make the {nameof(Barcode.ModuleWidth)} larger."));
                 style = Shaper.Combine(new() { Size = size, LetterSpacing = cell - digit * size, LineHeight = 1 }, style);
                 foreach (var (text, at) in bars.Groups)
                 {

@@ -72,7 +72,7 @@ internal sealed class Press
         _builder = new(document, _shaper, effort) { ShowBlocks = options.ShowBlocks };
         // A program that filled the document in may have left out what should always be there.
         var style = document.Style ?? new();
-        var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
+        var font = style.Font ?? document.Font ?? throw new RefusedException(DocumentRejection.MissingFont, "The document has no typeface.");
         _around = new(Shaper.Combine(style with { Font = font }, Plain), Align.Left);
     }
 
@@ -92,7 +92,7 @@ internal sealed class Press
         }
         catch (DamagedFontException damage)
         {
-            return new PdfResult.Rejected(PdfRejection.DamagedFont, damage.Message);
+            return new PdfResult.Rejected(DocumentRejection.DamagedFont, damage.Message);
         }
 
         static PdfResult.Rejected Say(RefusedException refusal) => new(refusal.Reason, refusal.Message) { Where = refusal.Where };
@@ -118,13 +118,13 @@ internal sealed class Press
 
     private PdfResult.Done Print(CancellationToken ct)
     {
-        if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no standard {_options.Standard}.");
-        if (!Enum.IsDefined(_document.Origin)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no origin of a document called {_document.Origin}.");
+        if (!Enum.IsDefined(_options.Standard)) throw new RefusedException(DocumentRejection.WrongNumber, $"There is no standard {_options.Standard}.");
+        if (!Enum.IsDefined(_document.Origin)) throw new RefusedException(DocumentRejection.WrongNumber, $"There is no origin of a document called {_document.Origin}.");
         if (_options.Password is { } password)
         {
-            if (_options.Standard != PdfStandard.Pdf17) throw new RefusedException(PdfRejection.WrongPassword, $"{_options.Standard} is meant to be read for ever, so it allows no password. Leave out {nameof(PdfOptions)}.{nameof(PdfOptions.Password)} or the standard.");
-            if (Encryption.Refuses(password) is { } reason) throw new RefusedException(PdfRejection.WrongPassword, reason);
-            if (OperatingSystem.IsBrowser()) throw new RefusedException(PdfRejection.WrongPassword, "A browser gives programs no AES, so a file with a password cannot be made there.");
+            if (_options.Standard != PdfStandard.Pdf17) throw new RefusedException(DocumentRejection.WrongPassword, $"{_options.Standard} is meant to be read for ever, so it allows no password. Leave out {nameof(PdfOptions)}.{nameof(PdfOptions.Password)} or the standard.");
+            if (Encryption.Refuses(password) is { } reason) throw new RefusedException(DocumentRejection.WrongPassword, reason);
+            if (OperatingSystem.IsBrowser()) throw new RefusedException(DocumentRejection.WrongPassword, "A browser gives programs no AES, so a file with a password cannot be made there.");
         }
         if (_structure is not null) CheckAccessible();
         var pages = Settle(ct);
@@ -163,7 +163,7 @@ internal sealed class Press
                 if (marks.Bookmark is { Title.Length: > 0 } bookmark && j >= edges) bookmarks.Add((bookmark.Level, bookmark.Title, target.Item2));
                 if (marks.Id is not { } id || j < edges && repeated.GetValueOrDefault(id, i) != i) continue;
                 if (j < edges) repeated[id] = i;
-                if (!places.TryAdd(id, i + 1)) throw new RefusedException(PdfRejection.WrongLink, $"Two blocks have the Id '{id}'.");
+                if (!places.TryAdd(id, i + 1)) throw new RefusedException(DocumentRejection.WrongLink, $"Two blocks have the Id '{id}'.");
                 targets[id] = target;
                 stands[id] = [new(i + 1, left, top, marks.Width, box.Height)];
             }
@@ -192,8 +192,10 @@ internal sealed class Press
         file.Set(catalogue, root.ToString());
         var info = file.Add(Metadata.Info(_document));
         if (_drawn is not null) (_drawn.Resources, _drawn.NeedsAll) = (_resources, _counted || _shaper.Places.Count > 0);
-        return new(_drawn is null ? file.Finish(catalogue, info) : [], pages.Count, places, [.. _shaper.Replaced])
+        return new(_drawn is null ? file.Finish(catalogue, info) : [], pages.Count)
         {
+            Places = places,
+            Replaced = [.. _shaper.Replaced],
             Areas = stands.ToDictionary(pair => pair.Key, IReadOnlyList<Area> (pair) => pair.Value.AsReadOnly(), StringComparer.Ordinal),
             Shortened = [.. _builder.Shortened.Distinct()], // a footer that comes back on every page is one place
         };
@@ -213,7 +215,7 @@ internal sealed class Press
 
         void Missing(string where, string what)
         {
-            var refused = new RefusedException(PdfRejection.NotAccessible, $"The document {what}.");
+            var refused = new RefusedException(DocumentRejection.NotAccessible, $"The document {what}.");
             refused.In(where);
             _mistakes.Add(refused);
         }
@@ -261,7 +263,7 @@ internal sealed class Press
                 _shaper.Places[id] = (page, number, round < Free ? 1 : Math.Max(known.Length, number.Length));
             }
             if (settled) return pages;
-            if (round == Most) throw new RefusedException(PdfRejection.TooLarge, "The pages that the text speaks of move with every number it says.");
+            if (round == Most) throw new RefusedException(DocumentRejection.TooLarge, "The pages that the text speaks of move with every number it says.");
             _effort.Restart();
             _builder.Restart();
             _same.Clear();
@@ -309,7 +311,7 @@ internal sealed class Press
             pages = Divide(sections, counts, room, ct);
             if (Same()) return pages;
         }
-        throw new RefusedException(PdfRejection.TooLarge, "The header or the footer grows with every page, because it says how many there are.");
+        throw new RefusedException(DocumentRejection.TooLarge, "The header or the footer grows with every page, because it says how many there are.");
 
         bool Same() => Counted().AsSpan().SequenceEqual(counts);
 
@@ -336,7 +338,7 @@ internal sealed class Press
             Check(setup.Gap, nameof(PageSetup.Gap));
             CheckNumbers(setup);
             var width = setup.Width - setup.Margins.Across;
-            if (width <= 0 || setup.Height <= setup.Margins.Down) throw new RefusedException(PdfRejection.TooLarge, "The margins leave no room on the page.");
+            if (width <= 0 || setup.Height <= setup.Margins.Down) throw new RefusedException(DocumentRejection.TooLarge, "The margins leave no room on the page.");
             _builder.NoteWidth = width;
             var to = from;
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
@@ -361,7 +363,7 @@ internal sealed class Press
 
     public static void CheckNumbers(PageSetup setup)
     {
-        if (!Enum.IsDefined(setup.Numbers)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no way to write numbers called {setup.Numbers}.");
+        if (!Enum.IsDefined(setup.Numbers)) throw new RefusedException(DocumentRejection.WrongNumber, $"There is no way to write numbers called {setup.Numbers}.");
         if (setup.FirstNumber is { } number) Check(number, nameof(PageSetup.FirstNumber), 1, 1_000_000);
     }
 
@@ -369,9 +371,9 @@ internal sealed class Press
     {
         if (next.Side is not { } side) return;
         RefusedException? wrong = null;
-        if (!Enum.IsDefined(side)) wrong = new(PdfRejection.WrongNumber, $"There is no side of a book called {side}.");
+        if (!Enum.IsDefined(side)) wrong = new(DocumentRejection.WrongNumber, $"There is no side of a book called {side}.");
         else if ((next.StartsAnew ? setup.FirstNumber ?? 1 : next.Page?.FirstNumber) is { } number && number % 2 == 0 == (side == PageSide.Right))
-            wrong = new(PdfRejection.WrongNumber, $"The page has to be on the {(side == PageSide.Right ? "right, where numbers are odd" : "left, where numbers are even")}, but its first number is {number}.");
+            wrong = new(DocumentRejection.WrongNumber, $"The page has to be on the {(side == PageSide.Right ? "right, where numbers are odd" : "left, where numbers are even")}, but its first number is {number}.");
         if (wrong is null) return;
         wrong.In($"{nameof(Document.Body)}[{at}]");
         throw wrong;
@@ -405,7 +407,7 @@ internal sealed class Press
             // Where the numbers begin anew, the last one says nothing of the side that the last page is on. That follows from the first page of the file.
             if (side is not null && pages.Count > 0 && pages[^1] is var last && (from is null ? last.Number : pages[0].Number + pages.Count - 1) % 2 != 0 == (side == PageSide.Right))
             {
-                if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
+                if (pages.Count >= _options.MaxPages) throw new RefusedException(DocumentRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
                 pages.Add(new(last.Setup.Watermark is null ? last.Setup : last.Setup with { Watermark = null }, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom) { Part = part == last.Part ? part : -1 }); // nothing is on it
             }
             NoteBox[]? over = null; // what is left of the notes of the page before
@@ -414,7 +416,7 @@ internal sealed class Press
             for (Box? rest = body; rest is not null || over is not null;)
             {
                 ct.ThrowIfCancellationRequested();
-                if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
+                if (pages.Count >= _options.MaxPages) throw new RefusedException(DocumentRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
                 var first = pages.Count == 0 || pages[^1].Part != part;
                 if (seen >= 0) GoOn();
                 if (first && pages.Count > 0)
@@ -436,7 +438,7 @@ internal sealed class Press
                     var given = taken.GetValueOrDefault((pages.Count - begun, section));
                     taken[(pages.Count - begun, section)] = (above, below) = (Math.Max(above, given.Above), Math.Max(below, given.Below));
                     var room = setup.Height - setup.Margins.Down - above - below;
-                    if (room <= 0) throw new RefusedException(PdfRejection.TooLarge, "Margins, header and footer leave no room on the page.");
+                    if (room <= 0) throw new RefusedException(DocumentRejection.TooLarge, "Margins, header and footer leave no room on the page.");
                     var (now, left, notes, more) = Take(rest, room, over, setup.Width - setup.Margins.Across);
                     if (asked && room != before)
                     {
@@ -545,7 +547,7 @@ internal sealed class Press
                     more[0] = (NoteBox)cut.Rest;
                     break;
                 }
-                if (printed.Count == 0) return rest is null ? throw new RefusedException(PdfRejection.TooLarge, $"There is no room for a line of a note on page {pages.Count + 1}.") : (here, left, null, more);
+                if (printed.Count == 0) return rest is null ? throw new RefusedException(DocumentRejection.TooLarge, $"There is no room for a line of a note on page {pages.Count + 1}.") : (here, left, null, more);
                 var notes = new NotesBox(new ColumnBox([.. printed], 2), width);
                 return (here.Shorten(room - notes.Height), left, notes, more);
             }
@@ -564,7 +566,7 @@ internal sealed class Press
             if (rest.Height <= room + 0.01) return (rest, null);
             if (rest.Least <= room + 0.01) return (rest.Shorten(room), null);
             if (rest.Split(room, force) is { } cut) return (cut.First, cut.Rest.Nothing ? null : cut.Rest);
-            return force ? throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are.")) : null;
+            return force ? throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"Something on page {pages.Count + 1} cannot be divided and is higher than the {room:0} points there are.")) : null;
         }
 
         // Sees what the pages so far were about.

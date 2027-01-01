@@ -65,11 +65,11 @@ internal sealed class BarPattern
             case BarcodeKind.Ean8:
                 return Ean(WithCheck(text, 8), code);
             default:
-                throw new RefusedException(PdfRejection.WrongNumber, $"There is no barcode {code.Kind}.");
+                throw new RefusedException(DocumentRejection.WrongNumber, $"There is no barcode {code.Kind}.");
         }
     }
 
-    private static RefusedException Wrong(string message) => new(PdfRejection.WrongBarcode, message);
+    private static RefusedException Wrong(string message) => new(DocumentRejection.WrongBarcode, message);
 
     // EAN
 

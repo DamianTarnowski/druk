@@ -7,7 +7,7 @@ using Invoice = Druk.Samples.Invoice; // and not the one of Druk.Invoices
 // Shows one of the samples in the browser and follows the changes in its code: dotnet watch --project samples/Druk.Samples -f net11.0 -- --preview [invoice]
 if (args is ["--preview", .. var wanted])
 {
-    await Preview.Show(() => (wanted is [var one, ..] ? one : "") switch
+    await Preview.ShowAsync(() => (wanted is [var one, ..] ? one : "") switch
     {
         "letter" => Letter.Make(), "agreement" => Agreement.Make(), "report" => Report.Make(), "specimen" => Specimen.Make([]), "handbook" => Handbook.Make(), "statement" => Statement.Make(),
         "graphics" => Graphics.Make(), "charts" => Charts.Make(), "inspection" => Inspection.Make(), "proposal" => Proposal.Make(), "formulas" => Formulas.Make(), "electronic" => ElectronicInvoice.Make(), "structured" => StructuredInvoice.Make(), "official" => OfficialForm.Make(), _ => Invoice.Make(),

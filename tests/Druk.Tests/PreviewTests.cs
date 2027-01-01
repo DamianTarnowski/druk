@@ -53,8 +53,8 @@ public class PreviewTests
         {
             var done = Draw(document);
             var printed = (document with { Attachments = [] }).Print();
-            Assert.Equal(printed.Pages, done.Count);
-            Assert.Equal(Enumerable.Range(1, done.Count), done.Pages.Select(page => page.Number));
+            Assert.Equal(printed.Pages, done.TotalPages);
+            Assert.Equal(Enumerable.Range(1, done.TotalPages), done.Pages.Select(page => page.Number));
             foreach (var page in done.Pages.Take(20)) Check(page);
             Assert.True(done.Pages.Select(page => page.Bytes).SequenceEqual(Draw(document).Pages.Select(page => page.Bytes), ByBytes), name);
         }
@@ -73,7 +73,7 @@ public class PreviewTests
             switch (document.ToPdf(options), document.ToSvg(new() { MaxPages = 300, ShowBlocks = seed % 2 == 0 }))
             {
                 case (PdfResult.Done pdf, SvgResult.Done svg):
-                    Assert.Equal(pdf.Pages, svg.Count);
+                    Assert.Equal(pdf.Pages, svg.TotalPages);
                     foreach (var page in svg.Pages.Take(5)) Check(page);
                     break;
                 case (PdfResult.Rejected pdf, SvgResult.Rejected svg):
@@ -139,7 +139,7 @@ public class PreviewTests
         Assert.Equal([1, 2, 3], Numbers(..50));
         Assert.Empty(Numbers(7..9));
         Assert.Empty(Numbers(2..1));
-        Assert.Equal(3, Draw(document, new() { Pages = ..1 }).Count);
+        Assert.Equal(3, Draw(document, new() { Pages = ..1 }).TotalPages);
         var page = Draw(document).Pages[0];
         Assert.Equal((200, 100), (page.Width, page.Height));
         Assert.Equal(("200pt", "100pt", "0 0 200 100"), Check(page) is var root ? (root.Attribute("width")!.Value, root.Attribute("height")!.Value, root.Attribute("viewBox")!.Value) : default);
@@ -150,9 +150,9 @@ public class PreviewTests
     {
         var picture = Picture.Load(PngMaker.Make(6, 8, false, 300, 300, false, new(1)).File);
         var document = Document([.. Enumerable.Range(0, 30).SelectMany(_ => (Block[])[new Image(picture), new PageBreak()])]);
-        Assert.Equal(PdfRejection.TooLarge, Assert.IsType<SvgResult.Rejected>(document.ToSvg(new() { MaxBytes = 2_000_000 })).Reason);
+        Assert.Equal(DocumentRejection.TooLarge, Assert.IsType<SvgResult.Rejected>(document.ToSvg(new() { MaxBytes = 2_000_000 })).Reason);
         Assert.Single(Draw(document, new() { MaxBytes = 2_000_000, Pages = ..1 }).Pages);
-        Assert.Equal(PdfRejection.WrongNumber, Assert.IsType<SvgResult.Rejected>(document.ToSvg(new() { Paper = Colour.White with { Opacity = 7 } })).Reason);
+        Assert.Equal(DocumentRejection.WrongNumber, Assert.IsType<SvgResult.Rejected>(document.ToSvg(new() { Paper = Colour.White with { Opacity = 7 } })).Reason);
     }
 
     [Fact]
@@ -215,7 +215,7 @@ public class PreviewTests
         public Desk(Func<Document> make, PdfOptions? options = null)
         {
             Uri? address = null;
-            _shown = Preview.Show(make, new() { Port = 0, OpenBrowser = false, Pdf = options ?? new(), Started = started => address = started }, _end.Token);
+            _shown = Preview.ShowAsync(make, new() { Port = 0, OpenBrowser = false, Pdf = options ?? new(), Started = started => address = started }, _end.Token);
             Browser = new() { BaseAddress = address ?? throw new InvalidOperationException("The preview did not start."), Timeout = TimeSpan.FromSeconds(60) };
         }
 
@@ -341,6 +341,6 @@ public class PreviewTests
         Assert.Equal("", await Ask("nonsense\r\n\r\n"));
         Assert.Equal("", await Ask($"GET / HTTP/1.1\r\nX: {new string('x', 20_000)}\r\n\r\n"));
         Assert.StartsWith("HTTP/1.1 200", await Ask($"GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"), StringComparison.Ordinal); // and goes on
-        await Assert.ThrowsAsync<SocketException>(() => Preview.Show(() => Document("a"), new() { Port = port, OpenBrowser = false, Started = _ => { } }, Token));
+        await Assert.ThrowsAsync<SocketException>(() => Preview.ShowAsync(() => Document("a"), new() { Port = port, OpenBrowser = false, Started = _ => { } }, Token));
     }
 }

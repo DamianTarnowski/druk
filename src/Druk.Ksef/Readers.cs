@@ -121,7 +121,7 @@ internal static class InvoiceReader
             Vat = Fixed<KsefVat>.Of(vat),
             Total = total ?? 0,
             ToPay = settled is null ? total ?? 0 : values.Number(settled, "DoZaplaty", () => "Fa/Rozliczenie") ?? -values.Number(settled, "DoRozliczenia", () => "Fa/Rozliczenie") ?? total ?? 0,
-            Paid = pay?.Say("Zaplacono") == "1" || pay?.Say("ZnacznikZaplatyCzesciowej") == "2",
+            IsPaid = pay?.Say("Zaplacono") == "1" || pay?.Say("ZnacznikZaplatyCzesciowej") == "2",
             Due = pay is null ? Fixed<DateOnly>.Empty : Fixed<DateOnly>.Of([.. pay.All("TerminPlatnosci").Select((one, i) => values.Day(one, "Termin", () => $"Fa/Platnosc/TerminPlatnosci[{i + 1}]")).OfType<DateOnly>()]),
             Accounts = pay is null ? Fixed<KsefAccount>.Empty : Fixed<KsefAccount>.Of([.. Accounts(values, pay, "RachunekBankowyFaktora"), .. Accounts(values, pay, "RachunekBankowy")]),
             SplitPayment = fa["Adnotacje"]?.Say("P_18A") == "1",

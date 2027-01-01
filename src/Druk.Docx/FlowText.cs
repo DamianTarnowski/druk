@@ -428,7 +428,7 @@ internal sealed partial class Flow
 
     private void Flatten(IReadOnlyList<Inline> content, TextStyle style, string? target, int depth)
     {
-        if (depth > 32) throw new RefusedException(PdfRejection.Misplaced, "Links stand inside links over 32 deep.");
+        if (depth > 32) throw new RefusedException(DocumentRejection.Misplaced, "Links stand inside links over 32 deep.");
         for (var i = 0; i < content.Count; i++)
         {
             var inline = content[i];
@@ -471,7 +471,7 @@ internal sealed partial class Flow
                     Title(title, Shaper.Combine(title.Style, style), target);
                     break;
                 case Footnote note:
-                    if (shared.Shaper.InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
+                    if (shared.Shaper.InNote) throw new RefusedException(DocumentRejection.Misplaced, "A note stands in another note.");
                     if (footer is not null || shared.Shaper.Chapters.Place(note) is not (> 0 and var its)) throw Shaper.NoPlaceForNote();
                     _pieces.Add(new(Accents.Compose(shared.Shaper.Chapters.Note(its).Mark), Shaper.Combine(new() { Underline = false, Strike = false, LetterSpacing = 0, Change = note.Change }, style), null) { Note = note });
                     break;
@@ -487,7 +487,7 @@ internal sealed partial class Flow
                 case null:
                     break;
                 default:
-                    throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
+                    throw new RefusedException(DocumentRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
             }
         }
 
@@ -524,7 +524,7 @@ internal sealed partial class Flow
 
         void Field(string name, TextStyle? own)
         {
-            if (footer is null) throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
+            if (footer is null) throw new RefusedException(DocumentRejection.Misplaced, "Page numbers work only in headers and footers.");
             _pieces.Add(new("1", Shaper.Combine(own, style), target) { Field = name }); // until Word counts
         }
     }

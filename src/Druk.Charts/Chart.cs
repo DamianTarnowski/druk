@@ -18,7 +18,7 @@ public sealed record Chart : Canvas
     {
         ArgumentNullException.ThrowIfNull(names);
         ArgumentNullException.ThrowIfNull(series);
-        (Names, Series) = ([.. names], [.. series]);
+        (Names, Series) = (Fixed<string>.Of(names), Fixed<Series>.Of(series));
     }
 
     /// <summary>What the values belong to.</summary>
@@ -40,7 +40,7 @@ public sealed record Chart : Canvas
     public Axis Axis { get; init => field = value ?? new(); } = new();
 
     /// <summary>Lines across the whole chart, such as a target or an average, each with its name and value.</summary>
-    public IReadOnlyList<Limit> Limits { get; init => field = [.. value ?? []]; } = [];
+    public IReadOnlyList<Limit> Limits { get; init => field = value is null ? Fixed<Limit>.Empty : Fixed<Limit>.Of(value); } = Fixed<Limit>.Empty;
 
     /// <summary>Writes the values beside bars, lines and limits. Unless set, <see cref="Axis.Format"/> does, as it writes the numbers of the axis.</summary>
     public Func<double, string>? Format { get; init; }
@@ -66,7 +66,7 @@ public abstract record Series
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(values);
-        (Name, Values) = (name, [.. values]);
+        (Name, Values) = (name, Fixed<double>.Of(values));
     }
 
     /// <summary>What the numbers are.</summary>

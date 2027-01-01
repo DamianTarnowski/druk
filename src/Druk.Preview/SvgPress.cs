@@ -86,7 +86,7 @@ internal sealed class SvgPress
                 pages[i] = new(from + i + 1, setup.Width, setup.Height, press.Page(from + i, left, ct));
                 left -= pages[i].Bytes.Length;
             }
-            return new SvgResult.Done(pages, press.Count, done.Replaced);
+            return new SvgResult.Done(pages) { TotalPages = press.Count, Replaced = done.Replaced };
         }
         catch (RefusedException refusal)
         {
@@ -94,7 +94,7 @@ internal sealed class SvgPress
         }
         catch (DamagedFontException damage)
         {
-            return new SvgResult.Rejected(PdfRejection.DamagedFont, damage.Message);
+            return new SvgResult.Rejected(DocumentRejection.DamagedFont, damage.Message);
         }
 
         static SvgResult.Rejected Say(PdfResult.Rejected refusal) => new(refusal.Reason, refusal.Message) { Where = refusal.Where, Others = [.. refusal.Others.Select(Say)] };

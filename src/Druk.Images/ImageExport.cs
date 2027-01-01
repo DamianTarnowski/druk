@@ -26,22 +26,16 @@ public static class ImageExport
 
     /// <summary>
     /// Draws the first page alone, small. Of a long document only the beginning is laid out, unless the first page says something that depends on all of it, such as how
-    /// many pages there are. So a mistake further on is not found here, and <see cref="ImageResult.Done.Count"/> may be unknown.
+    /// many pages there are. So a mistake further on is not found here, and <see cref="ImageResult.Done.TotalPages"/> may be unknown.
     /// </summary>
     /// <param name="document">The document.</param>
     /// <param name="width">Width of the picture in pixels.</param>
+    /// <param name="options">On what it is drawn, and how large it may be. What it says of the size and of the pages does not matter here.</param>
     /// <param name="ct">Stops the work.</param>
-    public static ImageResult ToThumbnail(this Document document, int width = 300, CancellationToken ct = default) => document.ToThumbnail(new ImageOptions { Width = width }, ct);
-
-    /// <inheritdoc cref="ToThumbnail(Document, int, CancellationToken)"/>
-    /// <param name="document">The document.</param>
-    /// <param name="options">How large, and on what. <see cref="ImageOptions.Pages"/> does not matter: it is the first one.</param>
-    /// <param name="ct">Stops the work.</param>
-    public static ImageResult ToThumbnail(this Document document, ImageOptions options, CancellationToken ct = default)
+    public static ImageResult ToThumbnail(this Document document, int width = 300, ImageOptions? options = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(document);
-        ArgumentNullException.ThrowIfNull(options);
-        return ImagePress.First(document, options, ct);
+        return ImagePress.First(document, (options ?? new()) with { Width = width }, ct);
     }
 }
 
@@ -75,10 +69,10 @@ public sealed record ImageOptions
     /// <summary>The most pages a document may have.</summary>
     public int MaxPages { get; init; } = 10_000;
 
-    /// <summary>The most pixels one page may have. More are refused as <see cref="PdfRejection.TooLarge"/>.</summary>
+    /// <summary>The most pixels one page may have. More are refused as <see cref="DocumentRejection.TooLarge"/>.</summary>
     public int MaxPixelsPerPage { get; init; } = 40_000_000;
 
-    /// <summary>The most pixels all pages together may have. More are refused as <see cref="PdfRejection.TooLarge"/>, before the first of them is drawn.</summary>
+    /// <summary>The most pixels all pages together may have. More are refused as <see cref="DocumentRejection.TooLarge"/>, before the first of them is drawn.</summary>
     public long MaxPixels { get; init; } = 1_000_000_000;
 }
 
@@ -116,14 +110,19 @@ public abstract record ImageResult
 
     /// <summary>The pages.</summary>
     /// <param name="Pages">Those that were asked for.</param>
-    /// <param name="Count">How many the whole document has, or nothing when a thumbnail was made without laying out the rest.</param>
-    /// <param name="Replaced">Characters no font had, drawn as <see cref="ImageOptions.Replacement"/>.</param>
-    public sealed record Done(IReadOnlyList<PageImage> Pages, int? Count, IReadOnlyList<Rune> Replaced) : ImageResult;
+    public sealed record Done(IReadOnlyList<PageImage> Pages) : ImageResult
+    {
+        /// <summary>How many the whole document has, or nothing when a thumbnail was made without laying out the rest.</summary>
+        public int? TotalPages { get; init; }
+
+        /// <summary>Characters no font had, drawn as <see cref="ImageOptions.Replacement"/>.</summary>
+        public IReadOnlyList<Rune> Replaced { get; init; } = [];
+    }
 
     /// <summary>The document was refused.</summary>
     /// <param name="Reason">Why, for the program.</param>
     /// <param name="Message">Why, for the log.</param>
-    public sealed record Rejected(PdfRejection Reason, string Message) : ImageResult
+    public sealed record Rejected(DocumentRejection Reason, string Message) : ImageResult
     {
         /// <summary>Where in the document, for the log, such as <c>Body[4].Rows[17].Cells[3]</c>, when a single place is to blame.</summary>
         public string? Where { get; init; }

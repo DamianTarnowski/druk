@@ -6,7 +6,10 @@ namespace Druk;
 /// </summary>
 public abstract record WordEdit
 {
-    private WordEdit() { }
+    private WordEdit(int paragraph) => Paragraph = paragraph;
+
+    /// <summary>The number of the paragraph that it is about or stands next to.</summary>
+    public int Paragraph { get; init; }
 
     /// <summary>What a comment next to the change says, for example why it is made. There is none without it.</summary>
     public string? Comment { get; init; }
@@ -17,7 +20,7 @@ public abstract record WordEdit
     /// <summary>Changes the words of a paragraph. Only those that differ are marked, and all others keep their look.</summary>
     /// <param name="Paragraph">The number of the paragraph.</param>
     /// <param name="Text">What it is to say, or what comes in the place of <see cref="Old"/>. <c>\n</c> ends a line inside the paragraph.</param>
-    public sealed record Replace(int Paragraph, string Text) : WordEdit
+    public sealed record Replace(int Paragraph, string Text) : WordEdit(Paragraph)
     {
         /// <summary>The words that <see cref="Text"/> replaces, as they stand in the paragraph. They must stand there once, unless <see cref="At"/> says where. Without them it is the whole paragraph.</summary>
         public string? Old { get; init; }
@@ -28,12 +31,12 @@ public abstract record WordEdit
 
     /// <summary>Takes a paragraph out.</summary>
     /// <param name="Paragraph">The number of the paragraph.</param>
-    public sealed record Delete(int Paragraph) : WordEdit;
+    public sealed record Delete(int Paragraph) : WordEdit(Paragraph);
 
     /// <summary>Puts a new paragraph in. Several at one place stand in the order of the edits.</summary>
     /// <param name="Paragraph">The number of the paragraph behind which it comes.</param>
     /// <param name="Text">What it says, without the number that Word writes before it.</param>
-    public sealed record Insert(int Paragraph, string Text) : WordEdit
+    public sealed record Insert(int Paragraph, string Text) : WordEdit(Paragraph)
     {
         /// <summary>Whether it comes before that paragraph, not behind it.</summary>
         public bool Before { get; init; }
@@ -48,8 +51,11 @@ public abstract record WordEdit
     /// <summary>Puts a new row into a table. It looks like another one of the same table.</summary>
     /// <param name="Paragraph">The number of any paragraph in the row below which it comes.</param>
     /// <param name="Cells">What its cells say, from the first to the last: as many as the row it is like has.</param>
-    public sealed record InsertRow(int Paragraph, IReadOnlyList<string> Cells) : WordEdit
+    public sealed record InsertRow(int Paragraph, IReadOnlyList<string> Cells) : WordEdit(Paragraph)
     {
+        /// <summary>What its cells say, from the first to the last.</summary>
+        public IReadOnlyList<string> Cells { get; init => field = Fixed<string>.Of(value); } = Fixed<string>.Of(Cells);
+
         /// <summary>Whether it comes above that row, not below it. Several at one place stand in the order of the edits.</summary>
         public bool Before { get; init; }
 
@@ -59,12 +65,12 @@ public abstract record WordEdit
 
     /// <summary>Takes a row out of a table, with all that stands in it.</summary>
     /// <param name="Paragraph">The number of any paragraph in the row.</param>
-    public sealed record DeleteRow(int Paragraph) : WordEdit;
+    public sealed record DeleteRow(int Paragraph) : WordEdit(Paragraph);
 
     /// <summary>Writes a comment and changes nothing.</summary>
     /// <param name="Paragraph">The number of the paragraph.</param>
     /// <param name="Text">What it says. <c>\n</c> begins a new paragraph in it.</param>
-    public sealed record Remark(int Paragraph, string Text) : WordEdit
+    public sealed record Remark(int Paragraph, string Text) : WordEdit(Paragraph)
     {
         /// <summary>The words it is about, as they stand in the paragraph. They must stand there once, unless <see cref="At"/> says where. Without them it is the whole paragraph.</summary>
         public string? Quote { get; init; }
@@ -143,14 +149,23 @@ public enum WordProblemKind
     /// <summary>The whole file cannot be changed: it is protected or signed.</summary>
     Protected,
 
+    /// <summary>The whole file cannot be changed: a part of it that is needed for that is damaged.</summary>
+    Damaged,
+
     /// <summary>A notice: the edit asks for what is there already.</summary>
     Same,
 
     /// <summary>A notice: a field, such as a reference or a date, has become plain text, and Word will not bring it up to date any more.</summary>
     Field,
 
-    /// <summary>A notice: a picture or the mark of a note went with the words around it, or a formula stayed between words that changed.</summary>
+    /// <summary>A notice: a picture or something else that is no text went with the words around it.</summary>
     Thing,
+
+    /// <summary>A notice: the mark of a note went with the words around it, and the note with it.</summary>
+    Note,
+
+    /// <summary>A notice: a formula stayed where it is, between words that changed.</summary>
+    Formula,
 
     /// <summary>A notice: an empty paragraph stays where one was taken out, because something has to stand there.</summary>
     Empty,

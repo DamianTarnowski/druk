@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Druk;
 
 /// <summary>
@@ -6,7 +8,7 @@ namespace Druk;
 /// <code>
 /// var invoice = new Invoice
 /// {
-///     Number = "2026/147", Issued = new(2026, 1, 2), Due = new(2026, 1, 16),
+///     Number = "2026/147", Currency = "EUR", Issued = new(2026, 1, 2), Due = new(2026, 1, 16),
 ///     Seller = new("Signpost GmbH", new("Mühlenweg 12", "10115", "Berlin", "DE")) { VatNumber = "DE123456789" },
 ///     Buyer = new("Upper Springs Council", new("Kirchplatz 1", "20095", "Hamburg", "DE")),
 ///     Lines = [new("Road sign, 900 mm", 8, 187.34m, new Vat.Standard(19)) { Unit = InvoiceUnit.Piece }],
@@ -33,7 +35,7 @@ public sealed record Invoice
     public InvoicePeriod? Period { get; init; }
 
     /// <summary>Its currency, as the three letters of ISO 4217 (BT-5).</summary>
-    public string Currency { get; init; } = "EUR";
+    public required string Currency { get; init; }
 
     /// <summary>Who sells (BG-4).</summary>
     public required InvoiceParty Seller { get; init; }
@@ -95,6 +97,9 @@ public sealed record Invoice
     /// <see cref="FacturXProfile.Basic"/>, which has no place for some things and is refused when the invoice has them. The other profiles are always refused.
     /// </param>
     public InvoiceResult Check(FacturXProfile profile = FacturXProfile.EN16931) => new InvoiceCheck(this, profile).Look();
+
+    /// <summary>What it is, its number and its day, without the names and the amounts.</summary>
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Kind} {Number}, {Issued:yyyy-MM-dd}");
 }
 
 /// <summary>What an <see cref="Invoice"/> is.</summary>

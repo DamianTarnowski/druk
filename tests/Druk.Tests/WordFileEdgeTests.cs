@@ -481,8 +481,8 @@ public partial class WordFileTests
         Assert.True(Open(file).Paragraphs[0].HasMore);
         Assert.Equal(WordProblemKind.Locked, Assert.Single(Problems(file, new WordEdit.Replace(1, "No") { Old = "is  for" })).Kind);
         Assert.Equal(WordProblemKind.Locked, Assert.Single(Problems(file, new WordEdit.Delete(1))).Kind);
-        Assert.Equal(WordProblemKind.Thing, Assert.Single(Notices(file, new WordEdit.Replace(1, "was") { Old = "is " })).Kind);
-        Assert.Equal(WordProblemKind.Thing, Assert.Single(Notices(file, new WordEdit.Delete(2))).Kind);
+        Assert.Equal(WordProblemKind.Formula, Assert.Single(Notices(file, new WordEdit.Replace(1, "was") { Old = "is " })).Kind);
+        Assert.Equal(WordProblemKind.Note, Assert.Single(Notices(file, new WordEdit.Delete(2))).Kind);
     }
 
     [Fact]

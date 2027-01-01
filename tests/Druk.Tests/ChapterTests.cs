@@ -34,7 +34,7 @@ public class ChapterTests
     [InlineData("{}")]
     [InlineData("{1:x}")]
     [InlineData("{1:Ia}")]
-    public void A_number_written_in_no_known_way_is_refused(string format) => Assert.Equal(PdfRejection.WrongNumber, (Document(new Heading(1, "x")) with { HeadingNumbers = [format] }).Refuse());
+    public void A_number_written_in_no_known_way_is_refused(string format) => Assert.Equal(DocumentRejection.WrongNumber, (Document(new Heading(1, "x")) with { HeadingNumbers = [format] }).Refuse());
 
     [Fact]
     public void A_number_is_the_same_everywhere()
@@ -53,9 +53,9 @@ public class ChapterTests
         Assert.All(["1. Start", "1.1 Who", "1.2 Money", "1.2.1 How", "2. End"], title => Assert.Contains(file.Numbers, number => file.Object(number).Contains($"/Title ({title})")));
         Assert.Contains("H1'2.\u00A0End'", new PrintedFile(document.Print(new() { Accessible = true }).Bytes).Structure().ToString());
 
-        Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph(new NumberOf("money")), money).Refuse());
-        Assert.Equal(PdfRejection.WrongLink, (Document(new Paragraph(new NumberOf("x")), money) with { HeadingNumbers = ["{1}", "{2}"] }).Refuse());
-        Assert.Equal(PdfRejection.WrongLink, (Document(new Paragraph(new NumberOf("money")), money with { Numbered = false }) with { HeadingNumbers = ["{1}", "{2}"] }).Refuse());
+        Assert.Equal(DocumentRejection.WrongLink, Document(new Paragraph(new NumberOf("money")), money).Refuse());
+        Assert.Equal(DocumentRejection.WrongLink, (Document(new Paragraph(new NumberOf("x")), money) with { HeadingNumbers = ["{1}", "{2}"] }).Refuse());
+        Assert.Equal(DocumentRejection.WrongLink, (Document(new Paragraph(new NumberOf("money")), money with { Numbered = false }) with { HeadingNumbers = ["{1}", "{2}"] }).Refuse());
     }
 
     private static List Points(string? reference, Func<int, string>? marker, params Block[] items) => new(items) { Marker = marker, Reference = reference };
@@ -117,18 +117,18 @@ public class ChapterTests
     [Fact]
     public void A_reference_that_would_mislead_is_refused()
     {
-        PdfRejection See(NumberOf asked, params Block[] body) => (Document([.. body, new Paragraph("see ", asked)]) with { HeadingNumbers = ["{1}."] }).Refuse();
+        DocumentRejection See(NumberOf asked, params Block[] body) => (Document([.. body, new Paragraph("see ", asked)]) with { HeadingNumbers = ["{1}."] }).Refuse();
         var point = new Paragraph("here") { Id = "x" };
-        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, null, point))); // a dash
-        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, _ => "", point)));
-        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, null, new Column("a", Points(null, List.Numbers, point))))); // in which of the dashes?
-        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), Points(null, List.Numbers, point), new Heading(1, "Other"))); // the reader would look for it under 1
-        Assert.Equal(PdfRejection.WrongLink, See(Of("x"), new FirstThatFits(Points(null, List.Numbers, point))));
-        Assert.Equal(PdfRejection.WrongLink, See(Of("y"), Points(null, List.Numbers, point)));
-        Assert.Equal(PdfRejection.WrongLink, See(new(null!), point));
-        Assert.Equal(PdfRejection.WrongNumber, See(Of("x"), Points("ust.", List.Numbers, point)));
+        Assert.Equal(DocumentRejection.WrongLink, See(Of("x"), Points(null, null, point))); // a dash
+        Assert.Equal(DocumentRejection.WrongLink, See(Of("x"), Points(null, _ => "", point)));
+        Assert.Equal(DocumentRejection.WrongLink, See(Of("x"), Points(null, null, new Column("a", Points(null, List.Numbers, point))))); // in which of the dashes?
+        Assert.Equal(DocumentRejection.WrongLink, See(Of("x"), Points(null, List.Numbers, point), new Heading(1, "Other"))); // the reader would look for it under 1
+        Assert.Equal(DocumentRejection.WrongLink, See(Of("x"), new FirstThatFits(Points(null, List.Numbers, point))));
+        Assert.Equal(DocumentRejection.WrongLink, See(Of("y"), Points(null, List.Numbers, point)));
+        Assert.Equal(DocumentRejection.WrongLink, See(new(null!), point));
+        Assert.Equal(DocumentRejection.WrongNumber, See(Of("x"), Points("ust.", List.Numbers, point)));
         var twice = new Paragraph(Of("x"));
-        Assert.Equal(PdfRejection.WrongLink, See(Of("x", NumberPath.Own), Points(null, List.Numbers, point), new Heading(1, "One"), twice, new Heading(1, "Two"), twice));
+        Assert.Equal(DocumentRejection.WrongLink, See(Of("x", NumberPath.Own), Points(null, List.Numbers, point), new Heading(1, "One"), twice, new Heading(1, "Two"), twice));
         Assert.Equal("1", Said(Document(Points(null, List.Numbers, point), new Heading(1, "Other"), new Paragraph("see ", Of("x", NumberPath.Own))) with { HeadingNumbers = ["{1}."] }, "see ")[4..]);
     }
 
@@ -154,7 +154,7 @@ public class ChapterTests
     public void Numbers_that_cannot_be_are_refused_every_time()
     {
         var document = Document(new Heading(1, "A"), new Heading(1, "B"), Points(null, List.Numbers, new Paragraph("here") { Id = "x" }), new Paragraph(new NumberOf("x"), new NumberOf("x"), new NumberOf("y"))) with { HeadingNumbers = ["{1:Z}"] };
-        Assert.Equal(PdfRejection.WrongNumber, document.Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, document.Refuse());
         Assert.Contains("here", document.ToMarkdown(), StringComparison.Ordinal);
     }
 
@@ -177,8 +177,8 @@ public class ChapterTests
         Assert.All(pages.Index(), page => Assert.Equal($"{page.Index + 1}/7", page.Item[^1]));
         Assert.Equal(["[1. One|]"], Pages(Document(new Heading(1, "One")) with { Page = Titled, HeadingNumbers = ["{1}."] }).Select(page => page[0]));
 
-        Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(new RunningTitle())).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, (Document("a") with { Page = new() { Footer = new Paragraph(new RunningTitle(7)) } }).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Paragraph(new RunningTitle())).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, (Document("a") with { Page = new() { Footer = new Paragraph(new RunningTitle(7)) } }).Refuse());
     }
 
     [Fact]
@@ -246,8 +246,8 @@ public class ChapterTests
         Assert.Equal(["g1 g2 g3 g4 g5 a", "b1 b2 b3 b4 b5 c"], Pages(Document(table) with { Page = Small(6) }).Select(page => string.Join(' ', page)));
         // One that is itself too high for a page says nothing on the next.
         Assert.Equal(["g1 g2 g3", "g4 g5 a", "b1 b2 b3", "b4 b5 c"], Pages(Document(table) with { Page = Small(4) }).Select(page => string.Join(' ', page)));
-        Assert.Equal(PdfRejection.WrongTable, Document(table with { Rows = [new("a") { GroupLevel = -1 }] }).Refuse());
-        Assert.Equal(PdfRejection.WrongTable, Document(new Table(20, 20) { Rows = [new(new Cell("a") { Rows = 2 }, "b"), new("c") { GroupLevel = 1 }] }).Refuse());
+        Assert.Equal(DocumentRejection.WrongTable, Document(table with { Rows = [new("a") { GroupLevel = -1 }] }).Refuse());
+        Assert.Equal(DocumentRejection.WrongTable, Document(new Table(20, 20) { Rows = [new(new Cell("a") { Rows = 2 }, "b"), new("c") { GroupLevel = 1 }] }).Refuse());
         // What comes back is not read again.
         var read = new PrintedFile((Document(new Table(Width.Share()) { Padding = 0, Rows = [new("g") { GroupLevel = 1 }, .. Enumerable.Range(1, 5).Select(i => new TableRow($"{i}"))] }) with { Page = Small(4), Title = "T", Language = "en" }).Print(new() { Accessible = true }).Bytes);
         Assert.Equal(2, read.Pages.Count);
@@ -398,9 +398,9 @@ public class ChapterTests
     public void Notes_that_cannot_be_are_refused()
     {
         var note = new Footnote("n");
-        Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(new Footnote("a", new Footnote("b")))).Refuse());
-        Assert.Equal(PdfRejection.Misplaced, (Document(new Paragraph(note)) with { Page = new() { Footer = new Paragraph(note) } }).Refuse());
-        Assert.Equal(PdfRejection.Misplaced, Document(new Table(100) { Rows = [new("a")], Footer = _ => [new(new Paragraph(new Footnote("b")))] }).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Paragraph(new Footnote("a", new Footnote("b")))).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, (Document(new Paragraph(note)) with { Page = new() { Footer = new Paragraph(note) } }).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Table(100) { Rows = [new("a")], Footer = _ => [new(new Paragraph(new Footnote("b")))] }).Refuse());
         Assert.Equal("Body[1].Blocks[0]", Assert.IsType<PdfResult.Rejected>(Document("a", new Column(new Paragraph("b", new Footnote("\u6f22")))).ToPdf()).Where);
         // A note of many pages, and one that finds no room on the page of its number.
         var long_ = Document(new Paragraph("a", new Footnote(string.Join('\n', Enumerable.Range(1, 100).Select(i => $"r{i}")))), "b") with { Page = Small(12) };
@@ -418,7 +418,7 @@ public class ChapterTests
             var numbered = document with { HeadingNumbers = ["{1}.", new("{1}.{2:a}") { Restarts = false }, "{3:I}"], Page = document.Page with { Header = new Paragraph(new RunningTitle(), new RunningTitle(3)) { MaxLines = 2 } } };
             var result = numbered.ToPdf(new() { MaxPages = 5000 });
             if (plain is not PdfResult.Done) return;
-            if (result is PdfResult.Rejected { Reason: not PdfRejection.TooLarge } refused) Assert.Fail($"seed {seed}: {refused}");
+            if (result is PdfResult.Rejected { Reason: not DocumentRejection.TooLarge } refused) Assert.Fail($"seed {seed}: {refused}");
             if (result is PdfResult.Done done) Assert.Equal(done.Bytes, Assert.IsType<PdfResult.Done>(numbered.ToPdf(new() { MaxPages = 5000 })).Bytes);
         });
     }

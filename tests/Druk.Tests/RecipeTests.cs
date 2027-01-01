@@ -9,7 +9,7 @@ using Part = Druk.Charts.Part;
 
 namespace Druk.Tests;
 
-/// <summary>What <c>llms.txt</c> shows to language models: recipes, word for word as they stand here between "guide:" and "end", and all types of Druk and Druk.Charts.</summary>
+/// <summary>What <c>llms.txt</c> shows to language models: recipes, word for word as they stand here between "guide:" and "end", and all types of all packages.</summary>
 public partial class RecipeTests
 {
     private sealed record Item(string Name, int Quantity, decimal Price)
@@ -46,26 +46,29 @@ public partial class RecipeTests
     private static string Types(string api)
     {
         var text = new StringBuilder();
-        foreach (var package in api.Split("# ").Where(part => part.StartsWith("Druk\n", StringComparison.Ordinal) || part.StartsWith("Druk.Charts\n", StringComparison.Ordinal)))
+        foreach (var package in api.Split("# ", StringSplitOptions.RemoveEmptyEntries))
         {
             var name = package[..package.IndexOf('\n')];
             text.Append($"\n### {name}\n\n");
             foreach (var type in package[name.Length..].Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
             {
                 var lines = type.Trim('\n').Split('\n');
-                var head = Equality().Replace(Kind().Replace(lines[0], ""), "").Replace($"{name}.", "", StringComparison.Ordinal);
+                var head = Space().Replace(Equality().Replace(Kind().Replace(lines[0], ""), ""), "");
                 var own = head.Split(' ')[0].Split('.')[^1];
                 var made = lines.Skip(1).Select(line => line.Trim()).Where(line => line.StartsWith("new(", StringComparison.Ordinal) && line != "new()").Select(line => own + line[3..]);
-                var rest = lines.Skip(1).Select(line => line.Trim()).Where(line => !line.StartsWith("new(", StringComparison.Ordinal) && !line.StartsWith("protected new(", StringComparison.Ordinal) && !line.EndsWith("ToString()", StringComparison.Ordinal))
-                    .Select(line => lines[0].StartsWith("enum", StringComparison.Ordinal) ? line.Split(' ')[0] : Lists().Replace(line.Replace(" { get; init; }", "", StringComparison.Ordinal), "$1[]"));
+                var rest = lines.Skip(1).Select(line => line.Trim()).Where(line => !line.StartsWith("new(", StringComparison.Ordinal) && !line.StartsWith("protected new(", StringComparison.Ordinal) && !line.EndsWith("ToString()", StringComparison.Ordinal) && !line.Contains(" Deconstruct(", StringComparison.Ordinal))
+                    .Select(line => lines[0].Contains("enum ", StringComparison.Ordinal) ? line.Split(' ')[0] : Lists().Replace(line.Replace(" { get; init; }", "", StringComparison.Ordinal), "$1[]"));
                 text.Append("- `").Append(head).Append("`: ").AppendJoin("; ", made.Concat(rest).Select(member => From().Replace(Lists().Replace(member, "$1[]"), "made from $1"))).Append('\n');
             }
         }
         return text.ToString();
     }
 
-    [GeneratedRegex(@"^(sealed |abstract |static )*(class|struct|enum) ")]
+    [GeneratedRegex(@"^(\[Flags\] |sealed |abstract |static |readonly )*(class|record struct|record|struct|enum) ")]
     private static partial Regex Kind();
+
+    [GeneratedRegex(@"\bDruk\.(Charts\.|Pages\.|Fonts\.|Markdown\.)?(?=[A-Z])")]
+    private static partial Regex Space();
 
     [GeneratedRegex(@", IEquatable<[^>]*>|(?<= : )IEquatable<[^>]*>, ")]
     private static partial Regex Equality();
@@ -314,7 +317,7 @@ public partial class RecipeTests
                 new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
             ],
         };
-        var word = contract.ToDocx(); // package Druk.Docx, using Druk.Docx
+        var word = contract.ToDocx(); // package Druk.Docx
         if (word is DocxResult.Done file) File.WriteAllBytes(args[0] + ".docx", file.Bytes);
         // end
         Assert.IsType<DocxResult.Done>(word);
@@ -355,7 +358,7 @@ public partial class RecipeTests
         Assert.IsType<PdfResult.Done>(marked);
         Assert.IsType<DocxResult.Done>(tracked);
         Assert.IsType<PdfResult.Done>(final);
-        Assert.Equal(PdfRejection.NotFinal, Assert.IsType<PdfResult.Rejected>((second with { Body = [new Paragraph(remark)] }).ToPdf(new() { Final = true })).Reason);
+        Assert.Equal(DocumentRejection.NotFinal, Assert.IsType<PdfResult.Rejected>((second with { Body = [new Paragraph(remark)] }).ToPdf(new() { Final = true })).Reason);
     }
 
     [Fact]

@@ -8,10 +8,10 @@ namespace Druk;
 public sealed class XsdSchemas
 {
     /// <summary>The most bytes that all schemas together may have.</summary>
-    public const int MaxSchemaBytes = 64_000_000;
+    public static int MaxSchemaBytes => 64_000_000;
 
     /// <summary>The longest file that is read, in bytes. A financial statement holds its notes as files of their own, so it may be long.</summary>
-    public const int MaxBytes = 100_000_000;
+    public static int MaxBytes => 100_000_000;
 
     /// <summary>How deep elements may stand in one another, and how many of them and of their attributes there may be.</summary>
     private const int MostDepth = 100, MostNodes = 3_000_000;

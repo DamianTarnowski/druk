@@ -180,7 +180,7 @@ public class PageTests
         var done = (Document(new Paragraph(new Link("#top", "a")), new PageBreak { Id = "second" }, "b") with { Page = Small(6) with { Header = header } }).Print();
         Assert.Equal((2, 1, 2), (done.Pages, done.Places["top"], done.Places["second"]));
         Assert.DoesNotContain("/Outlines", new PrintedFile(done.Bytes).Root);
-        Assert.Equal(PdfRejection.WrongLink, (Document(new Paragraph("a") { Id = "top" }) with { Page = Small(6) with { Header = header } }).Refuse());
+        Assert.Equal(DocumentRejection.WrongLink, (Document(new Paragraph("a") { Id = "top" }) with { Page = Small(6) with { Header = header } }).Refuse());
     }
 
     [Fact]
@@ -441,7 +441,7 @@ public class PageTests
     {
         var list = new List("A") { Start = int.MaxValue, Marker = List.Numbers };
         Assert.Equal("2147483647.A", string.Concat(Document(list).Read().Lines(1)));
-        Assert.Equal(PdfRejection.WrongNumber, Document(new List("A", "B") { Start = int.MaxValue, Marker = List.Numbers }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new List("A", "B") { Start = int.MaxValue, Marker = List.Numbers }).Refuse());
         Document(new List() { Start = int.MaxValue }).Print();
     }
 }

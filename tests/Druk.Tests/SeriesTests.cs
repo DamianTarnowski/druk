@@ -50,8 +50,8 @@ public class SeriesTests
         var right = new PageBreak { Side = PageSide.Right };
         // The empty page behind the first letter is in no letter, so nobody counts it.
         Assert.Equal(["first 1/1", "", "first 1/2", "on 2/2", "first 1/1"], Ends(Document(["a", .. Anew(["b", new PageBreak(), "c"], right), .. Anew(["d"], right)]) with { Page = Paper }));
-        Assert.Equal(PdfRejection.WrongNumber, Document(["a", .. Anew(["b"], new() { Side = PageSide.Left })]).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, (Document(["a", .. Anew(["b"], right)]) with { Page = Paper with { FirstNumber = 2 } }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(["a", .. Anew(["b"], new() { Side = PageSide.Left })]).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, (Document(["a", .. Anew(["b"], right)]) with { Page = Paper with { FirstNumber = 2 } }).Refuse());
         Assert.Equal(["first 1/1", "first 2/1"], Ends(Document(["a", .. Anew(["b"], new(Paper with { FirstNumber = 2 }) { Side = PageSide.Left })]) with { Page = Paper }));
     }
 
@@ -66,7 +66,7 @@ public class SeriesTests
         Assert.All(pages, page => Assert.Equal(["1", "2", "1", "2"], page.Where(line => line is "1" or "2" or "3" or "4"))); // in the text and at the bottom
         // A point under no heading of its own letter is under none.
         var point = new List(new Paragraph("here") { Id = "x" }) { Marker = List.Numbers };
-        Assert.Equal(PdfRejection.WrongLink, (Document([new Heading(1, "A"), new Paragraph(new NumberOf("x")), .. Anew([point])]) with { HeadingNumbers = ["{1}."] }).Refuse());
+        Assert.Equal(DocumentRejection.WrongLink, (Document([new Heading(1, "A"), new Paragraph(new NumberOf("x")), .. Anew([point])]) with { HeadingNumbers = ["{1}."] }).Refuse());
     }
 
     [Fact]

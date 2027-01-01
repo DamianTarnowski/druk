@@ -15,7 +15,7 @@ internal static class Printing
 
     public static PrintedFile Read(this Document document) => new(document.Print().Bytes);
 
-    public static PdfRejection Refuse(this Document document, PdfOptions? options = null) => Assert.IsType<PdfResult.Rejected>(document.ToPdf(options)).Reason;
+    public static DocumentRejection Refuse(this Document document, PdfOptions? options = null) => Assert.IsType<PdfResult.Rejected>(document.ToPdf(options)).Reason;
 
     /// <summary>A page with room for exactly this many lines of 10 points, 200 points wide.</summary>
     public static PageSetup Small(int lines) => new() { Width = 220, Height = 20 + lines * LineHeight + 0.5, Margins = 10 };

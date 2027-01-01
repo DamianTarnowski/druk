@@ -226,7 +226,7 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
             }
             var end = format.IndexOf('}', i);
             if (end < 0 || Place(format.AsSpan((i + 1)..end)) is not var (from, kind) || from > level)
-                throw new RefusedException(PdfRejection.WrongNumber, $"The numbers of headings of level {level} are written as '{format}'. In braces there may be a level from 1 to {level}, and after a colon one of 1, I, i, A and a, as in {{1:I}}.");
+                throw new RefusedException(DocumentRejection.WrongNumber, $"The numbers of headings of level {level} are written as '{format}'. In braces there may be a level from 1 to {level}, and after a colon one of 1, I, i, A and a, as in {{1:I}}.");
             text.Append(Write(counts[from - 1], kind));
             i = end;
         }

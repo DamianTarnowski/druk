@@ -13,7 +13,7 @@ public class InvoiceTests
 
     internal static Druk.Invoice Plain { get; } = new()
     {
-        Number = "7", Issued = new(2026, 3, 1), Due = new(2026, 3, 15),
+        Number = "7", Currency = "EUR", Issued = new(2026, 3, 1), Due = new(2026, 3, 15),
         Seller = new("Signpost GmbH", new("Mühlenweg 12", "10115", "Berlin", "DE")) { VatNumber = "DE123456789" },
         Buyer = new("Upper Springs Council", new("Kirchplatz 1", "20095", "Hamburg", "DE")),
         Lines = [new("Sign", 2, 10, new Vat.Standard(19))],

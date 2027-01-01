@@ -55,8 +55,8 @@ public class ReferenceTests
     public void A_page_nobody_can_find_is_refused_in_its_place()
     {
         var refused = Assert.IsType<PdfResult.Rejected>(Document("a", new Column("b", new Paragraph("see ", new PageOf("no")))).ToPdf());
-        Assert.Equal((PdfRejection.WrongLink, "Body[1].Blocks[1]"), (refused.Reason, refused.Where));
-        Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph(new PageOf(null!))).Refuse());
+        Assert.Equal((DocumentRejection.WrongLink, "Body[1].Blocks[1]"), (refused.Reason, refused.Where));
+        Assert.Equal(DocumentRejection.WrongLink, Document(new Paragraph(new PageOf(null!))).Refuse());
         Assert.Equal(["of 2"], (Document("a", new PageBreak(), new Paragraph("b") { Id = "end" }) with { Page = new() { Footer = new Paragraph("of ", new PageOf("end")) } }).Read().Lines(1)[1..]);
     }
 
@@ -125,8 +125,8 @@ public class ReferenceTests
         }
         Assert.Equal(["a…"], Document(new Paragraph("a\nb") { MaxLines = 1 }).Read().Lines(1));
         Assert.Equal(["", "b…"], (Document(new Paragraph("\nb\nc") { MaxLines = 2 }).Read().Lines(1) is var lines ? lines.Prepend("") : []).ToArray());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph("a") { MaxLines = 0 }).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, (Document(new Paragraph("Zażółć") { MaxLines = 1 }) with { Page = Small(20) with { Width = 30 } }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph("a") { MaxLines = 0 }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document(new Paragraph("Zażółć") { MaxLines = 1 }) with { Page = Small(20) with { Width = 30 } }).Refuse());
     }
 
     [Fact]

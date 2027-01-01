@@ -53,14 +53,14 @@ public class AttachmentTests
     [Fact]
     public void A_name_a_type_or_a_standard_that_will_not_do_is_refused()
     {
-        foreach (var name in new[] { "", " ", "a/b.txt", "a\\b.txt", "..", ".hidden", "a.", "a\nb", "a:b", "a?", "\uD83D.txt", new string('a', 256), new string('ą', 128), "NUL", "nul.txt", "COM1.csv", "lpt9.tar.gz", "COM².txt", "CON .txt" }) Assert.Equal(PdfRejection.WrongAttachment, With(File(name)).Refuse());
-        foreach (var type in new[] { "", "xml", "/xml", "text/", "text/x/y", "text/x y", "text/ż", "text/(x", "text/x>>", "text/!xml", "text/-xml", ".text/xml", "text/a!b", "text/a#b" }) Assert.Equal(PdfRejection.WrongAttachment, With(File("a", type)).Refuse());
-        foreach (var standard in new[] { PdfStandard.PdfA2b, PdfStandard.PdfA2u }) Assert.Equal(PdfRejection.WrongAttachment, With(File("a")).Refuse(new() { Standard = standard }));
-        Assert.Equal(PdfRejection.WrongAttachment, With(File("a") with { Role = (AttachmentRole)9 }).Refuse());
-        Assert.Equal(PdfRejection.WrongAttachment, (Document("a") with { Attachments = [null!] }).Refuse());
+        foreach (var name in new[] { "", " ", "a/b.txt", "a\\b.txt", "..", ".hidden", "a.", "a\nb", "a:b", "a?", "\uD83D.txt", new string('a', 256), new string('ą', 128), "NUL", "nul.txt", "COM1.csv", "lpt9.tar.gz", "COM².txt", "CON .txt" }) Assert.Equal(DocumentRejection.WrongAttachment, With(File(name)).Refuse());
+        foreach (var type in new[] { "", "xml", "/xml", "text/", "text/x/y", "text/x y", "text/ż", "text/(x", "text/x>>", "text/!xml", "text/-xml", ".text/xml", "text/a!b", "text/a#b" }) Assert.Equal(DocumentRejection.WrongAttachment, With(File("a", type)).Refuse());
+        foreach (var standard in new[] { PdfStandard.PdfA2b, PdfStandard.PdfA2u }) Assert.Equal(DocumentRejection.WrongAttachment, With(File("a")).Refuse(new() { Standard = standard }));
+        Assert.Equal(DocumentRejection.WrongAttachment, With(File("a") with { Role = (AttachmentRole)9 }).Refuse());
+        Assert.Equal(DocumentRejection.WrongAttachment, (Document("a") with { Attachments = [null!] }).Refuse());
         foreach (var name in new[] { new string('a', 255), new string('ą', 127), "NULL.txt", "COM.txt", "COM10.csv", "a.nul" }) With(File(name, "application/vnd.a-b.c_d+xml")).Print(Archive);
         var twice = Assert.IsType<PdfResult.Rejected>(With(File("a"), File("b"), File("a")).ToPdf());
-        Assert.Equal((PdfRejection.WrongAttachment, "Attachments[2]"), (twice.Reason, twice.Where));
+        Assert.Equal((DocumentRejection.WrongAttachment, "Attachments[2]"), (twice.Reason, twice.Where));
     }
 
     [Fact]
@@ -86,9 +86,9 @@ public class AttachmentTests
     public void An_invoice_needs_the_third_part_of_the_standard_and_is_one()
     {
         var invoice = Attachment.FacturX("<a/>"u8, FacturXProfile.Basic);
-        foreach (var standard in new[] { PdfStandard.Pdf17, PdfStandard.PdfA2b }) Assert.Equal(PdfRejection.WrongAttachment, With(invoice).Refuse(new() { Standard = standard }));
-        Assert.Equal(PdfRejection.WrongAttachment, With(Attachment.FacturX("<a/>"u8, (FacturXProfile)9)).Refuse(Archive));
-        Assert.Equal(PdfRejection.WrongAttachment, With(invoice, Attachment.FacturX("<a/>"u8, FacturXProfile.XRechnung)).Refuse(Archive));
+        foreach (var standard in new[] { PdfStandard.Pdf17, PdfStandard.PdfA2b }) Assert.Equal(DocumentRejection.WrongAttachment, With(invoice).Refuse(new() { Standard = standard }));
+        Assert.Equal(DocumentRejection.WrongAttachment, With(Attachment.FacturX("<a/>"u8, (FacturXProfile)9)).Refuse(Archive));
+        Assert.Equal(DocumentRejection.WrongAttachment, With(invoice, Attachment.FacturX("<a/>"u8, FacturXProfile.XRechnung)).Refuse(Archive));
         With(invoice, File("terms.txt")).Print(Archive);
     }
 
@@ -102,7 +102,7 @@ public class AttachmentTests
             foreach (var (document, where) in new[] { (With(invoice, other), "Attachments[1]"), (With(other, invoice), "Attachments[0]") })
             {
                 var refused = Assert.IsType<PdfResult.Rejected>(document.ToPdf(Archive));
-                Assert.Equal((PdfRejection.WrongAttachment, where), (refused.Reason, refused.Where));
+                Assert.Equal((DocumentRejection.WrongAttachment, where), (refused.Reason, refused.Where));
             }
             With(other).Print(Archive); // on its own it is a file like any other
         }

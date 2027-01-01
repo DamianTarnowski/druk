@@ -111,7 +111,7 @@ internal sealed class Report
             var next = 1; // pages that follow one another are drawn together
             while (at + next < wanted.Count && wanted[at + next] == wanted[at] + next && shown.Count + next < Most) next++;
             var drawn = Drawn(document, options with { Pages = wanted[at]..(wanted[at] + next) });
-            count = drawn.Count ?? 0;
+            count = drawn.TotalPages ?? 0;
             foreach (var page in drawn.Pages)
             {
                 if (tooLarge = shown.Count > 0 && shown.Sum(one => (long)one.Length) + page.Png.Length > MostBytes) break;
@@ -152,7 +152,7 @@ internal sealed class Report
         var archive = Is("archive");
         var options = new PdfOptions { Accessible = true, Standard = archive ? PdfStandard.PdfA2a : PdfStandard.Pdf17, Replacement = new(Mark(document)) };
         var result = document.ToPdf(options);
-        if (result is PdfResult.Rejected { Reason: PdfRejection.NotAccessible } missing && !archive)
+        if (result is PdfResult.Rejected { Reason: DocumentRejection.NotAccessible } missing && !archive)
         {
             _losses.Add("The file cannot be read aloud: " + missing.Message);
             result = document.ToPdf(options with { Accessible = false });

@@ -66,7 +66,7 @@ internal sealed partial class Places
         foreach (var one in refused.Others.Prepend(refused))
         {
             var path = Path(one.Where);
-            if (one.Reason is PdfRejection.MissingCharacter or PdfRejection.UnknownScript && _notes.TryGetValue(path, out var notes) && Code().Match(one.Message) is { Success: true } code
+            if (one.Reason is DocumentRejection.MissingCharacter or DocumentRejection.UnknownScript && _notes.TryGetValue(path, out var notes) && Code().Match(one.Message) is { Success: true } code
                 && int.Parse(code.ValueSpan[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture) is var value && Rune.IsValid(value) && notes.Find(note => note.Text.Contains(new Rune(value).ToString(), StringComparison.Ordinal)) is { Path: { } other })
                 path = other;
             var problem = new DocumentProblem(Named is null ? path : Named(path), Say(one));
@@ -85,11 +85,11 @@ internal sealed partial class Places
         var what = first < 0 ? refused.Message : refused.Message[..(first + 1)];
         return refused.Reason switch
         {
-            PdfRejection.MissingCharacter or PdfRejection.UnknownScript => what + " Write it with other characters, or leave it out.",
-            PdfRejection.TooLarge => what + " Use fewer columns, shorter words or less text in one place.",
-            PdfRejection.TooManyPages or PdfRejection.TooMuchWork => what + " Write a shorter document.",
-            PdfRejection.TooMuchForQrCode => what + " Give a shorter one.",
-            PdfRejection.CannotDraw => what + " Use fewer or shorter names, another kind of chart, or a table.",
+            DocumentRejection.MissingCharacter or DocumentRejection.UnknownScript => what + " Write it with other characters, or leave it out.",
+            DocumentRejection.TooLarge => what + " Use fewer columns, shorter words or less text in one place.",
+            DocumentRejection.TooManyPages or DocumentRejection.TooMuchWork => what + " Write a shorter document.",
+            DocumentRejection.TooMuchForQrCode => what + " Give a shorter one.",
+            DocumentRejection.CannotDraw => what + " Use fewer or shorter names, another kind of chart, or a table.",
             _ => refused.Message,
         };
     }

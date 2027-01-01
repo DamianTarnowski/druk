@@ -147,7 +147,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
             if (whole > room + Tolerance)
             {
                 if (end - 1 > line.Start) continue;
-                throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {room:0.##} points wide has no room for a letter and an ellipsis after it."));
+                throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"A line {room:0.##} points wide has no room for a letter and an ellipsis after it."));
             }
             lines[^1] = Measure(line.Start, end, false, true, whole, line.Indent) with { Ellipsis = count > 0 };
             return;
@@ -284,7 +284,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
                     if (used + glyph.Advance > room)
                     {
                         if (end > start) break;
-                        throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a {(runs[glyph.Run].Drawing is null ? "letter" : "drawing")} of {glyph.Advance:0.##}."));
+                        throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a {(runs[glyph.Run].Drawing is null ? "letter" : "drawing")} of {glyph.Advance:0.##}."));
                     }
                     end = at + 1;
                     seen = used + glyph.Advance;
@@ -779,7 +779,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         return new ChangedBox(picture, look.Colour!.Value, kind == ChangeKind.Deleted);
     }
 
-    public static RefusedException NotFinal(string what) => new(PdfRejection.NotFinal, $"{what}, or leave out {nameof(PdfOptions)}.{nameof(PdfOptions.Final)}.");
+    public static RefusedException NotFinal(string what) => new(DocumentRejection.NotFinal, $"{what}, or leave out {nameof(PdfOptions)}.{nameof(PdfOptions.Final)}.");
 
     /// <summary>Makes emoji. It stands apart because it takes the style along, and where it is written every text would have to make room for that.</summary>
     private Func<Drawing, Form> Drawer(TextStyle style) => drawing => new Sketcher(this, effort, new()).Make(drawing, style);
@@ -846,7 +846,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private static double Advance(FontUse font, ushort slot, TextStyle look) => font.Font.Advance(font.Glyph(slot)) * look.Size!.Value / font.Font.UnitsPerEm;
 
     private static ushort Number(List<Run> runs) =>
-        runs.Count < ushort.MaxValue ? (ushort)runs.Count : throw new RefusedException(PdfRejection.TooLarge, "A paragraph changes its look over 65,000 times.");
+        runs.Count < ushort.MaxValue ? (ushort)runs.Count : throw new RefusedException(DocumentRejection.TooLarge, "A paragraph changes its look over 65,000 times.");
 
     private Run MakeRun(FontUse font, TextStyle look, Lead? lead, bool leads)
     {
@@ -866,7 +866,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     private Run NewRun(FontUse font, TextStyle look, Lead? lead, bool leads)
     {
         var language = tagged && look.Language is { Length: > 0 } own && !string.Equals(own, document.Language, StringComparison.OrdinalIgnoreCase) ? own : null;
-        if (language is not null && !LineRules.IsLanguage(language)) throw new RefusedException(PdfRejection.NotAccessible, $"The text is in '{language}', which is not a language, such as pl or en-GB.");
+        if (language is not null && !LineRules.IsLanguage(language)) throw new RefusedException(DocumentRejection.NotAccessible, $"The text is in '{language}', which is not a language, such as pl or en-GB.");
         var (above, below) = Heights(font.Font, look);
         return new(font, look.Size!.Value, look.Colour!.Value, look.Rise!.Value, look.Underline!.Value, look.Strike!.Value, lead, above, below, leads, language) { Highlight = look.Highlight, Comment = look.Comment, Change = tagged ? look.Change?.Kind : null };
     }
@@ -882,7 +882,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     private void Flatten(IReadOnlyList<Inline> content, TextStyle style, Lead? lead, List<Piece> pieces, int depth)
     {
-        if (depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Links stand inside links over {Deepest} deep.");
+        if (depth > Deepest) throw new RefusedException(DocumentRejection.Misplaced, $"Links stand inside links over {Deepest} deep.");
         for (var i = 0; i < content.Count; i++)
         {
             var inline = content[i];
@@ -925,7 +925,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     pieces.Add(new(Chapters.Number(number), Checked(number.Style, style), lead));
                     break;
                 case Footnote note:
-                    if (InNote) throw new RefusedException(PdfRejection.Misplaced, "A note stands in another note.");
+                    if (InNote) throw new RefusedException(DocumentRejection.Misplaced, "A note stands in another note.");
                     if (Page is not null || Chapters.Place(note) is not (> 0 and var its)) throw NoPlaceForNote();
                     Notes.Add(its);
                     HasNotes = true;
@@ -943,7 +943,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 case null:
                     break;
                 default:
-                    throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
+                    throw new RefusedException(DocumentRejection.Misplaced, $"Druk does not know {inline.GetType().Name}.");
             }
         }
     }
@@ -954,7 +954,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>Has a drawing stand in a line of text.</summary>
     private Run Stand(InlineDrawing shown, TextStyle style, Lead? lead)
     {
-        var drawing = shown.Drawing ?? throw new RefusedException(PdfRejection.Misplaced, "A drawing in a line of text is missing.");
+        var drawing = shown.Drawing ?? throw new RefusedException(DocumentRejection.Misplaced, "A drawing in a line of text is missing.");
         if (tagged && Page is null) Builder.CheckDescription(drawing.Description);
         effort.Add(Effort.Block);
         var form = Sketcher.Make(drawing, style);
@@ -969,12 +969,12 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>How many times larger than it was drawn a drawing in a line of text is.</summary>
     public static double Larger(InlineDrawing shown, TextStyle style) => shown.TextSize is { } made ? style.Size!.Value / RefusedException.Check(made, "The size of the text a drawing was made for", 0.5, 2000) : 1;
 
-    public static RefusedException NoPlaceForNote() => new(PdfRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
+    public static RefusedException NoPlaceForNote() => new(DocumentRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
 
     public static void CheckTitle(RunningTitle title, bool edge)
     {
-        if (title.Level is < 1 or > 6) throw new RefusedException(PdfRejection.WrongNumber, $"There are no headings of level {title.Level}. The levels are 1 to 6.");
-        if (!edge) throw new RefusedException(PdfRejection.Misplaced, "Titles of sections work only in headers and footers.");
+        if (title.Level is < 1 or > 6) throw new RefusedException(DocumentRejection.WrongNumber, $"There are no headings of level {title.Level}. The levels are 1 to 6.");
+        if (!edge) throw new RefusedException(DocumentRejection.Misplaced, "Titles of sections work only in headers and footers.");
     }
 
     private const double Smaller = 0.65, Higher = 0.35;
@@ -982,7 +982,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
     /// <summary>The look of the number of a note.</summary>
     public static TextStyle Raised(TextStyle style) => Checked(new() { Size = Math.Max(0.5, style.Size!.Value * Smaller), Rise = style.Rise + style.Size * Higher, Underline = false, Strike = false, LetterSpacing = 0, Unbroken = true }, style);
 
-    private OnPage Numbers() => Page ?? throw new RefusedException(PdfRejection.Misplaced, "Page numbers work only in headers and footers.");
+    private OnPage Numbers() => Page ?? throw new RefusedException(DocumentRejection.Misplaced, "Page numbers work only in headers and footers.");
 
     private static TextStyle Checked(TextStyle? style, TextStyle under)
     {
@@ -997,7 +997,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 TextScript.Normal => full with { Script = null },
                 TextScript.Superscript => full with { Script = null, Size = Math.Max(Math.Min(whole, 0.5), whole * Smaller), Rise = full.Rise + whole * Higher },
                 TextScript.Subscript => full with { Script = null, Size = Math.Max(Math.Min(whole, 0.5), whole * Smaller), Rise = full.Rise - whole * 0.15 },
-                _ => throw new RefusedException(PdfRejection.WrongNumber, $"There is no script {script}."),
+                _ => throw new RefusedException(DocumentRejection.WrongNumber, $"There is no script {script}."),
             };
         }
         RefusedException.Check(full.Size!.Value, "A font size", 0.5, 2000);
@@ -1011,13 +1011,13 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     public static TextStyle Combine(TextStyle? style, TextStyle under) => Checked(style, under);
 
-    public static RefusedException LeadsNowhere(string target) => new(PdfRejection.WrongLink, $"The text points to '{target}', and no block has the Id '{target[1..]}'.");
+    public static RefusedException LeadsNowhere(string target) => new(DocumentRejection.WrongLink, $"The text points to '{target}', and no block has the Id '{target[1..]}'.");
 
     public string CheckTarget(string target)
     {
         if (target == Lost) throw LeadsNowhere(target);
         if (target.StartsWith('#') && target.Length > 1) return target;
-        return Pdf.Address.Clean(target) ?? throw new RefusedException(PdfRejection.WrongLink, $"'{target}' is not an address to link to. Use http, https, mailto, tel or # and the Id of a block.");
+        return Pdf.Address.Clean(target) ?? throw new RefusedException(DocumentRejection.WrongLink, $"'{target}' is not an address to link to. Use http, https, mailto, tel or # and the Id of a block.");
     }
 
     /// <summary>The font a style asks for, and the ones to look in after it.</summary>
@@ -1028,11 +1028,11 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
 
     private FontUse[] NewFonts(TextStyle look, bool bold, bool italic)
     {
-        if (look.Font!.Regular is null) throw new RefusedException(PdfRejection.MissingFont, "A typeface has no upright font.");
+        if (look.Font!.Regular is null) throw new RefusedException(DocumentRejection.MissingFont, "A typeface has no upright font.");
         var first = look.Font.Pick(bold, italic) ?? (Lenient ? look.Font.Regular : null)
-            ?? throw new RefusedException(PdfRejection.MissingFont, $"The typeface of {look.Font.Regular.Name} has no {(bold, italic) switch { (true, false) => "bold", (false, true) => "italic", _ => "bold italic" }} font, and the document uses it.");
+            ?? throw new RefusedException(DocumentRejection.MissingFont, $"The typeface of {look.Font.Regular.Name} has no {(bold, italic) switch { (true, false) => "bold", (false, true) => "italic", _ => "bold italic" }} font, and the document uses it.");
         return _fonts[(look.Font!, bold, italic)] = [resources.Use(first), .. document.Fallback.Select((family, i) =>
-            resources.Use(family?.Pick(bold, italic) ?? family?.Regular ?? throw new RefusedException(PdfRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.")))];
+            resources.Use(family?.Pick(bold, italic) ?? family?.Regular ?? throw new RefusedException(DocumentRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.")))];
     }
 
     private (FontUse Font, ushort Slot, GlyphKind Kind) Find(FontUse[] fonts, Rune rune, bool held, bool half, FontFeatures features)
@@ -1051,7 +1051,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 break;
         }
         if (tagged && Rune.GetUnicodeCategory(rune) == UnicodeCategory.PrivateUse)
-            throw new RefusedException(PdfRejection.NotAccessible, $"U+{rune.Value:X4} means something in one font only, and nobody can read it aloud. Show it as a picture with a {nameof(Image.Description)}.");
+            throw new RefusedException(DocumentRejection.NotAccessible, $"U+{rune.Value:X4} means something in one font only, and nobody can read it aloud. Show it as a picture with a {nameof(Image.Description)}.");
         var kind = rune.Value switch
         {
             ' ' => held ? GlyphKind.Held : GlyphKind.Space,
@@ -1070,11 +1070,11 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
             foreach (var use in fonts) if (use.Slot(replacement.Value) is var slot and not 0) return (use, slot, GlyphKind.Visible);
         }
         if (strange)
-            throw new RefusedException(PdfRejection.UnknownScript, Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format
+            throw new RefusedException(DocumentRejection.UnknownScript, Rune.GetUnicodeCategory(rune) == UnicodeCategory.Format
                 ? $"The text has the character U+{rune.Value:X4}, which nobody sees. It makes what stands by it run from right to left, and Druk cannot do that. Leave it out, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}."
                 : $"Druk cannot set the character U+{rune.Value:X4} ({rune}). Its script runs from right to left, or its letters change beside one another. Show such text as a picture with a {nameof(Image.Description)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
-        if (half) throw new RefusedException(PdfRejection.MissingCharacter, $"The text has half of a character in it: one of two UTF-16 surrogates. Mend the text, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
-        throw new RefusedException(PdfRejection.MissingCharacter,
+        if (half) throw new RefusedException(DocumentRejection.MissingCharacter, $"The text has half of a character in it: one of two UTF-16 surrogates. Mend the text, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
+        throw new RefusedException(DocumentRejection.MissingCharacter,
             $"No font has the character U+{rune.Value:X4}{(Rune.IsControl(rune) ? "" : $" ({rune})")}. Add a typeface that has it to {nameof(Document)}.{nameof(Document.Fallback)}, or set {nameof(PdfOptions)}.{nameof(PdfOptions.Replacement)}.");
     }
 }

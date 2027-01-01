@@ -69,7 +69,7 @@ internal sealed class ImagePress
     {
         try
         {
-            return new ImageResult.Done(Paint(drawn, options, pages, ct), count, done.Replaced);
+            return new ImageResult.Done(Paint(drawn, options, pages, ct)) { TotalPages = count, Replaced = done.Replaced };
         }
         catch (RefusedException refusal)
         {
@@ -77,7 +77,7 @@ internal sealed class ImagePress
         }
         catch (DamagedFontException damage)
         {
-            return new ImageResult.Rejected(PdfRejection.DamagedFont, damage.Message);
+            return new ImageResult.Rejected(DocumentRejection.DamagedFont, damage.Message);
         }
     }
 
@@ -107,8 +107,8 @@ internal sealed class ImagePress
             var pixels = (long)width * height;
             all += pixels;
             if (pixels > Math.Min(options.MaxPixelsPerPage, MostPixels) || width > Largest || height > Largest)
-                throw new RefusedException(PdfRejection.TooLarge, $"Page {from + i + 1} would have {width} x {height} pixels. A page may have {Math.Min(options.MaxPixelsPerPage, MostPixels)} of them ({nameof(ImageOptions)}.{nameof(ImageOptions.MaxPixelsPerPage)}) and {Largest} along a side.");
-            if (all > options.MaxPixels) throw new RefusedException(PdfRejection.TooLarge, $"The pages have over {options.MaxPixels} pixels together. Draw fewer of them at once, or allow more with {nameof(ImageOptions)}.{nameof(ImageOptions.MaxPixels)}.");
+                throw new RefusedException(DocumentRejection.TooLarge, $"Page {from + i + 1} would have {width} x {height} pixels. A page may have {Math.Min(options.MaxPixelsPerPage, MostPixels)} of them ({nameof(ImageOptions)}.{nameof(ImageOptions.MaxPixelsPerPage)}) and {Largest} along a side.");
+            if (all > options.MaxPixels) throw new RefusedException(DocumentRejection.TooLarge, $"The pages have over {options.MaxPixels} pixels together. Draw fewer of them at once, or allow more with {nameof(ImageOptions)}.{nameof(ImageOptions.MaxPixels)}.");
         }
 
         // Each pixel may be painted over some two hundred times, on average, and a small picture somewhat more often.
@@ -148,9 +148,9 @@ internal sealed class ImagePress
         {
             new PagePainter(this, effort, Math.Max(64_000_000, 4L * width * height)).Paint(sheet.Operations, new(new(0, 0, width, height), space), new(across, 0, 0, -down, 0, down * Rounding(setup.Height)));
         }
-        catch (RefusedException refusal) when (refusal.Reason == PdfRejection.TooMuchWork)
+        catch (RefusedException refusal) when (refusal.Reason == DocumentRejection.TooMuchWork)
         {
-            throw new RefusedException(PdfRejection.TooMuchWork, $"There is far too much to paint on page {page + 1}.");
+            throw new RefusedException(DocumentRejection.TooMuchWork, $"There is far too much to paint on page {page + 1}.");
         }
         if (paper >> 24 < 255) Ink.Brighten(pixels);
         return _options.KeepPixels ? new(page + 1, width, height, null, Ink.Bytes(pixels)) : new(page + 1, width, height, PngWriter.Write(width, height, pixels), []);

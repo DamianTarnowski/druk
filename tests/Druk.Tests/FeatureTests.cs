@@ -190,7 +190,7 @@ public class FeatureTests
     public void Shapes_a_font_does_not_have_are_refused()
     {
         var font = Font.Load(Make(Shapes()));
-        string? Refused(string text, FontFeatures features, Font? other = null) => Text(other ?? font, text, features).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.MissingFont } refused ? refused.Message : null;
+        string? Refused(string text, FontFeatures features, Font? other = null) => Text(other ?? font, text, features).ToPdf() is PdfResult.Rejected { Reason: DocumentRejection.MissingFont } refused ? refused.Message : null;
         Assert.Contains("OldStyleFigures", Refused("1", FontFeatures.OldStyleFigures));
         Assert.Null(Refused("a", FontFeatures.OldStyleFigures)); // there is no digit
         Assert.Contains("small capital for 'a'", Refused("a", FontFeatures.SmallCapitals, Fonts.Liberation.Sans.Regular));
@@ -215,8 +215,8 @@ public class FeatureTests
             if (random.Next(5) == 0) damaged = damaged[..random.Next(damaged.Length)];
             if (!Font.TryLoad(Make(damaged), out var font, out _)) return;
             var result = Text(font, "ffi fi ab 012", (FontFeatures)63).ToPdf();
-            if (result is PdfResult.Rejected { Reason: PdfRejection.DamagedFont }) Interlocked.Increment(ref refused);
-            else if (result is PdfResult.Rejected other) Assert.Equal(PdfRejection.MissingFont, other.Reason);
+            if (result is PdfResult.Rejected { Reason: DocumentRejection.DamagedFont }) Interlocked.Increment(ref refused);
+            else if (result is PdfResult.Rejected other) Assert.Equal(DocumentRejection.MissingFont, other.Reason);
         });
         Assert.True(refused > 300, $"{refused}");
     }

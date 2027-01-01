@@ -95,16 +95,16 @@ public class TagTests
     [Fact]
     public void What_somebody_could_not_hear_is_refused()
     {
-        (PdfRejection, string?) Refused(Document document) => document.ToPdf(Accessible) is PdfResult.Rejected no ? (no.Reason, no.Where) : default;
-        Assert.Equal((PdfRejection.NotAccessible, "Title"), Refused(Document("a") with { Language = "en" }));
-        Assert.Equal((PdfRejection.NotAccessible, "Language"), Refused(Document("a") with { Title = "a" }));
-        Assert.Equal((PdfRejection.NotAccessible, "Language"), Refused(Document("a") with { Title = "a", Language = "po polsku" }));
-        Assert.Equal((PdfRejection.NotAccessible, "Body[1].Items[0]"), Refused(Titled("a", new Row(new Image(Dot)))));
-        Assert.Equal((PdfRejection.TooLarge, "Body[0]"), Refused(Titled(new Image(Dot) { Description = new('ż', 20_000) })));
+        (DocumentRejection, string?) Refused(Document document) => document.ToPdf(Accessible) is PdfResult.Rejected no ? (no.Reason, no.Where) : default;
+        Assert.Equal((DocumentRejection.NotAccessible, "Title"), Refused(Document("a") with { Language = "en" }));
+        Assert.Equal((DocumentRejection.NotAccessible, "Language"), Refused(Document("a") with { Title = "a" }));
+        Assert.Equal((DocumentRejection.NotAccessible, "Language"), Refused(Document("a") with { Title = "a", Language = "po polsku" }));
+        Assert.Equal((DocumentRejection.NotAccessible, "Body[1].Items[0]"), Refused(Titled("a", new Row(new Image(Dot)))));
+        Assert.Equal((DocumentRejection.TooLarge, "Body[0]"), Refused(Titled(new Image(Dot) { Description = new('ż', 20_000) })));
         Assert.Equal(default, Refused(Titled("a") with { Page = new() { Header = new Image(Dot) } })); // nobody hears it anyway
         var icon = new Paragraph("\uE000");
-        Assert.Equal(PdfRejection.NotAccessible, Refused(Titled(icon)).Item1);
-        foreach (var standard in new[] { PdfStandard.PdfA2a, PdfStandard.PdfA3a }) Assert.Equal(PdfRejection.NotAccessible, Document("a").Refuse(new() { Standard = standard }));
+        Assert.Equal(DocumentRejection.NotAccessible, Refused(Titled(icon)).Item1);
+        foreach (var standard in new[] { PdfStandard.PdfA2a, PdfStandard.PdfA3a }) Assert.Equal(DocumentRejection.NotAccessible, Document("a").Refuse(new() { Standard = standard }));
     }
 
     [Fact]
@@ -155,8 +155,8 @@ public class TagTests
         foreach (var body in new Block[][] { [new Paragraph(link)], [new Contents(), new Heading(1, link)], [new List("x") { Marker = _ => "1" }, new Table(Width.Auto) { Rows = [new(new Cell(new Paragraph(link)))] }] })
         {
             var document = Document(body) with { Title = "T", Language = "en" };
-            Assert.Equal(PdfRejection.Misplaced, Assert.IsType<PdfResult.Rejected>(document.ToPdf(Accessible)).Reason);
-            Assert.Equal(PdfRejection.Misplaced, Assert.IsType<PdfResult.Rejected>(document.ToPdf()).Reason);
+            Assert.Equal(DocumentRejection.Misplaced, Assert.IsType<PdfResult.Rejected>(document.ToPdf(Accessible)).Reason);
+            Assert.Equal(DocumentRejection.Misplaced, Assert.IsType<PdfResult.Rejected>(document.ToPdf()).Reason);
         }
     }
 

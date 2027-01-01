@@ -96,7 +96,7 @@ internal sealed partial class InvoiceSheet
         var words = new List<Block> { new Paragraph(name) { Style = TextStyle.Strong } };
         if (isPaid) words.Add(new Paragraph(paidOn is null ? Say("Zapłacono", "Paid") : $"{Say("Zapłacono", "Paid")} {paidOn}") { Style = Quiet });
         else if (paidOn is not null) words.Add(new Paragraph($"{Say("Data zapłaty", "Day of payment")} {paidOn}") { Style = Quiet });
-        else if (!_invoice.Paid && _invoice.Due.Count == 1) words.Add(new Paragraph($"{Say("Termin", "Due")} {Day(_invoice.Due[0])}") { Style = Quiet });
+        else if (!_invoice.IsPaid && _invoice.Due.Count == 1) words.Add(new Paragraph($"{Say("Termin", "Due")} {Day(_invoice.Due[0])}") { Style = Quiet });
         _payment = paid;
         var highlight = new Frame(new Row(new Column(words), new RowItem(new Paragraph(new Text(Money(total, currency), new() { Unbroken = true })) { Align = Align.Right, Style = new() { Size = 14, Bold = true, Colour = Look.Accent } }, Width.Auto)) { Gap = 8, Align = VerticalAlign.Middle })
         { Id = "ksef-total", Background = Pale, LeftBar = new(3, Look.Accent), Padding = new(8, 7) };

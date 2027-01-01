@@ -208,7 +208,7 @@ internal sealed partial class Flow
         {
             return shared.Trial().Build(block, place.Width, place.Around).Height;
         }
-        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+        catch (RefusedException refused) when (refused.Reason == DocumentRejection.TooLarge)
         {
             return 0;
         }
@@ -216,7 +216,7 @@ internal sealed partial class Flow
 
     private static void CheckColumns(int count)
     {
-        if (count > MostColumns) throw new RefusedException(PdfRejection.TooLarge, $"There are {count} columns, and Word can have {MostColumns}.");
+        if (count > MostColumns) throw new RefusedException(DocumentRejection.TooLarge, $"There are {count} columns, and Word can have {MostColumns}.");
     }
 
     /// <summary>
@@ -229,7 +229,7 @@ internal sealed partial class Flow
         {
             return Loosen(asked, find(), width);
         }
-        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+        catch (RefusedException refused) when (refused.Reason == DocumentRejection.TooLarge)
         {
             _notes.Add(DocxChangeKind.Width, "The columns together are wider than the room there is, and were made narrower.");
             width = Math.Max(asked.Length, width);

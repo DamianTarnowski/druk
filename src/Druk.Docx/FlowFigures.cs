@@ -106,14 +106,14 @@ internal sealed partial class Flow
         // The same questions as for paper.
         Check(code.Size, "The size of a QR code", 1);
         Check(code.QuietZone, nameof(QrCode.QuietZone), 0, 40);
-        if (!Enum.IsDefined(code.Correction)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no correction {code.Correction} of QR codes.");
+        if (!Enum.IsDefined(code.Correction)) throw new RefusedException(DocumentRejection.WrongNumber, $"There is no correction {code.Correction} of QR codes.");
         Check(code.Colour.Opacity, "The opacity of a colour", 0, 1);
         Check(code.Background?.Opacity ?? 1, "The opacity of a colour", 0, 1);
         var text = code.Text ?? "";
         for (var i = 0; i < text.Length; i++)
             if (char.IsSurrogatePair(text, i)) i++;
-            else if (char.IsSurrogate(text[i])) throw new RefusedException(PdfRejection.Misplaced, "The text of a QR code has half of a character in it.");
-        var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
+            else if (char.IsSurrogate(text[i])) throw new RefusedException(DocumentRejection.Misplaced, "The text of a QR code has half of a character in it.");
+        var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(DocumentRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
         shared.Effort.Add(matrix.Size * matrix.Size / 8);
         look.Align = code.Align ?? place.Around.Align;
         Figure(place, look, shared.File(code, matrix), code.Size, code.Size, code.Description ?? text, 1);
@@ -143,7 +143,7 @@ internal sealed partial class Flow
     /// <summary>Asks of a drawing in a line of text what is asked for paper.</summary>
     private (Form Form, double Width, double Height) Measure(InlineDrawing shown, TextStyle style)
     {
-        var drawing = shown.Drawing ?? throw new RefusedException(PdfRejection.Misplaced, "A drawing in a line of text is missing.");
+        var drawing = shown.Drawing ?? throw new RefusedException(DocumentRejection.Misplaced, "A drawing in a line of text is missing.");
         Check(shown.Depth, "How far a drawing reaches below its line", -2000, 2000);
         try
         {

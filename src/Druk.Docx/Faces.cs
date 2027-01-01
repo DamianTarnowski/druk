@@ -35,12 +35,12 @@ internal sealed class Faces(Document document, DocxOptions options, Notes notes)
     public Choice Of(FontFamily family, bool bold, bool italic)
     {
         if (_choices.TryGetValue((family, bold, italic), out var known)) return known;
-        if (family.Regular is null) throw new RefusedException(PdfRejection.MissingFont, "A typeface has no upright font.");
+        if (family.Regular is null) throw new RefusedException(DocumentRejection.MissingFont, "A typeface has no upright font.");
         var fonts = new List<Font> { family.Pick(bold, italic) ?? family.Regular };
         var faces = new List<Face> { Make(family, bold, italic) };
         for (var i = 0; i < document.Fallback.Count; i++)
         {
-            if (document.Fallback[i]?.Regular is null) throw new RefusedException(PdfRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.");
+            if (document.Fallback[i]?.Regular is null) throw new RefusedException(DocumentRejection.MissingFont, $"{nameof(Document.Fallback)}[{i}] has no upright font.");
             var pick = document.Fallback[i].Pick(bold, italic);
             fonts.Add(pick ?? document.Fallback[i].Regular);
             faces.Add(pick is null ? new(Name(document.Fallback[i].Regular), false, false) : Make(document.Fallback[i], bold, italic));

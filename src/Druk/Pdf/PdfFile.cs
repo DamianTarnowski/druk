@@ -163,7 +163,7 @@ internal sealed class PdfFile(string? password = null)
     /// <summary>PDF/A allows no string of more bytes.</summary>
     private static void Fits(long bytes, string value)
     {
-        if (bytes > 32_767) throw new Layout.RefusedException(PdfRejection.TooLarge, $"A title, an address or the like has {value.Length} characters, more than a PDF can hold in one place: '{value[..40]}...'.");
+        if (bytes > 32_767) throw new Layout.RefusedException(DocumentRejection.TooLarge, $"A title, an address or the like has {value.Length} characters, more than a PDF can hold in one place: '{value[..40]}...'.");
     }
 
     public static string Number(double value, int decimals = 2) => Encoding.ASCII.GetString(new ByteWriter(24).Number(value, decimals).Written);

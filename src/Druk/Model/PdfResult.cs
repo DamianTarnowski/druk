@@ -34,7 +34,7 @@ public sealed record PdfOptions
     /// <summary>
     /// Whether the file says what everything in it is - headings, paragraphs, lists, tables with their header cells, links and pictures - in the order to read
     /// them, so that people who cannot see the page can hear it and find their way (PDF/UA-1, ISO 14289-1). The document then needs a <see cref="Document.Title"/>,
-    /// a <see cref="Document.Language"/> and a description of every picture; without them it is refused as <see cref="PdfRejection.NotAccessible"/>. Headers,
+    /// a <see cref="Document.Language"/> and a description of every picture; without them it is refused as <see cref="DocumentRejection.NotAccessible"/>. Headers,
     /// footers and watermarks are not read, so nothing should be said only there. PDF/A-2a and 3a always have it.
     /// </summary>
     public bool Accessible { get; init; }
@@ -51,7 +51,7 @@ public sealed record PdfOptions
     public int MaxPages { get; init; } = 10_000;
 
     /// <summary>
-    /// Whether this is the version that goes out. Then a document is refused as <see cref="PdfRejection.NotFinal"/> while a <see cref="Blank"/> in it is not filled in
+    /// Whether this is the version that goes out. Then a document is refused as <see cref="DocumentRejection.NotFinal"/> while a <see cref="Blank"/> in it is not filled in
     /// or a <see cref="TextChange"/> or a <see cref="Comment"/> is left.
     /// </summary>
     public bool Final { get; init; }
@@ -73,19 +73,19 @@ public sealed record PdfOptions
         $"{nameof(PdfOptions)} {{ {nameof(Standard)} = {Standard}, {nameof(Accessible)} = {Accessible}, {nameof(Replacement)} = {Replacement}, {nameof(MaxPages)} = {MaxPages}, {nameof(Final)} = {Final}, {nameof(ShowBlocks)} = {ShowBlocks}, {nameof(ShowBookmarks)} = {ShowBookmarks}, {nameof(Password)} = {(Password is null ? "" : "***")} }}";
 }
 
-/// <summary>Why a document was refused.</summary>
-public enum PdfRejection
+/// <summary>Why a document was refused, by whatever was to print, draw or write it. Word looks for letters and divides pages itself, so what only paper stands in the way of is no reason there.</summary>
+public enum DocumentRejection
 {
     /// <summary>No font has one of the characters.</summary>
     MissingCharacter,
 
-    /// <summary>A typeface has no bold or italic font, and the text asks for it.</summary>
+    /// <summary>A typeface has no bold or italic font, and the text asks for it, or there is no typeface at all.</summary>
     MissingFont,
 
     /// <summary>A font turned out to be damaged.</summary>
     DamagedFont,
 
-    /// <summary>Something that cannot be divided is higher or wider than the page has room for.</summary>
+    /// <summary>Something that cannot be divided is higher or wider than the page has room for, or the file or a picture would be larger than it may be.</summary>
     TooLarge,
 
     /// <summary>The cells of a table do not fit its columns.</summary>
@@ -147,10 +147,14 @@ public abstract record PdfResult
     /// <summary>The finished PDF.</summary>
     /// <param name="Bytes">The file.</param>
     /// <param name="Pages">How many pages it has.</param>
-    /// <param name="Places">The page, counted from 1, on which each block with an <see cref="Block.Id"/> starts.</param>
-    /// <param name="Replaced">Characters no font had, printed as <see cref="PdfOptions.Replacement"/>.</param>
-    public sealed record Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, IReadOnlyList<System.Text.Rune> Replaced) : PdfResult
+    public sealed record Done(byte[] Bytes, int Pages) : PdfResult
     {
+        /// <summary>The page, counted from 1, on which each block with an <see cref="Block.Id"/> starts.</summary>
+        public IReadOnlyDictionary<string, int> Places { get; init; } = new Dictionary<string, int>();
+
+        /// <summary>Characters no font had, printed as <see cref="PdfOptions.Replacement"/>.</summary>
+        public IReadOnlyList<System.Text.Rune> Replaced { get; init; } = [];
+
         /// <summary>
         /// Where each block with an <see cref="Block.Id"/> stands: one area on every page it reaches, in their order. With it a test can say that the total is on
         /// the page of the last item, and a program can put a stamp or a signature where the document left room for it.
@@ -167,7 +171,7 @@ public abstract record PdfResult
     /// <summary>The document was refused.</summary>
     /// <param name="Reason">Why, for the program.</param>
     /// <param name="Message">Why, for the log.</param>
-    public sealed record Rejected(PdfRejection Reason, string Message) : PdfResult
+    public sealed record Rejected(DocumentRejection Reason, string Message) : PdfResult
     {
         /// <summary>
         /// Where in the document, for the log, such as <c>Body[4].Rows[17].Cells[3]</c>. The way ends at the last list, and there is none when no single block is

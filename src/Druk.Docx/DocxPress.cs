@@ -48,7 +48,7 @@ internal sealed class DocxPress
         _shared.Footnotes = new(_shared, () => Reach(_parts[0], "footnotes", "footnotes"));
         _shared.Comments = new(_shared, () => Reach(_parts[0], "comments", "comments"));
         var style = document.Style ?? new();
-        var font = style.Font ?? document.Font ?? throw new RefusedException(PdfRejection.MissingFont, "The document has no typeface.");
+        var font = style.Font ?? document.Font ?? throw new RefusedException(DocumentRejection.MissingFont, "The document has no typeface.");
         _around = new(Shaper.Combine(style with { Font = font }, Press.Plain), Align.Left);
     }
 
@@ -103,23 +103,11 @@ internal sealed class DocxPress
         catch (RefusedException refusal)
         {
             var where = Step.Join([.. press?._path ?? [], .. refusal.Where is null ? (Step[])[] : [new(refusal.Where)]]);
-            return new DocxResult.Rejected(refusal.Reason switch
-            {
-                PdfRejection.MissingFont => DocxRejection.MissingFont,
-                PdfRejection.TooLarge => DocxRejection.TooLarge,
-                PdfRejection.WrongTable => DocxRejection.WrongTable,
-                PdfRejection.WrongLink => DocxRejection.WrongLink,
-                PdfRejection.WrongNumber => DocxRejection.WrongNumber,
-                PdfRejection.TooMuchForQrCode => DocxRejection.TooMuchForQrCode,
-                PdfRejection.TooMuchWork => DocxRejection.TooMuchWork,
-                PdfRejection.WrongBarcode => DocxRejection.WrongBarcode,
-                PdfRejection.CannotDraw => DocxRejection.CannotDraw,
-                _ => DocxRejection.Misplaced,
-            }, refusal.Message) { Where = where };
+            return new DocxResult.Rejected(refusal.Reason, refusal.Message) { Where = where };
         }
         catch (DamagedFontException damage)
         {
-            return new DocxResult.Rejected(DocxRejection.DamagedFont, damage.Message);
+            return new DocxResult.Rejected(DocumentRejection.DamagedFont, damage.Message);
         }
     }
 
@@ -295,7 +283,7 @@ internal sealed class DocxPress
         Check(setup.Gap, nameof(PageSetup.Gap));
         Press.CheckNumbers(setup);
         var (width, height) = (setup.Width - setup.Margins.Across, setup.Height - setup.Margins.Down);
-        return width > 0 && height > 0 ? (width, height) : throw new RefusedException(PdfRejection.TooLarge, "The margins leave no room on the page.");
+        return width > 0 && height > 0 ? (width, height) : throw new RefusedException(DocumentRejection.TooLarge, "The margins leave no room on the page.");
     }
 
     /// <summary>Writes the headers and footers of a section and tells the names of their files.</summary>

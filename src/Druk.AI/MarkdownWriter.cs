@@ -96,7 +96,7 @@ internal sealed class MarkdownWriter
             // A note may stand only in the text, so nothing new is found here.
             foreach (var (name, note) in _notes.Values.ToArray()) parts.Add(new($"[^{name}]: " + _lines.Write(Pieces(note.Content, new(Marks.None, note.Change?.Kind)), Room.Page).Replace("\n", "\n    ", StringComparison.Ordinal), Kind.Comment));
         }
-        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooMuchWork)
+        catch (RefusedException refused) when (refused.Reason == DocumentRejection.TooMuchWork)
         {
             whole = false;
         }
@@ -106,7 +106,7 @@ internal sealed class MarkdownWriter
 
     private void Spend(int length)
     {
-        if ((_left -= length) < 0) throw new RefusedException(PdfRejection.TooMuchWork, "");
+        if ((_left -= length) < 0) throw new RefusedException(DocumentRejection.TooMuchWork, "");
     }
 
     private void Put(List<Part> parts, string text, Kind kind, bool interrupts = true)
@@ -416,7 +416,7 @@ internal sealed class MarkdownWriter
         {
             return ask();
         }
-        catch (RefusedException refused) when (refused.Reason != PdfRejection.TooMuchWork)
+        catch (RefusedException refused) when (refused.Reason != DocumentRejection.TooMuchWork)
         {
             return default;
         }

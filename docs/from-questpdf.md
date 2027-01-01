@@ -71,7 +71,7 @@ switch (document.ToPdf())
 | [`FontManager`](https://www.questpdf.com/api-reference/text/font-management.html), fonts by name | `new FontFamily(Font.Load(bytes)) { Bold = … }`, or `Liberation.Sans` |
 | [`DocumentSettings`](https://www.questpdf.com/concepts/document-settings.html), `PDFA_Conformance` | `PdfOptions`, `Standard = PdfStandard.PdfA2b` |
 | [`GenerateImages`](https://www.questpdf.com/concepts/generating-output.html) | `document.ToImages()` and `document.ToThumbnail()` from the package `Druk.Images` |
-| [Companion](https://www.questpdf.com/companion/usage.html) | `Preview.Show` from the package `Druk.Preview` in any browser; `PdfOptions.ShowBlocks` |
+| [Companion](https://www.questpdf.com/companion/usage.html) | `Preview.ShowAsync` from the package `Druk.Preview` in any browser; `PdfOptions.ShowBlocks` |
 | [`DocumentOperation`](https://www.questpdf.com/concepts/document-operations.html) | `PdfPages` from the package `Druk.Pages`; `Document.Attachments`; `PdfOptions.Password` |
 
 ## A table with a header on every page and a total

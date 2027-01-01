@@ -19,6 +19,7 @@ internal sealed class Comparer
     private readonly Prints _before, _after;
     private readonly Eraser _eraser;
     private readonly List<DocumentChange> _changes = [];
+    private bool _isTruncated;
     private readonly List<string> _path = [];
     private long _left = 400_000_000; // about two seconds
     private string? _section;
@@ -41,7 +42,7 @@ internal sealed class Comparer
         var page = Setup(_was, _is, nameof(Document.Page));
         _section = null;
         var body = Blocks(_older.Body, _newer.Body, nameof(Document.Body));
-        return new(_newer with { Page = page, Body = body }, Fixed<DocumentChange>.Of(_changes));
+        return new(_newer with { Page = page, Body = body }, Fixed<DocumentChange>.Of(_changes)) { IsTruncated = _isTruncated };
     }
 
     /// <summary>New pages with the headers and footers of both versions. The same object when nothing has changed in those.</summary>
@@ -625,7 +626,12 @@ internal sealed class Comparer
     private void Tell(string before, string after, string? text = null)
     {
         const int Most = 10_000;
-        if (_quiet > 0 || _changes.Count >= Most) return;
+        if (_quiet > 0) return;
+        if (_changes.Count >= Most)
+        {
+            _isTruncated = true;
+            return;
+        }
         _changes.Add(new(before, after) { Where = string.Join('.', _path), Section = _section, Text = text });
     }
 
@@ -754,6 +760,8 @@ internal sealed class TextWriter(Eraser eraser, TextChange came, TextChange went
 /// <param name="prints">What the old version said.</param>
 internal sealed class Eraser(Prints prints) : Rewriter
 {
+    protected override Rewriter Anew() => new Eraser(prints);
+
     public override Block? Block(Block? block)
     {
         if (block is Contents or PageBreak) return null;

@@ -1,9 +1,9 @@
 namespace Druk.Layout;
 
 /// <summary>The document cannot be printed. Caught in <see cref="Press"/>, never seen outside the library.</summary>
-internal sealed class RefusedException(PdfRejection reason, string message) : Exception(message)
+internal sealed class RefusedException(DocumentRejection reason, string message) : Exception(message)
 {
-    public PdfRejection Reason => reason;
+    public DocumentRejection Reason => reason;
 
     /// <summary>Where in the document, written as a program would.</summary>
     public string? Where { get; private set; }
@@ -20,7 +20,7 @@ internal sealed class RefusedException(PdfRejection reason, string message) : Ex
 
     /// <summary>A length that has to be a real number within what a PDF page can be.</summary>
     public static double Check(double value, string what, double least = 0, double most = 14_400) =>
-        value >= least && value <= most ? value : throw new RefusedException(PdfRejection.WrongNumber, FormattableString.Invariant($"{what} is {value}; it has to be from {least} to {most}."));
+        value >= least && value <= most ? value : throw new RefusedException(DocumentRejection.WrongNumber, FormattableString.Invariant($"{what} is {value}; it has to be from {least} to {most}."));
 }
 
 /// <summary>The way from the document to the block that is being laid out, step by step, for saying where a mistake is.</summary>

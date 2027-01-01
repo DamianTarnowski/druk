@@ -112,10 +112,10 @@ public class FooterTests
     {
         PdfResult.Rejected Refused(Func<TablePart, IReadOnlyList<TableRow>> footer) => Assert.IsType<PdfResult.Rejected>((Document("x", Sums with { Footer = footer }) with { Page = Small(15) }).ToPdf());
         Assert.Equal("Body[1].Footer[0].Cells[1]", Refused(_ => [new("a", "漢")]).Where);
-        Assert.Equal((PdfRejection.WrongTable, "Body[1]"), (Refused(_ => [new("a")]).Reason, Refused(_ => [new("a")]).Where));
+        Assert.Equal((DocumentRejection.WrongTable, "Body[1]"), (Refused(_ => [new("a")]).Reason, Refused(_ => [new("a")]).Where));
         Assert.Equal("Body[1].Footer[0].Cells[1]", Refused(part => [new("a", part.First > 0 ? "漢" : "b")]).Where); // not seen before the pages are divided
-        Assert.Equal(PdfRejection.WrongTable, Refused(_ => [null!]).Reason);
-        Assert.Equal(PdfRejection.TooLarge, Refused(_ => [.. Enumerable.Repeat(new TableRow("a", "b"), 30)]).Reason);
+        Assert.Equal(DocumentRejection.WrongTable, Refused(_ => [null!]).Reason);
+        Assert.Equal(DocumentRejection.TooLarge, Refused(_ => [.. Enumerable.Repeat(new TableRow("a", "b"), 30)]).Reason);
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public class FooterTests
                 KeepWithNext = random.Next(3) == 0,
             };
             var result = (Document("a", table, new Paragraph("b") { LinesBefore = random.Next(0, 3) }) with { Page = Small(random.Next(4, 25)), Title = "t", Language = "en" }).ToPdf(new() { Accessible = true });
-            if (result is PdfResult.Rejected { Reason: not PdfRejection.TooLarge } refused) Assert.Fail($"seed {seed}: {refused}");
+            if (result is PdfResult.Rejected { Reason: not DocumentRejection.TooLarge } refused) Assert.Fail($"seed {seed}: {refused}");
             if (result is not PdfResult.Done done) continue;
             var file = new PrintedFile(done.Bytes);
             var said = string.Join(' ', Enumerable.Range(1, done.Pages).SelectMany(file.Lines).SelectMany(line => line.Split(["r", " "], StringSplitOptions.RemoveEmptyEntries).Select(word => "r" + word)).Where(word => int.TryParse(word.AsSpan(1), out _)).Distinct().Order(StringComparer.Ordinal));

@@ -8,6 +8,7 @@ public static class ElectronicInvoice
     public static Druk.Invoice Data { get; } = new()
     {
         Number = "2026/147",
+        Currency = "EUR",
         Issued = new(2026, 1, 2),
         Delivered = new(2026, 1, 2),
         Due = new(2026, 1, 16),

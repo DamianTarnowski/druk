@@ -30,7 +30,7 @@ internal sealed class Allowance(long bytes)
 
     public void Take(int count)
     {
-        if ((_left -= count) < 0) throw new RefusedException(PdfRejection.TooMuchWork, "The document holds more than a Word file of so many pages.");
+        if ((_left -= count) < 0) throw new RefusedException(DocumentRejection.TooMuchWork, "The document holds more than a Word file of so many pages.");
     }
 }
 
@@ -187,7 +187,7 @@ internal sealed class ZipFile
     {
         ReadOnlySpan<byte> packed = data;
         if (pack) packed = Deflate.Zlib(data).AsSpan()[2..^4]; // ZIP has a sum of its own instead of the frame around the packed data
-        if (++_count > 65_000) throw new RefusedException(PdfRejection.TooLarge, "The document has over 65,000 pictures.");
+        if (++_count > 65_000) throw new RefusedException(DocumentRejection.TooLarge, "The document has over 65,000 pictures.");
         var (start, check) = (_file.Length, PngFile.Check(data));
         About(_file.Int32(LocalHeader), packed.Length, data.Length);
         _file.Int16(name.Length).Int16(0).Text(name).Bytes(packed);

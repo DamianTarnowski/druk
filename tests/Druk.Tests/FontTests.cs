@@ -344,7 +344,7 @@ public class FontTests
         var pairs = Table(table => table.U16(2).U16(16).U16(0xFF).U16(0xFF).U16(22).U16(30).U16(16_384).U16(16_384)
             .U16(1).U16(1).U16(letter).U16(1).U16(letter).U16(1).U16(8192).U16(1).U16(0).U16(0).U16(0));
         var font = Font.Load(With(plain, "GPOS", Kerns(1, 1, 1, Lookup(1, pairs))));
-        Assert.Equal(PdfRejection.DamagedFont, (Printing.Document("AV") with { Font = new(font) }).Refuse());
+        Assert.Equal(DocumentRejection.DamagedFont, (Printing.Document("AV") with { Font = new(font) }).Refuse());
     }
 
     [Fact]
@@ -366,7 +366,7 @@ public class FontTests
         (points[1], points[10], points[11]) = (1, 20_000 >> 8, 20_000 & 255);
         var characters = string.Concat(Enumerable.Range(0x4E00, 800).Select(value => (char)value));
         var font = OneOutline(Liberation("LiberationSans-Regular"), points, characters);
-        Assert.Equal(PdfRejection.DamagedFont, (Printing.Document(characters) with { Font = new(font) }).Refuse());
+        Assert.Equal(DocumentRejection.DamagedFont, (Printing.Document(characters) with { Font = new(font) }).Refuse());
     }
 
     /// <summary>A font in which all these characters look the same.</summary>

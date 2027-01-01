@@ -27,7 +27,7 @@ public class ChartTests
         }
     }
 
-    private static (PdfRejection Reason, string Message) Refuse(Canvas canvas, double width = 400)
+    private static (DocumentRejection Reason, string Message) Refuse(Canvas canvas, double width = 400)
     {
         var refused = Assert.IsType<PdfResult.Rejected>((Document(canvas) with { Page = new() { Width = width + 20, Height = 3000, Margins = 10 } }).ToPdf());
         Assert.Equal("Body[0]", refused.Where);
@@ -133,7 +133,7 @@ public class ChartTests
     [Fact]
     public void What_cannot_be_read_is_refused_with_what_would_help()
     {
-        string Why(Canvas canvas, double width = 400) => Refuse(canvas, width) is var (reason, message) && reason == PdfRejection.CannotDraw ? message : throw new InvalidOperationException($"{reason}: {message}");
+        string Why(Canvas canvas, double width = 400) => Refuse(canvas, width) is var (reason, message) && reason == DocumentRejection.CannotDraw ? message : throw new InvalidOperationException($"{reason}: {message}");
         Bars three = new("a", [1, 2, 3]);
         string[] abc = ["a", "b", "c"];
         Assert.Contains("nothing to show", Why(new Chart([], new Bars("a", []))));
@@ -169,7 +169,7 @@ public class ChartTests
         Said(new Chart(["a", "b", "c"], new Trend("t", [-30, -20, -10]) { Filled = true }) { Axis = new() { To = -5 } });
         // Between such ends, a number is found even where the usual step would jump over.
         Assert.Contains("1,6", Said(new Chart(["a", "b"], new Trend("t", [1.3, 1.7])) { Axis = new() { From = 1.2, To = 1.8 }, Height = 40, Labels = Labels.None }));
-        Assert.Equal(PdfRejection.CannotDraw, Document(new Chart(["a", "b"], new Trend("t", [1.2, 1.8])) { Axis = new() { From = 1.1, To = 1.9, Step = 5 } }).Refuse());
+        Assert.Equal(DocumentRejection.CannotDraw, Document(new Chart(["a", "b"], new Trend("t", [1.2, 1.8])) { Axis = new() { From = 1.1, To = 1.9, Step = 5 } }).Refuse());
         Assert.Contains("0,000002", Said(new Chart(["a", "b"], new Trend("t", [0, 0.000005])) { Axis = new() { Step = 1e-6 } }));
     }
 
@@ -191,8 +191,8 @@ public class ChartTests
     {
         var chart = new Chart(["a", null!], new Bars("x", [1, 2])) { Look = new() { Small = null!, Value = null!, Colours = null! }, Axis = null!, Limits = null! };
         Document(chart, chart with { Look = null! }, new Shares(new Part("a", 1), new(null!, 2)) { Look = null!, Middle = "a\nb" }, new Sparkline([100, double.NaN, 10, 20]) { LineWidth = 4 }).Print();
-        Assert.Equal(PdfRejection.CannotDraw, Document(new Chart(["a"], new Bars("x", [1]) { Highlight = 1 })).Refuse());
-        Assert.Equal(PdfRejection.CannotDraw, Document(new Shares(new Part("a", 1)) { Size = 40, Middle = "far too many words for a small ring" }).Refuse());
+        Assert.Equal(DocumentRejection.CannotDraw, Document(new Chart(["a"], new Bars("x", [1]) { Highlight = 1 })).Refuse());
+        Assert.Equal(DocumentRejection.CannotDraw, Document(new Shares(new Part("a", 1)) { Size = 40, Middle = "far too many words for a small ring" }).Refuse());
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public class ChartTests
             // Nothing may stick out: that would be another refusal than the one a chart gives.
             if (result is PdfResult.Rejected rejected)
             {
-                Assert.True(rejected.Reason == PdfRejection.CannotDraw, $"seed {seed}: {rejected.Reason}: {rejected.Message}");
+                Assert.True(rejected.Reason == DocumentRejection.CannotDraw, $"seed {seed}: {rejected.Reason}: {rejected.Message}");
                 Interlocked.Increment(ref refused);
                 return;
             }
@@ -267,12 +267,12 @@ public class ChartTests
         var file = document.Read();
         Assert.Single(file.Numbers, number => file.Object(number).Contains("/Subtype /Form", StringComparison.Ordinal) && System.Text.Encoding.ASCII.GetString(file.Stream(number)).Contains("BT ", StringComparison.Ordinal));
         Assert.All(seen, width => Assert.Equal(120, width));
-        Assert.Equal((PdfRejection.CannotDraw, "The plate is empty."), (Document(new Plate(space => throw space.Refuse("The plate is empty."))).ToPdf() is PdfResult.Rejected refused ? (refused.Reason, refused.Message) : default));
-        Assert.Equal(PdfRejection.CannotDraw, Document(new Plate(_ => null!)).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, Document(new Plate(space => new(space.Width, 5)) { Width = 5000 }).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Plate(space => new(space.Width, 5)) { Width = double.NaN }).Refuse());
+        Assert.Equal((DocumentRejection.CannotDraw, "The plate is empty."), (Document(new Plate(space => throw space.Refuse("The plate is empty."))).ToPdf() is PdfResult.Rejected refused ? (refused.Reason, refused.Message) : default));
+        Assert.Equal(DocumentRejection.CannotDraw, Document(new Plate(_ => null!)).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Plate(space => new(space.Width, 5)) { Width = 5000 }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Plate(space => new(space.Width, 5)) { Width = double.NaN }).Refuse());
         // Without words for those who cannot see it, a tagged file is refused; the words may come from the block or from the drawing.
-        Assert.Equal(PdfRejection.NotAccessible, (Document(plate) with { Title = "t", Language = "pl", Style = new() { Size = 10 } }).ToPdf(new() { Accessible = true }) is PdfResult.Rejected silent ? silent.Reason : default);
+        Assert.Equal(DocumentRejection.NotAccessible, (Document(plate) with { Title = "t", Language = "pl", Style = new() { Size = 10 } }).ToPdf(new() { Accessible = true }) is PdfResult.Rejected silent ? silent.Reason : default);
         Assert.IsType<PdfResult.Done>((Document(plate with { Description = "Room 7" }) with { Title = "t", Language = "pl", Style = new() { Size = 10 } }).ToPdf(new() { Accessible = true }));
     }
 

@@ -29,7 +29,7 @@ Photos are in every page that shows them, so a long document with a picture in i
 ## Live preview
 
 ```csharp
-await Preview.Show(() => Invoice.Make(LoadOrder()));
+await Preview.ShowAsync(() => Invoice.Make(LoadOrder()));
 ```
 
 Start the program with `dotnet watch` and it opens a page in the browser. Change the template, save, and the pages follow, in the same place and at the same size. When a change needs the program to start anew, the page waits for it.

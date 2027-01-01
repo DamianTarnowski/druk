@@ -340,7 +340,7 @@ public class EditTests
         var done = Done(DocumentJson.Read(json, Look));
         Assert.Equal(["buyer", "date of signing", "Buyer", "address of the buyer", "price of a chair"], done.Document.Blanks().Distinct());
         Assert.DoesNotContain("{{", done.Document.Title, StringComparison.Ordinal);
-        Assert.Equal(PdfRejection.NotFinal, Assert.IsType<PdfResult.Rejected>(done.Document.ToPdf(new() { Final = true })).Reason);
+        Assert.Equal(DocumentRejection.NotFinal, Assert.IsType<PdfResult.Rejected>(done.Document.ToPdf(new() { Final = true })).Reason);
 
         var known = Look with { Blanks = ["buyer", "date of signing", "address of the buyer", "price of a chair"] };
         var filled = Done(DocumentJson.Read(json, known)).Document.Fill(new Dictionary<string, string> { ["buyer"] = "Jan Próbny", ["date of signing"] = "2 January 2027", ["address of the buyer"] = "Kraków", ["price of a chair"] = "€10.00" });

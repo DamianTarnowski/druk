@@ -8,7 +8,7 @@ public sealed record Sparkline : Canvas
     public Sparkline(IReadOnlyList<double> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        (Values, Width) = ([.. values], 60);
+        (Values, Width) = (Fixed<double>.Of(values), 60);
     }
 
     /// <summary>The numbers.</summary>

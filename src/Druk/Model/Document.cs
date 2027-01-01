@@ -130,11 +130,12 @@ public sealed record Document
     public Document Fill(IReadOnlyDictionary<string, string> values)
     {
         ArgumentNullException.ThrowIfNull(values);
+        if (values is Dictionary<string, string> own) values = new Dictionary<string, string>(own, own.Comparer); // footers of tables ask later, when somebody may have changed it
         return Fill(name => values.TryGetValue(name, out var value) ? new Text(value) : null);
     }
 
     /// <summary>The same, with whatever may stand in a paragraph: a link, bold text or a drawing.</summary>
-    /// <param name="value">What to put into the blanks of this name. Null leaves them.</param>
+    /// <param name="value">What to put into the blanks of this name. Null leaves them. It is asked again for the footers of tables whenever the document is printed, so it must give the same every time.</param>
     public Document Fill(Func<string, Inline?> value)
     {
         ArgumentNullException.ThrowIfNull(value);

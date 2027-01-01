@@ -303,7 +303,7 @@ public class RasterTests
         Assert.InRange((long)width * height, 100_000, 500_000); // thirty of them lie over one another
         Assert.Equal(4 * width * height, Raster.Paint(scene, width, height, new Effort(1000, default)).Length);
         var many = Tracer().Trace(new Drawing(1000, 1000, [.. Enumerable.Repeat(everything, 5000)]), Plain);
-        Assert.Equal(PdfRejection.TooMuchWork, Assert.Throws<RefusedException>(() => Raster.Paint(many, 2000, 2000, new Effort(100, default))).Reason);
+        Assert.Equal(DocumentRejection.TooMuchWork, Assert.Throws<RefusedException>(() => Raster.Paint(many, 2000, 2000, new Effort(100, default))).Reason);
     }
 
     [Fact]

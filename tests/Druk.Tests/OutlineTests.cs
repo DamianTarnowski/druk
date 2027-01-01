@@ -56,7 +56,7 @@ public class OutlineTests
         // The outline says 600 - 100 or, with no word about it, 333; the table of widths says 300.
         Assert.Equal(Code("300 endchar"), Written("-100 endchar", 300));
         Assert.Equal(Code("300 endchar"), Written("endchar", 300));
-        Assert.Equal(PdfRejection.DamagedFont, Assert.IsType<PdfResult.Rejected>(Print(Make([new('A', 40_000, "endchar"), new('B', 7, "endchar"), new('C', 7, "endchar")]), "ABC")).Reason);
+        Assert.Equal(DocumentRejection.DamagedFont, Assert.IsType<PdfResult.Rejected>(Print(Make([new('A', 40_000, "endchar"), new('B', 7, "endchar"), new('C', 7, "endchar")]), "ABC")).Reason);
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public class OutlineTests
     {
         var file = Make([new('A', 700, outline)], own: [["-107 callsubr"]]);
         if (outline.EndsWith("#0E", StringComparison.Ordinal)) Assert.IsType<PdfResult.Done>(Print(file));
-        else Assert.Equal(PdfRejection.DamagedFont, Assert.IsType<PdfResult.Rejected>(Print(file)).Reason);
+        else Assert.Equal(DocumentRejection.DamagedFont, Assert.IsType<PdfResult.Rejected>(Print(file)).Reason);
     }
 
     [Theory]
@@ -165,7 +165,7 @@ public class OutlineTests
         var part = Part(font, "abcdefghi");
         for (var i = 0; i < 9; i++) Assert.Equal(Code($"9 hmoveto {"112233123"[i]} hlineto endchar"), part.Outline((ushort)(i + 1)));
         letters[3] = letters[3] with { Part = 3 };
-        Assert.Equal(PdfRejection.DamagedFont, Assert.IsType<PdfResult.Rejected>(Print(Make(letters, own: [["1 hlineto"], ["2 hlineto"], ["3 hlineto"]], numbered: true, ranges: ranges), "abcd")).Reason);
+        Assert.Equal(DocumentRejection.DamagedFont, Assert.IsType<PdfResult.Rejected>(Print(Make(letters, own: [["1 hlineto"], ["2 hlineto"], ["3 hlineto"]], numbered: true, ranges: ranges), "abcd")).Reason);
     }
 
     [Fact]

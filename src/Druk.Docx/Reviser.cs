@@ -122,18 +122,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
     private void Prepare(int i)
     {
-        var edit = edits[i];
-        var number = edit switch
-        {
-            WordEdit.Replace one => one.Paragraph,
-            WordEdit.Delete one => one.Paragraph,
-            WordEdit.Insert one => one.Paragraph,
-            WordEdit.InsertRow one => one.Paragraph,
-            WordEdit.DeleteRow one => one.Paragraph,
-            WordEdit.Remark one => one.Paragraph,
-            _ => 0,
-        };
+        var number = edits[i] is { } given ? given.Paragraph : 0;
         if (!Known(number)) return;
+        var edit = edits[i];
         var paragraph = file.Paragraphs[number - 1];
         var says = edit is WordEdit.Remark remark ? remark.Text : edit.Comment;
         if (says is not null)
@@ -407,7 +398,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         if (IsLocked(phrase, hunks, plan.Gone, number)) return null;
         if (phrase.HasFormula)
             foreach (var hunk in hunks)
-                if (hunk.From < hunk.To && phrase.Pieces.Exists(piece => piece.Run == piece.Node && hunk.From <= piece.From && piece.From <= hunk.To)) Note(WordProblemKind.Thing, hunk.Edits[0], $"A formula in paragraph {number} stays where it was, beside the words that changed.");
+                if (hunk.From < hunk.To && phrase.Pieces.Exists(piece => piece.Run == piece.Node && hunk.From <= piece.From && piece.From <= hunk.To)) Note(WordProblemKind.Formula, hunk.Edits[0], $"A formula in paragraph {number} stays where it was, beside the words that changed.");
         var remarks = plan.Remarks.ConvertAll(one => (one.Edit, one.From, one.To, ((WordEdit.Remark)edits[one.Edit]).Text));
         foreach (var edit in hunks.SelectMany(hunk => hunk.Edits).Concat(plan.Whole >= 0 ? [plan.Whole] : plan.Parts.Select(part => part.Edit)).Append(plan.Gone).Distinct())
             if (edit >= 0 && !(plan.IsQuiet && edit == plan.Gone) && edits[edit].Comment is { } comment)
@@ -823,8 +814,11 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             return isWhole ? hunks.Count : -1; // a paragraph without text may still hold a picture
         }
 
-        void Took(Piece piece, int edit) =>
-            Note(WordProblemKind.Thing, edit, piece.Node.Name.LocalName is "footnoteReference" or "endnoteReference" ? "The mark of a note went with the words around it, and the note with it." : "A picture or something else that is no text went with the words around it.");
+        void Took(Piece piece, int edit)
+        {
+            if (piece.Node.Name.LocalName is "footnoteReference" or "endnoteReference") Note(WordProblemKind.Note, edit, "The mark of a note went with the words around it, and the note with it.");
+            else Note(WordProblemKind.Thing, edit, "A picture or something else that is no text went with the words around it.");
+        }
     }
 
     /// <summary>Puts new words in.</summary>

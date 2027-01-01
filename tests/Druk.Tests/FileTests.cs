@@ -239,8 +239,8 @@ public class FileTests
         Assert.Equal([text], file.Lines(1));
         var operations = Encoding.Latin1.GetString(file.Stream(PrintedFile.Reference(file.Object(file.Pages[0]), "Contents")));
         Assert.InRange(Regex.Matches(operations, "<([0-9A-F]*)>").Max(match => match.Groups[1].Length / 2), 1, 32_767);
-        Assert.Equal(PdfRejection.TooLarge, (Document("a") with { Title = new('ż', 17_000) }).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, Document(new Heading(1, new string('ż', 17_000))).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document("a") with { Title = new('ż', 17_000) }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Heading(1, new string('ż', 17_000))).Refuse());
         (Document("a") with { Title = new('ż', 16_000) }).Print();
     }
 

@@ -44,7 +44,7 @@ public class DocxTests
 
     private static string? Value(XElement? element, string name = "val") => element?.Attribute(W + name)?.Value;
 
-    private static DocxRejection Refuse(Document document, DocxOptions? options = null) => Assert.IsType<DocxResult.Rejected>(document.ToDocx(options)).Reason;
+    private static DocumentRejection Refuse(Document document, DocxOptions? options = null) => Assert.IsType<DocxResult.Rejected>(document.ToDocx(options)).Reason;
 
     [Fact]
     public void Numbers_of_pages_say_how_they_are_written()
@@ -356,8 +356,8 @@ public class DocxTests
         Assert.Equal(2, marks.Select(one => Value(one, "name")!.ToLowerInvariant()).Distinct().Count());
         Assert.Contains("https://example.com/?a=1&b=", Part(done, "word/_rels/document.xml.rels").ToString().Replace("&amp;", "&"));
         var nowhere = Assert.IsType<DocxResult.Rejected>(Document("a", new Column("b", new Paragraph(new Link("#nowhere", "c")))).ToDocx());
-        Assert.Equal((DocxRejection.WrongLink, "Body[1].Blocks[1]"), (nowhere.Reason, nowhere.Where));
-        Assert.Equal(DocxRejection.WrongLink, Refuse(Document(new Paragraph("a") { Id = "x" }, new Paragraph("b") { Id = "x" })));
+        Assert.Equal((DocumentRejection.WrongLink, "Body[1].Blocks[1]"), (nowhere.Reason, nowhere.Where));
+        Assert.Equal(DocumentRejection.WrongLink, Refuse(Document(new Paragraph("a") { Id = "x" }, new Paragraph("b") { Id = "x" })));
     }
 
     [Fact]
@@ -408,9 +408,9 @@ public class DocxTests
             else refused++;
         Assert.True(written > 40 && refused > 5, $"{written} {refused}");
         Assert.IsType<DocxResult.Done>(Document(null!, new Column((Block)null!), new Table(50, 50) { Rows = [new(null!, "a")] }, new Row((RowItem)null!, "a"), new List((Block)null!), new QrCode(null!), new Frame(null!)).ToDocx());
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new Image(null!))));
-        Assert.Equal(DocxRejection.WrongTable, Refuse(Document(new Table(50) { Rows = [null!] })));
-        Assert.Equal(DocxRejection.MissingFont, Refuse(new() { Font = null!, Body = ["a"] }));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(new Image(null!))));
+        Assert.Equal(DocumentRejection.WrongTable, Refuse(Document(new Table(50) { Rows = [null!] })));
+        Assert.Equal(DocumentRejection.MissingFont, Refuse(new() { Font = null!, Body = ["a"] }));
         Validate(((DocxResult.Done)Document().ToDocx()).Bytes, "empty");
     }
 
@@ -424,14 +424,14 @@ public class DocxTests
         for (var i = 0; i < 50; i++) table = new Table(Width.Auto, Width.Auto) { Rows = [new(table, table)] };
         for (var i = 0; i < 50; i++) row = new Row(new RowItem(row, Width.Auto), new RowItem(row, Width.Auto));
         for (var i = 0; i < 30; i++) link = new Link("#a", link, link);
-        foreach (var block in new[] { twice, table, row, new Paragraph(link) }) Assert.Equal(DocxRejection.TooMuchWork, Refuse(Document(block), new() { MaxPages = 100 }));
+        foreach (var block in new[] { twice, table, row, new Paragraph(link) }) Assert.Equal(DocumentRejection.TooMuchWork, Refuse(Document(block), new() { MaxPages = 100 }));
         for (var i = 0; i < 1000; i++) deep = new Column(deep);
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(deep)));
-        Assert.Equal(DocxRejection.TooLarge, Refuse(Document(new Table(Enumerable.Repeat(new TableColumn(5), 64).ToArray()) { Rows = [new(Enumerable.Repeat((Cell)"a", 64).ToArray())] })));
-        Assert.Equal(DocxRejection.TooMuchForQrCode, Refuse(Document(new QrCode(new string('ą', 1500)))));
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new Paragraph(new PageNumber()))));
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new Column(new PageBreak()))));
-        Assert.Equal(DocxRejection.TooLarge, Refuse(Document("a") with { Page = new() { Margins = 1000 } }));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(deep)));
+        Assert.Equal(DocumentRejection.TooLarge, Refuse(Document(new Table(Enumerable.Repeat(new TableColumn(5), 64).ToArray()) { Rows = [new(Enumerable.Repeat((Cell)"a", 64).ToArray())] })));
+        Assert.Equal(DocumentRejection.TooMuchForQrCode, Refuse(Document(new QrCode(new string('ą', 1500)))));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(new Paragraph(new PageNumber()))));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(new Column(new PageBreak()))));
+        Assert.Equal(DocumentRejection.TooLarge, Refuse(Document("a") with { Page = new() { Margins = 1000 } }));
         foreach (var wrong in new[] { double.NaN, double.PositiveInfinity, -1, 1e9 })
         {
             Block[] blocks =
@@ -440,7 +440,7 @@ public class DocxTests
                 new Row("a", "b") { Gap = wrong }, new Frame("a") { Padding = wrong }, new Frame("a") { Width = wrong }, new Frame("a") { CornerRadius = wrong }, new Frame("a") { Border = new(wrong, Colour.Black) }, new List("a") { Indent = wrong },
                 new Rule(new(wrong, Colour.Black)), new Spacer(wrong), new QrCode("a") { Size = wrong }, new Table(wrong) { Rows = [new("a")] }, new Table(100) { Rows = [new("a")], RowLine = new(wrong, Colour.Black) },
             ];
-            foreach (var block in blocks) Assert.True(Document(block).ToDocx() is DocxResult.Rejected { Reason: DocxRejection.WrongNumber or DocxRejection.TooLarge, Where: not null }, $"{wrong}: {block}");
+            foreach (var block in blocks) Assert.True(Document(block).ToDocx() is DocxResult.Rejected { Reason: DocumentRejection.WrongNumber or DocumentRejection.TooLarge, Where: not null }, $"{wrong}: {block}");
         }
         static string? Where(Document document) => Assert.IsType<DocxResult.Rejected>(document.ToDocx()).Where;
         var bad = new Paragraph("a") { SpaceBefore = -1 };
@@ -543,8 +543,8 @@ public class DocxTests
         done = Word(Document(new Table(300, 300) { Rows = [new("a", "b")] }, new Paragraph(new PageOf("c")), new Heading(1, "c") { Id = "c" }) with { Page = PageSetup.A5 });
         Assert.Equal("ab1c", Said(Body(done)));
         Assert.Single(Part(done, "word/settings.xml").Elements(W + "updateFields"));
-        Assert.Equal(DocxRejection.WrongLink, Refuse(Document(new Paragraph(new PageOf("nowhere")))));
-        Assert.Equal(DocxRejection.WrongLink, Refuse(Document(new Paragraph(new PageOf("")))));
+        Assert.Equal(DocumentRejection.WrongLink, Refuse(Document(new Paragraph(new PageOf("nowhere")))));
+        Assert.Equal(DocumentRejection.WrongLink, Refuse(Document(new Paragraph(new PageOf("")))));
     }
 
     [Fact]
@@ -557,7 +557,7 @@ public class DocxTests
         Assert.Equal(Said(new XElement("a", new XElement(W + "t", "Wwwwwwwwwwwwwwwwwwwwwwww"))), Chosen(new FirstThatFits(wide, wide)));
         Assert.Equal("b", Chosen(new FirstThatFits("a\na\na", "b") { MaxHeight = 20 }));
         Assert.Equal("a\na", Chosen(new Column(new FirstThatFits("a\na", "b") { MaxHeight = 40 })));
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new FirstThatFits())));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(new FirstThatFits())));
         Assert.Equal("Body[0].Variants[1]", Assert.IsType<DocxResult.Rejected>(Document(new FirstThatFits(new Table(2000) { Rows = [new("a")] }, new Paragraph("a") { SpaceBefore = -1 })).ToDocx()).Where);
     }
 
@@ -620,8 +620,8 @@ public class DocxTests
         Assert.Empty(Word(Document(table with { Footer = part => part.IsLast ? [new("all", "")] : [] })).Changes);
         Assert.Equal("a1b2", Said(Body(Word(Document(table with { Footer = _ => null! })))));
         Assert.Equal("all0", Said(Body(Word(Document(table with { Rows = [] })))));
-        Assert.Equal(DocxRejection.WrongTable, Refuse(Document(table with { Footer = _ => [null!] })));
-        Assert.Equal(DocxRejection.WrongTable, Refuse(Document(table with { Footer = _ => [new("a")] })));
+        Assert.Equal(DocumentRejection.WrongTable, Refuse(Document(table with { Footer = _ => [null!] })));
+        Assert.Equal(DocumentRejection.WrongTable, Refuse(Document(table with { Footer = _ => [new("a")] })));
         var lined = new Table(50, new TableColumn(100) { LineUpAt = ',' }) { Rows = [new("a", "1,25"), new("b", "10,5")], Footer = _ => [new("c", "11,75"), new("d", "1,23456")] };
         var tabs = Body(Word(Document(lined))).Descendants(W + "tr").Select(row => Tabs(row).Single().Place).ToArray();
         Assert.Single(tabs.Distinct()); // also the last one, which has more behind the comma than the rows
@@ -633,8 +633,8 @@ public class DocxTests
         var done = Word(Document("a", "b", new Column(new Paragraph("c") { LinesBefore = 2 }), new Paragraph("d d d d") { MaxLines = 1 }, new Paragraph("e\ne") { MaxLines = 1 }, new Paragraph("f") { LinesBefore = 3 }));
         Assert.Equal([0, 1, 0, 0, 1, 0], Body(done).Elements(W + "p").Select(one => one.Descendants(W + "keepNext").Count()));
         Assert.Equal([(DocxChangeKind.MaxLines, "Body[4]"), (DocxChangeKind.LinesTogether, "Body[5]")], done.Changes.Select(one => (one.Kind, one.Where)));
-        Assert.Equal(DocxRejection.WrongNumber, Refuse(Document(new Paragraph("a") { MaxLines = 0 })));
-        Assert.Equal(DocxRejection.WrongNumber, Refuse(Document(new Paragraph("a") { LinesBefore = -1 })));
+        Assert.Equal(DocumentRejection.WrongNumber, Refuse(Document(new Paragraph("a") { MaxLines = 0 })));
+        Assert.Equal(DocumentRejection.WrongNumber, Refuse(Document(new Paragraph("a") { LinesBefore = -1 })));
     }
 
     [Fact]

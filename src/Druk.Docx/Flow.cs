@@ -195,7 +195,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
     private void Block(Block block, Place place, double before, double after, bool next, bool last)
     {
         shared.Effort.Add(Effort.Block);
-        if (++_depth > Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
+        if (++_depth > Deepest) throw new RefusedException(DocumentRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
         Builder.CheckedRoom(shared.Document, block);
         if (Check(block.LinesBefore, nameof(Druk.Block.LinesBefore), 0, 1000) > 2) _notes.Add(DocxChangeKind.LinesTogether, "More than two lines were to go to the next page together with what stands under them. Word takes two.");
         if (block.Id is { } id) Name(id);
@@ -277,9 +277,9 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
                 _asked = true;
                 break;
             case PageBreak:
-                throw new RefusedException(PdfRejection.Misplaced, "A page break may stand only directly in the body of the document.");
+                throw new RefusedException(DocumentRejection.Misplaced, "A page break may stand only directly in the body of the document.");
             default:
-                throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {block.GetType().Name}.");
+                throw new RefusedException(DocumentRejection.Misplaced, $"Druk does not know {block.GetType().Name}.");
         }
         _depth--;
     }
@@ -425,7 +425,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             var shape = shared.Shaper.Shape(content, style);
             return (shape, shape.Break(width, first, even: false));
         }
-        catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+        catch (RefusedException refused) when (refused.Reason == DocumentRejection.TooLarge)
         {
             return null;
         }
@@ -456,7 +456,7 @@ internal sealed partial class Flow(Shared shared, Part part, bool? footer)
             {
                 return trial.Measure(variant, place.Around).Least <= place.Width + 0.01 && (choice.MaxHeight is not { } most || trial.Build(variant, place.Width, place.Around).Height <= most + 0.01);
             }
-            catch (RefusedException refused) when (refused.Reason == PdfRejection.TooLarge)
+            catch (RefusedException refused) when (refused.Reason == DocumentRejection.TooLarge)
             {
                 return false;
             }

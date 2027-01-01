@@ -42,7 +42,8 @@ internal sealed class Fixed<T> : IReadOnlyList<T>, IEquatable<Fixed<T>>
         return _hash = value == 0 ? 1 : value;
     }
 
-    public override string ToString() => $"[{string.Join(", ", _items)}]";
+    /// <summary>Only how many there are, because all that is in a document may be more than anybody can write down.</summary>
+    public override string ToString() => $"[{_items.Length}]";
 
     public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)_items).GetEnumerator();
 

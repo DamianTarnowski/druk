@@ -63,16 +63,16 @@ public class PasswordTests
     [InlineData("\uD800")]
     [InlineData("😀")]
     public void A_password_that_programs_could_read_in_two_ways_is_refused(string password) =>
-        Assert.Equal(PdfRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = password })).Reason);
+        Assert.Equal(DocumentRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = password })).Reason);
 
     [Fact]
     public void A_password_has_its_limit_and_PDF_A_has_none()
     {
         Assert.NotEmpty(Locked(Document("a"), new('a', 127)));
-        Assert.Equal(PdfRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = new('a', 128) })).Reason);
-        Assert.Equal(PdfRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = new('ą', 64) })).Reason);
+        Assert.Equal(DocumentRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = new('a', 128) })).Reason);
+        Assert.Equal(DocumentRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = new('ą', 64) })).Reason);
         foreach (var standard in Enum.GetValues<PdfStandard>().Where(standard => standard != PdfStandard.Pdf17))
-            Assert.Equal(PdfRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = "a", Standard = standard })).Reason);
+            Assert.Equal(DocumentRejection.WrongPassword, Assert.IsType<PdfResult.Rejected>(Document("a").ToPdf(new() { Password = "a", Standard = standard })).Reason);
     }
 
     [Fact]

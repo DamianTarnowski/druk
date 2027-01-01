@@ -110,7 +110,7 @@ internal static class PngFile
         var (depth, kind) = (body[8], body[9]);
         var allowed = kind switch { 0 => depth is 1 or 2 or 4 or 8 or 16, 3 => depth is 1 or 2 or 4 or 8, 2 or 4 or 6 => depth is 8 or 16, _ => false };
         if (!allowed || width == 0 || height == 0 || body[10] != 0 || body[11] != 0 || body[12] > 1) throw new DamagedPictureException("The PNG file is damaged.");
-        if ((ulong)width * height > Picture.MaxPixels) throw new DamagedPictureException($"The picture has over {Picture.MaxPixels} pixels.");
+        if ((ulong)width * height > (ulong)Picture.MaxPixels) throw new DamagedPictureException($"The picture has over {Picture.MaxPixels} pixels.");
         return new((int)width, (int)height, depth, kind, body[12] == 1);
     }
 

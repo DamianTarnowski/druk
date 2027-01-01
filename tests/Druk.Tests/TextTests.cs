@@ -112,7 +112,7 @@ public class TextTests
     public void A_missing_character_is_refused_with_its_code()
     {
         var refusal = Assert.IsType<PdfResult.Rejected>(Document("漢字").ToPdf());
-        Assert.Equal(PdfRejection.MissingCharacter, refusal.Reason);
+        Assert.Equal(DocumentRejection.MissingCharacter, refusal.Reason);
         Assert.Contains("U+6F22", refusal.Message);
     }
 
@@ -122,13 +122,13 @@ public class TextTests
         var done = Document("a漢b字漢").Print(new() { Replacement = new('?') });
         Assert.Equal(["a?b??"], new PrintedFile(done.Bytes).Lines(1));
         Assert.Equal([new Rune('字'), new Rune('漢')], done.Replaced);
-        Assert.Equal(PdfRejection.MissingCharacter, Document("a漢").Refuse(new() { Replacement = new('漢') }));
+        Assert.Equal(DocumentRejection.MissingCharacter, Document("a漢").Refuse(new() { Replacement = new('漢') }));
     }
 
     [Fact]
     public void A_replacement_that_is_missing_too_is_refused()
     {
-        foreach (var replacement in new[] { '\0', '\t', '\n', '\uFFFE', '漢' }) Assert.Equal(PdfRejection.MissingCharacter, Document("a字").Refuse(new() { Replacement = new(replacement) }));
+        foreach (var replacement in new[] { '\0', '\t', '\n', '\uFFFE', '漢' }) Assert.Equal(DocumentRejection.MissingCharacter, Document("a字").Refuse(new() { Replacement = new(replacement) }));
     }
 
     [Theory]
@@ -173,14 +173,14 @@ public class TextTests
     [Fact]
     public void Half_a_surrogate_pair_is_refused_not_thrown()
     {
-        Assert.Equal(PdfRejection.MissingCharacter, Document("a\uD83D").Refuse());
-        Assert.Equal(PdfRejection.MissingCharacter, Document("a\uD83D\u0301").Refuse());
-        Assert.Equal(PdfRejection.MissingCharacter, Document("a\u0001").Refuse());
+        Assert.Equal(DocumentRejection.MissingCharacter, Document("a\uD83D").Refuse());
+        Assert.Equal(DocumentRejection.MissingCharacter, Document("a\uD83D\u0301").Refuse());
+        Assert.Equal(DocumentRejection.MissingCharacter, Document("a\u0001").Refuse());
         // Neither does a font with a sign for characters that got lost help, nor the other half in the next piece of text.
         var font = FontTests.OneOutline(FontTests.Liberation("LiberationSans-Regular"), new byte[10], "\uFFFD");
         var document = Document("\uFFFD") with { Font = new(font) };
         document.Print();
-        foreach (var body in new Block[] { "\uD83D", "\uDE00", new Paragraph("\uD83D", "\uDE00") }) Assert.Equal(PdfRejection.MissingCharacter, (document with { Body = [body] }).Refuse());
+        foreach (var body in new Block[] { "\uD83D", "\uDE00", new Paragraph("\uD83D", "\uDE00") }) Assert.Equal(DocumentRejection.MissingCharacter, (document with { Body = [body] }).Refuse());
         var replaced = (document with { Body = ["\uD83D"] }).Print(new() { Replacement = new('\uFFFD') });
         Assert.Equal([System.Text.Rune.ReplacementChar], replaced.Replaced);
     }
@@ -195,7 +195,7 @@ public class TextTests
     }
 
     [Fact]
-    public void A_missing_font_is_refused() => Assert.Equal(PdfRejection.MissingFont, new Document { Font = new(Liberation.Sans.Regular), Body = [new Paragraph(new Text("a", TextStyle.Strong))] }.Refuse());
+    public void A_missing_font_is_refused() => Assert.Equal(DocumentRejection.MissingFont, new Document { Font = new(Liberation.Sans.Regular), Body = [new Paragraph(new Text("a", TextStyle.Strong))] }.Refuse());
 
     [Theory]
     [InlineData("https://example.com/a(b)c?d=ą", "/URI (https://example.com/a\\(b\\)c?d=%C4%85)")]
@@ -213,10 +213,10 @@ public class TextTests
     [InlineData("#nowhere")]
     [InlineData("#")]
     [InlineData("")]
-    public void Wrong_links_are_refused(string target) => Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph(new Link(target, "x"))).Refuse());
+    public void Wrong_links_are_refused(string target) => Assert.Equal(DocumentRejection.WrongLink, Document(new Paragraph(new Link(target, "x"))).Refuse());
 
     [Fact]
-    public void Page_numbers_in_the_body_are_refused() => Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(new PageNumber())).Refuse());
+    public void Page_numbers_in_the_body_are_refused() => Assert.Equal(DocumentRejection.Misplaced, Document(new Paragraph(new PageNumber())).Refuse());
 
     private static double Across(params IReadOnlyList<Inline> content) => (Document(new Paragraph(content)) with { Page = new() { Width = 1000, Height = 100, Margins = 10 } }).Read().Text(1) is var pieces
         ? pieces[^1].X + pieces[^1].Width - pieces[0].X : 0;
@@ -246,8 +246,8 @@ public class TextTests
     {
         Document Narrow(double width) => Document(new Paragraph("W")) with { Page = new() { Width = width, Height = 100, Margins = 0 } };
         Narrow(9.44).Print();
-        Assert.Equal(PdfRejection.TooLarge, Narrow(9.4).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, (Document(new Paragraph("W") { FirstLineIndent = 95 }) with { Page = new() { Width = 100, Height = 100, Margins = 0 } }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Narrow(9.4).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document(new Paragraph("W") { FirstLineIndent = 95 }) with { Page = new() { Width = 100, Height = 100, Margins = 0 } }).Refuse());
     }
 
     [Fact]
@@ -278,7 +278,7 @@ public class TextTests
     [Fact]
     public void Text_that_is_not_text_is_refused_and_not_thrown()
     {
-        foreach (var text in new[] { "\u0301\uFFFE", "a\uD800\u0301", "\uDC00", "\uFFFF\u0301" }) Assert.Equal(PdfRejection.MissingCharacter, Document(text).Refuse());
+        foreach (var text in new[] { "\u0301\uFFFE", "a\uD800\u0301", "\uDC00", "\uFFFF\u0301" }) Assert.Equal(DocumentRejection.MissingCharacter, Document(text).Refuse());
     }
 
     [Theory]
@@ -304,8 +304,8 @@ public class TextTests
     {
         foreach (var address in new[] { "javascript:alert(1)", "file:///etc/passwd", "example.com", "", "https://" + new string('ż', 70) + ".pl", "#nowhere",
             "https://ﬁrma.pl", "https://firma①.pl", "https://a℀b.pl", "https://ż／x.pl", "https://ż\u200Dx.pl", "https://ż\uFE0Fx.pl", "https://ż。。pl", "https://I\u0307ż.pl", "https://İx.pl", "https://ż\u0378.pl", "https://ż\uFFFF.pl" })
-            Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph(new Link(address, "x"))).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new Link("https://example.com/" + new string('a', 33_000), "x"))).Refuse());
+            Assert.Equal(DocumentRejection.WrongLink, Document(new Paragraph(new Link(address, "x"))).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Paragraph(new Link("https://example.com/" + new string('a', 33_000), "x"))).Refuse());
     }
 
     [Fact]
@@ -314,7 +314,7 @@ public class TextTests
         // The bold font has two letters. No bold of Mono is given, so its upright font shows the third.
         var bold = FontTests.OneOutline(FontTests.Liberation("LiberationSans-Bold"), [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x30], "ab");
         var document = Document(new Paragraph("acb") { Style = TextStyle.Strong }) with { Font = Liberation.Sans with { Bold = bold } };
-        Assert.Equal(PdfRejection.MissingCharacter, document.Refuse());
+        Assert.Equal(DocumentRejection.MissingCharacter, document.Refuse());
         var pieces = (document with { Fallback = [Liberation.Mono with { Bold = null }] }).Read().Text(1);
         Assert.Equal(["LiberationSans-Bold", "LiberationMono", "LiberationSans-Bold"], pieces.Select(piece => piece.Font));
         Assert.Equal("c", pieces[1].Text);
@@ -329,7 +329,7 @@ public class TextTests
         foreach (var (text, prints) in new[] { ("", false), ("a\nb", true), ("a\n\nb", false), ("a\n", false), ("\na", false), ("a\n \nb", false) })
         {
             var result = (Document(new Paragraph(new Text(text, new() { Bold = false })) { Style = TextStyle.Strong }) with { Font = plain }).ToPdf();
-            Assert.Equal(prints ? null : PdfRejection.MissingFont, (result as PdfResult.Rejected)?.Reason);
+            Assert.Equal(prints ? null : DocumentRejection.MissingFont, (result as PdfResult.Rejected)?.Reason);
         }
     }
 
@@ -387,7 +387,7 @@ public class TextTests
             var links = PrintedFile.References(file.Object(file.Pages[0]), "Annots").Select(file.Object).ToArray();
             Assert.Collection(links, link => Assert.Contains($"/URI ({First})", link), link => Assert.Contains($"/URI ({Second})", link));
         }
-        Assert.Equal(PdfRejection.WrongLink, Document(new Paragraph("A", new Link("#missing", nothing, "B"))).Refuse());
+        Assert.Equal(DocumentRejection.WrongLink, Document(new Paragraph("A", new Link("#missing", nothing, "B"))).Refuse());
         TextStyle big = new() { Size = 30 };
         double End(params Inline[] text) => Document(new Paragraph(text)).Read().Text(1) is [.., var last] ? last.X + last.Width : 0;
         Assert.Equal(End("AV"), End("A", new Text(nothing, big), "V"), 0.002); // and one with nothing else in it does not part two letters

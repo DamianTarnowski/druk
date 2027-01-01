@@ -102,7 +102,7 @@ public class DocxStructureTests
         Text(["{1}.", "{1}.{2}"], new Heading(2, "Too early"), new Heading(1, "First")); // 0.1
         Text(["{1:A}"], [.. Enumerable.Range(0, 28).Select(i => new Heading(1, $"h{i}"))]); // AB, which Word writes BB
         Text(["{1}."], new List(new Heading(1, "Item")) { Marker = List.Numbers });
-        Assert.Equal(DocxRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((Document(Chapters) with { HeadingNumbers = ["{2}"] }).ToDocx()).Reason);
+        Assert.Equal(DocumentRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((Document(Chapters) with { HeadingNumbers = ["{2}"] }).ToDocx()).Reason);
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public class DocxStructureTests
                 // Most documents start from the most important heading, and only then the numbers make sense.
                 Body = [.. random.Next(4) == 0 ? (Block[])[] : [.. Enumerable.Range(1, 6).Select(level => new Heading(level, "h"))], .. document.Body, new Heading(random.Next(1, 4), "last")],
             };
-            if (document.ToDocx() is DocxResult.Rejected { Reason: DocxRejection.Misplaced }) continue; // columns in columns in something that is tried out
+            if (document.ToDocx() is DocxResult.Rejected { Reason: DocumentRejection.Misplaced }) continue; // columns in columns in something that is tried out
             var done = DocxTests.Word(document);
             var styles = Part(done, "styles")!;
             var found = Counted(done, headings: true);
@@ -158,7 +158,7 @@ public class DocxStructureTests
         done = DocxTests.Word(Document(body) with { HeadingNumbers = ["{1}%", "{1}.{2}"] });
         Assert.Equal("See 1.2 and 1%.", Said(Part(done, "document")!.Descendants(W + "p").First()));
         Assert.Empty(Part(done, "document")!.Descendants(W + "instrText"));
-        Assert.Equal(DocxRejection.WrongLink, Assert.IsType<DocxResult.Rejected>(Document(body).ToDocx()).Reason);
+        Assert.Equal(DocumentRejection.WrongLink, Assert.IsType<DocxResult.Rejected>(Document(body).ToDocx()).Reason);
     }
 
     private static string[] Fields(XElement part) => [.. part.Descendants(W + "instrText").Select(one => one.Value.Trim())];
@@ -247,8 +247,8 @@ public class DocxStructureTests
         Assert.Empty(done.Changes);
         Header(Document("a", new Heading(1, "b")), out done);
         Assert.Equal((DocxChangeKind.RunningTitle, "Page.Header"), Assert.Single(done.Changes) is var change ? (change.Kind, change.Where) : default);
-        Assert.Equal(DocxRejection.Misplaced, Assert.IsType<DocxResult.Rejected>(Document(new Paragraph(new RunningTitle())).ToDocx()).Reason);
-        Assert.Equal(DocxRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((Document("a") with { Page = new() { Header = new Paragraph(new RunningTitle(7)) } }).ToDocx()).Reason);
+        Assert.Equal(DocumentRejection.Misplaced, Assert.IsType<DocxResult.Rejected>(Document(new Paragraph(new RunningTitle())).ToDocx()).Reason);
+        Assert.Equal(DocumentRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((Document("a") with { Page = new() { Header = new Paragraph(new RunningTitle(7)) } }).ToDocx()).Reason);
     }
 
     [Fact]
@@ -284,11 +284,11 @@ public class DocxStructureTests
     [Fact]
     public void Notes_that_cannot_be_are_refused()
     {
-        DocxRejection Refuse(Document document) => Assert.IsType<DocxResult.Rejected>(document.ToDocx()).Reason;
+        DocumentRejection Refuse(Document document) => Assert.IsType<DocxResult.Rejected>(document.ToDocx()).Reason;
         var note = new Footnote("n");
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new Paragraph(new Footnote("a", new Footnote("b"))))));
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new Paragraph(note)) with { Page = new() { Footer = new Paragraph(note) } }));
-        Assert.Equal(DocxRejection.Misplaced, Refuse(Document(new Table(100) { Rows = [new("a")], Footer = _ => [new(new Paragraph(new Footnote("b")))] })));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(new Paragraph(new Footnote("a", new Footnote("b"))))));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(new Paragraph(note)) with { Page = new() { Footer = new Paragraph(note) } }));
+        Assert.Equal(DocumentRejection.Misplaced, Refuse(Document(new Table(100) { Rows = [new("a")], Footer = _ => [new(new Paragraph(new Footnote("b")))] })));
     }
 
     [Fact]
@@ -302,8 +302,8 @@ public class DocxStructureTests
         Assert.Equal("0", Value(Part(DocxTests.Word(Document(new Table(100) { Rows = [new(new Heading(1, "h"))] }, "a")), "document")!.Descendants(W + "keepNext").Single()));
         foreach (var wrong in new[] { table with { Rows = [new("a") { GroupLevel = -1 }] }, new Table(20, 20) { Rows = [new(new Cell("a") { Rows = 2 }, "b"), new("c") { GroupLevel = 1 }] }, new Table(20, 20) { Rows = [new(new Cell("a") { Rows = 2 }, "b") { GroupLevel = 1 }, new("c")] } })
         {
-            Assert.Equal(PdfRejection.WrongTable, Document(wrong).Refuse());
-            Assert.Equal(DocxRejection.WrongTable, Assert.IsType<DocxResult.Rejected>(Document(wrong).ToDocx()).Reason);
+            Assert.Equal(DocumentRejection.WrongTable, Document(wrong).Refuse());
+            Assert.Equal(DocumentRejection.WrongTable, Assert.IsType<DocxResult.Rejected>(Document(wrong).ToDocx()).Reason);
         }
     }
 
@@ -327,6 +327,6 @@ public class DocxStructureTests
         Assert.Equal(DocxChangeKind.Columns, Assert.Single(done.Changes).Kind);
         Assert.Equal(["b", "c", ""], Part(done, "document")!.Descendants(W + "p").Select(Said));
         Assert.Equal(DocxChangeKind.Columns, Assert.Single(DocxTests.Word(Document(columns with { Line = new(3, Colour.Black) })).Changes).Kind);
-        Assert.Equal(DocxRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>(Document(columns with { Count = 21 }).ToDocx()).Reason);
+        Assert.Equal(DocumentRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>(Document(columns with { Count = 21 }).ToDocx()).Reason);
     }
 }

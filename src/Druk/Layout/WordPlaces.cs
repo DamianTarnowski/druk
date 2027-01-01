@@ -79,7 +79,7 @@ internal static class WordPlaces
             if (share < Least)
             {
                 var text = string.Concat(Enumerable.Range(from, to - from).Select(i => parts[i].Text));
-                throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"The words '{(text.Length > 40 ? text[..40] + "..." : text)}' of an SVG file go {over:0.#} points past the edge of the drawing."));
+                throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"The words '{(text.Length > 40 ? text[..40] + "..." : text)}' of an SVG file go {over:0.#} points past the edge of the drawing."));
             }
             if (share < 1) (line, _, _) = Line(parts, from, to, origin, share, around, shaper);
             placed.AddRange(line);

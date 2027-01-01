@@ -56,11 +56,11 @@ internal sealed class FontUse(Font font, int index)
             {
                 if ((features & feature & (character.Value == '0' ? OfDigits | FontFeatures.SlashedZero : OfDigits)) == 0 || font.Shapes.Has(feature)) continue;
                 if (feature != FontFeatures.TabularFigures || Enumerable.Range('0', 10).Select(digit => font.Advance(font.Glyph(digit))).Distinct().Count() > 1)
-                    throw new RefusedException(PdfRejection.MissingFont, $"The font {font.Name} has no {feature}.");
+                    throw new RefusedException(DocumentRejection.MissingFont, $"The font {font.Name} has no {feature}.");
             }
         }
         else if ((features & FontFeatures.SmallCapitals) != 0 && !other && Rune.GetUnicodeCategory(character) == System.Globalization.UnicodeCategory.LowercaseLetter)
-            throw new RefusedException(PdfRejection.MissingFont, $"The font {font.Name} has no small capital for '{character}'.");
+            throw new RefusedException(DocumentRejection.MissingFont, $"The font {font.Name} has no small capital for '{character}'.");
     }
 
     /// <summary>The number of a ligature that begins with a character: its number, and how many characters it takes. Only as many are given as may be in one.</summary>
@@ -176,7 +176,7 @@ internal sealed class FontUse(Font font, int index)
 
     private ushort Number(int character, ushort glyph)
     {
-        if (_glyphs.Count == ushort.MaxValue - 1) throw new RefusedException(PdfRejection.TooLarge, "The document uses over 65,000 different characters.");
+        if (_glyphs.Count == ushort.MaxValue - 1) throw new RefusedException(DocumentRejection.TooLarge, "The document uses over 65,000 different characters.");
         _glyphs.Add(glyph);
         _characters.Add(character);
         _widths.Add(Rounding.To(font.Advance(glyph) * 1000.0 / font.UnitsPerEm, 2));

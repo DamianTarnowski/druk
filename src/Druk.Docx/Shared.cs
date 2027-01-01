@@ -190,7 +190,7 @@ internal sealed class Shared(Document document, Builder builder, Shaper shaper, 
     public bool Say(string id, string? edge)
     {
         if (_said.TryAdd(id, edge)) return true;
-        return edge is null || _said[id] is not { } other || other == edge ? throw new RefusedException(PdfRejection.WrongLink, $"Two blocks have the Id '{id}'.") : false;
+        return edge is null || _said[id] is not { } other || other == edge ? throw new RefusedException(DocumentRejection.WrongLink, $"Two blocks have the Id '{id}'.") : false;
     }
 
     public void Want(string id)

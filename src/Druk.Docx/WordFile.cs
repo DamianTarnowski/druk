@@ -113,7 +113,7 @@ public sealed class WordFile
         }
         catch (UnreadableException problem)
         {
-            return new WordReviseResult.Rejected(Fixed<WordProblem>.Of([new(WordProblemKind.Protected, -1, problem.Message)]));
+            return new WordReviseResult.Rejected(Fixed<WordProblem>.Of([new(WordProblemKind.Damaged, -1, problem.Message)]));
         }
     }
 

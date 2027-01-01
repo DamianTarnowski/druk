@@ -18,21 +18,20 @@ public static class PdfSigner
     /// <param name="signer">Who signs.</param>
     /// <param name="options">What the signature says and where it stands.</param>
     /// <returns><see cref="SigningResult.Done"/> with the signed file or <see cref="SigningResult.Rejected"/> with the reason.</returns>
-    public static SigningResult Sign(byte[] pdf, Signer signer, SignatureOptions? options = null)
+    public static SigningResult Sign(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = null)
     {
         var signing = SignAsync(pdf, signer, options);
         return signing.IsCompleted ? signing.GetAwaiter().GetResult() : signing.AsTask().GetAwaiter().GetResult();
     }
 
     /// <summary>Signs a file with a key or a time stamp that has to be waited for.</summary>
-    /// <param name="pdf">The file, as <see cref="PdfResult.Done.Bytes"/> or an earlier <see cref="SigningResult.Done.Bytes"/> has it. It is not changed.</param>
+    /// <param name="pdf">The file, as <see cref="PdfResult.Done.Bytes"/> or an earlier <see cref="SigningResult.Done.Bytes"/> has it. It is not copied, so leave it as it is until the work is done.</param>
     /// <param name="signer">Who signs.</param>
     /// <param name="options">What the signature says and where it stands.</param>
     /// <param name="ct">Handed on to the functions of the signer and of the time stamp.</param>
     /// <returns><see cref="SigningResult.Done"/> with the signed file or <see cref="SigningResult.Rejected"/> with the reason. An exception comes only from those functions, or when the work is called off.</returns>
-    public static async ValueTask<SigningResult> SignAsync(byte[] pdf, Signer signer, SignatureOptions? options = null, CancellationToken ct = default)
+    public static async ValueTask<SigningResult> SignAsync(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = null, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(pdf);
         ArgumentNullException.ThrowIfNull(signer);
         options ??= new();
         try

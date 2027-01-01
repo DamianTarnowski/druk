@@ -59,7 +59,7 @@ internal sealed class View
         }
         catch (Exception problem) when (problem is RefusedException or Typography.DamagedFontException)
         {
-            _looks[blocks ? 1 : 0] = new(null, problem is RefusedException { Reason: var reason } ? reason.ToString() : nameof(PdfRejection.DamagedFont), problem.Message, null, null);
+            _looks[blocks ? 1 : 0] = new(null, problem is RefusedException { Reason: var reason } ? reason.ToString() : nameof(DocumentRejection.DamagedFont), problem.Message, null, null);
             return null;
         }
     }

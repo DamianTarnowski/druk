@@ -64,7 +64,7 @@ public class BarcodeTests
     public void A_text_the_code_cannot_hold_is_refused(BarcodeKind kind, string text, string says)
     {
         var refused = Assert.IsType<PdfResult.Rejected>(Document(new Row("a", new Barcode(text, kind))).ToPdf());
-        Assert.Equal((PdfRejection.WrongBarcode, "Body[0].Items[1]"), (refused.Reason, refused.Where));
+        Assert.Equal((DocumentRejection.WrongBarcode, "Body[0].Items[1]"), (refused.Reason, refused.Where));
         Assert.Contains(says, refused.Message, StringComparison.Ordinal);
     }
 
@@ -90,7 +90,7 @@ public class BarcodeTests
     public void A_code_without_room_is_refused_and_says_what_would_fit()
     {
         var refused = Assert.IsType<PdfResult.Rejected>(Document(new Table(60) { Rows = [new(new Barcode("590123412345", BarcodeKind.Ean13))] }).ToPdf());
-        Assert.Equal(PdfRejection.TooLarge, refused.Reason);
+        Assert.Equal(DocumentRejection.TooLarge, refused.Reason);
         var module = double.Parse(refused.Message.Split("ModuleWidth of ")[1].Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);
         Document(new Table(60) { Rows = [new(new Barcode("590123412345", BarcodeKind.Ean13) { ModuleWidth = module })] }).Print();
     }
@@ -100,10 +100,10 @@ public class BarcodeTests
     {
         foreach (var wrong in new[] { double.NaN, double.PositiveInfinity, -1, 0, 1e9 })
             foreach (var code in new[] { new Barcode("a") { ModuleWidth = wrong }, new Barcode("a") { Height = wrong }, new Barcode("590123412345", BarcodeKind.Ean13) { Style = new() { Size = wrong } } })
-                Assert.True(Document(code).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge }, $"{wrong}: {code}");
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Barcode("a") { QuietZone = -1 }).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Barcode("a", (BarcodeKind)9)).Refuse());
-        Assert.Equal(PdfRejection.WrongBarcode, Document(new Barcode(null!)).Refuse());
+                Assert.True(Document(code).ToPdf() is PdfResult.Rejected { Reason: DocumentRejection.WrongNumber or DocumentRejection.TooLarge }, $"{wrong}: {code}");
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Barcode("a") { QuietZone = -1 }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Barcode("a", (BarcodeKind)9)).Refuse());
+        Assert.Equal(DocumentRejection.WrongBarcode, Document(new Barcode(null!)).Refuse());
     }
 
     [Fact]

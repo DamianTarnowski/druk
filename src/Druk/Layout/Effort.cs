@@ -21,6 +21,6 @@ internal sealed class Effort(int pages, CancellationToken ct)
     public void Add(int amount)
     {
         ct.ThrowIfCancellationRequested();
-        if ((_left -= amount) < 0) throw new RefusedException(PdfRejection.TooMuchWork, $"The document holds more than fits on {Math.Max(100, pages)} pages.");
+        if ((_left -= amount) < 0) throw new RefusedException(DocumentRejection.TooMuchWork, $"The document holds more than fits on {Math.Max(100, pages)} pages.");
     }
 }

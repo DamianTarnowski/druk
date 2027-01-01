@@ -244,7 +244,7 @@ public class SvgTests
         Drawing One(string text) => Drawing.LoadSvg(Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='5' height='5'/>{text}</svg>"));
         Assert.IsType<PdfResult.Done>(Document(One("<text x='200' y='50'>Nobody sees this</text>")).ToPdf());
         var refused = Assert.IsType<PdfResult.Rejected>(Document(One("<text x='-20' y='50'>Half of it</text>")).ToPdf());
-        Assert.Equal(PdfRejection.TooLarge, refused.Reason);
+        Assert.Equal(DocumentRejection.TooLarge, refused.Reason);
         Assert.Contains("'Half of it'", refused.Message, StringComparison.Ordinal);
         Assert.IsType<PdfResult.Rejected>(Document(One("<text x='10' y='-10' font-size='30' dominant-baseline='text-before-edge'>From above</text>")).ToPdf());
         Assert.Contains("2000 times", Problem("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><text font-size='3000'>a<tspan font-size='1'>b</tspan></text></svg>"u8.ToArray()), StringComparison.Ordinal);
@@ -336,7 +336,7 @@ public class SvgTests
             }
             // What was read is printed. Only numbers that grow past what a PDF holds and words far past the edge may stop it then.
             var result = Document(drawing).ToPdf();
-            Assert.True(result is PdfResult.Done or PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge }, $"seed {seed}: {result}");
+            Assert.True(result is PdfResult.Done or PdfResult.Rejected { Reason: DocumentRejection.WrongNumber or DocumentRejection.TooLarge }, $"seed {seed}: {result}");
             Interlocked.Increment(ref drawn);
         });
         Assert.InRange(drawn, 400, 5900);

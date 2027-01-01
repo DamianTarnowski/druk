@@ -12,7 +12,7 @@ internal sealed class Draft
 {
     private const int MostFields = 1000, Deepest = 50, Numeral = 10; // digits of the longest place in a file
 
-    private readonly byte[] _pdf;
+    private readonly ReadOnlyMemory<byte> _pdf;
     private readonly SignatureOptions _options;
     private readonly Original _original;
     private readonly Dictionary<int, Entries> _open = [];
@@ -20,7 +20,7 @@ internal sealed class Draft
     private readonly List<(int Number, string Dictionary)> _looks = [];
     private int _free;
 
-    private Draft(byte[] pdf, SignatureOptions options)
+    private Draft(ReadOnlyMemory<byte> pdf, SignatureOptions options)
     {
         (_pdf, _options) = (pdf, options);
         _original = new(pdf, options.Password);
@@ -30,7 +30,7 @@ internal sealed class Draft
     /// <param name="pdf">The file.</param>
     /// <param name="options">What the signature says.</param>
     /// <param name="room">The most bytes the signature will have.</param>
-    public static Unsigned Make(byte[] pdf, SignatureOptions options, int room)
+    public static Unsigned Make(ReadOnlyMemory<byte> pdf, SignatureOptions options, int room)
     {
         var draft = new Draft(pdf, options);
         return draft.Write(draft.Change(), room);
@@ -259,8 +259,8 @@ internal sealed class Draft
 
     private Unsigned Write(int signature, int room)
     {
-        var file = new ByteWriter((int)Math.Min(Array.MaxLength, _pdf.Length + 2L * room + 8192)).Bytes(_pdf);
-        if (_pdf[^1] is not ((byte)'\n' or (byte)'\r')) file.Byte((byte)'\n');
+        var file = new ByteWriter((int)Math.Min(Array.MaxLength, _pdf.Length + 2L * room + 8192)).Bytes(_pdf.Span);
+        if (_pdf.Span[^1] is not ((byte)'\n' or (byte)'\r')) file.Byte((byte)'\n');
         var places = new SortedDictionary<int, (byte Kind, int Place, int Index)>();
         var from = file.Length;
 

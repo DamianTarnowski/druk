@@ -18,7 +18,7 @@ internal sealed class ByteWriter(int capacity = 1024)
 
     public Span<byte> Take(int count)
     {
-        if (count > Array.MaxLength - Length) throw new RefusedException(PdfRejection.TooLarge, "The file would be over 2 GB.");
+        if (count > Array.MaxLength - Length) throw new RefusedException(DocumentRejection.TooLarge, "The file would be over 2 GB.");
         if (_buffer.Length - Length < count) Array.Resize(ref _buffer, (int)Math.Min(Array.MaxLength, Math.Max(_buffer.Length * 2L, (long)Length + count)));
         var span = _buffer.AsSpan(Length, count);
         Length += count;

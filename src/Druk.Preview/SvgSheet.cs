@@ -57,7 +57,7 @@ internal sealed class SvgSheet(SvgPress press, Sheet sheet, int number, long mos
 
     private void Fits(long bytes)
     {
-        if (bytes > most) throw new RefusedException(PdfRejection.TooLarge, $"The pages take over {press.Options.MaxBytes} bytes as SVG. Draw fewer of them at once, or allow more with {nameof(SvgOptions)}.{nameof(SvgOptions.MaxBytes)}.");
+        if (bytes > most) throw new RefusedException(DocumentRejection.TooLarge, $"The pages take over {press.Options.MaxBytes} bytes as SVG. Draw fewer of them at once, or allow more with {nameof(SvgOptions)}.{nameof(SvgOptions.MaxBytes)}.");
     }
 
     // Reading operators

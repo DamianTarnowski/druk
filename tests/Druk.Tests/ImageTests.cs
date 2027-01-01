@@ -43,11 +43,11 @@ public class ImageTests
         foreach (var (name, document) in FileTests.Samples())
         {
             var done = Draw(document, new() { Width = 200 });
-            Assert.Equal((document with { Attachments = [] }).Print().Pages, done.Count);
-            Assert.Equal(Enumerable.Range(1, done.Count!.Value), done.Pages.Select(page => page.Number));
+            Assert.Equal((document with { Attachments = [] }).Print().Pages, done.TotalPages);
+            Assert.Equal(Enumerable.Range(1, done.TotalPages!.Value), done.Pages.Select(page => page.Number));
             Assert.All(done.Pages, page => Assert.Equal(200, page.Width));
             var last = Draw(document, new() { Width = 200, Pages = ^1.. }).Pages;
-            Assert.True(last.Count == 1 && last[0].Number == done.Count && last[0].Png.AsSpan().SequenceEqual(done.Pages[^1].Png), name);
+            Assert.True(last.Count == 1 && last[0].Number == done.TotalPages && last[0].Png.AsSpan().SequenceEqual(done.Pages[^1].Png), name);
             var first = Assert.IsType<ImageResult.Done>(document.ToThumbnail(200));
             Assert.True(first.Pages.Count == 1 && first.Pages[0].Png.AsSpan().SequenceEqual(done.Pages[0].Png), name);
         }
@@ -65,13 +65,13 @@ public class ImageTests
             switch (document.ToPdf(new() { MaxPages = 300 }), made)
             {
                 case (PdfResult.Done pdf, ImageResult.Done images):
-                    Assert.Equal(pdf.Pages, images.Count);
+                    Assert.Equal(pdf.Pages, images.TotalPages);
                     foreach (var page in images.Pages)
                     {
                         var pixels = Open(page.Png);
                         if (options.KeepPixels) Assert.True(page.Pixels.Span.SequenceEqual(pixels), $"seed {seed}: the file is not what was drawn");
                     }
-                    Assert.Equal(images.Pages[0].Png, Assert.IsType<ImageResult.Done>(document.ToThumbnail(options)).Pages[0].Png);
+                    Assert.Equal(Draw(document, options with { Width = 90, Pages = ..1 }).Pages[0].Png, Assert.IsType<ImageResult.Done>(document.ToThumbnail(90, options)).Pages[0].Png);
                     break;
                 case (PdfResult.Rejected pdf, ImageResult.Rejected images):
                     Assert.Equal((pdf.Reason, pdf.Message, pdf.Where, pdf.Others.Count), (images.Reason, images.Message, images.Where, images.Others.Count));
@@ -99,13 +99,13 @@ public class ImageTests
         static Block[] Blocks(int count) => [.. Enumerable.Range(1, count).Select(Block (i) => i % 7 == 0 ? new Heading(2, "Part " + i) : new Paragraph($"{i} " + string.Join(' ', Enumerable.Repeat("Words that fill a line.", 1 + i % 13))))];
         var document = Document(Blocks(3000)) with { Page = new() { Header = "Above", Footer = new Paragraph(new PageNumber()) } };
         var short_ = Assert.IsType<ImageResult.Done>(document.ToThumbnail());
-        Assert.Null(short_.Count);
+        Assert.Null(short_.TotalPages);
         Assert.Equal(Draw(document, new() { Width = 300, Pages = ..1 }).Pages[0].Png, short_.Pages[0].Png);
 
         // What says something about the whole needs the whole.
         var counted = document with { Page = new() { Footer = new Paragraph(new PageCount()) } };
         var done = Assert.IsType<ImageResult.Done>(counted.ToThumbnail());
-        Assert.Equal(counted.Print().Pages, done.Count);
+        Assert.Equal(counted.Print().Pages, done.TotalPages);
         Assert.Equal(Draw(counted, new() { Width = 300, Pages = ..1 }).Pages[0].Png, done.Pages[0].Png);
         var linked = document with { Body = [new Paragraph(new Link("#end", "To the end, on page "), new PageOf("end")), .. Blocks(500), new Paragraph("The end") { Id = "end" }] };
         Assert.Equal(Draw(linked, new() { Width = 300, Pages = ..1 }).Pages[0].Png, Assert.IsType<ImageResult.Done>(linked.ToThumbnail()).Pages[0].Png);
@@ -158,7 +158,7 @@ public class ImageTests
         var before = GC.GetAllocatedBytesForCurrentThread();
         var result = document.ToImages(new() { Width = 6000, MaxPixelsPerPage = 40_000_000, MaxPixels = 40_000_000 });
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.True(result is ImageResult.Done or ImageResult.Rejected { Reason: PdfRejection.TooMuchWork or PdfRejection.TooLarge }, result.ToString());
+        Assert.True(result is ImageResult.Done or ImageResult.Rejected { Reason: DocumentRejection.TooMuchWork or DocumentRejection.TooLarge }, result.ToString());
         Assert.True(allocated < 1_500_000_000, $"{allocated:N0} bytes");
     }
 
@@ -211,7 +211,7 @@ public class ImageTests
         }
         // One row of three million is not read at all.
         var wider = Picture.FromPixels(3_000_000, 1, new byte[12_000_000]);
-        Assert.Equal(PdfRejection.TooLarge, Assert.Throws<RefusedException>(() => Bitmap.Read(wider, 4, 4, new(1_000_000, default))).Reason);
+        Assert.Equal(DocumentRejection.TooLarge, Assert.Throws<RefusedException>(() => Bitmap.Read(wider, 4, 4, new(1_000_000, default))).Reason);
     }
 
     [Fact]
@@ -315,20 +315,20 @@ public class ImageTests
     public void Too_many_pixels_are_refused_before_any_work()
     {
         var document = Document([.. Enumerable.Range(0, 60).SelectMany(IEnumerable<Block> (i) => [new Paragraph("a"), new PageBreak()])]);
-        Assert.Equal(PdfRejection.TooLarge, Refused(new() { Width = 8000 }));
-        Assert.Equal(PdfRejection.TooLarge, Refused(new() { Width = 1000, MaxPixelsPerPage = 1_000_000 }));
-        Assert.Equal(PdfRejection.TooLarge, Refused(new() { Width = 1000, MaxPixels = 50_000_000 }));
-        Assert.Equal(PdfRejection.TooManyPages, Refused(new() { MaxPages = 20 }));
-        foreach (var width in new[] { 0, -1, int.MaxValue, int.MinValue }) Assert.Equal(PdfRejection.WrongNumber, Refused(new() { Width = width }));
-        foreach (var dpi in new[] { 0, -1, double.NaN, double.PositiveInfinity }) Assert.Equal(PdfRejection.WrongNumber, Refused(new() { Dpi = dpi }));
-        Assert.Equal(PdfRejection.WrongNumber, Refused(new() { Paper = Colour.White with { Opacity = 2 } }));
+        Assert.Equal(DocumentRejection.TooLarge, Refused(new() { Width = 8000 }));
+        Assert.Equal(DocumentRejection.TooLarge, Refused(new() { Width = 1000, MaxPixelsPerPage = 1_000_000 }));
+        Assert.Equal(DocumentRejection.TooLarge, Refused(new() { Width = 1000, MaxPixels = 50_000_000 }));
+        Assert.Equal(DocumentRejection.TooManyPages, Refused(new() { MaxPages = 20 }));
+        foreach (var width in new[] { 0, -1, int.MaxValue, int.MinValue }) Assert.Equal(DocumentRejection.WrongNumber, Refused(new() { Width = width }));
+        foreach (var dpi in new[] { 0, -1, double.NaN, double.PositiveInfinity }) Assert.Equal(DocumentRejection.WrongNumber, Refused(new() { Dpi = dpi }));
+        Assert.Equal(DocumentRejection.WrongNumber, Refused(new() { Paper = Colour.White with { Opacity = 2 } }));
         Assert.Empty(Draw(document, new() { Pages = 100.. }).Pages);
         Assert.Equal((1, 1), Draw(document, new() { Width = 1, Pages = ..1 }).Pages[0] is var tiny ? (tiny.Width, tiny.Height) : default);
         using var stopped = new CancellationTokenSource();
         stopped.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() => document.ToImages(ct: stopped.Token));
 
-        PdfRejection Refused(ImageOptions options) => Assert.IsType<ImageResult.Rejected>(document.ToImages(options)).Reason;
+        DocumentRejection Refused(ImageOptions options) => Assert.IsType<ImageResult.Rejected>(document.ToImages(options)).Reason;
     }
 
     [Fact]
@@ -344,7 +344,7 @@ public class ImageTests
         {
             // Few pages, so that the time is that of the paint and not of the layout, which may take as long as the most pages do.
             var result = Document(block).ToImages(new() { Width = 2000, MaxPages = 100 });
-            Assert.True(result is ImageResult.Rejected { Reason: PdfRejection.TooMuchWork or PdfRejection.TooLarge }, result.ToString());
+            Assert.True(result is ImageResult.Rejected { Reason: DocumentRejection.TooMuchWork or DocumentRejection.TooLarge }, result.ToString());
         }
         // A photo that says it is as large as Druk takes any, in a file of a few hundred bytes.
         var before = GC.GetAllocatedBytesForCurrentThread();
@@ -386,7 +386,7 @@ public class ImageTests
     public void Letters_without_a_font_are_replaced()
     {
         var document = Document("a𒀀b");
-        Assert.Equal(PdfRejection.MissingCharacter, Assert.IsType<ImageResult.Rejected>(document.ToImages()).Reason);
+        Assert.Equal(DocumentRejection.MissingCharacter, Assert.IsType<ImageResult.Rejected>(document.ToImages()).Reason);
         Assert.Equal([new System.Text.Rune(0x12000)], Draw(document, new() { Replacement = new('?') }).Replaced);
     }
 

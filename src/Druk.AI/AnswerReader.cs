@@ -26,7 +26,8 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
     private readonly Dictionary<string, Footnote?> _made = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _sources = new(StringComparer.OrdinalIgnoreCase); // their numbers
     private readonly HashSet<string> _used = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DocumentSource> _given = look.Sources.ToDictionary(source => source.Id, StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DocumentSource> _given = (look.Sources ?? []).ToDictionary(source => source.Id, StringComparer.OrdinalIgnoreCase);
+    private readonly bool _isGiven = look.Sources is not null; // and not the business of the model
     private readonly List<DocumentSource> _cited = []; // those of them that a text refers to, in the order of their numbers
     private readonly List<DocumentCitation> _citations = [];
     private readonly HashSet<(string Path, string Id)> _told = [];
@@ -133,7 +134,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
                     if (Property(item, "id") is not { } said) continue; // told when the block is made
                     var place = string.Create(CultureInfo.InvariantCulture, $"{path}.items[{at}].id");
                     if (Bare(Fields.Said(said, place, new())) is not { Length: > 0 } id) continue;
-                    if (_given.Count > 0)
+                    if (_isGiven)
                     {
                         if (!_given.ContainsKey(id)) _findings.Wrong(place, $"There is no source '{Fields.Cut(id)}'. {Sources()}");
                         continue;
@@ -152,7 +153,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
             Add(block, path);
         }
         if (_body[^1] is PageBreak) _body.RemoveAt(_body.Count - 1);
-        if (_given.Count > 0) List();
+        if (_isGiven) List();
         foreach (var (id, (path, _)) in _notes)
             if (!_used.Contains(id)) _findings.Wrong(path[..^5], $"No text refers to this note, so nobody would see it. Write [^{Fields.Cut(id)}] in the text it belongs to, or leave it out.");
         if (_findings.Problems.Count > 0) return new DocumentJsonResult.Rejected(Named(_findings.Problems));
@@ -162,7 +163,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
             Json = root.GetRawText(),
             Places = _places,
             Citations = _citations,
-            Uncited = _given.Count == 0 ? [] : [.. _telling.Distinct().Where(path => !_covered.Contains(path))],
+            Uncited = !_isGiven ? [] : [.. _telling.Distinct().Where(path => !_covered.Contains(path))],
         };
     }
 
@@ -222,7 +223,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         if (_sources.TryGetValue(id, out var number)) return new Link(Name(number), string.Create(CultureInfo.InvariantCulture, $"[{number}]")) { Style = new() { Colour = look.Accent } };
         if (!_notes.TryGetValue(id, out var note))
         {
-            _findings.Wrong(_text, _given.Count > 0 ? $"The text refers to [^{Fields.Cut(name)}], and there is no source and no note with this id. {Sources()} When none of them says it, do not say it either."
+            _findings.Wrong(_text, _isGiven ? $"The text refers to [^{Fields.Cut(name)}], and there is no source and no note with this id. {Sources()} When none of them says it, do not say it either."
                 : $"The text refers to [^{Fields.Cut(name)}], and there is no source and no note with this id. Add one, or take the reference out.");
             return null;
         }
@@ -242,7 +243,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
     }
 
     /// <summary>The sources there are, for a model that has named another one.</summary>
-    private string Sources() => $"There are only these: {string.Join(", ", _given.Values.Take(60).Select(source => source.Id))}{(_given.Count > 60 ? " and others that you were given" : "")}.";
+    private string Sources() => _given.Count == 0 ? "There are no sources at all." : $"There are only these: {string.Join(", ", _given.Values.Take(60).Select(source => source.Id))}{(_given.Count > 60 ? " and others that you were given" : "")}.";
 
     private static string Name(int source) => string.Create(CultureInfo.InvariantCulture, $"#source-{source}");
 
@@ -480,7 +481,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
             "qr" => Qr(Own("content", "text"), where),
             "signatures" => Signatures(Own("people"), where),
             "page_break" => Own() is null ? null : new PageBreak(),
-            "sources" => _given.Count > 0 ? Later(Own("title", "items"), path) : Sources(Own("title", "items"), where),
+            "sources" => _isGiven ? Later(Own("title", "items"), path) : Sources(Own("title", "items"), where),
             _ => null,
         };
         if (block is PageBreak && (_body.Count == 1 || _body[^1] is PageBreak)) return; // the page would have only the title on it, or nothing
@@ -991,7 +992,7 @@ internal sealed partial class AnswerReader(DocumentLook look, Func<string, strin
         foreach (var way in (ReadOnlySpan<Chart>)[.. few ? (ReadOnlySpan<Chart>)[chart with { Labels = Labels.All }] : [], chart, chart with { Labels = Labels.None }, .. chart.Series[0] is Bars && !chart.Sideways ? (ReadOnlySpan<Chart>)[chart with { Sideways = true }] : []])
         {
             var tried = new Document { Font = look.Font, Fallback = look.Fallback, Language = _language, Style = new() { Size = _size, LineHeight = 1.2 }, Page = (look.Page ?? new()) with { Header = null, Footer = null, Background = null }, Body = [way] }.ToPdf();
-            if (tried is not PdfResult.Rejected { Reason: PdfRejection.CannotDraw } refused) return way;
+            if (tried is not PdfResult.Rejected { Reason: DocumentRejection.CannotDraw } refused) return way;
             first = way.Labels == Labels.Key ? refused : first ?? refused;
         }
         _findings.Wrong(path, Places.Say(first!));

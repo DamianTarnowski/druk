@@ -93,7 +93,7 @@ public class FitTests
         // Longer than a page together: it is printed all the same.
         var file = (Document(Lines("a", 6), new Column(Lines("b", 7)) { KeepTogether = true, LinesBefore = 4 }) with { Page = Small(8), Gap = 0 }).Read();
         Assert.Equal(13, Enumerable.Range(1, file.Pages.Count).Sum(page => file.Lines(page).Count));
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph("a") { LinesBefore = -1 }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph("a") { LinesBefore = -1 }).Refuse());
     }
 
     [Fact]
@@ -133,8 +133,8 @@ public class FitTests
         Assert.Equal("Document(Table(TR(TD'a b')) P'end')", new PrintedFile(read.Bytes).Structure().ToString());
         var refused = Assert.IsType<PdfResult.Rejected>(Document(new FirstThatFits(new Heading(1, "漢"), "b")).ToPdf());
         Assert.Equal("Body[0].Variants[0]", refused.Where);
-        Assert.Equal(PdfRejection.Misplaced, Document(new FirstThatFits()).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new FirstThatFits("a") { MaxHeight = -1 }).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new FirstThatFits()).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new FirstThatFits("a") { MaxHeight = -1 }).Refuse());
     }
 
     [Theory]
@@ -258,10 +258,10 @@ public class FitTests
     [Fact]
     public void Columns_say_what_they_cannot_do()
     {
-        Assert.Equal(PdfRejection.WrongNumber, Document(new MultiColumn(0, "a")).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new MultiColumn(2, "a") { ColumnGap = double.NaN }).Refuse());
-        Assert.Equal(PdfRejection.Misplaced, Document(new MultiColumn(2, new Frame(new MultiColumn(2, "a")))).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, Document(new MultiColumn(20, "a") { ColumnGap = 100 }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new MultiColumn(0, "a")).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new MultiColumn(2, "a") { ColumnGap = double.NaN }).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new MultiColumn(2, new Frame(new MultiColumn(2, "a")))).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new MultiColumn(20, "a") { ColumnGap = 100 }).Refuse());
         Assert.Equal("Body[0].Blocks[1]", Assert.IsType<PdfResult.Rejected>(Document(new MultiColumn(2, "a", "漢")).ToPdf()).Where);
         Document(new MultiColumn(2), new MultiColumn(1, "a"), new MultiColumn(3, new Spacer(10))).Print();
         // In a column of a table with a width of its own they take what they need.

@@ -144,20 +144,20 @@ public class DrawingTests
                 new Shape.Line(0, 0, 5, 5) { Stroke = new Pen(1, Colour.Black) { DashStart = wrong } }, new Ellipse(5, 5, 5, 5) { Fill = new Paint.Linear(0, 0, wrong, 0, ((Paint.Linear)Fade).Stops) }, new Ellipse(5, 5, 5, 5) { Fill = new Paint.Radial(0, 0, wrong, ((Paint.Linear)Fade).Stops) },
                 new Ellipse(5, 5, 5, 5) { Fill = new Paint.Linear(0, 0, 5, 0, new Paint.Stop(wrong, Colour.Black)) }, new Ellipse(5, 5, 5, 5) { Fill = new Colour(0, 0, 0, wrong) },
             ];
-            foreach (var shape in shapes) Assert.True(Document(new Drawing(100, 100, shape)).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.WrongNumber or PdfRejection.TooLarge, Where: "Body[0].Shapes[0]" }, $"{wrong}: {shape}: {Document(new Drawing(100, 100, shape)).ToPdf()}");
+            foreach (var shape in shapes) Assert.True(Document(new Drawing(100, 100, shape)).ToPdf() is PdfResult.Rejected { Reason: DocumentRejection.WrongNumber or DocumentRejection.TooLarge, Where: "Body[0].Shapes[0]" }, $"{wrong}: {shape}: {Document(new Drawing(100, 100, shape)).ToPdf()}");
             foreach (var drawing in new[] { new Drawing(wrong, 5), new Drawing(5, wrong), new Drawing(5, 5) { Width = wrong }, new Drawing(5, 5) { Height = wrong } })
-                foreach (var around in new Block[] { drawing, new Row(new RowItem(drawing, Width.Auto), "b") }) Assert.True(Document(around).ToPdf() is PdfResult.Rejected { Reason: PdfRejection.WrongNumber }, $"{wrong}: {drawing}: {around is Row}");
+                foreach (var around in new Block[] { drawing, new Row(new RowItem(drawing, Width.Auto), "b") }) Assert.True(Document(around).ToPdf() is PdfResult.Rejected { Reason: DocumentRejection.WrongNumber }, $"{wrong}: {drawing}: {around is Row}");
         }
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Drawing(9, 9, new Group(new Label("a", 1, 1)) { Transform = Transform.Scale(1, 0) })).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Drawing(1e6, 9, new Shape.Line(0, 0, 1e6, 0) { Stroke = new Pen(1, Colour.Black) { Dashes = [0.001] } })).Refuse());
-        Assert.Equal(PdfRejection.Misplaced, Document(new Drawing(9, 9, new Shape.Path(Step.Line(1, 1)) { Fill = Colour.Black })).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Drawing(9, 9, new Group(new Label("a", 1, 1)) { Transform = Transform.Scale(1, 0) })).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Drawing(1e6, 9, new Shape.Line(0, 0, 1e6, 0) { Stroke = new Pen(1, Colour.Black) { Dashes = [0.001] } })).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Drawing(9, 9, new Shape.Path(Step.Line(1, 1)) { Fill = Colour.Black })).Refuse());
     }
 
     [Fact]
     public void A_refusal_says_which_shape_it_is_about()
     {
         var refused = Assert.IsType<PdfResult.Rejected>(Document("a", new Row("b", new Drawing(100, 100, new Ellipse(5, 5, 5, 5), new Group(new Ellipse(5, 5, 5, 5), new Label("漢", 5, 50))))).ToPdf());
-        Assert.Equal((PdfRejection.MissingCharacter, "Body[1].Items[1].Shapes[1].Shapes[1]"), (refused.Reason, refused.Where));
+        Assert.Equal((DocumentRejection.MissingCharacter, "Body[1].Items[1].Shapes[1].Shapes[1]"), (refused.Reason, refused.Where));
     }
 
     [Fact]
@@ -165,11 +165,11 @@ public class DrawingTests
     {
         var label = new Label("a label with many words", 50, 50) { Anchor = Align.Centre };
         var refused = Assert.IsType<PdfResult.Rejected>(Document(new Drawing(60, 60, label)).ToPdf());
-        Assert.Equal(PdfRejection.TooLarge, refused.Reason);
+        Assert.Equal(DocumentRejection.TooLarge, refused.Reason);
         Assert.Contains("edge", refused.Message, StringComparison.Ordinal);
         Document(new Drawing(100, 60, label with { MaxWidth = 60 })).Print();
         Document(new Drawing(60, 200, new Group(label with { X = 0, Y = 0 }) { Transform = Transform.Turn(90).Then(Transform.Move(30, 100)) })).Print();
-        Assert.Equal(PdfRejection.TooLarge, Document(new Drawing(60, 60, new Label("a", 0, 0))).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Drawing(60, 60, new Label("a", 0, 0))).Refuse());
         Document(new Drawing(60, 60, new Label("a", 0, 0) { Vertical = VerticalAlign.Top }, new Label("a", 60, 57) { Anchor = Align.Right })).Print();
     }
 
@@ -180,8 +180,8 @@ public class DrawingTests
         for (var i = 0; i < 60; i++) twice = new Group(twice, twice) { Opacity = 0.9 };
         for (var i = 0; i < 1000; i++) deep = new Group(deep);
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        Assert.Equal(PdfRejection.TooMuchWork, Document(new Drawing(9, 9, twice)).Refuse(new() { MaxPages = 100 }));
-        Assert.Equal(PdfRejection.Misplaced, Document(new Drawing(9, 9, deep)).Refuse());
+        Assert.Equal(DocumentRejection.TooMuchWork, Document(new Drawing(9, 9, twice)).Refuse(new() { MaxPages = 100 }));
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Drawing(9, 9, deep)).Refuse());
         Assert.True(clock.Elapsed < Patience(60), clock.Elapsed.ToString()); // Half a second on a free machine.
         Shape nested = new Ellipse(5, 5, 5, 5) { Fill = Colour.Black };
         for (var i = 0; i < 60; i++) nested = new Group(nested) { Transform = Transform.Move(0.1, 0) };

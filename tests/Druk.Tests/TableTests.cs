@@ -50,7 +50,7 @@ public class TableTests
         Assert.Equal("Body[0]", Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Rows = [new("a") { Padding = -1 }] }).ToPdf()).Where);
         Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Rows = [new(new Cell("a") { Padding = double.NaN })] }).ToPdf());
         Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Footer = _ => [new("a") { Padding = -1 }] }).ToPdf());
-        Assert.Equal(PdfRejection.TooLarge, Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Rows = [new(new Cell("a") { Padding = 50 })] }).ToPdf()).Reason);
+        Assert.Equal(DocumentRejection.TooLarge, Assert.IsType<PdfResult.Rejected>(Document(new Table(100) { Rows = [new(new Cell("a") { Padding = 50 })] }).ToPdf()).Reason);
     }
 
     [Fact]
@@ -129,13 +129,13 @@ public class TableTests
     }
 
     [Theory]
-    [InlineData(PdfRejection.WrongTable, "too few")]
-    [InlineData(PdfRejection.WrongTable, "too many")]
-    [InlineData(PdfRejection.WrongTable, "below the end")]
-    [InlineData(PdfRejection.WrongTable, "no columns")]
-    [InlineData(PdfRejection.WrongTable, "nothing wide")]
-    [InlineData(PdfRejection.TooLarge, "too wide")]
-    public void Mistakes_are_refused(PdfRejection reason, string mistake) => Assert.Equal(reason, Document(mistake switch
+    [InlineData(DocumentRejection.WrongTable, "too few")]
+    [InlineData(DocumentRejection.WrongTable, "too many")]
+    [InlineData(DocumentRejection.WrongTable, "below the end")]
+    [InlineData(DocumentRejection.WrongTable, "no columns")]
+    [InlineData(DocumentRejection.WrongTable, "nothing wide")]
+    [InlineData(DocumentRejection.TooLarge, "too wide")]
+    public void Mistakes_are_refused(DocumentRejection reason, string mistake) => Assert.Equal(reason, Document(mistake switch
     {
         "too few" => new Table(50, 50) { Rows = [new("a")] },
         "too many" => new Table(50, 50) { Rows = [new("a", "b", "c")] },
@@ -177,7 +177,7 @@ public class TableTests
         file = (Document(new Table(100) { Padding = None, Header = [new("H") { LineAbove = line }], Rows = [new("a")] }) with { Page = Small(3), Gap = 0 }).Read();
         Assert.Equal(At(top), Strokes(file, 1));
         Assert.Equal("", Strokes((Document(new Table(100) { TopLine = line, BottomLine = line }) with { Page = Small(3) }).Read(), 1));
-        Assert.Equal(PdfRejection.WrongNumber, Document(Two(1) with { BottomLine = new(-1, Colour.Black) }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(Two(1) with { BottomLine = new(-1, Colour.Black) }).Refuse());
     }
 
     [Fact]
@@ -232,8 +232,8 @@ public class TableTests
         Assert.Equal([0, 50, 125], Edges(Width.Auto.AtLeast(50), Width.Share(), Width.Share()));
         Assert.Equal([0, 80, 110], Edges(Width.Share().AtLeast(80), Width.Share(), Width.Share(3)));
         Assert.Equal([0, 30, 100], Edges(Width.Points(20).AtLeast(30), Width.Auto.AtLeast(70), Width.Share()));
-        Assert.Equal(PdfRejection.TooLarge, (Document(new Table(Width.Auto.AtLeast(150), Width.Share().AtLeast(100)) { Rows = [new("a", "b")] }) with { Page = new() { Width = 200, Height = 100, Margins = 0 } }).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Table(Width.Auto.AtLeast(double.NaN)) { Rows = [new("a")] }).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, (Document(new Table(Width.Auto.AtLeast(150), Width.Share().AtLeast(100)) { Rows = [new("a", "b")] }) with { Page = new() { Width = 200, Height = 100, Margins = 0 } }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Table(Width.Auto.AtLeast(double.NaN)) { Rows = [new("a")] }).Refuse());
     }
 
     [Fact]
@@ -254,8 +254,8 @@ public class TableTests
         Assert.True(Edges("i", Width.Auto.AtMost(200), Width.Auto)[1] < 100);
         foreach (var bad in new[] { double.NaN, -1, double.PositiveInfinity })
         {
-            Assert.Equal(PdfRejection.WrongNumber, Document(new Table(Width.Auto.AtMost(bad)) { Rows = [new("a")] }).Refuse());
-            Assert.Equal(PdfRejection.WrongNumber, Document(new Row(new RowItem("a", Width.Share().AtMost(bad)), "b")).Refuse());
+            Assert.Equal(DocumentRejection.WrongNumber, Document(new Table(Width.Auto.AtMost(bad)) { Rows = [new("a")] }).Refuse());
+            Assert.Equal(DocumentRejection.WrongNumber, Document(new Row(new RowItem("a", Width.Share().AtMost(bad)), "b")).Refuse());
         }
     }
 
@@ -291,7 +291,7 @@ public class TableTests
         var result = Make(named).Print();
         Assert.Equal((2, 1), (result.Pages, result.Places["items"]));
         Assert.Equal(["H", "C"], new PrintedFile(result.Bytes).Lines(2));
-        Assert.Equal(PdfRejection.WrongLink, Make(named, named).Refuse()); // but these are two tables
+        Assert.Equal(DocumentRejection.WrongLink, Make(named, named).Refuse()); // but these are two tables
 
         var file = Make(Under(new Heading(1, "Items") { Style = new() { Size = 10 } })).Read();
         Assert.Equal(2, file.Pages.Count);

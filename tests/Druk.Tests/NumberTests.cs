@@ -58,8 +58,8 @@ public class NumberTests
     {
         foreach (var page in new[] { Book with { FirstNumber = 0 }, Book with { FirstNumber = -3 }, Book with { FirstNumber = int.MaxValue }, Book with { Numbers = (NumberStyle)9 } })
         {
-            Assert.Equal(PdfRejection.WrongNumber, (Document("a") with { Page = page }).Refuse());
-            Assert.Equal(DocxRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((Document("a") with { Page = page }).ToDocx()).Reason);
+            Assert.Equal(DocumentRejection.WrongNumber, (Document("a") with { Page = page }).Refuse());
+            Assert.Equal(DocumentRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((Document("a") with { Page = page }).ToDocx()).Reason);
         }
     }
 
@@ -111,11 +111,11 @@ public class NumberTests
         foreach (var wrong in (PageBreak[])[new(page with { FirstNumber = 2 }) { Side = PageSide.Right }, new(page with { FirstNumber = 1 }) { Side = PageSide.Left }, new() { Side = (PageSide)7 }])
         {
             var refused = Assert.IsType<PdfResult.Rejected>(Document("a", wrong, "b").ToPdf());
-            Assert.Equal((PdfRejection.WrongNumber, "Body[1]"), (refused.Reason, refused.Where));
+            Assert.Equal((DocumentRejection.WrongNumber, "Body[1]"), (refused.Reason, refused.Where));
             var inWord = Assert.IsType<DocxResult.Rejected>(Document("a", wrong, "b").ToDocx());
-            Assert.Equal((DocxRejection.WrongNumber, "Body[1]"), (inWord.Reason, inWord.Where));
+            Assert.Equal((DocumentRejection.WrongNumber, "Body[1]"), (inWord.Reason, inWord.Where));
         }
-        Assert.Equal(PdfRejection.TooManyPages, Assert.IsType<PdfResult.Rejected>(document.ToPdf(new() { MaxPages = 10 })).Reason);
+        Assert.Equal(DocumentRejection.TooManyPages, Assert.IsType<PdfResult.Rejected>(document.ToPdf(new() { MaxPages = 10 })).Reason);
     }
 
     [Fact]
@@ -141,8 +141,8 @@ public class NumberTests
         var paragraphs = Part(DocxTests.Word(roomy), "document").Descendants(W + "p").ToArray();
         Assert.Equal("400", Value(paragraphs[1].Descendants(W + "spacing").First(), "before"));
 
-        Assert.Equal(PdfRejection.WrongNumber, (plain with { HeadingSpaces = [new(-1)] }).Refuse());
-        Assert.Equal(DocxRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((plain with { HeadingSpaces = [new(double.NaN)] }).ToDocx()).Reason);
+        Assert.Equal(DocumentRejection.WrongNumber, (plain with { HeadingSpaces = [new(-1)] }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Assert.IsType<DocxResult.Rejected>((plain with { HeadingSpaces = [new(double.NaN)] }).ToDocx()).Reason);
         Assert.Equal(plain.Print().Bytes, (plain with { HeadingSpaces = [null!] }).Print().Bytes);
     }
 
@@ -152,7 +152,7 @@ public class NumberTests
         Block[] headings = [new Heading(1, "One"), new Heading(2, "Two"), new Heading(1, "Three")];
         double[] Tops(Contents contents) => [.. Document([contents, new PageBreak(), .. headings]).Read().Text(1).Where(piece => piece.Text.Trim('.', ' ') is "One" or "Two" or "Three").Select(piece => piece.Top)];
         Assert.Equal([0, 0, 9], Tops(new() { LevelGaps = [9] }).Zip(Tops(new()), (one, other) => Math.Round(one - other, 1)));
-        Assert.Equal(PdfRejection.WrongNumber, Document([new Contents { LevelGaps = [-1] }, .. headings]).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document([new Contents { LevelGaps = [-1] }, .. headings]).Refuse());
     }
 
     [Fact]
@@ -171,7 +171,7 @@ public class NumberTests
         var runs = Part(DocxTests.Word(document), "document").Descendants(W + "r").Select(run => run.Element(W + "rPr")?.Element(W + "position")).ToArray();
         Assert.Contains(runs, position => position is not null && Value(position) == "14");
         Assert.Contains(runs, position => position is not null && Value(position) == "-6");
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph(new Text("a", new() { Script = (TextScript)7 }))).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph(new Text("a", new() { Script = (TextScript)7 }))).Refuse());
         Assert.Equal(document.Read().Text(1), (document with { Style = new() { Script = TextScript.Normal } }).Read().Text(1));
     }
 

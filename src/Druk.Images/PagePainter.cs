@@ -490,7 +490,7 @@ internal sealed class PagePainter(ImagePress press, Effort effort, long most)
 
     private void Check()
     {
-        if (_apart + _masks / 4 > most) throw new RefusedException(PdfRejection.TooMuchWork, "A drawing has too many layers over one another to be painted at this size.");
+        if (_apart + _masks / 4 > most) throw new RefusedException(DocumentRejection.TooMuchWork, "A drawing has too many layers over one another to be painted at this size.");
     }
 
     /// <summary>A place to paint something that is then seen as a whole.</summary>

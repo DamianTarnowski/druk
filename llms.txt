@@ -2,9 +2,9 @@
 
 > A library for .NET 10 and 11 that lays out documents and writes them as PDF, PDF/A and PDF/UA, and with `Druk.Docx` as Word files. This page is for language models that write C# with it. The code below is compiled and run by the tests of Druk, and the list of types is made from the library itself, so what stands here exists and what is missing here does not.
 
-Packages (all with `--prerelease`): `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Ksef`, `Druk.Xsd`, `Druk.AI`, `Druk.Images`, `Druk.Preview`. Namespaces: `Druk` for the core, `Druk.Ksef`, `Druk.Xsd`, `Druk.AI` and `Druk.Images`, `Druk.Fonts` for `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji`, and otherwise the name of the package.
+Packages: `Druk`, `Druk.Fonts.Liberation` (always needed unless you load fonts of your own), and as wanted `Druk.Fonts.Emoji`, `Druk.Charts`, `Druk.Docx`, `Druk.Markdown`, `Druk.Hyphenation`, `Druk.Math`, `Druk.Pages`, `Druk.Signing`, `Druk.Invoices`, `Druk.Ksef`, `Druk.Xsd`, `Druk.AI`, `Druk.Images`, `Druk.Preview`. Nearly everything is in the namespace `Druk`, whatever package it comes from. Only charts are in `Druk.Charts`, PDF files of others in `Druk.Pages`, and `Liberation.Sans`, `Liberation.Serif`, `Liberation.Mono` and `Noto.Emoji` in `Druk.Fonts`; there are no others to use.
 
-Every file starts with these lines, and with `using Druk.Charts;` or `using Druk.Docx;` when they are needed:
+Every file starts with these lines, and with `using Druk.Charts;` or `using Druk.Pages;` when they are needed:
 
 ```
 using Druk;
@@ -264,7 +264,7 @@ var contract = new Document
         new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
     ],
 };
-var word = contract.ToDocx(); // package Druk.Docx, using Druk.Docx
+var word = contract.ToDocx(); // package Druk.Docx
 if (word is DocxResult.Done file) File.WriteAllBytes(args[0] + ".docx", file.Bytes);
 ```
 
@@ -505,7 +505,7 @@ switch (bundle.ToPdf())
 
 ## All types
 
-What can be set stands as `type name`. `?` means that it may be left out, and everything not marked `required` has a sensible value anyway. `T[]` stands for `IReadOnlyList<T>`, which takes `[a, b, .. more]`; `params` ones take their entries one after another as well. "Made from" means that such a value may stand where this type is wanted.
+One list for every package. What can be set stands as `type name`. `?` means that it may be left out, and everything not marked `required` has a sensible value anyway. `T[]` stands for `IReadOnlyList<T>`, which takes `[a, b, .. more]`; `params` ones take their entries one after another as well. "Made from" means that such a value may stand where this type is wanted.
 
 <!-- made by a test from here on -->
 
@@ -526,15 +526,16 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `Colour`: Colour(byte Red, byte Green, byte Blue, double Opacity = 1); byte Blue; byte Green; byte Red; double Opacity; static Colour Black { get; }; static Colour Grey(byte shade); static Colour Hex(string text); static Colour White { get; }
 - `Column : Block`: Column(params Block[] blocks); Block[] Blocks { get; }; TextStyle? Style; double Gap
 - `Comment`: Comment(string Text); DateTimeOffset? Time; string Text; string? Author
-- `Comparison`: Comparison(Document Document, DocumentChange[] Changes); Document Document; DocumentChange[] Changes
+- `Comparison`: Comparison(Document Document, DocumentChange[] Changes); Document Document; DocumentChange[] Changes; bool IsTruncated
 - `Contents : Block`: TextStyle[] Styles; double[] LevelGaps; char Leader; double Gap; double Indent; int Levels
 - `Document`: Comparison ChangesSince(Document older, string? author = default, DateTimeOffset? time = default); DateTimeOffset? Created; Document AcceptChanges(); Document Fill(Func<string, Inline?> value); Document Fill(IReadOnlyDictionary<string, string> values); Document RejectChanges(); DocumentOrigin Origin; Attachment[] Attachments; FontFamily[] Fallback; HeadingNumber[] HeadingNumbers; HeadingSpace[] HeadingSpaces; TextStyle[] Headings; string[] Blanks(); MarkupStyles Markup; PageSetup Page; PdfResult ToPdf(PdfOptions? options = default, CancellationToken ct = default); TextStyle NoteStyle; TextStyle Style; double Gap; required FontFamily Font; required Block[] Body; string? AISystem; string? Author; string? Creator; string? Keywords; string? Language; string? Subject; string? Title
 - `DocumentChange`: DocumentChange(string Before, string After); string After; string Before; string? Section; string? Text; string? Where
 - `DocumentOrigin`: Unspecified; WrittenByAI; WrittenWithAI
+- `DocumentRejection`: MissingCharacter; MissingFont; DamagedFont; TooLarge; WrongTable; WrongLink; Misplaced; WrongNumber; TooMuchForQrCode; TooManyPages; TooMuchWork; WrongAttachment; WrongBarcode; CannotDraw; WrongPassword; UnknownScript; NotAccessible; NotFinal
 - `Drawing : Block`: Drawing(double canvasWidth, double canvasHeight, params Shape[] shapes); Align? Align; Shape[] Shapes { get; }; double CanvasHeight { get; }; double CanvasWidth { get; }; double? Height; double? Width; static Drawing LoadSvg(ReadOnlySpan<byte> file); static bool TryLoadSvg(ReadOnlySpan<byte> file, out Drawing? drawing, out string? problem, ICollection<string>? leftOut = default); string? Description
 - `FacturXProfile`: Minimum; BasicWithoutLines; Basic; EN16931; Extended; XRechnung
 - `FirstThatFits : Block`: FirstThatFits(params Block[] variants); Block[] Variants { get; }; double? MaxHeight
-- `Font`: Font At(params (string, double)[] places); FontAxis[] Axes { get; }; bool Has(Rune character); bool IsBold { get; }; bool IsItalic { get; }; static Font Load(ReadOnlySpan<byte> data); static Font Load(ReadOnlySpan<byte> data, string name); static string[] NamesIn(ReadOnlySpan<byte> data); static bool TryLoad(ReadOnlySpan<byte> data, out Font? font, out string? problem); static bool TryLoad(ReadOnlySpan<byte> data, string name, out Font? font, out string? problem); string Name { get; }
+- `Font`: Font At(params (string Axis, double Value)[] places); FontAxis[] Axes { get; }; bool Has(Rune character); bool IsBold { get; }; bool IsItalic { get; }; static Font Load(ReadOnlySpan<byte> data); static Font Load(ReadOnlySpan<byte> data, string name); static string[] NamesIn(ReadOnlySpan<byte> data); static bool TryLoad(ReadOnlySpan<byte> data, out Font? font, out string? problem); static bool TryLoad(ReadOnlySpan<byte> data, string name, out Font? font, out string? problem); string Name { get; }
 - `FontAxis`: FontAxis(string Tag, string Name, double Least, double Usual, double Most); double Least; double Most; double Usual; string Name; string Tag
 - `FontFamily`: FontFamily(Font Regular); Font Regular; Font? Bold; Font? BoldItalic; Font? Italic; static FontFamily Of(Font upright, Font? italic = default)
 - `FontFeatures`: None; Ligatures; TabularFigures; LiningFigures; OldStyleFigures; SmallCapitals; SlashedZero
@@ -571,13 +572,12 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `Paint.Stop`: Stop(double Offset, Colour Colour); Colour Colour; double Offset
 - `Paragraph : Block`: Paragraph(params Inline[] content); Align? Align; Inline[] Content { get; }; TextStyle? Style; double FirstLineIndent; int LinesTogether; int? MaxLines; string? StyleName
 - `PdfOptions`: PdfStandard Standard; Rune? Replacement; bool Accessible; bool Final; bool ShowBlocks; bool ShowBookmarks; int MaxPages; string? Password
-- `PdfRejection`: MissingCharacter; MissingFont; DamagedFont; TooLarge; WrongTable; WrongLink; Misplaced; WrongNumber; TooMuchForQrCode; TooManyPages; TooMuchWork; WrongAttachment; WrongBarcode; CannotDraw; WrongPassword; UnknownScript; NotAccessible; NotFinal
 - `PdfResult`: 
-- `PdfResult.Done : PdfResult`: Done(byte[] Bytes, int Pages, IReadOnlyDictionary<string, int> Places, Rune[] Replaced); IReadOnlyDictionary<string, Area[]> Areas; IReadOnlyDictionary<string, int> Places; Rune[] Replaced; string[] Shortened; byte[] Bytes; int Pages
-- `PdfResult.Rejected : PdfResult`: Rejected(PdfRejection Reason, string Message); PdfResult.Rejected[] Others; PdfRejection Reason; string Message; string? Where
+- `PdfResult.Done : PdfResult`: Done(byte[] Bytes, int Pages); IReadOnlyDictionary<string, Area[]> Areas; IReadOnlyDictionary<string, int> Places; Rune[] Replaced; string[] Shortened; byte[] Bytes; int Pages
+- `PdfResult.Rejected : PdfResult`: Rejected(DocumentRejection Reason, string Message); DocumentRejection Reason; PdfResult.Rejected[] Others; string Message; string? Where
 - `PdfStandard`: Pdf17; PdfA2b; PdfA2u; PdfA3b; PdfA3u; PdfA2a; PdfA3a
 - `Pen`: Pen(double Width, Paint Paint); double[] Dashes; LineCap Cap; LineJoin Join; Paint Paint; double DashStart; double MiterLimit; double Width; made from Line
-- `Picture`: const int MaxPixels = 100000000; int Height { get; }; int Width { get; }; static Picture FromPixels(int width, int height, ReadOnlySpan<byte> rgba); static Picture Load(ReadOnlySpan<byte> file); static bool TryLoad(ReadOnlySpan<byte> file, out Picture? picture, out string? problem)
+- `Picture`: int Height { get; }; int Width { get; }; static Picture FromPixels(int width, int height, ReadOnlySpan<byte> rgba); static Picture Load(ReadOnlySpan<byte> file); static bool TryLoad(ReadOnlySpan<byte> file, out Picture? picture, out string? problem); static int MaxPixels { get; }
 - `QrCode : Block`: QrCode(string Text); Align? Align; Colour Colour; Colour? Background; QrCorrection Correction; double Size; int QuietZone; string Text; string? Description
 - `QrCorrection`: Low; Medium; Quartile; High
 - `Row : Block`: Row(params RowItem[] items); RowItem[] Items { get; }; VerticalAlign Align; double Gap
@@ -591,13 +591,13 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `Shape.Label : Shape`: Label(string Text, double X, double Y); Align Anchor; TextStyle? Style; VerticalAlign Vertical; double X; double Y; double? MaxWidth; string Text
 - `Shape.Line : Shape.Figure`: Line(double X1, double Y1, double X2, double Y2); double X1; double X2; double Y1; double Y2
 - `Shape.Path : Shape.Figure`: Path(params Shape.Step[] steps); Shape.Step[] Steps { get; }; static Shape.Path Parse(string text)
-- `Shape.Point`: Point(double X, double Y); double X; double Y; made from (double, double)
+- `Shape.Point`: Point(double X, double Y); double X; double Y; made from (double X, double Y)
 - `Shape.Polyline : Shape.Figure`: Polyline(params Shape.Point[] points); Shape.Point[] Points { get; }; bool Closed
 - `Shape.Rectangle : Shape.Figure`: Rectangle(double X, double Y, double Width, double Height); double CornerRadius; double Height; double Width; double X; double Y
 - `Shape.Step`: static Shape.Step Close { get; }; static Shape.Step Curve(double x1, double y1, double x2, double y2, double x, double y); static Shape.Step Line(double x, double y); static Shape.Step Move(double x, double y)
 - `Sides`: Sides(double Left, double Top, double Right, double Bottom); Sides(double all); Sides(double horizontal, double vertical); double Bottom; double Left; double Right; double Top; made from double
 - `Spacer : Block`: Spacer(double Height); double Height
-- `Table : Block`: Table(params TableColumn[] columns); Colour? FooterBackground; Colour? HeaderBackground; Colour? Stripe; Func<TablePart, TableRow[]>? Footer; TableColumn[] Columns; TableRow[] Header; TableRow[] Rows; Line? BottomLine; Line? ColumnLine; Line? FooterLine; Line? HeaderLine; Line? Outline; Line? RowLine; Line? TopLine; Sides Padding; TextStyle FooterStyle; TextStyle HeaderStyle; TextStyle? Style
+- `Table : Block`: Table(params TableColumn[] columns); Colour? FooterBackground; Colour? HeaderBackground; Colour? Stripe; Func<TablePart, TableRow[]>? Footer; TableColumn[] Columns { get; }; TableRow[] Header; TableRow[] Rows; Line? BottomLine; Line? ColumnLine; Line? FooterLine; Line? HeaderLine; Line? Outline; Line? RowLine; Line? TopLine; Sides Padding; TextStyle FooterStyle; TextStyle HeaderStyle; TextStyle? Style
 - `TableColumn`: TableColumn(Width Width, Align Align = Left); Align Align; TextStyle? Style; Width Width; bool NamesRows; char? LineUpAt; made from Width; made from double
 - `TablePart`: TablePart(int First, int End, bool IsLast); Range Before { get; }; Range Rows { get; }; Range SoFar { get; }; bool IsLast; int End; int First
 - `TableRow`: TableRow(params Cell?[] cells); Colour? Background; Cell[] Cells { get; }; Line? LineAbove; Sides? Padding; TextStyle? Style; bool KeepWithNext; bool KeepWithPrevious; int GroupLevel
@@ -610,6 +610,25 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `VerticalAlign`: Top; Middle; Bottom; Stretch
 - `Watermark`: Watermark(string Text); TextStyle Style; bool Over; double Angle; string Text
 - `Width`: Width AtLeast(double points); Width AtMost(double points); static Width Auto { get; }; static Width Points(double points); static Width Share(double parts = 1); made from double
+
+### Druk.AI
+
+- `AINotice`: static Block For(Document document); static string Words(DocumentOrigin origin, string? language, string? system = default)
+- `ClauseLevel`: ClauseLevel(Func<int, string> marker, string? reference = default); ClauseLevel(Func<int?, int, string> Marker, string? Reference = default); Func<int?, int, string> Marker; string? Reference
+- `ClauseLook`: ClauseLook(string Heading, params ClauseLevel[] Levels); ClauseLevel[] Levels; NumberPath Path; static ClauseLook English { get; }; static ClauseLook Polish { get; }; string Heading
+- `DocumentCitation`: DocumentCitation(string Path, DocumentSource Source); DocumentSource Source; string Path
+- `DocumentJson`: static DocumentJsonResult Edit(string json, string edits, DocumentLook look); static DocumentJsonResult Read(string json, DocumentLook look); static string EditSchema { get; }; static string EditSchemaFor(DocumentLook look); static string Instructions(DocumentLook look); static string Numbered(string json); static string Schema { get; }; static string SchemaFor(DocumentLook look)
+- `DocumentJsonResult`: 
+- `DocumentJsonResult.Done : DocumentJsonResult`: Done(Document Document, DocumentProblem[] Notices); Document Document; DocumentJsonResult.Rejected Explain(PdfResult.Rejected refused); DocumentCitation[] Citations; DocumentProblem[] Notices; string[] Uncited; string Json; string PathOf(string? where)
+- `DocumentJsonResult.Rejected : DocumentJsonResult`: Rejected(DocumentProblem[] Problems); DocumentProblem[] Problems; string Message { get; }
+- `DocumentLook`: Block? Logo; ClauseLook? Clauses; Colour Accent; DocumentOrigin Origin; DocumentSource[]? Sources; FontFamily[] Fallback; string[]? Blanks; PageSetup Page; TextStyle Code; bool ShowOrigin; double Size; required FontFamily Font; string? AISystem
+- `DocumentProblem`: DocumentProblem(string Path, string Message); string Message; string Path
+- `DocumentSource`: DocumentSource(string Id, string Title); string Id; string Title; string? Address; string? Details
+- `MarkdownExport`: static Document WithMarkdown(this Document document, string fileName = "document.md", MarkdownLook? look = default); static string ToMarkdown(this Document document, MarkdownLook? look = default)
+- `WordJson`: static WordJsonResult Read(string json, WordFile file); static string Instructions { get; }; static string Numbered(WordFile file, int first = 1, int? last = default); static string Schema { get; }
+- `WordJsonResult`: 
+- `WordJsonResult.Done : WordJsonResult`: Done(WordEdit[] Edits, DocumentProblem[] Notices); DocumentProblem[] Notices; WordEdit[] Edits
+- `WordJsonResult.Rejected : WordJsonResult`: Rejected(DocumentProblem[] Problems); DocumentProblem[] Problems; string Message { get; }
 
 ### Druk.Charts
 
@@ -624,3 +643,198 @@ What can be set stands as `type name`. `?` means that it may be left out, and ev
 - `Shares : Canvas`: Shares(params Part[] parts); Func<double, string>? Format; Part[] Parts { get; }; Look Look; bool OnlyAmounts; bool OnlyPercent; double Size; protected virtual Drawing Draw(CanvasSpace space); string? Middle
 - `Sparkline : Canvas`: Sparkline(double[] values); Colour Colour; double[] Values { get; }; double Height; double LineWidth; protected virtual Drawing Draw(CanvasSpace space)
 - `Trend : Series`: Trend(string name, double[] values); bool Dashed; bool Filled
+
+### Druk.Docx
+
+- `DocxChange`: DocxChange(DocxChangeKind Kind, string Message); DocxChangeKind Kind; int Count; string Message; string? Where
+- `DocxChangeKind`: Character; Font; Opacity; Size; LineHeight; LinesTogether; Indent; RoundedCorners; Width; Numbering; Watermark; Background; Language; Attachment; Leader; MaxLines; LineUp; Hyphenation; TableFooter; GroupHeading; RunningTitle; Columns; Margins; Comment; PageCount
+- `DocxExport`: static DocxResult ToDocx(this Document document, DocxOptions? options = default, CancellationToken ct = default)
+- `DocxOptions`: IReadOnlyDictionary<string, string> FontNames; IReadOnlyDictionary<string, string> Substitutes; bool TrackChanges; int MaxPages
+- `DocxResult`: 
+- `DocxResult.Done : DocxResult`: Done(byte[] Bytes, DocxChange[] Changes); DocxChange[] Changes; byte[] Bytes
+- `DocxResult.Rejected : DocxResult`: Rejected(DocumentRejection Reason, string Message); DocumentRejection Reason; string Message; string? Where
+- `WordCell`: WordCell(int Table, int Row, int Column); int Column; int Row; int Table
+- `WordChange`: WordChange(int Paragraph, ChangeKind Kind, string Text); ChangeKind Kind; DateTime? Time; int Paragraph; string Text; string? Author
+- `WordComment`: WordComment(int Paragraph, string Quote, string Text); DateTime? Time; int Paragraph; string Quote; string Text; string? Author
+- `WordComparison`: WordComparison(WordEdit[] Edits, string[] Notices); WordEdit[] Edits; string[] Notices
+- `WordEdit`: int Paragraph; string? Comment
+- `WordEdit.Delete : WordEdit`: Delete(int Paragraph)
+- `WordEdit.DeleteRow : WordEdit`: DeleteRow(int Paragraph)
+- `WordEdit.Insert : WordEdit`: Insert(int Paragraph, string Text); bool Before; bool Restarts; int? Like; string Text
+- `WordEdit.InsertRow : WordEdit`: InsertRow(int Paragraph, string[] Cells); string[] Cells; bool Before; int? Like
+- `WordEdit.Remark : WordEdit`: Remark(int Paragraph, string Text); int? At; string Text; string? Quote
+- `WordEdit.Replace : WordEdit`: Replace(int Paragraph, string Text); int? At; string Text; string? Old
+- `WordFile`: WordChange[] Changes { get; }; WordComment[] Comments { get; }; WordParagraph[] Paragraphs { get; }; WordProblem[] Check(WordEdit[] edits, CancellationToken ct = default); WordComparison ChangesTo(WordFile newer, CancellationToken ct = default); WordReviseResult Revise(WordEdit[] edits, WordReviseOptions options, CancellationToken ct = default); static WordOpenResult Open(ReadOnlyMemory<byte> file, CancellationToken ct = default); string? Lock { get; }; string? Unread { get; }
+- `WordOpenResult`: 
+- `WordOpenResult.Opened : WordOpenResult`: Opened(WordFile File); WordFile File
+- `WordOpenResult.Rejected : WordOpenResult`: Rejected(WordRejection Reason, string Message); WordRejection Reason; string Message
+- `WordParagraph`: WordParagraph(int Number, string Text); WordCell? Cell; WordPlace Place; bool HasMore; bool JoinsNext; int Heading; int Number; string Text; string? Before; string? Hidden; string? Label; string? Lock
+- `WordPlace`: Body; Footnote; Endnote; Header; Footer; TextBox
+- `WordProblem`: WordProblem(WordProblemKind Kind, int Edit, string Message); WordProblemKind Kind; int Edit; string Message
+- `WordProblemKind`: NoParagraph; NotFound; FoundTwice; Clash; Text; List; Table; Locked; Protected; Damaged; Same; Field; Thing; Note; Formula; Empty; Joined
+- `WordRejection`: Damaged; LockedOrOld; TooLarge
+- `WordReviseOptions`: DateTimeOffset? Time; required string Author; string? Initials
+- `WordReviseResult`: 
+- `WordReviseResult.Done : WordReviseResult`: Done(byte[] Bytes, WordProblem[] Notices); WordProblem[] Notices; byte[] Bytes
+- `WordReviseResult.Rejected : WordReviseResult`: Rejected(WordProblem[] Problems); WordProblem[] Problems
+
+### Druk.Fonts.Emoji
+
+- `Noto`: static FontFamily Emoji { get; }
+
+### Druk.Fonts.Liberation
+
+- `Liberation`: static FontFamily Mono { get; }; static FontFamily Sans { get; }; static FontFamily Serif { get; }
+
+### Druk.Hyphenation
+
+- `Hyphenations`: static Hyphenation Dutch { get; }; static Hyphenation EnglishAmerican { get; }; static Hyphenation EnglishBritish { get; }; static Hyphenation French { get; }; static Hyphenation German { get; }; static Hyphenation Italian { get; }; static Hyphenation Lithuanian { get; }; static Hyphenation Polish { get; }; static Hyphenation Portuguese { get; }; static Hyphenation Slovak { get; }; static Hyphenation Spanish { get; }; static Hyphenation Ukrainian { get; }; static Hyphenation? For(string? language)
+
+### Druk.Images
+
+- `ImageExport`: static ImageResult ToImages(this Document document, ImageOptions? options = default, CancellationToken ct = default); static ImageResult ToThumbnail(this Document document, int width = 300, ImageOptions? options = default, CancellationToken ct = default)
+- `ImageOptions`: Colour? Paper; Range Pages; Rune? Replacement; bool KeepPixels; double Dpi; int MaxPages; int MaxPixelsPerPage; int? Width; long MaxPixels
+- `ImageResult`: 
+- `ImageResult.Done : ImageResult`: Done(PageImage[] Pages); PageImage[] Pages; Rune[] Replaced; int? TotalPages
+- `ImageResult.Rejected : ImageResult`: Rejected(DocumentRejection Reason, string Message); DocumentRejection Reason; ImageResult.Rejected[] Others; string Message; string? Where
+- `PageImage`: ReadOnlyMemory<byte> Pixels { get; }; byte[] Png { get; }; int Height { get; }; int Number { get; }; int Width { get; }
+
+### Druk.Invoices
+
+- `EarlierInvoice`: EarlierInvoice(string Number, DateOnly? Issued = default); DateOnly? Issued; string Number
+- `EarlyPayment`: EarlyPayment(int Days, decimal Percent); decimal Percent; int Days
+- `ElectronicAddress`: ElectronicAddress(string Value, string Scheme = "EM"); string Scheme; string Value
+- `Invoice`: DateOnly? Delivered; DateOnly? Due; EarlierInvoice[] Earlier; EarlyPayment[] EarlyPayments; InvoiceAdjustment[] Discounts; InvoiceAdjustment[] Surcharges; string[] Notes; InvoiceKind Kind; InvoicePayment? Payment; InvoicePeriod? Period; InvoicePlace? DeliveredTo; InvoiceResult Check(FacturXProfile profile = EN16931); decimal Paid; required DateOnly Issued; required InvoiceLine[] Lines; required InvoiceParty Buyer; required InvoiceParty Seller; required string Currency; required string Number; string? BuyerReference; string? ContractNumber; string? OrderNumber; string? Terms
+- `InvoiceAddress`: InvoiceAddress(string Street, string PostCode, string City, string Country); string City; string Country; string PostCode; string Street; string? Region; string? SecondLine
+- `InvoiceAdjustment`: InvoiceAdjustment(string reason, decimal amount); Vat? Vat; decimal Amount { get; }; decimal? Base { get; }; decimal? Percent { get; }; static InvoiceAdjustment OfPercent(string reason, decimal percent, decimal of); string Reason { get; }
+- `InvoiceContact`: InvoiceContact(string? Name, string? Phone, string? Email); string? Email; string? Name; string? Phone
+- `InvoiceKind`: Invoice; Correction; CreditNote
+- `InvoiceLabels`: Func<DateOnly, string> Date; IReadOnlyDictionary<string, string> Units; bool CurrencyFirst; char DecimalMark; static InvoiceLabels English { get; }; static InvoiceLabels French { get; }; static InvoiceLabels German { get; }; static InvoiceLabels Polish { get; }; string Buyer; string BuyerItemNumber; string BuyerReference; string Card; string CarriedForward; string Cash; string Contract; string Correction; string CreditNote; string CustomerNumber; string Data; string Delivered; string DeliveredTo; string DirectDebit; string Due; string Earlier; string EarlyPayment; string Exempt; string ExportNote; string Gross; string GroupMark; string Holder; string Invoice; string Issued; string Item; string ItemNumber; string Language; string Net; string Order; string OutOfScopeNote; string Page; string Paid; string Payment; string PaymentCode; string PercentSign; string Period; string Price; string Quantity; string Rate; string Reference; string RegistrationNumber; string ReverseCharge; string ReverseChargeNote; string Seller; string Sum; string SupplierNumber; string TaxNumber; string ToPay; string ToRefund; string Vat; string VatNumber; string WithinEUNote
+- `InvoiceLine`: InvoiceLine(string Name, decimal Quantity, decimal Price, Vat Vat); InvoiceAdjustment[] Discounts; InvoiceAdjustment[] Surcharges; InvoicePeriod? Period; Vat Vat; decimal Price; decimal PriceFor; decimal Quantity; string Name; string Unit; string? BuyerItemNumber; string? Description; string? Gtin; string? ItemNumber; string? Note
+- `InvoiceLook`: Block? Logo; Colour Accent; InvoiceLabels Labels; bool ShowPaymentCode; double LogoWidth
+- `InvoiceParty`: InvoiceParty(string Name, InvoiceAddress Address); ElectronicAddress? ElectronicAddress; InvoiceAddress Address; InvoiceContact? Contact; string Name; string? LegalNotice; string? Number; string? RegistrationNumber; string? TaxNumber; string? VatNumber
+- `InvoicePayment`: 
+- `InvoicePayment.Card : InvoicePayment`: Card(string LastDigits); string LastDigits
+- `InvoicePayment.Cash : InvoicePayment`: 
+- `InvoicePayment.DirectDebit : InvoicePayment`: DirectDebit(string Mandate, string CreditorId, string Iban); string CreditorId; string Iban; string Mandate
+- `InvoicePayment.Transfer : InvoicePayment`: Transfer(string Iban); string Iban; string? Bic; string? Holder; string? Reference
+- `InvoicePeriod`: InvoicePeriod(DateOnly From, DateOnly To); DateOnly From; DateOnly To
+- `InvoicePlace`: InvoicePlace(InvoiceAddress Address, string? Name = default); InvoiceAddress Address; string? Name
+- `InvoiceProblem`: InvoiceProblem(string Where, string Message, string? Rule = default); string Message; string Where; string? Rule
+- `InvoiceResult`: 
+- `InvoiceResult.Done : InvoiceResult`: Attachment Attachment { get; }; Document ToDocument(FontFamily font, InvoiceLook? look = default); FacturXProfile Profile { get; }; Block[] ToBlocks(InvoiceLook? look = default); Invoice Invoice { get; }; InvoiceTotals Totals { get; }; byte[] Xml { get; }; string? PaymentCode { get; }
+- `InvoiceResult.Rejected : InvoiceResult`: InvoiceProblem[] Problems { get; }
+- `InvoiceTotals`: VatTotal[] Vat { get; }; decimal[] LineNets { get; }; decimal Discounts { get; }; decimal Gross { get; }; decimal Lines { get; }; decimal Net { get; }; decimal Paid { get; }; decimal Surcharges { get; }; decimal Tax { get; }; decimal ToPay { get; }
+- `InvoiceUnit`: const string CubicMetre = "MTQ"; const string Day = "DAY"; const string Gram = "GRM"; const string Hour = "HUR"; const string Kilogram = "KGM"; const string Kilometre = "KMT"; const string KilowattHour = "KWH"; const string Litre = "LTR"; const string LumpSum = "LS"; const string Metre = "MTR"; const string Minute = "MIN"; const string Month = "MON"; const string One = "C62"; const string Piece = "H87"; const string Set = "SET"; const string SquareMetre = "MTK"; const string Tonne = "TNE"; const string Week = "WEE"; const string Year = "ANN"
+- `TransferCode`: static string? InEuros(string name, string iban, decimal amount, string reference, string? bic = default); static string? InZlotys(string name, string iban, decimal amount, string title, string? taxNumber = default)
+- `Vat`: decimal Rate { get; }
+- `Vat.Exempt : Vat`: Exempt(string Reason, string? Code = default); string Reason; string? Code
+- `Vat.Export : Vat`: 
+- `Vat.OutOfScope : Vat`: OutOfScope(string? Reason = default); string? Reason
+- `Vat.ReverseCharge : Vat`: 
+- `Vat.Standard : Vat`: Standard(decimal Percent); decimal Percent
+- `Vat.WithinEU : Vat`: 
+- `Vat.Zero : Vat`: 
+- `VatTotal`: VatTotal(Vat Vat, decimal Net, decimal Tax); Vat Vat; decimal Net; decimal Tax
+
+### Druk.Ksef
+
+- `KsefAccount`: KsefAccount(string Number, string? Bank, string? Swift, bool IsFactor); bool IsFactor; string Number; string? Bank; string? Swift
+- `KsefFile`: static KsefResult Read(ReadOnlySpan<byte> xml); static int MaxBytes { get; }
+- `KsefInvoice`: DateOnly Issued { get; }; DateOnly? Delivered { get; }; DateOnly? PeriodFrom { get; }; DateOnly? PeriodTo { get; }; DateOnly[] Due { get; }; KsefAccount[] Accounts { get; }; KsefLine[] Lines { get; }; KsefLine[] Order { get; }; KsefParty[] Others { get; }; KsefReference[] Corrects { get; }; KsefVat[] Vat { get; }; KsefInvoiceKind Kind { get; }; KsefParty Buyer { get; }; KsefParty Seller { get; }; bool IsPaid { get; }; bool SplitPayment { get; }; decimal Net { get; }; decimal Tax { get; }; decimal ToPay { get; }; decimal Total { get; }; string Currency { get; }; string Number { get; }; string? CorrectionReason { get; }
+- `KsefInvoiceKind`: Basic; Correction; Advance; Settlement; Simplified; AdvanceCorrection; SettlementCorrection
+- `KsefLanguage`: Polish; English; PolishAndEnglish
+- `KsefLine`: bool Before { get; }; decimal? Discount { get; }; decimal? Gross { get; }; decimal? GrossPrice { get; }; decimal? Net { get; }; decimal? NetPrice { get; }; decimal? Quantity { get; }; decimal? Tax { get; }; long Number { get; }; string? Gtin { get; }; string? ItemNumber { get; }; string? Name { get; }; string? Rate { get; }; string? Unit { get; }
+- `KsefLook`: Block? Logo; Colour Accent; DateOnly? Accepted; KsefLanguage Language; KsefSystem Environment; bool AttachXml; bool ShowCodes; double LogoWidth; string? CertificateLink; string? KsefNumber
+- `KsefParty`: KsefRole Role { get; }; string? Address { get; }; string? Country { get; }; string? Email { get; }; string? Name { get; }; string? Nip { get; }; string? OtherNumber { get; }; string? OtherRole { get; }; string? Phone { get; }
+- `KsefReceipt`: KsefReceived[] Invoices { get; }; string Session { get; }
+- `KsefReceived`: KsefReceived(string KsefNumber, string Number, string SellerNip, DateOnly Issued, DateTimeOffset Sent, DateTimeOffset Accepted, string Hash); DateOnly Issued; DateTimeOffset Accepted; DateTimeOffset Sent; string Hash; string KsefNumber; string Number; string SellerNip
+- `KsefReference`: KsefReference(string Number, DateOnly Issued, string? KsefNumber); DateOnly Issued; string Number; string? KsefNumber
+- `KsefRejection`: NotXml; NotAllowed; TooLarge; UnknownKind; Missing; WrongValue
+- `KsefResult`: 
+- `KsefResult.Done : KsefResult`: Document ToDocument(FontFamily font, KsefLook? look = default); Block[] ToBlocks(KsefLook? look = default); KsefUnshown[] Unshown { get; }; KsefInvoice? Invoice { get; }; KsefReceipt? Receipt { get; }; bool Equals(KsefResult.Done? other); byte[] Xml { get; }; string Hash { get; }; string Schema { get; }; string? InvoiceLink(KsefSystem environment = Production)
+- `KsefResult.Rejected : KsefResult`: Rejected(KsefRejection Reason, string Message); KsefRejection Reason; string Message; string? Where
+- `KsefRole`: Seller; Buyer; Factor; Recipient; Predecessor; AdditionalBuyer; Issuer; Payer; LocalGovernmentIssuer; LocalGovernmentRecipient; VatGroupIssuer; VatGroupRecipient; Employee; EnforcementAuthority; Bailiff; TaxRepresentative; Other
+- `KsefSystem`: Production; Demo; Test
+- `KsefUnshown`: KsefUnshown(string Where, string Value); string Value; string Where
+- `KsefVat`: KsefVat(KsefVatKind Kind, decimal Net, decimal? Tax, decimal? TaxInZloty); KsefVatKind Kind; decimal Net; decimal? Tax; decimal? TaxInZloty
+- `KsefVatKind`: Standard; Reduced; SecondReduced; Taxi; OneStopShop; Zero; ZeroWithinEU; ZeroExport; Exempt; OutsidePoland; ServicesWithinEU; ReverseCharge; Margin
+
+### Druk.Markdown
+
+- `delegate FormulaReader`: virtual InlineDrawing? Invoke(string source, bool alone, out string? problem)
+- `Markdown`: static Block[] Read(string text, MarkdownLook? look = default); static Block[] Read(string text, MarkdownLook? look, out string[] losses); static Inline[] ReadInline(string text, MarkdownLook? look = default); static Inline[] ReadInline(string text, MarkdownLook? look, out string[] losses)
+- `MarkdownLook`: (string Open, string Done) Tasks; Colour? CodeBackground; FormulaReader? Formulas; Func<Table, Table>? Table; Func<string, Inline?>? Note; Func<string, string, Block?>? Fenced; Func<string, string, Block?>? Picture; Line Rule; Line? QuoteBar; TextStyle Code; TextStyle Link; TextStyle Quote; double Gap; int FirstLevel; string Bullet; string IdPrefix
+
+### Druk.Math
+
+- `Formula`: Drawing Drawing { get; }; double Depth { get; }; double Height { get; }; double Width { get; }; static Font DefaultFont { get; }; static Formula Read(string source, FormulaOptions? options = default); static bool TryRead(string source, FormulaOptions? options, out Formula? formula, out string? problem); string Source { get; }
+- `FormulaOptions`: Colour Colour; Font? Font; FontFamily? Words; InlineDrawing? Read(string source, bool alone, out string? problem); bool InText; double Size
+
+### Druk.Pages
+
+- `Bundle`: BundleResult ToPdf(CancellationToken ct = default); BundleWords Words; Func<BundleContents, Document?>? Contents; Func<BundlePage, Block?>? Stamp; FontFamily[] Fallback; Rune? Replacement; bool StampAtFoot; long? MaxBytes; required FontFamily Font; required Enclosure[] Enclosures; string? Language; string? Title
+- `BundleContents`: Document ToDocument(); BundleEntry[] Entries { get; }; int Pages { get; }; int Part { get; }; int Parts { get; }
+- `BundleEntry`: bool Repaired; bool Restricted; required int FirstPage; required int FirstPart; required int LastPage; required int LastPart; required int Number; required string Name; string? Address
+- `BundlePage`: required PageSize Size; required int Count; required int CountInBundle; required int Enclosure; required int Number; required int NumberInBundle; required string Name
+- `BundlePart`: BundlePart(byte[] Bytes, int Pages, int FirstPage, int LastPage); bool TooLarge; byte[] Bytes; int FirstPage; int LastPage; int Pages
+- `BundleRejection`: Unopened; NoEnclosures; Contents; Stamp; LimitTooSmall; TooMuchWork; TooLarge
+- `BundleResult`: 
+- `BundleResult.Done : BundleResult`: Done(BundlePart[] Parts, BundleEntry[] Entries, IReadOnlyDictionary<int, PagesLoss[]> Lost); IReadOnlyDictionary<int, PagesLoss[]> Lost; BundleEntry[] Entries; BundlePart[] Parts
+- `BundleResult.Rejected : BundleResult`: Rejected(BundleRejection Reason, string Message); BundleRejection Reason; UnopenedEnclosure[] Unopened; PdfResult.Rejected? Document; string Message
+- `BundleWords`: Func<BundlePage, string> Stamp; Func<int, int, string> PartOf; static BundleWords Polish { get; }; string Contents; string Name; string Number; string Pages; string Part
+- `Enclosure`: Enclosure(string name, PdfPages pages); Enclosure(string name, ReadOnlyMemory<byte> file); string Name { get; }; string? Bookmark; string? Password
+- `OpenOptions`: string? Password
+- `OpenResult`: 
+- `OpenResult.Opened : OpenResult`: Opened(PdfPages Pages); PdfPages Pages; bool Encrypted; bool Repaired; bool Restricted
+- `OpenResult.Rejected : OpenResult`: Rejected(PagesRejection Reason, string Message); PagesRejection Reason; string Message
+- `PageSize`: PageSize(double Width, double Height); double Height; double Width
+- `PagesLoss`: Signatures; Fields; UnseenFields; UnseenNotes; Attachments; Structure; Standard; Actions; Links; Bookmarks; PageNumbers
+- `PagesOptions`: string? Title
+- `PagesRejection`: NotPdf; Damaged; NeedsPassword; UnknownEncryption; TooMuchWork; TooLarge; NoPages
+- `PagesResult`: 
+- `PagesResult.Done : PagesResult`: Done(byte[] Bytes, int Pages, PagesLoss[] Lost); PagesLoss[] Lost; byte[] Bytes; int Pages
+- `PagesResult.Rejected : PagesResult`: Rejected(PagesRejection Reason, string Message); PagesRejection Reason; string Message
+- `PdfPage`: PageSize Size { get; }; PdfPage Turned(int degrees); PdfPage With(PdfPage? over = default, PdfPage? under = default)
+- `PdfPages : IEnumerable, IEnumerable<PdfPage>, IReadOnlyCollection<PdfPage>, IReadOnlyList<PdfPage>`: IEnumerator<PdfPage> GetEnumerator(); PagesResult ToPdf(PagesOptions? options = default, CancellationToken ct = default); PdfPage this[int index] { get; }; PdfPages Turned(int degrees); PdfPages With(PdfPages? over = default, PdfPages? under = default); PdfPages this[Range range] { get; }; int Count { get; }; static OpenResult Open(ReadOnlyMemory<byte> file, OpenOptions? options = default, CancellationToken ct = default); static PdfPages Join(params IEnumerable<PdfPages> files); static PdfPages Of(params ReadOnlySpan<PdfPage> pages); made from PdfPage
+- `UnopenedEnclosure`: UnopenedEnclosure(int Number, Enclosure Enclosure, PagesRejection Reason, string Message); Enclosure Enclosure; PagesRejection Reason; int Number; string Message
+
+### Druk.Preview
+
+- `Preview`: static Task ShowAsync(Func<Document> make, PreviewOptions? options = default, CancellationToken ct = default)
+- `PreviewOptions`: Action<Uri>? Started; PdfOptions Pdf; bool OpenBrowser; int? Port
+- `SvgExport`: static SvgResult ToSvg(this Document document, SvgOptions? options = default, CancellationToken ct = default)
+- `SvgOptions`: Colour? Paper; Range Pages; Rune? Replacement; bool ShowBlocks; bool Text; int MaxPages; long MaxBytes; string Prefix
+- `SvgPage`: byte[] Bytes { get; }; double Height { get; }; double Width { get; }; int Number { get; }
+- `SvgResult`: 
+- `SvgResult.Done : SvgResult`: Done(SvgPage[] Pages); Rune[] Replaced; SvgPage[] Pages; int TotalPages
+- `SvgResult.Rejected : SvgResult`: Rejected(DocumentRejection Reason, string Message); DocumentRejection Reason; SvgResult.Rejected[] Others; string Message; string? Where
+
+### Druk.Signing
+
+- `Certification`: NoChanges; Signatures; SignaturesAndNotes
+- `PdfSigner`: static SigningResult Sign(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default); static ValueTask<SigningResult> SignAsync(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default, CancellationToken ct = default)
+- `SignatureAlgorithm`: RsaSha256; RsaSha384; RsaSha512; RsaPssSha256; RsaPssSha384; RsaPssSha512; EcdsaSha256; EcdsaSha384; EcdsaSha512
+- `SignatureOptions`: Area? Area; Certification? Certify; DateTimeOffset? Time; Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>>? TimeStamp; Area[] PlacesForOthers; int TimeStampRoom; string? Contact; string? Description; string? Location; string? Name; string? Password; string? Reason
+- `Signer`: Signer(X509Certificate2 certificate); Signer(X509Certificate2 certificate, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>> sign); X509Certificate2[] Chain; SignatureAlgorithm Algorithm; X509Certificate2 Certificate { get; }
+- `SigningRejection`: UnknownFile; DamagedFile; WrongPassword; NotAllowed; WrongPlace; WrongKey; WrongSignature; WrongTimeStamp; TooLarge
+- `SigningResult`: 
+- `SigningResult.Done : SigningResult`: Done(byte[] Bytes); byte[] Bytes
+- `SigningResult.Rejected : SigningResult`: Rejected(SigningRejection Reason, string Message); SigningRejection Reason; string Message
+
+### Druk.Xsd
+
+- `XsdField`: bool Hidden; int Order; string? Label
+- `XsdFile`: byte[] Content { get; }; int Length { get; }; string Where { get; }; string? Name { get; }
+- `XsdLanguage`: Polish; English
+- `XsdLook`: Block? Logo; Colour Accent; IReadOnlyDictionary<string, XsdField> Fields; XsdLanguage Language; bool AttachFiles; bool AttachXml; bool ShowCodes; bool ShowNotes; double LogoWidth; string? Subtitle; string? Title
+- `XsdRejection`: NotXml; NotAllowed; TooLarge; UnknownKind
+- `XsdResult`: 
+- `XsdResult.Done : XsdResult`: Document ToDocument(FontFamily font, XsdLook? look = default); Block[] ToBlocks(XsdLook? look = default); XsdFile[] Files { get; }; XsdSignature[] Signatures { get; }; XsdUnshown[] Unknown { get; }; XsdUnshown[] Unshown { get; }; bool Equals(XsdResult.Done? other); byte[] Xml { get; }; string Namespace { get; }; string Title { get; }
+- `XsdResult.Rejected : XsdResult`: Rejected(XsdRejection Reason, string Message); XsdRejection Reason; string Message; string? Where
+- `XsdSchemas`: string[] Missing { get; }; XsdResult Open(ReadOnlySpan<byte> xml); static XsdSchemasResult Read(params byte[][] files); static int MaxBytes { get; }; static int MaxSchemaBytes { get; }
+- `XsdSchemasResult`: 
+- `XsdSchemasResult.Done : XsdSchemasResult`: Done(XsdSchemas Schemas); XsdSchemas Schemas
+- `XsdSchemasResult.Rejected : XsdSchemasResult`: Rejected(XsdRejection Reason, string Message); XsdRejection Reason; int File; string Message; string? Where
+- `XsdSignature`: XsdSignature(string? Signer, DateTimeOffset? Time); DateTimeOffset? Time; string? Signer
+- `XsdUnshown`: XsdUnshown(string Where, string Value); string Value; string Where

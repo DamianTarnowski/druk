@@ -19,7 +19,7 @@ public static class Preview
     /// <param name="options">Where to show it and how.</param>
     /// <param name="ct">Ends the preview, and with it the task, without an exception.</param>
     /// <exception cref="System.Net.Sockets.SocketException">Another program has the <see cref="PreviewOptions.Port"/>.</exception>
-    public static Task Show(Func<Document> make, PreviewOptions? options = null, CancellationToken ct = default)
+    public static Task ShowAsync(Func<Document> make, PreviewOptions? options = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(make);
         return new Server(make, options ?? new()).Run(ct);

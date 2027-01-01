@@ -142,7 +142,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         foreach (var row in table.Header.Concat(table.Rows)) CheckLook(row ?? throw Wrong("A table has a row that is null."));
     }
 
-    private static RefusedException Wrong(string message) => new(PdfRejection.WrongTable, message);
+    private static RefusedException Wrong(string message) => new(DocumentRejection.WrongTable, message);
 
     /// <summary>Gives every cell its column, passing over the places that cells from higher rows reach into.</summary>
     private List<Place>[] Arrange(IReadOnlyList<TableRow> rows, string name)

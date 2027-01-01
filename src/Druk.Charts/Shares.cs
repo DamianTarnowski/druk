@@ -15,7 +15,7 @@ public sealed record Shares : Canvas
     public Shares(params IReadOnlyList<Part> parts)
     {
         ArgumentNullException.ThrowIfNull(parts);
-        Parts = [.. parts];
+        Parts = Fixed<Part>.Of(parts);
     }
 
     /// <summary>The parts.</summary>

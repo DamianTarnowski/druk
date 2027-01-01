@@ -44,7 +44,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         const int Most = 20;
         refused.In(Way.ToString());
-        return Mistakes?.Count < Most && refused.Reason != PdfRejection.TooMuchWork;
+        return Mistakes?.Count < Most && refused.Reason != DocumentRejection.TooMuchWork;
     }
 
     /// <summary>The element of the structure that blocks laid out now belong to, or nothing when they are not to be read.</summary>
@@ -108,10 +108,10 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         effort.Add(Effort.Block);
         if (block is null) return new SpaceBox(0);
-        if (_depth >= Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
+        if (_depth >= Deepest) throw new RefusedException(DocumentRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
         _depth++;
         if (!(width > 0) && width > -0.01 && Measure(block, around).Least <= 0) width = 0.01; // nothing to see there, as in a column of empty cells
-        if (!(width > 0)) throw new RefusedException(PdfRejection.TooLarge, $"No width is left for a {block.GetType().Name.ToLowerInvariant()}. Margins, padding, gaps or fixed widths take it all.");
+        if (!(width > 0)) throw new RefusedException(DocumentRejection.TooLarge, $"No width is left for a {block.GetType().Name.ToLowerInvariant()}. Margins, padding, gaps or fixed widths take it all.");
         Box box;
         var (length, depth, parent) = (Way.Length, _depth, Parent);
         try
@@ -175,12 +175,12 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             case QrCode code:
                 Check(code.Size, "The size of a QR code", 1, width + 0.01);
                 Check(code.QuietZone, nameof(QrCode.QuietZone), 0, 40);
-                if (!Enum.IsDefined(code.Correction)) throw new RefusedException(PdfRejection.WrongNumber, $"There is no correction {code.Correction} of QR codes.");
+                if (!Enum.IsDefined(code.Correction)) throw new RefusedException(DocumentRejection.WrongNumber, $"There is no correction {code.Correction} of QR codes.");
                 var text = code.Text ?? "";
                 for (var i = 0; i < text.Length; i++)
                     if (char.IsSurrogatePair(text, i)) i++;
-                    else if (char.IsSurrogate(text[i])) throw new RefusedException(PdfRejection.MissingCharacter, "The text of a QR code has half of a character in it.");
-                var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(PdfRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
+                    else if (char.IsSurrogate(text[i])) throw new RefusedException(DocumentRejection.MissingCharacter, "The text of a QR code has half of a character in it.");
+                var matrix = QrMatrix.Make(text, code.Correction) ?? throw new RefusedException(DocumentRejection.TooMuchForQrCode, $"{text.Length} characters are too many for one QR code.");
                 effort.Add(matrix.Size * matrix.Size / 8);
                 return new CodeBox(matrix, code) { Shift = Shift(code.Align ?? around.Align, width - code.Size), Tag = Figure(code.Description ?? text) };
             case Drawing drawing:
@@ -196,9 +196,9 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             case Spacer spacer:
                 return new SpaceBox(Check(spacer.Height, "The height of a spacer"));
             case PageBreak:
-                throw new RefusedException(PdfRejection.Misplaced, "A page break may stand only directly in the body of the document.");
+                throw new RefusedException(DocumentRejection.Misplaced, "A page break may stand only directly in the body of the document.");
             default:
-                throw new RefusedException(PdfRejection.Misplaced, $"Druk does not know {block.GetType().Name}.");
+                throw new RefusedException(DocumentRejection.Misplaced, $"Druk does not know {block.GetType().Name}.");
         }
     }
 
@@ -298,7 +298,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public static void CheckDescription(string? description)
     {
         if (description is null)
-            throw new RefusedException(PdfRejection.NotAccessible, $"A picture has no {nameof(Image.Description)}, so somebody who cannot see it would not know what it shows. Set it, or make it empty when the picture says nothing.");
+            throw new RefusedException(DocumentRejection.NotAccessible, $"A picture has no {nameof(Image.Description)}, so somebody who cannot see it would not know what it shows. Set it, or make it empty when the picture says nothing.");
     }
 
     /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
@@ -311,7 +311,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public static void CheckVariants(FirstThatFits choice)
     {
         Check(choice.MaxHeight ?? 1, nameof(FirstThatFits.MaxHeight));
-        if (choice.Variants.Count == 0 || choice.Variants.Contains(null!)) throw new RefusedException(PdfRejection.Misplaced, "There is nothing to choose the first that fits from.");
+        if (choice.Variants.Count == 0 || choice.Variants.Contains(null!)) throw new RefusedException(DocumentRejection.Misplaced, "There is nothing to choose the first that fits from.");
     }
 
     /// <summary>Lays out one variant after another until one fits. The last one stays, whether it does or not.</summary>
@@ -392,9 +392,9 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     private MultiColumnBox MakeColumns(MultiColumn columns, double width, Around around)
     {
         // Every column would try many heights for the columns in it, and they would for theirs.
-        if (_inColumns) throw new RefusedException(PdfRejection.Misplaced, "Columns stand in other columns.");
+        if (_inColumns) throw new RefusedException(DocumentRejection.Misplaced, "Columns stand in other columns.");
         var step = (width + columns.ColumnGap) / CheckCount(columns);
-        if (step - columns.ColumnGap <= 0) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"{columns.Count} columns and the room between them do not fit in {width:0.##} points."));
+        if (step - columns.ColumnGap <= 0) throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"{columns.Count} columns and the room between them do not fit in {width:0.##} points."));
         _inColumns = true;
         try
         {
@@ -513,7 +513,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     public (Paragraph[] Marks, double Indent) Marks(List list, Around around)
     {
         var indent = Check(list.Indent, nameof(List.Indent));
-        if ((long)list.Start + list.Items.Count - 1 > int.MaxValue) throw new RefusedException(PdfRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
+        if ((long)list.Start + list.Items.Count - 1 > int.MaxValue) throw new RefusedException(DocumentRejection.WrongNumber, $"A list that starts with {list.Start} runs out of numbers.");
         var marks = new Paragraph[list.Items.Count];
         var numbers = list.Marker is null || shaper.Plainly ? null : Count(list, around.Style.Change);
         for (var i = 0; i < marks.Length; i++)
@@ -558,7 +558,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
 
     public (double Width, double Height) PictureSize(Image image, double room)
     {
-        if (image.Picture is null) throw new RefusedException(PdfRejection.Misplaced, "An image has no picture.");
+        if (image.Picture is null) throw new RefusedException(DocumentRejection.Misplaced, "An image has no picture.");
         return Fit(image.Picture.Width, image.Picture.Height, image.Width, image.Height, 0.75, room, "a picture"); // 96 pixels to an inch
     }
 
@@ -584,7 +584,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             if (Cover(block, width, height) is var (across, left, top))
                 return (Build(block switch { Image image => image with { Width = across, Align = Align.Left }, Drawing drawing => drawing with { Width = across, Align = Align.Left }, _ => block }, across, around), left, top);
             var box = Build(block, width, around);
-            return box.Height <= height + 0.01 ? (box, 0, 0) : throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"What lies under the page is {box.Height:0.#} points high, and the paper {height:0.#}."));
+            return box.Height <= height + 0.01 ? (box, 0, 0) : throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"What lies under the page is {box.Height:0.#} points high, and the paper {height:0.#}."));
         }
         catch (RefusedException refused) when (refused.In(Way.ToString())) { throw; }
     }
@@ -610,7 +610,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     {
         effort.Add(Effort.Block);
         if (block is null) return default;
-        if (_depth >= Deepest) throw new RefusedException(PdfRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
+        if (_depth >= Deepest) throw new RefusedException(DocumentRejection.Misplaced, $"Blocks stand inside blocks over {Deepest} deep.");
         var (length, depth) = (Way.Length, _depth++);
         Need need;
         try
@@ -745,7 +745,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                     break;
             }
         }
-        if (rest - floors - shareFloors < -0.01) throw new RefusedException(PdfRejection.TooLarge, FormattableString.Invariant($"Fixed widths add up to {room - rest + floors + shareFloors:0.#} points, and there is room for {room:0.#}."));
+        if (rest - floors - shareFloors < -0.01) throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"Fixed widths add up to {room - rest + floors + shareFloors:0.#} points, and there is room for {room:0.#}."));
         if (mosts > 0 || several > 1)
             for (var i = 0; i < widths.Length; i++)
             {

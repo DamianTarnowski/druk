@@ -39,7 +39,7 @@ public sealed record KsefLook
     /// <summary>Puts the XML itself into the document as an attached file. It then has to be written as plain PDF or as PDF/A-3.</summary>
     public bool AttachXml { get; init; }
 
-    internal static string Host(KsefSystem environment) => environment switch { KsefSystem.Demo => "qr-demo.ksef.mf.gov.pl", KsefSystem.Test => "qr-test.ksef.mf.gov.pl", _ => "qr.ksef.mf.gov.pl" };
+    internal static string Host(KsefSystem environment) => environment switch { KsefSystem.Production => "qr.ksef.mf.gov.pl", KsefSystem.Demo => "qr-demo.ksef.mf.gov.pl", _ => "qr-test.ksef.mf.gov.pl" };
 }
 
 /// <summary>One of the three systems that the ministry runs.</summary>

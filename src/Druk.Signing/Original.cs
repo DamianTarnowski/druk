@@ -15,16 +15,16 @@ internal sealed class Original
     /// <summary>Rows of one table for objects whose numbers follow one another.</summary>
     private readonly record struct Part(int First, int Count, byte[] Rows, int Start, int Kind, int Place, int Index);
 
-    private readonly byte[] _file;
+    private readonly ReadOnlyMemory<byte> _file;
     private readonly List<Part> _parts = []; // from the newest
     private readonly Dictionary<int, (byte[] Data, int Count, int First)> _holders = [];
     private int _left = MostRead;
 
-    public Original(byte[] file, string? password)
+    public Original(ReadOnlyMemory<byte> file, string? password)
     {
         _file = file;
-        if (!file.AsSpan().StartsWith("%PDF-"u8)) throw NotSignedException.Damaged("it is not a PDF or its beginning is missing");
-        var tail = file.AsSpan(Math.Max(0, file.Length - 1024));
+        if (!file.Span.StartsWith("%PDF-"u8)) throw NotSignedException.Damaged("it is not a PDF or its beginning is missing");
+        var tail = file.Span[Math.Max(0, file.Length - 1024)..];
         var mark = tail.LastIndexOf("startxref"u8);
         if (mark < 0) throw NotSignedException.Damaged("its end is missing");
         tail = tail[(mark + 9)..];
@@ -58,11 +58,11 @@ internal sealed class Original
         for (int? next = Start; next is { } at;)
         {
             if (!seen.Add(at)) throw NotSignedException.Damaged("its tables point to one another in a circle");
-            if (at < _file.Length && _file.AsSpan(at).StartsWith("xref"u8)) throw NotSignedException.Unknown("it has a table in the old form, which Druk does not write");
+            if (at < _file.Length && _file.Span[at..].StartsWith("xref"u8)) throw NotSignedException.Unknown("it has a table in the old form, which Druk does not write");
             var (about, start, length) = StreamAt(at, null);
             if (!about.Is("Type", "/XRef")) throw NotSignedException.Damaged("there is something else where its table should be");
             newest ??= about;
-            Read(about, Unpack(about, _file.AsMemory(start, length)));
+            Read(about, Unpack(about, _file.Slice(start, length)));
             next = about["Prev"] is null ? null : about.Int("Prev");
         }
         return newest!;
@@ -113,16 +113,16 @@ internal sealed class Original
         if (kind == 1)
         {
             var at = Head(place, number);
-            var end = Values.End(_file, at);
+            var end = Values.End(_file.Span, at);
             Spend(end - at);
-            return _file.AsMemory(at..end);
+            return _file[at..end];
         }
         if (kind != 2) throw NotSignedException.Damaged($"object {number} is missing");
         if (!_holders.TryGetValue(place, out var holder))
         {
             if (Find(place) is not (1, var start, _)) throw NotSignedException.Damaged($"the objects in {place} are missing");
             var (about, from, length) = StreamAt(start, place);
-            ReadOnlyMemory<byte> data = _file.AsMemory(from, length);
+            var data = _file.Slice(from, length);
             Spend(length);
             try
             {
@@ -163,7 +163,7 @@ internal sealed class Original
     /// <summary>Goes past the head of an object, such as <c>12 0 obj</c>.</summary>
     private int Head(int at, int? number)
     {
-        ReadOnlySpan<byte> text = _file;
+        var text = _file.Span;
         if (at >= text.Length || Values.Int(text[at..], out var end) is not { } own || number is not null && own != number) throw Missing();
         at = Values.Skip(text, at + end);
         if (Values.Int(text[at..], out end) is not 0) throw Missing();
@@ -176,12 +176,12 @@ internal sealed class Original
     private (Entries About, int Start, int Length) StreamAt(int place, int? number)
     {
         var at = Head(place, number);
-        var about = Entries.Read(_file.AsMemory(at), out var end);
-        at = Values.Skip(_file, at + end);
-        if (!_file.AsSpan(at).StartsWith("stream"u8)) throw NotSignedException.Damaged("the data of an object is missing");
+        var about = Entries.Read(_file[at..], out var end);
+        at = Values.Skip(_file.Span, at + end);
+        if (!_file.Span[at..].StartsWith("stream"u8)) throw NotSignedException.Damaged("the data of an object is missing");
         at += 6;
-        if (at < _file.Length && _file[at] == '\r') at++;
-        if (at < _file.Length && _file[at] == '\n') at++;
+        if (at < _file.Length && _file.Span[at] == '\r') at++;
+        if (at < _file.Length && _file.Span[at] == '\n') at++;
         var length = about.Int("Length");
         return length <= _file.Length - at ? (about, at, length) : throw NotSignedException.Damaged("the data of an object is cut off");
     }

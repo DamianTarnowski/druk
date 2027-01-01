@@ -72,7 +72,7 @@ public class BackgroundTests
     public void What_is_wrong_with_it_is_said_with_its_place()
     {
         var high = Refused(new() { Background = new Spacer(900) });
-        Assert.Equal((PdfRejection.TooLarge, "Page.Background"), (high.Reason, high.Where));
+        Assert.Equal((DocumentRejection.TooLarge, "Page.Background"), (high.Reason, high.Where));
         Assert.Equal("Page.FirstBackground.Blocks[1]", Refused(new() { FirstBackground = new Column("a", new Image(null!)) }).Where);
         Assert.IsType<PdfResult.Rejected>(On(new() { Background = new Image(null!) }, "Text").ToPdf());
         Assert.IsType<PdfResult.Rejected>(On(new() { Background = new Drawing(0, 5) }, "Text").ToPdf());

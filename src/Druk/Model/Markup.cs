@@ -61,7 +61,11 @@ public sealed record MarkupStyles
 /// <summary>Two versions of a document in one.</summary>
 /// <param name="Document">The new version, with what was in the old one and is gone. <see cref="Druk.Document.AcceptChanges"/> gives the new one back, and <see cref="Druk.Document.RejectChanges"/> what the old one said.</param>
 /// <param name="Changes">What is different, from the top. Empty when both say the same.</param>
-public sealed record Comparison(Document Document, IReadOnlyList<DocumentChange> Changes);
+public sealed record Comparison(Document Document, IReadOnlyList<DocumentChange> Changes)
+{
+    /// <summary>Whether there are more differences than <see cref="Changes"/> tells, which are at most ten thousand. The <see cref="Document"/> shows all of them.</summary>
+    public bool IsTruncated { get; init; }
+}
 
 /// <summary>One difference between two versions of a document.</summary>
 /// <param name="Before">What the old version said. Empty when something was added.</param>

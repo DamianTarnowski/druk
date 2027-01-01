@@ -61,8 +61,9 @@ public class ApiTests
 
     private static bool IsOwnEquality(Type one, Type type) => one.IsGenericType && one.GetGenericTypeDefinition() == typeof(IEquatable<>) && one.GenericTypeArguments[0] == type;
 
-    private static string Kind(Type type) => type.IsEnum ? "enum" : type.IsSubclassOf(typeof(Delegate)) ? "delegate" : type.IsInterface ? "interface"
-        : type.IsValueType ? "struct" : type.IsAbstract && type.IsSealed ? "static class" : type.IsAbstract ? "abstract class" : type.IsSealed ? "sealed class" : "class";
+    private static string Kind(Type type) => type.IsEnum ? type.IsDefined(typeof(FlagsAttribute)) ? "[Flags] enum" : "enum" : type.IsSubclassOf(typeof(Delegate)) ? "delegate" : type.IsInterface ? "interface"
+        : type.IsValueType ? (type.IsDefined(typeof(IsReadOnlyAttribute)) ? "readonly " : "") + (type.GetMethod("PrintMembers", Own) is null ? "struct" : "record struct")
+        : (type.IsAbstract && type.IsSealed ? "static " : type.IsAbstract ? "abstract " : type.IsSealed ? "sealed " : "") + (type.GetMethod("<Clone>$", Own) is null ? "class" : "record");
 
     private static string? Member(MemberInfo member, Type type)
     {
@@ -70,16 +71,16 @@ public class ApiTests
         {
             case FieldInfo field when Seen(field):
                 if (type.IsEnum) return field.IsLiteral ? $"{field.Name} = {Convert.ToInt64(field.GetRawConstantValue(), CultureInfo.InvariantCulture)}" : null;
-                return $"{(field.IsLiteral ? "const " : field.IsStatic ? "static " : "")}{(field.IsInitOnly ? "readonly " : "")}{Name(new NullabilityInfoContext().Create(field))} {field.Name}{(field.IsLiteral ? " = " + Value(field.GetRawConstantValue()) : "")}";
+                return $"{(field.IsLiteral ? "const " : field.IsStatic ? "static " : "")}{(field.IsInitOnly ? "readonly " : "")}{Name(new NullabilityInfoContext().Create(field), Names(field))} {field.Name}{(field.IsLiteral ? " = " + Value(field.GetRawConstantValue()) : "")}";
             case PropertyInfo property when (property.GetMethod ?? property.SetMethod) is { } first && (Seen(property.GetMethod) || Seen(property.SetMethod)) && property.Name != "EqualityContract":
                 var set = Seen(property.SetMethod) ? property.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)) ? " init;" : " set;" : "";
                 var indexes = property.GetIndexParameters();
-                return $"{Reach(first)}{(property.IsDefined(typeof(RequiredMemberAttribute)) ? "required " : "")}{Name(new NullabilityInfoContext().Create(property))} {(indexes.Length > 0 ? $"this[{Parameters(indexes)}]" : property.Name)} {{{(Seen(property.GetMethod) ? " get;" : "")}{set} }}";
+                return $"{Reach(first)}{(property.IsDefined(typeof(RequiredMemberAttribute)) ? "required " : "")}{Name(new NullabilityInfoContext().Create(property), Names(property))} {(indexes.Length > 0 ? $"this[{Parameters(indexes)}]" : property.Name)} {{{(Seen(property.GetMethod) ? " get;" : "")}{set} }}";
             case EventInfo one when Seen(one.AddMethod):
                 return $"event {Name(one.EventHandlerType!)} {one.Name}";
             case ConstructorInfo made when Seen(made) && !(type.IsValueType && made.GetParameters().Length == 0):
                 return made.GetParameters() is [{ } only] && only.ParameterType == type ? null : $"{Reach(made)}new({Parameters(made.GetParameters())})"; // that of a record for copies is as good as private
-            case MethodInfo method when Seen(method) && !method.IsDefined(typeof(CompilerGeneratedAttribute)) && (!method.IsSpecialName || method.Name.StartsWith("op_", StringComparison.Ordinal)):
+            case MethodInfo method when Seen(method) && (method.Name == "Deconstruct" || !method.IsDefined(typeof(CompilerGeneratedAttribute))) && (!method.IsSpecialName || method.Name.StartsWith("op_", StringComparison.Ordinal)):
                 return Method(method);
             default:
                 return null;
@@ -96,14 +97,14 @@ public class ApiTests
     {
         var generic = method.IsGenericMethod ? $"<{string.Join(", ", method.GetGenericArguments().Select(one => one.Name))}>" : "";
         var extends = method.IsDefined(typeof(ExtensionAttribute)) ? "this " : "";
-        return $"{Reach(method)}{Name(new NullabilityInfoContext().Create(method.ReturnParameter))} {method.Name}{generic}({extends}{Parameters(method.GetParameters())})";
+        return $"{Reach(method)}{Name(new NullabilityInfoContext().Create(method.ReturnParameter), Names(method.ReturnParameter))} {method.Name}{generic}({extends}{Parameters(method.GetParameters())})";
     }
 
     private static string Parameters(ParameterInfo[] all) => string.Join(", ", all.Select(one =>
     {
         var many = one.IsDefined(typeof(ParamArrayAttribute)) || one.IsDefined(typeof(ParamCollectionAttribute)) ? "params " : "";
         var way = one.IsOut ? "out " : one.IsIn ? "in " : one.ParameterType.IsByRef ? "ref " : "";
-        return $"{many}{way}{Name(new NullabilityInfoContext().Create(one))} {one.Name}{(one.HasDefaultValue ? " = " + Value(one.DefaultValue) : "")}";
+        return $"{many}{way}{Name(new NullabilityInfoContext().Create(one), Names(one))} {one.Name}{(one.HasDefaultValue ? " = " + Value(one.DefaultValue) : "")}";
     }));
 
     private static string Value(object? value) => value switch { null => "default", string text => $"\"{text}\"", bool yes => yes ? "true" : "false", _ => Convert.ToString(value, CultureInfo.InvariantCulture)! };
@@ -112,23 +113,32 @@ public class ApiTests
 
     private static string Bare(Type type) => type.Name.Split('`')[0];
 
-    private static string Name(NullabilityInfo info)
+    /// <summary>What the parts of tuples are called, in the order in which the tuples open.</summary>
+    private static Queue<string?> Names(ICustomAttributeProvider member) => new(member.GetCustomAttributes(typeof(TupleElementNamesAttribute), false) is [TupleElementNamesAttribute said, ..] ? said.TransformNames : []);
+
+    private static string Name(NullabilityInfo info, Queue<string?> names)
     {
         var type = info.Type.IsByRef ? info.Type.GetElementType()! : info.Type;
         var mark = !type.IsValueType && (info.ReadState == NullabilityState.Nullable || info.WriteState == NullabilityState.Nullable) ? "?" : "";
-        if (info.ElementType is { } element && type.IsArray) return Name(element) + "[]" + mark;
-        if (type.IsGenericType && Nullable.GetUnderlyingType(type) is null && info.GenericTypeArguments.Length > 0 && type.FullName?.StartsWith("System.ValueTuple", StringComparison.Ordinal) != true)
-            return $"{Nested(type)}<{string.Join(", ", info.GenericTypeArguments.Select(Name))}>{mark}";
-        return Name(type) + mark;
+        if (info.ElementType is { } element && type.IsArray) return Name(element, names) + "[]" + mark;
+        if (type.IsGenericType && Nullable.GetUnderlyingType(type) is null && info.GenericTypeArguments.Length > 0 && !IsTuple(type))
+            return $"{Nested(type)}<{string.Join(", ", info.GenericTypeArguments.Select(one => Name(one, names)))}>{mark}";
+        return Name(type, names) + mark;
     }
 
-    private static string Name(Type type)
+    private static bool IsTuple(Type type) => type.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true;
+
+    private static string Name(Type type, Queue<string?>? names = null)
     {
-        if (type.IsByRef) return Name(type.GetElementType()!);
-        if (Nullable.GetUnderlyingType(type) is { } inside) return Name(inside) + "?";
-        if (type.IsArray) return Name(type.GetElementType()!) + "[]";
-        if (type.FullName?.StartsWith("System.ValueTuple`", StringComparison.Ordinal) == true) return $"({string.Join(", ", type.GenericTypeArguments.Select(Name))})";
-        if (type.IsGenericType) return $"{Nested(type)}<{string.Join(", ", type.GetGenericArguments().Select(Name))}>";
+        if (type.IsByRef) return Name(type.GetElementType()!, names);
+        if (Nullable.GetUnderlyingType(type) is { } inside) return Name(inside, names) + "?";
+        if (type.IsArray) return Name(type.GetElementType()!, names) + "[]";
+        if (IsTuple(type))
+        {
+            var own = type.GenericTypeArguments.Select(_ => names is { Count: > 0 } ? names.Dequeue() : null).ToArray();
+            return $"({string.Join(", ", type.GenericTypeArguments.Select((one, i) => Name(one, names) + (own[i] is { } called ? " " + called : "")))})";
+        }
+        if (type.IsGenericType) return $"{Nested(type)}<{string.Join(", ", type.GetGenericArguments().Select(one => Name(one, names)))}>";
         return Type.GetTypeCode(type) switch
         {
             _ when type.IsEnum => Nested(type),

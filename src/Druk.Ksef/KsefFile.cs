@@ -10,7 +10,7 @@ namespace Druk;
 public static class KsefFile
 {
     /// <summary>The longest file that is read, in bytes. KSeF itself takes invoices of up to 3 MB.</summary>
-    public const int MaxBytes = 10_000_000;
+    public static int MaxBytes => 10_000_000;
 
     private const int MaxDepth = 32, MaxNodes = 1_000_000; // an invoice with an annex is 10 deep
 

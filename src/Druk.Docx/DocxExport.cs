@@ -48,43 +48,6 @@ public sealed record DocxOptions
     public int MaxPages { get; init; } = 10_000;
 }
 
-/// <summary>Why a document was refused. What only paper or a missing letter stands in the way of is written all the same and told in <see cref="DocxResult.Done.Changes"/>.</summary>
-public enum DocxRejection
-{
-    /// <summary>A typeface has no font at all.</summary>
-    MissingFont,
-
-    /// <summary>A font turned out to be damaged.</summary>
-    DamagedFont,
-
-    /// <summary>The margins leave no room, or there are more columns than Word can have, or the file would be over 2 GB.</summary>
-    TooLarge,
-
-    /// <summary>The cells of a table do not fit its columns.</summary>
-    WrongTable,
-
-    /// <summary>A link leads nowhere, or two blocks have the same <see cref="Block.Id"/>.</summary>
-    WrongLink,
-
-    /// <summary>Something stands where it may not, such as a page number outside a header or footer.</summary>
-    Misplaced,
-
-    /// <summary>A size, a width or an opacity that makes no sense.</summary>
-    WrongNumber,
-
-    /// <summary>The text is too long for a QR code.</summary>
-    TooMuchForQrCode,
-
-    /// <summary>Far more than fits on <see cref="DocxOptions.MaxPages"/>, as when blocks stand in one another again and again.</summary>
-    TooMuchWork,
-
-    /// <summary>The text of a barcode has a character this kind of code does not know, a wrong length or a wrong check digit.</summary>
-    WrongBarcode,
-
-    /// <summary>A block that draws itself cannot: see <see cref="CanvasSpace.Refuse"/>.</summary>
-    CannotDraw,
-}
-
 /// <summary>What a Word file shows otherwise than the document asks.</summary>
 public enum DocxChangeKind
 {
@@ -189,7 +152,7 @@ public abstract record DocxResult
     /// <summary>The document was refused.</summary>
     /// <param name="Reason">Why, for the program.</param>
     /// <param name="Message">Why, for the log.</param>
-    public sealed record Rejected(DocxRejection Reason, string Message) : DocxResult
+    public sealed record Rejected(DocumentRejection Reason, string Message) : DocxResult
     {
         /// <summary>Where in the document, for the log, such as <c>Body[4].Rows[17].Cells[3]</c>, when a single place is to blame.</summary>
         public string? Where { get; init; }

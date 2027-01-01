@@ -7,7 +7,7 @@ public sealed record Look
     /// The colours of series, in the order in which they are given out. Any two that stand side by side in it differ enough for people who do not tell red from
     /// green. When there are more series than colours the chart is refused: nobody could tell them apart.
     /// </summary>
-    public IReadOnlyList<Colour> Colours { get; init => field = [.. value ?? Usual]; } = Usual;
+    public IReadOnlyList<Colour> Colours { get; init => field = value is null ? Usual : Fixed<Colour>.Of(value); } = Usual;
 
     /// <summary>The thin lines behind the bars.</summary>
     public Colour Grid { get; init; } = Colour.Hex("e2e2e2");
@@ -30,5 +30,5 @@ public sealed record Look
     /// <summary>How thick lines are, in points.</summary>
     public double LineWidth { get; init; } = 1.6;
 
-    private static readonly Colour[] Usual = [Colour.Hex("257de0"), Colour.Hex("f47230"), Colour.Hex("00b894"), Colour.Hex("f2a600"), Colour.Hex("ee7fac"), Colour.Hex("008a17"), Colour.Hex("6a4ce2"), Colour.Hex("ec4647")];
+    private static readonly Fixed<Colour> Usual = Fixed<Colour>.Of((ReadOnlySpan<Colour>)[Colour.Hex("257de0"), Colour.Hex("f47230"), Colour.Hex("00b894"), Colour.Hex("f2a600"), Colour.Hex("ee7fac"), Colour.Hex("008a17"), Colour.Hex("6a4ce2"), Colour.Hex("ec4647")]);
 }

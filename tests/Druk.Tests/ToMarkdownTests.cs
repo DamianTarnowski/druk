@@ -249,7 +249,7 @@ public class ToMarkdownTests
         Assert.Equal(document.ToMarkdown(), Encoding.UTF8.GetString(file.Content));
         with.Print();
         with.Print(new() { Standard = PdfStandard.PdfA3a });
-        Assert.Equal(PdfRejection.WrongAttachment, with.Refuse(new() { Standard = PdfStandard.PdfA2a }));
+        Assert.Equal(DocumentRejection.WrongAttachment, with.Refuse(new() { Standard = PdfStandard.PdfA2a }));
     }
 
     [Fact]

@@ -20,7 +20,7 @@ internal static class PictureFile
         if (data.Dictionary.Contains("/DCTDecode")) return (Jpeg(data), "jpeg");
         if (data.Mask is null) return (Png(width, height, data.Depth, data.Palette is not null ? 3 : data.Channels == 3 ? 2 : 0, data.Bytes, data.Palette, null, data.Profile), "png");
         var channels = data.Palette is not null ? 3 : data.Channels;
-        if (((long)width * (channels + 1) + 1) * height > Array.MaxLength) throw new RefusedException(PdfRejection.TooLarge, "A picture with opacity is over 2 GB.");
+        if (((long)width * (channels + 1) + 1) * height > Array.MaxLength) throw new RefusedException(DocumentRejection.TooLarge, "A picture with opacity is over 2 GB.");
         var colours = Samples(data.Bytes, width, height, data.Channels);
         var opacity = Samples(data.Mask, width, height, 1);
         var pixels = new byte[width * height * (channels + 1)];

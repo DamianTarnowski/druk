@@ -74,5 +74,5 @@ internal static class Attachments
             throw Wrong($"'{type}' is not a type of a file, such as text/xml.");
     }
 
-    private static RefusedException Wrong(string message) => new(PdfRejection.WrongAttachment, message);
+    private static RefusedException Wrong(string message) => new(DocumentRejection.WrongAttachment, message);
 }

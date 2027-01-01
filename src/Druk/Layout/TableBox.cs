@@ -241,7 +241,7 @@ internal sealed class TableBox : Box
             if (needed <= taken + 0.001) return cut;
             taken = needed;
         }
-        throw new RefusedException(PdfRejection.TooLarge, "The footer of a table gets higher with every row it is told of.");
+        throw new RefusedException(DocumentRejection.TooLarge, "The footer of a table gets higher with every row it is told of.");
     }
 
     /// <param name="room">How high the header and the rows may be together.</param>

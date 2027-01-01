@@ -53,7 +53,7 @@ internal sealed partial class Chapters
 
     /// <summary>The same, piece by piece.</summary>
     public IReadOnlyList<Cited> Say(NumberOf asked) => TrySay(asked, out var said) ? said
-        : throw new RefusedException(PdfRejection.WrongLink, $"The text asks for the number of '{asked.Id}', and no numbered heading and no point of a list has this Id.");
+        : throw new RefusedException(DocumentRejection.WrongLink, $"The text asks for the number of '{asked.Id}', and no numbered heading and no point of a list has this Id.");
 
     private static string Join(IReadOnlyList<Cited> said) => string.Concat(said.Select(one => one.Before + one.Number + one.After));
 
@@ -77,7 +77,7 @@ internal sealed partial class Chapters
             var here = isSure ? Way(from) : [];
             while (start < path.Count - 1 && start < here.Count && ReferenceEquals(path[start], here[start])) start++;
             if (isUnder && path[0].Heading is null)
-                throw new RefusedException(PdfRejection.WrongLink, $"The text refers to the point '{asked.Id}', which stands under no numbered heading, and the text does. Whoever reads its number would look for it under the same heading. Give {nameof(NumberOf)} another {nameof(NumberOf.Path)} and say where the point is.");
+                throw new RefusedException(DocumentRejection.WrongLink, $"The text refers to the point '{asked.Id}', which stands under no numbered heading, and the text does. Whoever reads its number would look for it under the same heading. Give {nameof(NumberOf)} another {nameof(NumberOf.Path)} and say where the point is.");
         }
         var pieces = new List<Cited>();
         for (var i = start; i < path.Count; i++)
@@ -108,10 +108,10 @@ internal sealed partial class Chapters
         while (from < to && !char.IsLetterOrDigit(mark[from])) from++;
         while (to > from && !char.IsLetterOrDigit(mark[to - 1])) to--;
         if (from == to)
-            throw new RefusedException(PdfRejection.WrongLink, isLast ? $"The text asks for the number of '{id}', a point of a list without numbers." : $"The text asks for the number of '{id}', which stands in a point without a number. {nameof(NumberPath)}.{nameof(NumberPath.Own)} says only its own.");
+            throw new RefusedException(DocumentRejection.WrongLink, isLast ? $"The text asks for the number of '{id}', a point of a list without numbers." : $"The text asks for the number of '{id}', which stands in a point without a number. {nameof(NumberPath)}.{nameof(NumberPath.Own)} says only its own.");
         if (spot.List!.Reference is not { } words) return new(spot, "", Whole(mark.TrimEnd('.', ' ')), "");
         var hole = words.IndexOf(Hole, StringComparison.Ordinal);
-        if (hole < 0) throw new RefusedException(PdfRejection.WrongNumber, $"A list is referred to as '{words}', and there is no {Hole} where the number belongs.");
+        if (hole < 0) throw new RefusedException(DocumentRejection.WrongNumber, $"A list is referred to as '{words}', and there is no {Hole} where the number belongs.");
         return new(spot, Whole(words[..hole]), Whole(mark[from..to]), Whole(words[(hole + Hole.Length)..]));
     }
 

@@ -99,13 +99,13 @@ public class DocxDrawingTests
     public void Mistakes_say_where_they_are()
     {
         var wrong = Refuse("a", new Column(new Drawing(10, 10, new Rectangle(0, 0, double.NaN, 1) { Fill = Colour.Black })));
-        Assert.Equal(DocxRejection.WrongNumber, wrong.Reason);
+        Assert.Equal(DocumentRejection.WrongNumber, wrong.Reason);
         Assert.StartsWith("Body[1].Blocks[0]", wrong.Where);
-        Assert.Equal((DocxRejection.WrongBarcode, "Body[0]"), Refuse(new Barcode("12", BarcodeKind.Ean13)) is var code ? (code.Reason, code.Where) : default);
-        Assert.Equal(DocxRejection.TooLarge, Refuse(new Barcode(new string('a', 48)) { ModuleWidth = 5 }).Reason);
+        Assert.Equal((DocumentRejection.WrongBarcode, "Body[0]"), Refuse(new Barcode("12", BarcodeKind.Ean13)) is var code ? (code.Reason, code.Where) : default);
+        Assert.Equal(DocumentRejection.TooLarge, Refuse(new Barcode(new string('a', 48)) { ModuleWidth = 5 }).Reason);
         var plate = new Plate(space => throw space.Refuse("The plate is empty."));
-        Assert.Equal((DocxRejection.CannotDraw, "The plate is empty.", "Body[1]"), Refuse("a", plate) is var refused ? (refused.Reason, refused.Message, refused.Where) : default);
-        Assert.Equal(DocxRejection.CannotDraw, Refuse(new Plate(_ => null!)).Reason);
+        Assert.Equal((DocumentRejection.CannotDraw, "The plate is empty.", "Body[1]"), Refuse("a", plate) is var refused ? (refused.Reason, refused.Message, refused.Where) : default);
+        Assert.Equal(DocumentRejection.CannotDraw, Refuse(new Plate(_ => null!)).Reason);
         // A mistake in the code of the caller is theirs to hear about.
         Assert.Throws<InvalidOperationException>(() => Document(new Plate(_ => throw new InvalidOperationException())).ToDocx());
     }
@@ -132,7 +132,7 @@ public class DocxDrawingTests
         // Small in the document, and every shape covers all of the paper.
         Shape everything = new Rectangle(0, 0, 500, 700) { Fill = Colour.Black with { Opacity = 0.5 } };
         var heavy = Document(new Drawing(500, 700, [.. Enumerable.Repeat(everything, 1000)])).ToDocx(new() { MaxPages = 100 });
-        Assert.Equal(DocxRejection.TooMuchWork, Assert.IsType<DocxResult.Rejected>(heavy).Reason);
+        Assert.Equal(DocumentRejection.TooMuchWork, Assert.IsType<DocxResult.Rejected>(heavy).Reason);
     }
 
     [Fact]

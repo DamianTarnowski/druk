@@ -70,8 +70,8 @@ public partial class InlineDrawingTests
         var (large, small) = (Places(file)[0], Places(file)[1]);
         Assert.Equal((4, 1), (large.Scale, small.Scale));
         Assert.Equal(file.Text(1).Single(piece => piece.Text == "ab").Top + 8 - 40, large.Y, 0.02);
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph(new InlineDrawing(Dot) { TextSize = 0 })).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new InlineDrawing(Dot) { TextSize = 0.5 }) { Style = new() { Size = 500 } }).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph(new InlineDrawing(Dot) { TextSize = 0 })).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Paragraph(new InlineDrawing(Dot) { TextSize = 0.5 }) { Style = new() { Size = 500 } }).Refuse());
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public partial class InlineDrawingTests
         Assert.All(figures, figure => Assert.Contains("/Alt (a dot)", figure.Dictionary, StringComparison.Ordinal));
         Assert.All(figures, figure => Assert.Contains("/Placement /Inline", figure.Dictionary, StringComparison.Ordinal));
         Assert.Contains(structure.All, element => element.Kind == "Link" && element.All.Contains(figures[1]));
-        Assert.Equal(PdfRejection.NotAccessible, (document with { Body = [new Paragraph(new InlineDrawing(Dot with { Description = null }))] }).Refuse(options));
+        Assert.Equal(DocumentRejection.NotAccessible, (document with { Body = [new Paragraph(new InlineDrawing(Dot with { Description = null }))] }).Refuse(options));
         Assert.IsType<PdfResult.Done>((document with { Page = new() { Header = new Paragraph("a", new InlineDrawing(Dot with { Description = null })) } }).ToPdf(options));
     }
 
@@ -139,13 +139,13 @@ public partial class InlineDrawingTests
     {
         var broken = Document(new Paragraph("a", new Link("https://example.com", "b", "c", new InlineDrawing(new(10, 10, new Shape.Ellipse(1, 1, double.NaN, 1) { Fill = Colour.Black })))));
         var wrong = Assert.IsType<PdfResult.Rejected>(broken.ToPdf());
-        Assert.Equal((PdfRejection.WrongNumber, "Body[0].Content[1].Content[2].Shapes[0]"), (wrong.Reason, wrong.Where));
+        Assert.Equal((DocumentRejection.WrongNumber, "Body[0].Content[1].Content[2].Shapes[0]"), (wrong.Reason, wrong.Where));
         Assert.Equal((wrong.Message, wrong.Where), Assert.IsType<DocxResult.Rejected>(broken.ToDocx()) is var same ? (same.Message, same.Where) : default);
-        Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new InlineDrawing(Dot with { Width = 5000 }))).Refuse());
-        Assert.Equal(PdfRejection.TooLarge, Document(new Paragraph(new InlineDrawing(Dot with { Height = 3000, Width = 100 }, 1), new InlineDrawing(new(10, 3000)))).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph(new InlineDrawing(Dot, double.NaN))).Refuse());
-        Assert.Equal(PdfRejection.WrongNumber, Document(new Paragraph(new InlineDrawing(Dot, 1e9))).Refuse());
-        Assert.Equal(PdfRejection.Misplaced, Document(new Paragraph(new InlineDrawing(null!))).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Paragraph(new InlineDrawing(Dot with { Width = 5000 }))).Refuse());
+        Assert.Equal(DocumentRejection.TooLarge, Document(new Paragraph(new InlineDrawing(Dot with { Height = 3000, Width = 100 }, 1), new InlineDrawing(new(10, 3000)))).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph(new InlineDrawing(Dot, double.NaN))).Refuse());
+        Assert.Equal(DocumentRejection.WrongNumber, Document(new Paragraph(new InlineDrawing(Dot, 1e9))).Refuse());
+        Assert.Equal(DocumentRejection.Misplaced, Document(new Paragraph(new InlineDrawing(null!))).Refuse());
     }
 
     [Fact]

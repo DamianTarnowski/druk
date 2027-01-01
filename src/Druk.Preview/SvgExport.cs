@@ -88,14 +88,19 @@ public abstract record SvgResult
 
     /// <summary>The pages.</summary>
     /// <param name="Pages">Those that were asked for.</param>
-    /// <param name="Count">How many the whole document has.</param>
-    /// <param name="Replaced">Characters no font had, drawn as <see cref="SvgOptions.Replacement"/>.</param>
-    public sealed record Done(IReadOnlyList<SvgPage> Pages, int Count, IReadOnlyList<Rune> Replaced) : SvgResult;
+    public sealed record Done(IReadOnlyList<SvgPage> Pages) : SvgResult
+    {
+        /// <summary>How many the whole document has.</summary>
+        public int TotalPages { get; init; }
+
+        /// <summary>Characters no font had, drawn as <see cref="SvgOptions.Replacement"/>.</summary>
+        public IReadOnlyList<Rune> Replaced { get; init; } = [];
+    }
 
     /// <summary>The document was refused.</summary>
     /// <param name="Reason">Why, for the program.</param>
     /// <param name="Message">Why, for the log.</param>
-    public sealed record Rejected(PdfRejection Reason, string Message) : SvgResult
+    public sealed record Rejected(DocumentRejection Reason, string Message) : SvgResult
     {
         /// <summary>Where in the document, for the log, such as <c>Body[4].Rows[17].Cells[3]</c>, when a single place is to blame.</summary>
         public string? Where { get; init; }
