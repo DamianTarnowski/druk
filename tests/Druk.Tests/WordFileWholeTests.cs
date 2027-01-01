@@ -123,15 +123,30 @@ public partial class WordFileTests
         Assert.Equal(["Approved", "Settled"], slip.Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
         Assert.Contains(Other, Assert.Single(slip.Notices), StringComparison.Ordinal);
         // Three pages to be filled in by hand. A page that began with a break begins with a section now, and the month is another one. Where no word tells, the empty tables do.
-        static byte[] Register(bool isNew)
+        static byte[] Register(bool isNew, bool isSigned)
         {
             static string Form(int columns) => $"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(Enumerable.Repeat("<w:gridCol w:w=\"1500\"/>", columns))}</w:tblGrid><w:tr>{string.Concat(Enumerable.Repeat($"<w:tc>{P("")}</w:tc>", columns))}</w:tr></w:tbl>";
             var month = isNew ? "February" : "January";
-            return Whole(P("Summary") + (isNew ? EndsPage("", Head("a")) : P("")) + Form(3) + EndsPage("", isNew ? "" : Head("a")) + Form(4) + EndsPage("", Head("b")) + Form(5) + Last(Head("c")), null, ("a", "header", P($"Credit, {month}")), ("b", "header", P($"Debit, {month}")), ("c", "header", P($"Summary, {month}")));
+            var (front, end) = (isNew ? EndsPage("", Head("a")) : P(""), isNew ? "" : EndsPage("", Head("c")));
+            return Whole(P("Summary") + front + Form(3) + EndsPage("", isNew ? "" : Head("a")) + Form(4) + EndsPage("", Head("b")) + Form(5) + (isSigned ? end + P("Signature") + Last(isNew ? Head("c") : "") : Last(Head("c"))), null, ("a", "header", P($"Credit, {month}")), ("b", "header", P($"Debit, {month}")), ("c", "header", P($"Summary, {month}")));
         }
-        var register = Compared(Register(false), Register(true));
-        Assert.Equal(["Credit, February", "Debit, February", "Summary, February"], register.Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
-        Assert.Empty(register.Notices);
+        foreach (var isSigned in new[] { false, true })
+        {
+            var register = Compared(Register(false, isSigned), Register(true, isSigned));
+            Assert.Equal(["Credit, February", "Debit, February", "Summary, February"], register.Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
+            Assert.Empty(register.Notices);
+        }
+        // The first of two forms goes to the section behind it. There are as many sections as before, so the first title stands over the payment.
+        static byte[] Forms(bool isNew)
+        {
+            static string Form(int columns) => $"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(Enumerable.Repeat("<w:gridCol w:w=\"1500\"/>", columns))}</w:tblGrid><w:tr>{string.Concat(Enumerable.Repeat($"<w:tc>{P("")}</w:tc>", columns))}</w:tr></w:tbl>";
+            return Whole(P("Transfer 101") + (isNew ? EndsPage("", Head("a")) + Form(4) + P("") : Form(4) + EndsPage("", Head("a"))) + Form(3) + EndsPage("", Head("b")) + P("Receipt") + Last(Head("c")), null, ("a", "header", P(isNew ? "Approved" : "Pending")), ("b", "header", P(isNew ? "Settled" : "Approved")), ("c", "header", P("Receipts")));
+        }
+        Assert.Equal(["Approved", "Settled"], Compared(Forms(false), Forms(true)).Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
+        // A cross in one of two boxes, and the words for them stand over the table.
+        static string Boxes(bool isFirst) => $"{P("Approved Rejected")}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr><w:tc>{P(isFirst ? "X" : "")}</w:tc><w:tc>{P(isFirst ? "" : "X")}</w:tc></w:tr></w:tbl>{P("")}";
+        static byte[] Boxed(bool isLate) => Whole((isLate ? P("Payment 101") + EndsPage("Payment 102", Head("a")) : EndsPage("Payment 101", Head("a")) + P("Payment 102")) + P("Payment 103") + Last(Head("b")), null, ("a", "header", Boxes(true)), ("b", "header", Boxes(false)));
+        foreach (var isLate in new[] { true, false }) Assert.Contains(Other, Assert.Single(Compared(Boxed(isLate), Boxed(!isLate)).Notices), StringComparison.Ordinal);
         // A new section has the same header. Only a cell of it in which nothing stands is divided.
         static string Billed(bool isDivided) => $"<w:tbl><w:tblPr/><w:tblGrid>{(isDivided ? "<w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/>" : "<w:gridCol w:w=\"4000\"/>")}<w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr>{(isDivided ? $"<w:tc>{P("")}</w:tc>" : "")}<w:tc>{P("")}</w:tc><w:tc>{P("Invoice 105")}</w:tc></w:tr><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"{(isDivided ? 2 : 1)}\"/></w:tcPr>{P("Statement")}</w:tc><w:tc>{P("12 January")}</w:tc></w:tr></w:tbl>{P("")}";
         static byte[] Bill(bool isApart) => Whole(EndsPage("One.", Head("a")) + P("Two.") + Last(isApart ? Head("b") : ""), null, ("a", "header", Billed(false)), ("b", "header", Billed(true)));
@@ -282,7 +297,13 @@ public partial class WordFileTests
             return Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, second, 1200, 1200, 1500 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P(""))}{Cell(P("Credit", middle))}{Cell(P("Debit", middle))}{Cell(P("Reference"))}</w:tr><w:tr>{Cell(P("Rent"))}{Cell(P(text, middle), 4)}</w:tr></w:tbl>" + P("End."));
         }
         Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Centred(1800, 2700, "200"), Centred(4200, 300, "200")).Notices), StringComparison.Ordinal);
-        Assert.Empty(Compared(Centred(1800, 2700, "See below"), Centred(4200, 300, "See below")).Notices);
+        // The year over two columns only goes along with them, and the month over all of them.
+        static byte[] Years(int first, int second) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, second, 1200, 1200, 1200 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("January 2027", "<w:jc w:val=\"center\"/>"), 5)}</w:tr><w:tr>{Cell(P(""))}{Cell(P("2026", "<w:jc w:val=\"center\"/>"), 2)}{Cell(P("2027", "<w:jc w:val=\"center\"/>"), 2)}</w:tr><w:tr>{Cell(P("Item"))}{Cell(P("Credit"))}{Cell(P("Debit"))}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr></w:tbl>" + P("End."));
+        foreach (var (first, second) in new[] { (2000, 1500), (3600, 1200), (1200, 2400) })
+        {
+            Assert.Empty(Compared(Years(2000, 1200), Years(first, second)).Notices);
+            Assert.Empty(Compared(Years(first, second), Years(2000, 1200)).Notices);
+        }
         // There the line with the date reaches over one more cell, in which nothing stands. Every word begins or ends where it did.
         static byte[] Dated(int first, int span)
         {
