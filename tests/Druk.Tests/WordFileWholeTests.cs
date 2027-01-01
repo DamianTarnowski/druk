@@ -162,6 +162,10 @@ public partial class WordFileTests
         static string Billed(bool isDivided, bool isFull) => $"<w:tbl><w:tblPr/><w:tblGrid>{(isDivided ? "<w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/>" : "<w:gridCol w:w=\"4000\"/>")}<w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr>{(isDivided ? $"<w:tc>{P("")}</w:tc>" : "")}<w:tc>{P("")}</w:tc><w:tc>{P("Invoice 105")}</w:tc></w:tr><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"{(isDivided ? 2 : 1)}\"/></w:tcPr>{P(isFull ? "Statement" : "")}</w:tc><w:tc>{P("12 January")}</w:tc></w:tr></w:tbl>{P("")}";
         static byte[] Bill(bool isApart, bool isFull) => Whole(EndsPage("One.", Head("a")) + P("Two.") + Last(isApart ? Head("b") : ""), null, ("a", "header", Billed(false, isFull)), ("b", "header", Billed(true, isFull)));
         foreach (var isFull in new[] { true, false }) Assert.Empty(Compared(Bill(false, isFull), Bill(true, isFull)).Notices);
+        // All that stands there is on the right, and ends where it did. The empty cell beside it is only narrower.
+        static string Narrowed(int first) => $"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"{first}\"/><w:gridCol w:w=\"{8400 - first}\"/></w:tblGrid><w:tr><w:tc>{P("")}</w:tc><w:tc>{P("Invoice 105", "<w:jc w:val=\"right\"/>")}</w:tc></w:tr></w:tbl>";
+        static byte[] Beside(bool isApart) => Whole(EndsPage("One.", Head("a")) + P("Two.") + Last(isApart ? Head("b") : ""), null, ("a", "header", Narrowed(5400)), ("b", "header", Narrowed(4500)));
+        Assert.Empty(Compared(Beside(false), Beside(true)).Notices);
         // Two headers with the same letters, and in one of them Word hides a word. Where that section goes, its page says something else.
         static byte[] Veil(bool isApart) => Whole(EndsPage("One.", Head("a")) + P("Two.") + (isApart ? Last(Head("b")) : Last("")), null, ("a", "header", P("Payment not approved")), ("b", "header", $"<w:p>{R("Payment ")}{R("not ", "<w:vanish/>")}{R("approved")}</w:p>"));
         foreach (var isApart in new[] { true, false }) Assert.Contains(Other, Assert.Single(Compared(Veil(isApart), Veil(!isApart)).Notices), StringComparison.Ordinal);
@@ -302,12 +306,13 @@ public partial class WordFileTests
         Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Wider(2000, 1), Wider(2600, 2)).Notices), StringComparison.Ordinal);
         Assert.Empty(Compared(Wider(2000, 1), Wider(2600, 1)).Notices);
         // An amount in the middle of a cell over several columns stands under another one of them. A title there only goes along.
-        static byte[] Centred(int first, int second, string text, string side = "center")
+        static byte[] Centred(int first, int second, string text, string side = "center", int transfers = 0)
         {
             const string middle = "<w:jc w:val=\"center\"/>";
-            return Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, second, 1200, 1200, 1500 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P(""))}{Cell(P("Credit", $"<w:jc w:val=\"{side}\"/>"))}{Cell(P("Debit", $"<w:jc w:val=\"{side}\"/>"))}{Cell(P("Reference"))}</w:tr><w:tr>{Cell(P("Rent"))}{Cell(P(text, middle), 4)}</w:tr></w:tbl>" + P("End."));
+            return Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, second, 1200, 1200, 1500 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid>{string.Concat(Enumerable.Range(0, transfers).Select(i => $"<w:tr>{Cell(P($"Transfer {i}"))}{Cell(P(""))}{Cell(P("Paid"), 2)}{Cell(P($"R{i}"))}</w:tr>"))}<w:tr>{Cell(P("Item"))}{Cell(P(""))}{Cell(P("Credit", $"<w:jc w:val=\"{side}\"/>"))}{Cell(P("Debit", $"<w:jc w:val=\"{side}\"/>"))}{Cell(P("Reference"))}</w:tr><w:tr>{Cell(P("Rent"))}{Cell(P(text, middle), 4)}</w:tr></w:tbl>" + P("End."));
         }
-        foreach (var side in new[] { "center", "right", "left" }) Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Centred(1800, 2700, "200", side), Centred(4200, 300, "200", side)).Notices), StringComparison.Ordinal);
+        foreach (var (side, text, transfers) in new[] { ("center", "200", 0), ("right", "200", 0), ("left", "200", 0), ("center", "X", 0), ("right", "X", 0), ("center", "200", 200), ("center", "X", 200) })
+            Assert.Contains($"such as the one that says '{text}'", Assert.Single(Compared(Centred(1800, 2700, text, side, transfers), Centred(4200, 300, text, side, transfers)).Notices), StringComparison.Ordinal);
         // The year over two columns only goes along with them, and the month over all of them.
         static byte[] Years(int first, int second) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, second, 1200, 1200, 1200 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("January 2027", "<w:jc w:val=\"center\"/>"), 5)}</w:tr><w:tr>{Cell(P(""))}{Cell(P("2026", "<w:jc w:val=\"center\"/>"), 2)}{Cell(P("2027", "<w:jc w:val=\"center\"/>"), 2)}</w:tr><w:tr>{Cell(P("Item"))}{Cell(P("Credit"))}{Cell(P("Debit"))}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr></w:tbl>" + P("End."));
         foreach (var (first, second) in new[] { (2000, 1500), (3600, 1200), (1200, 2400) })
