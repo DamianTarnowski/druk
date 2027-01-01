@@ -192,8 +192,8 @@ public partial class WordFileTests
         // And what somebody asks for is done, or told.
         Assert.Equal("Buyer: art. 417¹; Supplier: art. 417¹.", Revised(file, new WordEdit.Replace(1, "Buyer: art. 417¹; Supplier: art. 417¹.")).Paragraphs[0].Raised);
         Assert.Equal("Buyer: art. 4171; Seller: art. 417¹.", Revised(file, new WordEdit.Replace(1, "Buyer: art. 4171; Seller: art. 417¹.")).Paragraphs[0].Text.Replace("¹;", "1;", StringComparison.Ordinal));
-        // Nothing is guessed: with one such digit in the new words, all of them are what people are to see.
-        Assert.Equal("Under art. 4171 and art. 471¹ the tenant pays.", Revised(Made(Runs(R("Under art. 417"), R("1", Up), R(" the tenant pays."))), new WordEdit.Replace(1, "Under art. 4171 and art. 471¹ the tenant pays.")).Paragraphs[0].Raised);
+        // The new words are nearer to those that the file holds, so the digit that stands there keeps its place, and that is told.
+        Assert.Equal("Under art. 417¹ and art. 471¹ the tenant pays.", Revised(Made(Runs(R("Under art. 417"), R("1", Up), R(" the tenant pays."))), new WordEdit.Replace(1, "Under art. 4171 and art. 471¹ the tenant pays.")).Paragraphs[0].Raised);
         Assert.Equal("Fee: 10² EUR. Deposit: 102 EUR.", Revised(Made(Runs(R("Fee: 10"), R("2", Up), R(" EUR. Deposit: 101 EUR."))), new WordEdit.Replace(1, "Fee: 10² EUR. Deposit: 102 EUR.")).Paragraphs[0].Raised);
         // Without one they are those that the file holds, and that is told.
         var two = Made(Runs(R("Buyer: art. 417"), R("1", Up), R("; Seller: art. 4171.")));
@@ -392,7 +392,10 @@ public partial class WordFileTests
         (now, _, notices) = Returned(note, "tax[^1] in 14", "tax in 7");
         Assert.Equal("Net of tax[^1] in 7 days for all rooms[^2]\n[^1]: At 23%.\n[^2]: Two.", now);
         Assert.StartsWith("'[^1]' in paragraph 1 is no text", Assert.Single(notices).Message, StringComparison.Ordinal);
-        // Words that are the same as those of a formula by chance.
+        // Words that are the same as those of a formula or a field by chance.
+        var rent = Made(Runs(R("Rent: "), Field(" MACROBUTTON NoMacro 500"), R(" + 250 EUR net.")));
+        var sum = Assert.IsType<WordReviseResult.Done>(Open(rent).Revise([new WordEdit.Replace(1, "Rent:  + 500 EUR net.")], new() { Author = "Ada" }));
+        Assert.Equal("Rent: 500 + 500 EUR net.", Open(sum.Bytes).ToText());
         var chance = Assert.IsType<WordReviseResult.Done>(Open(Made(Runs(R("Let "), Root, R(" be a number.")))).Revise([new WordEdit.Replace(1, "Let  be a number, and x too.")], new() { Author = "Ada" }));
         Assert.Equal("Let x be a number, and x too.", Open(chance.Bytes).ToText());
     }
@@ -405,6 +408,9 @@ public partial class WordFileTests
     [InlineData("Name\tDate", "Name\tFull Date")]
     [InlineData("Name\tDate", "Name or title\tPlace\tDate")]
     [InlineData("a\nb", "a c\nb")]
+    [InlineData("Demo\tPage 1", "Show\tthe Page 1")]
+    [InlineData("Name\t\tDate", "Name too\t\tlast Date")]
+    [InlineData("First name\tDate\tPlace", "Name\tof birth Date\tPlace or town")]
     public void A_tab_stays_one_when_a_word_comes_before_it(string old, string now)
     {
         string Body(string text) => "<w:p><w:r>" + string.Concat(text.Split('\t').SelectMany((part, i) => (string[])[i > 0 ? "<w:tab/>" : "", $"<w:t xml:space=\"preserve\">{part.Replace("\n", "</w:t><w:br/><w:t>", StringComparison.Ordinal)}</w:t>"])) + "</w:r></w:p>";
@@ -419,13 +425,23 @@ public partial class WordFileTests
         Assert.Equal(WordProblemKind.FoundTwice, twice.Kind);
         // With the space that only one of them has, it is clear.
         Assert.Equal("Buyer: art. 999. Seller: art. 417¹.", Revised(both, new WordEdit.Replace(1, "art.\u00A0999") { Old = "art.\u00A0417¹" }).ToText());
+        // 4171 may be what the file holds of 417¹, or the other article. Nobody knows, so nothing is done.
         var two = Made(Runs(R("Buyer: art.\u00A04171. Seller: art. 417"), R("1", Up), R(".")));
-        Assert.Equal("Buyer: art. 999¹. Seller: art. 417¹.", Revised(two, new WordEdit.Replace(1, "art. 999¹") { Old = "art. 4171" }).ToText());
+        foreach (var now in new[] { "art. 999¹", "art. 999" })
+            Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(two).Revise([new WordEdit.Replace(1, now) { Old = "art. 4171" }], new() { Author = "Ada" })).Problems).Kind);
         Assert.Equal("Buyer: art. 4171. Seller: art. 999.", Revised(two, new WordEdit.Replace(1, "art. 999") { Old = "art. 417¹" }).ToText());
-        Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(two).Revise([new WordEdit.Replace(1, "art. 999") { Old = "art. 4171" }], new() { Author = "Ada" })).Problems).Kind);
-        // What people do not see there is not found, and the answer says what they see.
-        var gone = Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(Made(Runs(R("Under art. 417"), R("1", Up)))).Revise([new WordEdit.Replace(1, "art. 999¹") { Old = "art. 4171" }], new() { Author = "Ada" })).Problems);
-        Assert.Equal((WordProblemKind.NotFound, "Paragraph 1 does not say 'art. 4171'. It says: 'Under art. 417¹'."), (gone.Kind, gone.Message));
+        Assert.Equal("Buyer: art. 999¹. Seller: art. 417¹.", Revised(two, new WordEdit.Replace(1, "art. 999¹") { Old = "art.\u00A04171" }).ToText());
+        // The words that the file holds are found where they stand once, whatever comes.
+        Assert.Equal("Under art. 999¹", Revised(Made(Runs(R("Under art. 417"), R("1", Up))), new WordEdit.Replace(1, "art. 999¹") { Old = "art. 4171" }).ToText());
+        // However often something stands there, two that are the same are two.
+        var lots = Made(P(string.Join(", ", Enumerable.Range(1, 101).Select(lot => $"lot {lot}: 10{(lot is 4 or 101 ? '\u00A0' : ' ')}EUR"))));
+        Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(lots).Revise([new WordEdit.Replace(1, "25\u00A0EUR") { Old = "10\u00A0EUR" }], new() { Author = "Ada" })).Problems).Kind);
+        // A digit that is typed as one above the line says nothing of the others: who works on the text leaves them alone.
+        var rate = Made(Runs(R("Unit price: 20 EUR/m². Rate: 10"), R("\u22122", Up), R("% within 30 days.")));
+        var after = Revised(rate, new WordEdit.Replace(1, Open(rate).Paragraphs[0].Text.Replace("30 days", "60 days", StringComparison.Ordinal)));
+        Assert.Equal("Unit price: 20 EUR/m². Rate: 10⁻²% within 60 days.", after.ToText());
+        Assert.Equal(["Deleted 30", "Inserted 60"], after.Changes.Select(one => $"{one.Kind} {one.Text}"));
+        Assert.Equal(after.ToText(), Revised(rate, new WordEdit.Replace(1, Open(rate).ToText().Replace("30 days", "60 days", StringComparison.Ordinal))).ToText());
         Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(Made(P(new string('a', 5000)))).Revise([new WordEdit.Replace(1, "b") { Old = new string('a', 2000) }], new() { Author = "Ada" })).Problems).Kind);
     }
 
@@ -445,6 +461,18 @@ public partial class WordFileTests
             Assert.Equal(says, after.ToText());
             Assert.DoesNotContain(after.Document.Root.Descendants().Where(one => one.Name.LocalName == "ins").SelectMany(one => one.Descendants()), one => one.Name.LocalName == "vertAlign" && (string?)one.Attributes().First() != "baseline");
         }
+    }
+
+    [Fact]
+    public void Many_fields_in_one_paragraph_cost_no_more_than_once_each()
+    {
+        static string Field(string code) => $"<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+        var file = Open(Made("<w:p>" + string.Concat(Enumerable.Range(1, 20_000).Select(lot => R($"Lot {lot}: ") + Field(" MACROBUTTON NoMacro 500") + R(" EUR. "))) + R("Paid within 30 days.") + "</w:p>"));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var done = Assert.IsType<WordReviseResult.Done>(file.Revise([new WordEdit.Replace(1, file.Paragraphs[0].Text.Replace("30 days", "60 days", StringComparison.Ordinal))], new() { Author = "Ada" }));
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, Printing.Patience(10));
+        Assert.Empty(done.Notices);
+        Assert.EndsWith("Paid within 60 days.", Open(done.Bytes).Paragraphs[0].Text, StringComparison.Ordinal);
     }
 
     [Fact]

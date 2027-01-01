@@ -494,8 +494,8 @@ internal sealed class Comparer
     public List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Texts(string before, string after, bool verbatim = false, bool all = false)
     {
         var (old, now) = (Atoms(before, verbatim, out var olds), Atoms(after, verbatim, out var news));
-        var runs = Runs(old, now);
-        return (all ? runs : Tidy(old, now, runs)).ConvertAll(run => (run.Same, olds[run.Old], olds[run.OldEnd], news[run.New], news[run.NewEnd]));
+        var runs = Runs(old, now, prefersSame: !verbatim);
+        return (all ? runs : Tidy(old, now, runs, prefersSame: !verbatim)).ConvertAll(run => (run.Same, olds[run.Old], olds[run.OldEnd], news[run.New], news[run.NewEnd]));
 
         // Every token, and where it begins; at the end also where the last one ends.
         static List<Atom> Atoms(string text, bool verbatim, out List<int> starts)
@@ -521,12 +521,15 @@ internal sealed class Comparer
     }
 
     /// <summary>What two texts have in common, as long as it can be: words count for more than what stands between them.</summary>
-    private List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Runs(List<Atom> old, List<Atom> now)
+    /// <param name="old">The old one.</param>
+    /// <param name="now">The new one.</param>
+    /// <param name="prefersSame">Whether, of two that mean the same, the one counts for more that is the very same: a tab goes with a tab where there is also a space.</param>
+    private List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Runs(List<Atom> old, List<Atom> now, bool prefersSame = false)
     {
         var runs = new List<(bool, int, int, int, int)>();
         int head = 0, iEnd = old.Count, jEnd = now.Count;
-        while (head < iEnd && head < jEnd && old[head].Key == now[head].Key) head++;
-        while (iEnd > head && jEnd > head && old[iEnd - 1].Key == now[jEnd - 1].Key) (iEnd, jEnd) = (iEnd - 1, jEnd - 1);
+        if (prefersSame) Trim(true);
+        if (!prefersSame || (long)(iEnd - head) * (jEnd - head) > MostPairs) Trim(false);
         if (head > 0) runs.Add((true, 0, head, 0, head));
         var (rows, columns) = (iEnd - head, jEnd - head);
         if (rows > 0 && columns > 0 && (long)rows * columns <= MostPairs && (_left -= (long)rows * columns) > 0)
@@ -535,16 +538,17 @@ internal sealed class Comparer
             var numbers = new Dictionary<string, int>(StringComparer.Ordinal);
             int[] Numbered(List<Atom> atoms, int count) => [.. atoms.GetRange(head, count).Select(atom => numbers.TryGetValue(atom.Key, out var number) ? number : numbers[atom.Key] = numbers.Count)];
             var (mine, its) = (Numbered(old, rows), Numbered(now, columns));
+            var factor = prefersSame ? 2 : 1;
             var ways = new byte[rows * columns];
             // From the end, so that the way back goes forward.
             var (below, here) = (new int[columns + 1], new int[columns + 1]);
             for (var row = rows - 1; row >= 0; row--)
             {
-                var worth = old[head + row] is var atom && atom.IsWord ? 2 + 2 * Math.Min(atom.Key.Length, 12) : 1;
+                var worth = factor * (old[head + row] is var atom && atom.IsWord ? 2 + 2 * Math.Min(atom.Key.Length, 12) : 1);
                 for (var column = columns - 1; column >= 0; column--)
                 {
                     var (best, way) = below[column] >= here[column + 1] ? (below[column], (byte)1) : (here[column + 1], (byte)2);
-                    if (mine[row] == its[column] && below[column + 1] + worth >= best) (best, way) = (below[column + 1] + worth, 3);
+                    if (mine[row] == its[column] && below[column + 1] + (!prefersSame ? worth : atom.Text == now[head + column].Text ? worth + 1 : IsNear(atom, now[head + column]) ? worth : 0) is var all && all >= best) (best, way) = (all, 3);
                     here[column] = best;
                     ways[row * columns + column] = way;
                 }
@@ -566,13 +570,25 @@ internal sealed class Comparer
         else if (rows > 0 || columns > 0) runs.Add((false, head, iEnd, head, jEnd));
         if (iEnd < old.Count) runs.Add((true, iEnd, old.Count, jEnd, now.Count));
         return runs;
+
+        void Trim(bool isSame)
+        {
+            bool Fit(Atom one, Atom other) => one.Key == other.Key && (!isSame || one.Text == other.Text);
+            while (head < iEnd && head < jEnd && Fit(old[head], now[head])) head++;
+            while (iEnd > head && jEnd > head && Fit(old[iEnd - 1], now[jEnd - 1])) (iEnd, jEnd) = (iEnd - 1, jEnd - 1);
+        }
     }
+
+    /// <summary>Whether two that mean the same also look nearly the same. A tab, the end of a line and a row of spaces are not like one space.</summary>
+    private static bool IsNear(Atom one, Atom other) => IsPlain(one.Text) && IsPlain(other.Text);
+
+    private static bool IsPlain(string? text) => text is null or [not ('\t' or '\n')] || !string.IsNullOrWhiteSpace(text);
 
     /// <summary>
     /// Takes away what two texts have in common only by chance. Between two places where something was replaced, a comma or a short word that stayed tells nobody
     /// anything, and with it a reader has to put two sentences together out of scraps.
     /// </summary>
-    private static List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Tidy(List<Atom> old, List<Atom> now, List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> runs)
+    private static List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Tidy(List<Atom> old, List<Atom> now, List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> runs, bool prefersSame = false)
     {
         var tidy = new List<(bool Same, int Old, int OldEnd, int New, int NewEnd)>(runs.Count);
         foreach (var run in runs)
@@ -600,13 +616,16 @@ internal sealed class Comparer
                 continue;
             }
             int head = 0, tail = 0;
-            while (i + head < iEnd && j + head < jEnd && old[i + head].Key == now[j + head].Key) head++;
-            while (iEnd - tail > i + head && jEnd - tail > j + head && old[iEnd - tail - 1].Key == now[jEnd - tail - 1].Key) tail++;
+            while (i + head < iEnd && j + head < jEnd && Fit(old[i + head], now[j + head])) head++;
+            while (iEnd - tail > i + head && jEnd - tail > j + head && Fit(old[iEnd - tail - 1], now[jEnd - tail - 1])) tail++;
             if (head > 0) Keep(i, i + head, j, j + head);
             if (iEnd - tail > i + head || jEnd - tail > j + head) made.Add((false, i + head, iEnd - tail, j + head, jEnd - tail));
             if (tail > 0) Keep(iEnd - tail, iEnd, jEnd - tail, jEnd);
         }
         return made;
+
+        // A space at the end of new words is not the tab before the old ones, which they have as well.
+        bool Fit(Atom one, Atom other) => one.Key == other.Key && (!prefersSame || one.Text == other.Text || IsNear(one, other));
 
         void Keep(int i, int iEnd, int j, int jEnd)
         {
