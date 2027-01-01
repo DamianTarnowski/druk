@@ -132,6 +132,16 @@ public sealed record WordChange(int Paragraph, ChangeKind Kind, string Text)
     public DateTime? Time { get; init; }
 }
 
+/// <summary>A part of a text, for a search by meaning or for a language model that cannot read all of it.</summary>
+/// <param name="Text">What it says, in itself a whole: the rows of a table have the first one over them, and the notes stand with the words that refer to them.</param>
+/// <param name="First">The <see cref="WordParagraph.Number"/> of its first paragraph.</param>
+/// <param name="Last">The number of the last one. Parts of one long paragraph all have the same.</param>
+public sealed record WordPassage(string Text, int First, int Last)
+{
+    /// <summary>The headings and clauses it stands under, the highest first, such as "II. Rent" and "§ 5 Late payment". Put them before the text when you look for its meaning.</summary>
+    public IReadOnlyList<string> Above { get; init; } = [];
+}
+
 /// <summary>A comment in a Word file.</summary>
 /// <param name="Paragraph">The number of the paragraph in which it begins, or 0 when it belongs to nothing.</param>
 /// <param name="Quote">The words it is about, as far as they stand in that paragraph.</param>

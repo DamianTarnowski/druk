@@ -5,7 +5,7 @@ using System.Xml.Linq;
 namespace Druk.Docx;
 
 /// <summary>Writes what a Word file says as one text.</summary>
-internal sealed class WordText
+internal sealed partial class WordText
 {
     private const string Ends = "+-=>~", Closes = "+-=<~";
 
@@ -74,17 +74,21 @@ internal sealed class WordText
     {
         var end = 0;
         while (end < _cells.Length && ReferenceEquals(_file.Spots[end].Part, _file.Document)) end++;
+        (_isBody, _ends) = (_marks is not null, end);
         Blocks(0, end, 0);
+        (_isBody, _bodyEnd) = (false, _to.Length);
         for (var i = 0; i < _notes.Count; i++) // no note refers to another one, but nobody knows what a file holds
         {
             var (name, from, to) = _notes[i];
             _items.Clear();
             Begin(Sort.Text);
+            _noteStarts.Add(_to.Length);
             _to.Append("[^").Append(name).Append("]: ");
             (_isBegun, _margin) = (true, _isMarkdown ? "    " : "");
             Blocks(from, to, 0);
             (_isBegun, _margin) = (false, "");
         }
+        _noteStarts.Add(_to.Length);
         if (_hasComments)
             foreach (var (id, _) in _file.Remarks.OrderBy(one => one.Value.Time).ThenBy(one => one.Key, StringComparer.Ordinal)) // those that are about nothing in the text
                 if (Remark(id) is { } remark)
@@ -106,6 +110,7 @@ internal sealed class WordText
         _isBegun = false;
         if (_to.Length > 0) _to.Append(_isMarkdown && !isClose ? "\n\n" : "\n").Append(_margin);
         _last = sort;
+        if (_isBody) _marks!.Add(_mark with { At = _to.Length });
     }
 
     private void Blocks(int from, int to, int level)
@@ -146,6 +151,7 @@ internal sealed class WordText
         var (own, boxes, next) = Together(at, to);
         var one = _file.Paragraphs[own[^1]]; // what remains of them is the end of the last one
         var label = Clean(one.Label ?? "").Trim();
+        if (_isBody) Meet(own, label);
         if (!_isMarkdown)
         {
             var words = Said(own, Start.Nothing, "\n", false);
@@ -240,7 +246,7 @@ internal sealed class WordText
             return;
         }
         _items.Clear();
-        var (width, isFirst) = (0, true);
+        var (width, isFirst, table) = (0, true, _heads.Count);
         if (_isMarkdown)
         {
             foreach (var one in rows) width = Math.Max(width, one.Count);
@@ -250,8 +256,10 @@ internal sealed class WordText
         foreach (var cells in rows)
         {
             _ct.ThrowIfCancellationRequested();
-            var (before, last, last2, column, isEmpty) = (_to.Length, _last, _isBegun, 0, true);
+            var (before, last, last2, column, isEmpty, marks) = (_to.Length, _last, _isBegun, 0, true, _marks?.Count ?? 0);
+            if (_isBody) _mark = new(0, cells[0], isFirst ? PlainRank : RowRank, _notes.Count, table);
             Begin(Sort.Row, !isFirst);
+            var begun = _to.Length;
             if (_isMarkdown) _to.Append("| ");
             foreach (var start in cells)
             {
@@ -268,12 +276,19 @@ internal sealed class WordText
             {
                 _to.Length = before;
                 (_last, _isBegun) = (last, last2);
+                if (_isBody) _marks!.RemoveRange(marks, _marks.Count - marks);
                 continue;
             }
-            if (!_isMarkdown) continue;
+            if (!_isMarkdown)
+            {
+                if (isFirst && _isBody) _heads.Add(_to.ToString(begun, _to.Length - begun));
+                isFirst = false;
+                continue;
+            }
             if (isFirst) for (; column < width; column++) _to.Append("| ");
             _to.Length--;
             if (isFirst) _to.Append('\n').Append(_margin).Append('|').Insert(_to.Length, "---|", width);
+            if (isFirst && _isBody) _heads.Add(_to.ToString(begun, _to.Length - begun));
             isFirst = false;
         }
 
