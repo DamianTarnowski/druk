@@ -1186,6 +1186,7 @@ sealed class Druk.WordFile
   IReadOnlyList<WordChange> Changes { get; }
   IReadOnlyList<WordComment> Comments { get; }
   IReadOnlyList<WordParagraph> Paragraphs { get; }
+  IReadOnlyList<WordPassage> ToPassages(int most = 4000, WordTextOptions? options = default, CancellationToken ct = default)
   IReadOnlyList<WordProblem> Check(IReadOnlyList<WordEdit> edits, CancellationToken ct = default)
   WordComparison ChangesTo(WordFile newer, CancellationToken ct = default)
   WordReviseResult Revise(IReadOnlyList<WordEdit> edits, WordReviseOptions options, CancellationToken ct = default)
@@ -1223,6 +1224,14 @@ sealed record Druk.WordParagraph
   string? Raised { get; init; }
   string? RaisedBefore { get; init; }
   void Deconstruct(out int Number, out string Text)
+
+sealed record Druk.WordPassage
+  IReadOnlyList<string> Above { get; init; }
+  int First { get; init; }
+  int Last { get; init; }
+  new(string Text, int First, int Last)
+  string Text { get; init; }
+  void Deconstruct(out string Text, out int First, out int Last)
 
 enum Druk.WordPlace
   Body = 0

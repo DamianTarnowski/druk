@@ -18,7 +18,11 @@ internal sealed partial class WordText
     /// <param name="Notes">How many notes had been referred to before it.</param>
     /// <param name="Table">Which table it is a row of, or -1.</param>
     /// <param name="Heading">What it says, if it stands over others.</param>
-    private readonly record struct Mark(int At, int Paragraph, int Rank, int Notes, int Table, string? Heading = null);
+    private readonly record struct Mark(int At, int Paragraph, int Rank, int Notes, int Table, string? Heading = null)
+    {
+        /// <summary>Whether it stands over others: a heading, a clause, or the name of one in a line of its own.</summary>
+        public bool IsOver => Rank < NumberRank || Rank == RowRank && Table < 0;
+    }
 
     private readonly List<int> _noteStarts = []; // and where the last one ends
     private readonly List<string> _heads = []; // the first row of every table
@@ -50,11 +54,18 @@ internal sealed partial class WordText
             for (next = first + 1; next < marks.Count && !_cuts!.Contains(marks[next].Paragraph);) next++;
             var (begun, end) = (marks[first], next < marks.Count ? marks[next].At : _bodyEnd);
             if (begun.Rank < NumberRank) Leave(begun.Rank); // what its first block ends stands over it no longer
-            var over = above.ConvertAll(one => one.Heading!).AsReadOnly();
+            var over = Fixed<string>.Of(above.ConvertAll(one => one.Heading!));
             var (from, note, notes) = (begun.At, begun.Notes, next < marks.Count ? marks[next].Notes : _notes.Count);
             var last = Math.Max(begun.Paragraph, (next < marks.Count ? marks[next].Paragraph : _ends) - 1);
             var text = new StringBuilder(begun.Rank == RowRank ? Head(_heads[begun.Table], most) : "");
             var isNext = false;
+            // What its own headings say stands over the second part as well.
+            for (var i = first; i < next; i++)
+                if (marks[i].Rank < NumberRank)
+                {
+                    Leave(marks[i].Rank);
+                    if (marks[i].Heading is not null) above.Add(marks[i]);
+                }
             foreach (var part in Pieces(all.AsMemory(from, end - from).TrimEnd(" \n"), most, text.Length))
             {
                 if (isNext) Add();
@@ -69,16 +80,11 @@ internal sealed partial class WordText
                     text.Append(text.Length > 0 ? line : "").Append(part);
                 }
             Add();
-            for (var i = first; i < next; i++)
-                if (marks[i].Rank < NumberRank)
-                {
-                    Leave(marks[i].Rank);
-                    if (marks[i].Heading is not null) above.Add(marks[i]);
-                }
 
             void Add()
             {
                 if (text.ToString() is var its && !string.IsNullOrWhiteSpace(its)) made.Add(new(its, begun.Paragraph + 1, last + 1) { Above = over });
+                if (text.Length > 0) over = Fixed<string>.Of(above.ConvertAll(one => one.Heading!));
                 text.Clear();
             }
         }
@@ -102,7 +108,11 @@ internal sealed partial class WordText
         var best = next;
         for (var at = next - 1; at > first && (Length(at) >= most / 2 || marks[at].Rank < NumberRank && Length(at) >= most / 4); at--)
             if (marks[at].Rank < marks[best].Rank) best = at;
-        while (best - 1 > first && marks[best - 1].Rank < NumberRank) best--; // no heading stands at the end
+        // No heading stands at the end. One with nothing but a long text under it takes that along, which is cut in the middle then.
+        var text = first;
+        while (text < marks.Count && marks[text].IsOver) text++;
+        if (text >= best) return Math.Min(text + 1, marks.Count);
+        while (marks[best - 1].IsOver) best--;
         return best;
 
         // Of all from the first one until this one, with their notes.
@@ -133,6 +143,7 @@ internal sealed partial class WordText
         var (one, wasTitle) = (_file.Paragraphs[own[^1]], _isTitle);
         var says = Clean(string.Join("", own.Select(its => _file.Paragraphs[its]).Select(its => its.Hidden is null ? its.Raised ?? its.Text : ""))).Replace('\n', ' ').Trim();
         _isTitle = false;
+        _mark = new(0, own[0], PlainRank, _notes.Count, -1); // as of one in which all has been struck out
         if (says.Length + label.Length == 0) return;
         var whole = label.Length > 0 && says.Length > 0 ? $"{label} {says}" : label + says;
         var isShort = whole.Length <= MostOfHeading;

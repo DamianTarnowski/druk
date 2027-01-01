@@ -45,6 +45,15 @@ public sealed partial class WordFileTests
         var its = Open(Made(P(sentences))).ToPassages(200);
         Assert.All(its, one => Assert.True(one.Text.Length <= 200 && one.Text.StartsWith("Sentence", StringComparison.Ordinal) && one.Text.EndsWith("thing.", StringComparison.Ordinal)));
         Assert.Equal(sentences, string.Join(' ', its.Select(one => one.Text)));
+        // A heading is never alone when there is a text under it.
+        var under = Open(Made(P("§ 7") + P("Payment") + P(sentences) + P("§ 8") + P("Law") + P("English law."))).ToPassages(200);
+        Assert.StartsWith("§ 7\nPayment\nSentence number 1 says", under[0].Text, StringComparison.Ordinal);
+        Assert.Equal(("§ 8\nLaw\nEnglish law.", 4, 6), (under[^1].Text, under[^1].First, under[^1].Last));
+        Assert.Equal(("Sentence", "§ 7 Payment"), (under[1].Text[..8], Assert.Single(under[1].Above)));
+        Assert.All(under, one => Assert.InRange(one.Text.Length, 20, 200));
+        // A paragraph that is struck out counts for itself, so it does not tear the heading from the one before it.
+        var gone = Open(Made(P("§ 7") + P(Long("rent", 90)) + $"<w:p><w:pPr><w:rPr><w:del w:id=\"8\" w:author=\"Ada\"/></w:rPr></w:pPr><w:del w:id=\"9\" w:author=\"Ada\"><w:r><w:delText>{Long("late", 90)}</w:delText></w:r></w:del></w:p>" + P(Long("fee", 90)))).ToPassages(200, new() { Changes = true });
+        Assert.Equal([(1, 2), (3, 4)], gone.Select(one => (one.First, one.Last)));
         // New words that go on in the next part are marked as new there too.
         var made = Open(Made(Runs(R("Old words. "), $"<w:ins w:id=\"5\" w:author=\"Ada\">{R(sentences)}</w:ins>"))).ToPassages(200, new() { Changes = true });
         Assert.StartsWith("Old words. {++Sentence", made[0].Text, StringComparison.Ordinal);

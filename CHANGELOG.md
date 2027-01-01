@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (2027-01-02)
+
+- **A long Word file in passages** (`Druk.Docx`), for a search by meaning (RAG) or a model that cannot read all of it. `WordFile.ToPassages()` cuts the text of `ToText` at headings and clauses, says under which of them each passage stands and which paragraphs it has, repeats the first row of a table that goes on, and keeps notes with the words that refer to them.
+- Content controls that show data of the file say what Word shows. Word writes their text anew when it opens the file, from its properties or from what a server has put into it, so the one that is saved in the text may be an old one. Dates still say what was saved.
+
 ## 1.1.0 (2027-01-01)
 
 - **A Word file as one text** (`Druk.Docx`). `WordFile.ToText()` gives what a Word file of others says, plain or as Markdown: with the numbers of clauses that Word writes by itself, tables with their columns, notes, boxes to tick, symbols and formulas. With `Changes` and `Comments` it says who has struck out and added what, and who remarked what on which words. Signs in the text that would mean something in Markdown, or look like somebody's change, get a backslash. Words that Word hides are left out.

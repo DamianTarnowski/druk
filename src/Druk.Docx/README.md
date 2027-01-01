@@ -98,6 +98,18 @@ What is between the lines of a Word file is often what matters: `§ 3`, `2)` and
 - **Lists** keep the numbers of Word. Where Markdown would count otherwise, the number is written as text.
 - **Changes** count as accepted, unless `Changes` is set: then old and new words stand there with the name of whoever changed them, in the signs of [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit). Nobody can forge them by typing such signs, nor a heading, a link or a table: those get a backslash.
 - **Notes** stand at the end, boxes to tick are ☒ and ☐, pictures give their description, formulas stand in one line, such as `I = (K×r×d)/365`, and symbols of Wingdings are signs that everybody can read.
+- **Controls** that show data of the file, such as its title or the number that a server has given a contract, say what Word shows, also where the text saved beside them is an old one.
+
+### In passages
+
+A search by meaning (RAG) finds passages and not files, and a model with a small memory reads only some of them:
+
+```csharp
+foreach (var one in file.ToPassages(3000, new() { Markdown = true }))
+    Add(string.Join(" > ", one.Above) + "\n" + one.Text, paragraph: one.First);
+```
+
+Each has at most as many characters as you say. It begins at a heading or a clause where one is near, a table that goes on has its first row again, and a note stands with the words that refer to it. `Above` names the headings it stands under, such as `§ 4 Payment`, and `First` and `Last` are numbers of paragraphs, so that an answer can lead back to the place, or `Revise` change it.
 - **Words that Word hides** are left out, so that nobody can say something to a machine that no person sees. They are in `Hidden` of each paragraph, and headers and footers in `Paragraphs`.
 
 ### Changes and comments
