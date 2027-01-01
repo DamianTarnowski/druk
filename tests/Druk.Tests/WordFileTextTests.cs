@@ -200,6 +200,36 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void Thousands_of_boxes_on_one_paragraph_are_read_one_after_another()
+    {
+        static string Box(int i) => $"<w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\"><v:textbox><w:txbxContent>{P($"Box {i}.")}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>";
+        var file = Open(Made($"<w:p>{R("Boxes")}{string.Concat(Enumerable.Range(1, 8000).Select(Box))}</w:p>{P("End.")}"));
+        var text = file.ToText();
+        Assert.StartsWith("Boxes\nBox 1.\nBox 2.\n", text, StringComparison.Ordinal);
+        Assert.EndsWith("\nBox 8000.\nEnd.", text, StringComparison.Ordinal);
+        Assert.Equal(8000, file.ToPassages(400).Sum(one => System.Text.RegularExpressions.Regex.Count(one.Text, @"Box \d+\.")));
+    }
+
+    [Fact]
+    public void Words_that_only_the_code_of_a_field_has_keep_the_end_of_their_paragraph()
+    {
+        const string Price = "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> MACROBUTTON NoMacro EUR 700 </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+        var file = Open(Made($"{P("Rent")}<w:p><w:pPr><w:rPr><w:del w:id=\"7\" w:author=\"Ada\"/></w:rPr></w:pPr>{Price}</w:p>{P(" per month.")}{P("10 days are allowed.")}"));
+        Assert.True(file.Paragraphs[1].HasMore);
+        var made = Assert.IsType<WordReviseResult.Done>(file.Revise([new WordEdit.Delete(3)], new WordReviseOptions { Author = "Ada", Time = new DateTimeOffset(2027, 1, 2, 9, 0, 0, TimeSpan.Zero) }));
+        Assert.Contains(made.Notices, one => one.Kind == WordProblemKind.Joined);
+        Assert.Equal("Rent\nEUR 700\n10 days are allowed.", Open(made.Bytes).ToText());
+    }
+
+    [Fact]
+    public void Who_struck_a_price_is_known_when_the_rest_of_the_row_goes_too()
+    {
+        var row = $"<w:tr><w:trPr><w:del w:id=\"8\" w:author=\"Bob\"/></w:trPr><w:tc><w:p>{R("EUR ")}<w:del w:id=\"9\" w:author=\"Alice\"><w:r><w:delText>700</w:delText></w:r></w:del></w:p></w:tc></w:tr>";
+        var file = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid>{row}</w:tbl>{P("End.")}"));
+        Assert.Equal([("EUR ", null), ("700", "Alice")], file.Changes.Select(one => (one.Text, one.Author)));
+    }
+
+    [Fact]
     public void A_backslash_before_a_note_comes_back_as_one()
     {
         var file = Open(Made($"<w:p>{R("Send it on Friday to C:\\old\\")}<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>", footnotes: $"<w:footnote w:id=\"1\">{P("Or by post.")}</w:footnote>"));

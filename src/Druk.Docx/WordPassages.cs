@@ -309,7 +309,9 @@ internal sealed partial class WordText
         if (says.Length + label.Length == 0) return;
         var whole = label.Length > 0 && says.Length > 0 ? $"{label} {says}" : label + says;
         var isShort = whole.Length <= MostOfHeading;
-        var rank = one.Heading > 0 ? one.Heading : label.Length == 0 && one.Cell is null && isShort && Alone().IsMatch(whole) || whole[0] == '§' ? ClauseRank
+        var rank = one.Heading > 0 ? one.Heading : label.Length == 0 && one.Cell is null && isShort && Alone().IsMatch(whole) || whole[0] == '§' && isShort && whole[^1] is not ('.' or ';' or ':' or ',') ? ClauseRank
+            // A whole sentence begins something, but it is no name of it: § 2 of this agreement applies.
+            : whole[0] == '§' ? NumberRank
             : label.Length > 0 ? NumberRank + Math.Min(_file.Counting.KindOf(_file.Spots[own[^1]].Element).Level, 8) : Counted(says) > 0 ? NumberRank : PlainRank;
         // A clause often has its name in the next line: § 3, and under it Payment.
         if (wasTitle && rank == PlainRank && isShort && whole[^1] is not ('.' or ';' or ':' or ',') && _marks is [.., { Heading: { } heading } title])

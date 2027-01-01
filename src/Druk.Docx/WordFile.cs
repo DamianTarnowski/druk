@@ -24,7 +24,8 @@ public sealed class WordFile
     /// <param name="HasLink">Whether words in it lead out of the file.</param>
     /// <param name="Seat">Where its cell stands in the table.</param>
     /// <param name="IsCovered">Whether it stands in a cell that a merged one covers, so that Word never shows it.</param>
-    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone, bool HasLink, Seat? Seat, bool IsCovered);
+    /// <param name="Depth">In how many boxes it stands, one in the other.</param>
+    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, int Depth, bool IsGone, bool HasLink, Seat? Seat, bool IsCovered);
 
     /// <summary>Where a link leads: out of the file, to a place that somebody has named, or to one that has its name from Word, which gives it another whenever it likes.</summary>
     internal enum Goal
@@ -453,7 +454,7 @@ public sealed class WordFile
     private void Read(OpenPart part, XElement parent, WordPlace place, List<WordParagraph> made)
     {
         var open = Phrase.IsEven(parent) ? [] : Phrase.Loose;
-        var (story, w) = (parent, parent.Name.Namespace);
+        var (story, depth, w) = (parent, 0, parent.Name.Namespace);
         Seat? seat = null;
         Walk(parent, null, null, false, false, place);
 
@@ -529,34 +530,37 @@ public sealed class WordFile
             // Neither the end of a section with nothing before it nor a paragraph that is gone has a number.
             var says = element.Element(w + "pPr");
             var ends = (says?.Element(w + "rPr") is { } its ? its.Element(w + "del") ?? its.Element(w + "moveFrom") : null) is not null;
-            var isEmpty = line.Text.Length == 0 && !line.HasBox && !line.Pieces.Exists(piece => piece.Kind == Bit.Thing);
+            var hasMore = line.HasMore;
+            var isEmpty = line.Text.Length == 0 && !hasMore;
             var joins = ends && !gone && Follows(element) is not null;
             var (heading, label) = _counting.Next(element, !gone && !covered && !(isEmpty && (ends || says?.Element(w + "sectPr") is not null)), joins);
-            Spots.Add(new(part, element, open, story, gone || isEmpty && joins, !gone && line.HasLink, cell is null ? null : seat, covered));
+            Spots.Add(new(part, element, open, story, depth, gone || isEmpty && joins, !gone && line.HasLink, cell is null ? null : seat, covered));
             open = line.Open;
             var end = says?.Element(w + "rPr");
             var marks = new[] { ("ins", ChangeKind.Inserted), ("moveTo", ChangeKind.Inserted), ("del", ChangeKind.Deleted), ("moveFrom", ChangeKind.Deleted) }.Where(one => end?.Element(w + one.Item1) is not null).ToArray();
             var isChanged = gone || line.Changes.Count > 0 || marks.Length > 0;
             made.Add(new(number, gone ? "" : line.Text)
             {
-                Raised = gone ? null : _counting.Raise(line, says), Label = label, Heading = heading, HasMore = line.HasBox || line.Pieces.Exists(piece => piece.Kind == Bit.Thing), JoinsNext = joins,
+                Raised = gone ? null : _counting.Raise(line, says), Label = label, Heading = heading, HasMore = hasMore, JoinsNext = joins,
                 Hidden = covered ? (gone || line.Text.Length == 0 ? null : line.Text) : string.Concat(line.Pieces.Where(piece => piece.From < piece.To && _counting.IsHidden(piece.Run, says)).Select(piece => line.Text[piece.From..piece.To])) is { Length: > 0 } hidden ? hidden : null,
                 Place = place, Cell = cell, Before = isChanged ? line.Before : null, RaisedBefore = isChanged ? _counting.RaiseBefore(line, says) : null,
                 Lock = place == WordPlace.TextBox ? "It stands in a text box." : gone ? "It is marked as deleted with all that stands around it."
                     : line.IsInField ? "It belongs to a field that goes over several paragraphs, such as a table of contents, and Word would write it anew." : locked ?? (covered ? Covered : null),
             });
-            if (gone && line.Text.Length > 0) _changes.Add(new(number, ChangeKind.Deleted, line.Text));
-            else foreach (var (kind, text, author, time) in line.Changes) _changes.Add(new(number, kind, text.ToString()) { Author = author, Time = time });
+            var isAllGone = gone && line.Text.Length > 0;
+            if (isAllGone) _changes.Add(new(number, ChangeKind.Deleted, line.Text));
+            // What somebody had struck out before all around it went is still theirs.
+            foreach (var (kind, text, author, time) in line.Changes) if (!isAllGone || kind == ChangeKind.Deleted) _changes.Add(new(number, kind, text.ToString()) { Author = author, Time = time });
             foreach (var (name, kind) in marks)
                 if (end!.Element(w + name) is { } mark && line.Changes.Count == 0) _changes.Add(new(number, kind, "") { Author = (string?)mark.Attribute(w + "author"), Time = Time((string?)mark.Attribute(w + "date")) });
             foreach (var (id, at, begins) in line.Comments) if (begins) _starts.TryAdd(id, (number, at, line.Text.Length)); else if (_starts.TryGetValue(id, out var start) && start.Paragraph == number) _starts[id] = (number, start.From, at);
             // Boxes stand twice in the file, once for older programs.
             foreach (var box in element.Descendants(w + "txbxContent").Where(box => !box.Ancestors().TakeWhile(one => one != element).Any(one => one.Name.LocalName is "Fallback" or "txbxContent")))
             {
-                var before = (open, story);
-                (open, story) = (Phrase.IsEven(box) ? [] : Phrase.Loose, box);
+                var before = (open, story, depth);
+                (open, story, depth) = (Phrase.IsEven(box) ? [] : Phrase.Loose, box, depth + 1);
                 Walk(box, null, null, gone || box.Ancestors().TakeWhile(one => one != element).Any(one => one.Name == w + "del" || one.Name == w + "moveFrom"), covered, WordPlace.TextBox);
-                (open, story) = before;
+                (open, story, depth) = before;
             }
         }
     }

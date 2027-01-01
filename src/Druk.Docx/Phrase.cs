@@ -145,6 +145,10 @@ internal sealed class Phrase
     /// <summary>Whether it has a box to tick of the old kind, which is no text either.</summary>
     public bool HasBox { get; private set; }
 
+    /// <summary>Whether something stands in it that people see and that is not in its text: a picture, a box to tick, or a field that says something only by its code.</summary>
+    public bool HasMore => HasBox || Pieces.Exists(piece => piece.Kind == Bit.Thing)
+        || Sights.Exists(its => its is { Field: { } made, Kind: not ChangeKind.Deleted } && made.To <= made.From && Formulas.Of(made.Code.ToString()) is { Length: > 0 });
+
     private static UnreadableException TooDeep() => new(WordRejection.Damaged, $"In the text over {MostOpen} fields stand in one another.");
 
     private bool IsSeen => _open.TrueForAll(one => one.Result) && (_went is null || _gone.TrueForAll(one => one.Result));

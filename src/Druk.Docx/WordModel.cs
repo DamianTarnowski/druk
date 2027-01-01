@@ -79,7 +79,7 @@ public sealed record WordParagraph(int Number, string Text)
     /// <summary>The same as <see cref="Raised"/> for <see cref="Before"/>.</summary>
     public string? RaisedBefore { get; init; }
 
-    /// <summary>Whether something stands in it that is not in the text: a picture, a formula, a box to tick or the mark of a note.</summary>
+    /// <summary>Whether something stands in it that is not in the text: a picture, a formula, a box to tick, the mark of a note, or a field that says something only by its code.</summary>
     public bool HasMore { get; init; }
 
     /// <summary>

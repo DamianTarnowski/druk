@@ -60,6 +60,14 @@ public sealed partial class WordFileTests
     }
 
     [Fact]
+    public void A_sentence_that_begins_with_a_reference_is_no_heading()
+    {
+        var its = Open(Made(P("§ 5") + P("Charges") + P("§ 2 of this agreement applies to any outstanding charges.") + P(Long("rent", 900)))).ToPassages(400);
+        Assert.True(its.Count > 2);
+        Assert.All(its.Skip(1), one => Assert.Equal(["§ 5 Charges"], one.Above));
+    }
+
+    [Fact]
     public void The_note_of_a_first_row_is_said_with_it_every_time()
     {
         var rows = string.Concat(Enumerable.Range(1, 30).Select(i => $"<w:tr><w:tc>{P($"Service {i}")}</w:tc><w:tc>{P($"{i * 10}")}</w:tc></w:tr>"));

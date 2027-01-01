@@ -134,12 +134,16 @@ internal sealed partial class WordText
     /// <returns>The last one of them, and where the text goes on.</returns>
     private (List<int> Own, List<(int From, int To)> Boxes, int Next) Together(int at, int to)
     {
-        var (own, boxes, next, story) = (new List<int> { at }, new List<(int, int)>(), at + 1, _file.Spots[at].Story);
+        var (own, boxes, next, story, depth) = (new List<int> { at }, new List<(int, int)>(), at + 1, _file.Spots[at].Story, _file.Spots[at].Depth);
         while (true)
         {
-            var from = next;
-            while (next < to && _file.Paragraphs[next].Place == WordPlace.TextBox && _file.Spots[next].Story != story) next++;
-            if (next > from) boxes.Add((from, next));
+            // One after another, each with those that stand in it.
+            while (next < to && _file.Spots[next].Depth > depth)
+            {
+                var (from, box) = (next, _file.Spots[next].Story);
+                while (next < to && (_file.Spots[next].Depth > depth + 1 || _file.Spots[next].Story == box)) next++;
+                boxes.Add((from, next));
+            }
             if (_hasChanges || next >= to || !_file.Paragraphs[own[^1]].JoinsNext || _file.Spots[next].Story != story) return (own, boxes, next);
             own.Add(next++);
         }
