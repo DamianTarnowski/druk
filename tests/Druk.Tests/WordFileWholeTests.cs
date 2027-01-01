@@ -97,6 +97,17 @@ public partial class WordFileTests
         var gone = Compared(Gone(true), Gone(false));
         Assert.DoesNotContain(gone.Edits, edit => edit is WordEdit.Replace or WordEdit.Insert);
         Assert.Contains(Other, Assert.Single(gone.Notices), StringComparison.Ordinal);
+        // The headers of two sections have changed places. They begin with the same line, and the last section shares one of them, so it cannot be put in.
+        static byte[] Towns(string town, string order) => Whole(EndsPage("One.", Head(order[..1])) + EndsPage("Two.", Head(order[1..2])) + P("Three.") + Last(Head(order[2..])), null, [.. new[] { ("a", "header", P("Lease") + town), ("b", "header", P("Lease")), ("c", "header", P("Lease")) }.Where(head => order.Contains(head.Item1, StringComparison.Ordinal))]);
+        foreach (var town in new[] { P("Paris"), P("") + P("Paris") })
+        {
+            foreach (var (first, second) in new[] { (Towns(town, "abb"), Towns(town, "bab")), (Towns(town, "bab"), Towns(town, "abb")) })
+                Assert.Contains(Other, Assert.Single(Compared(first, second).Notices), StringComparison.Ordinal);
+            // Where each section has its own, it can.
+            var apart = Compared(Towns(town, "abc"), Towns(town, "bac"));
+            Assert.NotEmpty(apart.Edits);
+            Assert.Empty(apart.Notices);
+        }
         // Two headers with the same letters, and in one of them Word hides a word. Where that section goes, its page says something else.
         static byte[] Veil(bool isApart) => Whole(EndsPage("One.", Head("a")) + P("Two.") + (isApart ? Last(Head("b")) : Last("")), null, ("a", "header", P("Payment not approved")), ("b", "header", $"<w:p>{R("Payment ")}{R("not ", "<w:vanish/>")}{R("approved")}</w:p>"));
         foreach (var isApart in new[] { true, false }) Assert.Contains(Other, Assert.Single(Compared(Veil(isApart), Veil(!isApart)).Notices), StringComparison.Ordinal);
@@ -232,6 +243,10 @@ public partial class WordFileTests
                 else Assert.Contains("such as the one that says '200'", Assert.Single(joined.Notices), StringComparison.Ordinal);
             }
         }
+        // The same in a table whose first column has become wider as well.
+        static byte[] Wider(int first, int span) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, 2000, 2000 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"))}{Cell(P("200", "<w:jc w:val=\"right\"/>"), span)}{(span == 1 ? Cell(P("")) : "")}</w:tr></w:tbl>" + P("End."));
+        Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Wider(2000, 1), Wider(2600, 2)).Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(Wider(2000, 1), Wider(2600, 1)).Notices);
         // An amount at the right side comes into a cell that was empty and has its words at the left, over two columns.
         static byte[] Filled(string side, string amount) => Grid($"<w:tr>{Cell(P("Item"), 2)}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"), 2)}{Cell(P(amount, side), 2)}</w:tr>");
         Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Filled("", ""), Filled("<w:jc w:val=\"right\"/>", "200")).Notices), StringComparison.Ordinal);
