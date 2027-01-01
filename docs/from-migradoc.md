@@ -107,7 +107,7 @@ var table = new Table(Width.Share(), new(Width.Auto, Align.Right), new(Width.Aut
     HeaderLine = new(1, Colour.Black),
     RowLine = new(0.5, Colour.Grey(200)),
     Rows = [.. items.Select(item => new TableRow(item.Name, $"{item.Quantity}", Money(item.Price)))],
-    Footer = part => [new(part.IsLast ? "Total" : "Carried forward", "", Money(items[part.SoFar].Sum(item => item.Price)))],
+    Footer = part => [new(part.IsLast ? "Total" : "Carried forward", "", Money(items.Take(part.SoFar).Sum(item => item.Price)))],
 };
 ```
 
@@ -355,9 +355,9 @@ var draft = document with
 
 ## What you have there and not here
 
-- **RTF**, and drawing with the same code on the screen or a printer. Druk writes PDF, Word files with `Druk.Docx` SVG with `Druk.Preview` and PNG with `Druk.Images`.
+- **RTF**, and drawing with the same code on the screen or a printer. Druk writes PDF, Word files with `Druk.Docx`, SVG with `Druk.Preview` and PNG with `Druk.Images`.
 - **Drawing on the pages of an existing file** at any place. The nearest thing is to make a page with Druk and lay it over the other.
-- **A chapter that starts on an odd page**, and the number of pages of a section.
+- **The number of pages of a section.** There is one for a part that is a document of its own, such as one of many letters: `new PageBreak { StartsAnew = true }`. A chapter begins on the right with `new PageBreak { Side = PageSide.Right }`.
 - **Text frames at a fixed place among the text**, and whole paragraphs or tables turned by 90 degrees. What stands at a fixed place of every page goes into its `Background`. Single lines can be turned in a `Drawing`.
 - **Fields with today's date.** Druk never looks at the clock; put the date in as text.
 - **Pictures in BMP, and in GIF and TIFF on Windows.** Druk reads JPEG and PNG, and takes pixels from other decoders through `Picture.FromPixels`.
@@ -365,4 +365,4 @@ var draft = document with
 - **.NET Framework and .NET Standard.** Druk needs .NET 10 or 11.
 - **A name of a font is not enough.** Druk does not look for fonts in the system; you load the file.
 
-And what Druk does not do at all: turn HTML into PDF, make forms to fill in, draw a page as PNG or JPEG, or set scripts that run from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari. Such text is refused (`UnknownScript`) rather than printed wrong.
+And what Druk does not do at all: turn HTML into PDF, make forms to fill in, or set scripts that run from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari. Such text is refused (`UnknownScript`) rather than printed wrong.

@@ -22,7 +22,7 @@ It draws the documents that Druk makes, not PDF files of others.
 
 ## What you get
 
-The pages look as the PDF does: text, tables, charts, drawings, gradients, photos, emoji, watermarks. What `ToPdf` would refuse is refused with the same reason, in `ImageResult.Rejected`.
+The pages look as the PDF does: text, tables, charts, drawings, gradients, photos, emoji, watermarks. What cannot be laid out is refused with the same reason as by `ToPdf`, in `ImageResult.Rejected`. What concerns only a PDF file, such as its attachments and the rules of PDF/A, is checked by `ToPdf` alone.
 
 - `Width` in pixels, or `Dpi`. Small print on an A4 page can be read from about 1000 pixels.
 - `Pages`, such as `..3` or `^1..`.

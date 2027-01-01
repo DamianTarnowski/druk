@@ -114,7 +114,10 @@ public sealed record Document
     /// <summary>The document without what is marked as new, and with what is marked as gone as if nothing had happened.</summary>
     public Document RejectChanges() => new Versions.Settler(ChangeKind.Inserted).Write(this);
 
-    /// <summary>The names of all <see cref="Blank"/> places that are still to be filled in, in the order of the document and each once.</summary>
+    /// <summary>
+    /// The names of all <see cref="Blank"/> places that are still to be filled in, in the order of the document and each once. Those in the footer of a table are among them also
+    /// when they stand only where the table goes on on another page.
+    /// </summary>
     public IReadOnlyList<string> Blanks()
     {
         var finder = new Versions.Finder();
@@ -126,7 +129,7 @@ public sealed record Document
     /// Fills in the <see cref="Blank"/> places of the document. So a template, or a letter that an AI wrote, never needs to see a name or an amount: it says where they
     /// belong, and they are put there at the end.
     /// </summary>
-    /// <param name="values">What to put into the blanks of each name. Those it does not have are left.</param>
+    /// <param name="values">What to put into the blanks of each name. Those it does not have are left. An empty text counts as filled in, also for <see cref="PdfOptions.Final"/>.</param>
     public Document Fill(IReadOnlyDictionary<string, string> values)
     {
         ArgumentNullException.ThrowIfNull(values);

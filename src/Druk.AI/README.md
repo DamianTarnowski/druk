@@ -59,12 +59,15 @@ string answer = await Ask($"Change this document as asked, and answer with the c
 if (DocumentJson.Read(json, look) is DocumentJsonResult.Done before && DocumentJson.Edit(json, answer, look) is DocumentJsonResult.Done after)
 {
     var compared = after.Document.ChangesSince(before.Document, author: "AI"); // made by Druk from the two documents, not told by the model
-    byte[] pdf = ((PdfResult.Done)compared.Document.ToPdf()).Bytes;             // what is new and what is gone, for somebody to agree to
-    json = after.Json;                                                          // for the next change
+    if (compared.Document.ToPdf() is PdfResult.Done pdf)                        // what is new and what is gone, for somebody to agree to
+    {
+        File.WriteAllBytes("changes.pdf", pdf.Bytes);
+        json = after.Json;                                                      // for the next change
+    }
 }
 ```
 
-Words in one place, rows of a table, whole blocks, the title or a note can be changed. Words that stand in the block twice, rows that are not there or two changes of one thing are problems, as everywhere else: then none of the changes is made, and `Message` tells the model why.
+`ToPdf` can still refuse what the schema cannot know, such as a sign that your font does not have: `after.Explain(rejected).Message` is that for the model, with the place in its answer. Words in one place, rows of a table, whole blocks, the title or a note can be changed. Words that stand in the block twice, rows that are not there or two changes of one thing are problems, as everywhere else: then none of the changes is made, and `Message` tells the model why.
 
 ## Contracts
 
@@ -94,7 +97,7 @@ Words, whole paragraphs and rows of tables can be changed, put in and taken out,
 
 ## Only the sources you gave
 
-Set `DocumentLook.Sources`, and the model can refer to those and to no others. The list in the document has your titles and addresses, not what the model remembers of them:
+Set `DocumentLook.Sources`, and the model can cite those and no others; without it the model names its own, and an empty list allows none. Links in the text are another matter: they may lead anywhere. The list in the document has your titles and addresses, not what the model remembers of them:
 
 ```csharp
 var look = new DocumentLook
@@ -110,13 +113,13 @@ string task = "Write the claim.\n" + DocumentJson.Instructions(look) + files; //
 
 ## What the model need not know
 
-A model writes `{{date of signing}}` where something is missing, and it becomes a `Blank` of Druk. So names, numbers of identity cards and addresses need never leave your program: `done.Document.Fill(values)` puts them in afterwards. With `Blanks` set, only those names are allowed; without it the model names what it misses, and `Document.Blanks()` tells you. `PdfOptions.Final` refuses to print as long as one is empty.
+A model writes `{{date of signing}}` where something is missing, and it becomes a `Blank` of Druk. So names, numbers of identity cards and addresses need never leave your program: `done.Document.Fill(values)` puts them in afterwards. With `Blanks` set, only those names are allowed; without it the model names what it misses, and `Document.Blanks()` tells you. `PdfOptions.Final` refuses to print as long as one is left. An empty text counts as filled in, so check what people type.
 
 ## A document as text
 
 `document.ToMarkdown()` writes any document of Druk as Markdown: for a model that has to read it, for a search to index, or to compare what was printed with what was asked for. Headings keep their numbers, tables stay tables, charts become tables of their numbers, and pictures are their descriptions. Headers, footers and the numbers of pages are left out.
 
-`document.WithMarkdown()` attaches that text to the PDF as another form of the same content, so that programs need not guess where a column begins. It needs PDF/A-3 or no standard at all:
+`document.WithMarkdown()` attaches that text to the PDF as another form of the same content, so that programs need not guess where a column begins. Call it last: the text does not follow what you fill in or change afterwards. Of a `FirstThatFits` it has the first variant, so let all of them say the same. It needs PDF/A-3 or no standard at all:
 
 ```csharp
 var result = document.WithMarkdown().ToPdf(new() { Standard = PdfStandard.PdfA3a });

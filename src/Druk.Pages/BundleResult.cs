@@ -63,7 +63,8 @@ public abstract record BundleResult
     public sealed record Rejected(BundleRejection Reason, string Message) : BundleResult
     {
         /// <summary>
-        /// All files that do not open. To go on without them: <c>bundle with { Enclosures = [.. bundle.Enclosures.Except(rejected.Unopened.Select(one => one.Enclosure))] }</c>.
+        /// All files that do not open. To go on without them, leave out the enclosures with these numbers, which count from 1:
+        /// <c>bundle with { Enclosures = [.. bundle.Enclosures.Where((_, i) => !rejected.Unopened.Any(one => one.Number == i + 1))] }</c>.
         /// </summary>
         public IReadOnlyList<UnopenedEnclosure> Unopened { get; init; } = [];
 

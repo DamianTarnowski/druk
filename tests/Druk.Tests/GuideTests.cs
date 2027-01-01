@@ -100,7 +100,7 @@ public partial class GuideTests
             HeaderLine = new(1, Colour.Black),
             RowLine = new(0.5, Colour.Grey(200)),
             Rows = [.. items.Select(item => new TableRow(item.Name, $"{item.Quantity}", Money(item.Price)))],
-            Footer = part => [new(part.IsLast ? "Total" : "Carried forward", "", Money(items[part.SoFar].Sum(item => item.Price)))],
+            Footer = part => [new(part.IsLast ? "Total" : "Carried forward", "", Money(items.Take(part.SoFar).Sum(item => item.Price)))],
         };
         // end
         var file = Printing.Document(table).Read();

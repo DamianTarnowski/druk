@@ -7,14 +7,16 @@ dotnet add package Druk.Signing
 ```
 
 ```csharp
+using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using Druk;
 using Druk.Fonts;
 
+var now = DateTimeOffset.Now; // the same day on the page and in the signature
 var letter = new Document
 {
     Font = Liberation.Sans,
-    Body = [new Paragraph("We accept the offer."), new Frame("Signed by Anna Example\nYork, 5 May 2026") { Id = "signature", Border = new(0.5, Colour.Black), Padding = 8 }],
+    Body = [new Paragraph("We accept the offer."), new Frame($"Signed by Anna Example\nYork, {now.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}") { Id = "signature", Border = new(0.5, Colour.Black), Padding = 8 }],
 };
 var pdf = (PdfResult.Done)letter.ToPdf(new() { Standard = PdfStandard.PdfA2b });
 
@@ -22,13 +24,13 @@ using var certificate = X509CertificateLoader.LoadPkcs12FromFile("anna.pfx", pas
 var result = PdfSigner.Sign(pdf.Bytes, new Signer(certificate), new()
 {
     Reason = "I accept the offer",
-    Time = DateTimeOffset.Now,
+    Time = now,
     Area = pdf.Areas["signature"][0],
 });
 if (result is SigningResult.Done signed) File.WriteAllBytes("letter.pdf", signed.Bytes);
 ```
 
-- **What is seen is in the document.** A block with an `Id` leaves the place and says what stands there, a picture of a signature if you like; `Area` puts the signature over it. Without an `Area` nothing on the pages shows it, only the reader does.
+- **What is seen is in the document.** A block with an `Id` leaves the place and says what stands there, a picture of a signature if you like; `Area` puts the signature over it. Druk does not compare those words with the certificate, so take the name from where the key comes from. Without an `Area` nothing on the pages shows it, only the reader does.
 - **Others can sign after you.** A signature is added after the end of the file, and not one byte before it changes. `PlacesForOthers` keeps places for them, which readers show as waiting for a signature. `Certify` makes the first signature that of the author, who says what may still be done.
 - **PDF/A stays PDF/A and PDF/UA stays PDF/UA.** A file with a password can be signed too, with `Password`.
 - **Nothing is signed quietly wrong.** A damaged file, a key that does not belong to the certificate or a time stamp for something else is a `SigningResult.Rejected` that says why.

@@ -5,7 +5,7 @@ In QuestPDF you describe a document by calling a chain of methods on containers,
 Three things follow from that:
 
 - There are no containers. What is a call in a chain there, such as `.Padding(8).Background(…)`, is a property of a block here, and the order in which you write properties does not matter.
-- A part of a document is a value: a method that returns a `Block`, a `Select` over your data, or `document with { … }`. Two documents that say the same are equal, which is handy in tests.
+- A part of a document is a value: a method that returns a `Block`, a `Select` over your data, or `document with { … }`. Two documents that are built of the same parts are equal, which is handy in tests. Functions in them, such as the footer of a table, are equal only when they are the same function, and then comparing the bytes of the files is the better test.
 - There are no global settings. The font stands in the document, and the same document gives the same bytes everywhere.
 
 What is said here about QuestPDF comes from [its documentation](https://www.questpdf.com/); the examples were compiled with version 2026.5.0, the last one under the MIT licence for those who need not pay. The licences of the libraries differ, so read both. Every example of Druk below is compiled and printed by the tests of this repository.
@@ -117,7 +117,7 @@ var table = new Table(Width.Share(), new(Width.Auto, Align.Right), new(Width.Aut
     HeaderLine = new(1, Colour.Black),
     RowLine = new(0.5, Colour.Grey(200)),
     Rows = [.. items.Select(item => new TableRow(item.Name, $"{item.Quantity}", Money(item.Price)))],
-    Footer = part => [new(part.IsLast ? "Total" : "Carried forward", "", Money(items[part.SoFar].Sum(item => item.Price)))],
+    Footer = part => [new(part.IsLast ? "Total" : "Carried forward", "", Money(items.Take(part.SoFar).Sum(item => item.Price)))],
 };
 ```
 
@@ -380,7 +380,7 @@ var paragraph = new Paragraph("The first cut is never deeper than half a millime
 - **Gradients and shadows behind blocks.** A `Frame` has one colour. In a `Drawing` there are gradients.
 - **Anything that follows from the room left on the page**, as a dynamic component can do. `FirstThatFits` chooses among variants, and `Canvas` is told its width.
 - **Pages without an end**, as high as their contents.
-- **The number of pages of a section**, and page numbers in a format of your own. There are figures, Roman numerals and letters, from any number.
+- **The number of pages of a section**, unless it is a document of its own after `new PageBreak { StartsAnew = true }`, and page numbers in a format of your own. There are figures, Roman numerals and letters, from any number.
 - **Fonts by name** from the system or beside the program. A family has a regular, a bold, an italic and a bold italic font; any other weight is a family of its own.
 - **Pictures in WebP and BMP.** Druk reads JPEG and PNG, and takes pixels from other decoders through `Picture.FromPixels`. It does not make pictures smaller either: a JPEG goes in as it is.
 - **Permissions**, such as "no printing", files prepared for the web (linearized), and attachments for files that exist already.

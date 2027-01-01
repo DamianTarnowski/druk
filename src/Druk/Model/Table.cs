@@ -24,7 +24,7 @@ public sealed record Table : Block
     /// Makes the rows at the bottom of every page the table is on, such as the sum of the page, what is carried from the pages before and the total. It is told which
     /// rows are on the page, and may give others for the last one:
     /// <code>
-    /// Footer = part => [new(part.IsLast ? "Total" : "Carried forward", Money(items[part.SoFar].Sum(item => item.Price)))]
+    /// Footer = part => [new(part.IsLast ? "Total" : "Carried forward", Money(items.Take(part.SoFar).Sum(item => item.Price)))]
     /// </code>
     /// It is called several times for a page, so it must give the same for the same part.
     /// </summary>

@@ -146,7 +146,7 @@ public partial class RecipeTests
                     Header = [new("Item", "Quantity", new Cell("Price") { Align = Align.Right }, new Cell("Amount") { Align = Align.Right })], // comes back on every page
                     Rows = [.. items.Select(item => new TableRow(item.Name, $"{item.Quantity}", Money(item.Price), Money(item.Amount)))],
                     // Called for the part of the table on each page. SoFar is the range of all rows up to here, Rows that of this page.
-                    Footer = part => [new(new Cell(part.IsLast ? "Total" : "Carried forward") { Columns = 3 }, Money(items[part.SoFar].Sum(item => item.Amount)))],
+                    Footer = part => [new(new Cell(part.IsLast ? "Total" : "Carried forward") { Columns = 3 }, Money(items.Take(part.SoFar).Sum(item => item.Amount)))],
                     RowLine = line,
                     HeaderLine = new(1, Colour.Black),
                     HeaderBackground = Colour.Grey(240),
@@ -299,6 +299,7 @@ public partial class RecipeTests
     {
         // guide: a contract as PDF and as a Word file
         Block Party(string name) => new Column(new Rule(new(0.7, Colour.Black)), new Paragraph(name) { Align = Align.Centre });
+        List Clauses(params Block[] points) => new(points) { Marker = List.Numbers, Reference = ".{0}" }; // "ust. {0}" for "§ 1 ust. 2"
         var contract = new Document
         {
             Font = Liberation.Serif,
@@ -311,9 +312,9 @@ public partial class RecipeTests
             [
                 new Paragraph(new Text("Contract of sale", new() { Size = 18, Bold = true })) { Align = Align.Centre },
                 new Heading(1, "Goods"),
-                new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters }) { Id = "check" }) { Marker = number => $"1.{number}" },
+                Clauses("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters }) { Id = "check" }),
                 new Heading(1, "Payment"),
-                new List(new Paragraph("The buyer pays within 14 days after the check of clause ", new NumberOf("check"), ".")) { Marker = number => $"2.{number}" }, // 1.2; for "§ 1 ust. 2" see List.Reference
+                Clauses(new Paragraph("The buyer pays within 14 days after the check of clause ", new NumberOf("check"), ".")), // 1.2, and 2.2 as soon as a section comes before it; never write such numbers yourself
                 new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
             ],
         };
@@ -322,6 +323,8 @@ public partial class RecipeTests
         // end
         Assert.IsType<DocxResult.Done>(word);
         Assert.Equal(1, Print(contract).Pages);
+        Assert.Contains("check of clause 1.2.", contract.ToMarkdown(), StringComparison.Ordinal);
+        Assert.Contains("check of clause 2.2.", (contract with { Body = [new Heading(1, "Definitions"), .. contract.Body] }).ToMarkdown(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -340,14 +343,14 @@ public partial class RecipeTests
         };
         var template = Contract("14 days");
         var values = new Dictionary<string, string> { ["date"] = "4 May 2026", ["buyer"] = "Robin Example" };
-        var first = template.Fill(values); // first.Blanks() lists what is still missing; blanks stand in brackets until then, and in Word they are fields to type into
+        var first = template.Fill(values); // first.Blanks() lists what is still missing, and an empty text counts as filled in; blanks stand in brackets until then, and in Word they are fields to type into
 
         var second = Contract("30 days", new Heading(1, "Delivery"), "The seller brings the signs to the buyer.").Fill(values);
         var compared = second.ChangesSince(first, author: "Robin Example", time: new DateTimeOffset(2026, 5, 6, 12, 0, 0, TimeSpan.Zero));
         foreach (var change in compared.Changes) Console.WriteLine($"{change.Section}: {change.Before} -> {change.After}"); // 1. Payment: 14 -> 30
 
         var marked = compared.Document.ToPdf(); // what is new is underlined and blue, what is gone struck out and red; see Document.Markup
-        var tracked = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked changes of Word, to accept or to reject one by one
+        var tracked = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked changes of Word, to accept or to reject one by one; with TrackChanges Word goes on marking what people change after that
         var final = compared.Document.AcceptChanges().ToPdf(new() { Final = true }); // refused as long as a change, a comment or a blank is left
 
         var remark = new Text("30 days", new() { Comment = new("Why so long?") { Author = "Anna" } }); // a note in the PDF, a comment in Word
@@ -574,7 +577,8 @@ public partial class RecipeTests
         if (bundle.ToPdf() is BundleResult.Rejected { Unopened.Count: > 0 } some) // damaged, or locked with a password
         {
             foreach (var one in some.Unopened) log($"{one.Enclosure.Name}: {one.Reason}"); // whether to go on without them is yours to say
-            bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(some.Unopened.Select(one => one.Enclosure))] };
+            var skipped = some.Unopened.Select(one => one.Number).ToHashSet(); // counted from 1
+            bundle = bundle with { Enclosures = [.. bundle.Enclosures.Where((_, i) => !skipped.Contains(i + 1))] };
         }
         switch (bundle.ToPdf())
         {
@@ -599,12 +603,11 @@ public partial class RecipeTests
     {
         static byte[] Word(params Block[] blocks) => ((DocxResult.Done)Printing.Document(blocks).ToDocx()).Bytes;
         var said = new List<string>();
-        var (theirs, newer) = (Word("Terms", "Payment is due in 30 days."), Word("Terms", "Payment is due in 21 days."));
-        var made = Changed(theirs, newer, said.Add);
+        var made = Changed(Word("Terms", "Payment is due in 30 days."), said.Add);
         Assert.Equal(["1  Terms", "2  Payment is due in 30 days."], said);
-        Assert.Equal("Payment is due in 21 days.", ((WordOpenResult.Opened)WordFile.Open(made!)).File.Paragraphs[1].Text);
+        Assert.Equal("Payment is due in 14 days.", ((WordOpenResult.Opened)WordFile.Open(made!)).File.Paragraphs[1].Text);
 
-        static byte[]? Changed(byte[] theirs, byte[] newer, Action<string> log)
+        static byte[]? Changed(byte[] theirs, Action<string> log)
         {
             // guide: changes in a Word file of somebody else
             if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return null; // package Druk.Docx; damaged, locked, or an old .doc
@@ -612,18 +615,33 @@ public partial class RecipeTests
             var number = file.Paragraphs.First(one => one.Text.Contains("30 days")).Number;
             var result = file.Revise(
             [
-                new WordEdit.Replace(number, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }, // Old has to stand there once; without it, Text is the whole paragraph
+                new WordEdit.Replace(number, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }, // where Old stands there twice, At says which; without Old, Text is the whole paragraph
                 new WordEdit.Insert(number, "Later payments bear interest."), // a paragraph of its own behind that one, numbered like it
                 new WordEdit.Remark(1, "Which version is this?"),
             ], new() { Author = "A. Lawyer" }); // all numbers mean the file as it was; either all edits are made or none
             if (result is WordReviseResult.Rejected no) log(string.Join('\n', no.Problems.Select(one => one.Message)));
-
-            if (WordFile.Open(newer) is WordOpenResult.Opened(var other)) // what came back without any marks
-            {
-                var comparison = file.ChangesTo(other); // comparison.Notices has what cannot be shown as a change
-                result = file.Revise(comparison.Edits, new() { Author = "The other side" });
-            }
             return (result as WordReviseResult.Done)?.Bytes; // Word shows what is new and what is gone, to be accepted or refused
+            // end
+        }
+    }
+
+    [Fact]
+    public void Two_files_of_somebody_else()
+    {
+        static byte[] Word(params Block[] blocks) => ((DocxResult.Done)Printing.Document(blocks).ToDocx()).Bytes;
+        var said = new List<string>();
+        var (sent, cameBack) = (Word("Terms", "Payment is due in 30 days."), Word("Terms", "Payment is due in 21 days.", new Table(1) { Rows = [new("An extra guarantee")] }));
+        Assert.Equal("Payment is due in 21 days.", ((WordOpenResult.Opened)WordFile.Open(Compared(sent, cameBack, said.Add)!)).File.Paragraphs[1].Text);
+        Assert.Contains("An extra guarantee", Assert.Single(said), StringComparison.Ordinal);
+        Assert.Null(Compared(sent, [1, 2, 3], said.Add));
+
+        static byte[]? Compared(byte[] sent, byte[] cameBack, Action<string> log)
+        {
+            // guide: two Word files compared
+            if (WordFile.Open(sent) is not WordOpenResult.Opened(var file) || WordFile.Open(cameBack) is not WordOpenResult.Opened(var other)) return null; // package Druk.Docx
+            var (edits, notices) = file.ChangesTo(other); // for a file that came back without any marks
+            foreach (var notice in notices) log(notice); // always show these as well: what differs and cannot be a change, such as a new table, another picture or hidden words
+            return (file.Revise(edits, new() { Author = "The other side" }) as WordReviseResult.Done)?.Bytes; // the file that was sent, with what came back as tracked changes
             // end
         }
     }
@@ -667,7 +685,7 @@ public partial class RecipeTests
     {
         var document = Printing.Document("a", new PageBreak(), "b");
         // guide: pages as PNG pictures
-        if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Done drawn) return; // refused for the same reasons as by ToPdf
+        if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Done drawn) return; // what cannot be laid out is refused as by ToPdf; only that one looks at attachments and the rules of PDF/A
         foreach (var page in drawn.Pages) File.WriteAllBytes($"page-{page.Number}.png", page.Png);
 
         if (document.ToThumbnail(300) is ImageResult.Done { Pages: [var first] }) File.WriteAllBytes("small.png", first.Png); // the first page alone, quickly

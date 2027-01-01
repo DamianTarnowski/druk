@@ -52,7 +52,7 @@ if (KsefFile.Read(bytes) is KsefResult.Done { Invoice: { } invoice })
     Console.WriteLine($"{invoice.Seller.Name}, {invoice.Number}: {invoice.ToPay} {invoice.Currency}");
 ```
 
-A `Document` is a value, so `with { Page = ..., Footer = ... }` changes what you like, and `done.ToBlocks()` gives the blocks for a document of your own.
+A `Document` is a value, so `with` changes what you like, for example `document with { Page = document.Page with { Footer = new Paragraph(new PageNumber()) } }`, and `done.ToBlocks()` gives the blocks for a document of your own.
 
 ## What it does not do
 

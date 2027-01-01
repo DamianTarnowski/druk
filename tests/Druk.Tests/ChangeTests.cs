@@ -324,6 +324,7 @@ public class ChangeTests
         Assert.Equal(before, still.Print().Bytes);
         // Also those for which only some pages ask.
         var sheet = Document(new Table(Width.Share()) { Rows = [.. Enumerable.Repeat(new TableRow("Item"), 80)], Footer = part => [new(new Cell(new Paragraph(new Blank(part.IsLast ? "last" : "AMOUNT"))))] });
+        Assert.Equal(["AMOUNT", "last"], sheet.Blanks());
         sheet.Fill(new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["last"] = "Total", ["amount"] = "100" }).Print(new() { Final = true });
         Assert.Equal(DocumentRejection.NotFinal, sheet.Fill(new SortedDictionary<string, string>(StringComparer.Ordinal) { ["last"] = "Total", ["amount"] = "100" }).Refuse(new() { Final = true }));
         Assert.Equal(DocumentRejection.NotFinal, sheet.Fill(new SortedDictionary<string, string>(StringComparer.Ordinal) { ["last"] = "Total", ["amount"] = "100", ["Amount"] = "1" }).Refuse(new() { Final = true }));

@@ -54,7 +54,7 @@ var look = new XsdLook
 };
 ```
 
-`Language = XsdLanguage.English` changes the words that are not from the schema and how numbers and days are written, and picks the English words of a schema that has them. `ShowCodes = false` leaves the numbers of fields out. A `Document` is a value, so `with { Page = ..., Footer = ... }` changes what you like, and `done.ToBlocks()` gives the blocks for a document of your own.
+`Language = XsdLanguage.English` changes the words that are not from the schema and how numbers and days are written, and picks the English words of a schema that has them. `ShowCodes = false` leaves the numbers of fields out. A `Document` is a value, so `with` changes what you like, for example `document with { Page = document.Page with { Footer = new Paragraph(new PageNumber()) } }`, and `done.ToBlocks()` gives the blocks for a document of your own.
 
 ## What it does not do
 

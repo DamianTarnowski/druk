@@ -18,7 +18,7 @@ switch (invoice.ToSvg())
 }
 ```
 
-- **It looks as the PDF does**, because it is made from the same pages: text, tables, pictures, drawings with gradients, charts, codes, watermarks. A document that `ToPdf` refuses is refused here, for the same reason and with the same place.
+- **It looks as the PDF does**, because it is made from the same pages: text, tables, pictures, drawings with gradients, charts, codes, watermarks. What cannot be laid out is refused here for the same reason as by `ToPdf` and with the same place. What concerns only a PDF file, such as its attachments and the rules of PDF/A, is checked by `ToPdf` alone.
 - **It looks the same everywhere.** Letters are shapes from the fonts of the document. The words lie over them unseen, so they can be selected, copied and found.
 - **Each page is one SVG 1.1 file** that needs nothing beside it: no fonts, no scripts, no styles. `page.ToString()` goes straight into HTML, and links inside the document lead from page to page there. When pages of several documents stand in one web page, give each its own `Prefix`.
 - **The same document gives the same bytes** on every machine.

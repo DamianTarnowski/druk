@@ -19,7 +19,7 @@ druk join enclosures.pdf contract.pdf invoice.pdf scan.pdf --contents --title "E
 
 `--since` compares two versions of a text. What is new and what is gone is marked, in a Word file as tracked changes that somebody accepts or rejects, and the program lists it. `--contents` makes a bundle for a court, an office or an auditor: a list of the files with links, a label on every page such as "Enclosure 3, page 2 of 5", and with `--max-size` several files that are no larger than the place where they are sent allows. `--language pl` gives it Polish words.
 
-`druk compare` does the same with two Word files, whoever made them: the older one comes out with everything that the newer one says otherwise as tracked changes, and the rest of it stays byte by byte. `druk read contract.docx` shows the text of a Word file with a number before every paragraph, and `druk revise contract.docx edits.json new.docx --author "A. Lawyer"` puts changes and comments in; the schema of `edits.json` is `WordJson.Schema` in [Druk.AI](https://www.nuget.org/packages/Druk.AI).
+`druk compare` does the same with two Word files, whoever made them: the older one comes out with the words that differ as tracked changes, and the rest of it stays byte by byte. What differs and cannot be a change, such as a new table or another picture, is listed. `druk read contract.docx` shows the text of a Word file with a number before every paragraph, and `druk revise contract.docx edits.json new.docx --author "A. Lawyer"` puts changes and comments in; the schema of `edits.json` is `WordJson.Schema` in [Druk.AI](https://www.nuget.org/packages/Druk.AI).
 
 ## For language models
 

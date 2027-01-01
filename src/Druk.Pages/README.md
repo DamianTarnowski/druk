@@ -14,18 +14,19 @@ using Druk.Pages;
 if (PdfPages.Open(File.ReadAllBytes("invoice.pdf")) is OpenResult.Opened { Pages: var invoice } &&
     PdfPages.Open(File.ReadAllBytes("scan.pdf"), new() { Password = "secret" }) is OpenResult.Opened { Pages: var scan })
 {
-    PdfPages all = [.. invoice, .. scan[2..5], scan[0].Turned(90)];
+    PdfPages all = [.. invoice, .. scan[2..5], scan[0].Turned(90)]; // pages 3 to 5 of the scan, and its first page on its side
     if (all.ToPdf() is PagesResult.Done done) File.WriteAllBytes("all.pdf", done.Bytes);
 }
 ```
 
-`PdfPages` is a list that never changes: it has a `Count`, each page has a `Size`, and parts of lists make new lists. `PdfPages.Join(files)` puts whole files one after another. What `Document.ToPdf()` returns opens like any other file.
+`PdfPages` is a list that never changes: it has a `Count`, each page has a `Size`, and parts of lists make new lists. Like every list it counts from 0 and throws when there is no such page. `PdfPages.Join(files)` puts whole files one after another. What `Document.ToPdf()` returns opens like any other file.
 
 ## A stamp, page numbers
 
 A stamp is a page that lies over another. Their upper left corners come together and nothing is made larger or smaller, whichever way the page below is turned.
 
 ```csharp
+// all is the PdfPages from above; using Druk and Druk.Fonts as well
 PdfPage Number(int number, PageSize size) => Pages(new Document
 {
     Font = Liberation.Sans,
@@ -59,7 +60,7 @@ var bundle = new Bundle
     [
         new("Contract of 3 May 2026", File.ReadAllBytes("contract.pdf")),
         new("Photographs of the road", File.ReadAllBytes("scan.pdf")) { Password = "secret" },
-        new("Invoice", invoice[..2]), // pages that are open already
+        new("Invoice", invoice), // PdfPages that are open already, or some of them, such as invoice[..2]
     ],
     MaxBytes = 10_000_000, // leave it out for one file, however large
 };
@@ -82,14 +83,15 @@ You say the words, the library the numbers:
 Words = new() { Name = "Załącznik", Pages = "Strony", Stamp = page => $"Załącznik nr {page.Enclosure}, str. {page.Number} z {page.Count}" },
 ```
 
-`Stamp` takes any block of Druk for a look of your own, `StampAtFoot` moves the stamp down, and `Contents` changes the list or replaces it: `Contents = contents => contents.ToDocument() with { Page = … }`. In a document of your own `new Link(entry.Address, entry.Name)` leads to an enclosure.
+`Bundle.Stamp` takes any block of Druk for a look of your own, `StampAtFoot` moves the stamp down, and `Contents` changes the list or replaces it: `Contents = contents => contents.ToDocument() with { Page = … }`. In a document of your own an entry leads to its enclosure with `Inline name = entry.Address is { } address ? new Link(address, entry.Name) : entry.Name`: with several parts, those in another file have no address.
 
 With `MaxBytes` there are as many files as it takes. A new one starts with an enclosure, and only an enclosure that is too large alone is divided between its pages. Each file opens on its own and has the whole list, which says in which part everything is; links work for what is in the same file. The numbers go on from one part to the next. A single page that is too large does not stop the rest: it gets a part of its own with `TooLarge` set.
 
 A file that does not open, because it is damaged or has a password, is a `Rejected` with all such files in `Unopened`, each with its reason, and you decide. To go on without them:
 
 ```csharp
-bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(no.Unopened.Select(one => one.Enclosure))] };
+var skipped = no.Unopened.Select(one => one.Number).ToHashSet(); // counted from 1
+bundle = bundle with { Enclosures = [.. bundle.Enclosures.Where((_, i) => !skipped.Contains(i + 1))] };
 ```
 
 `Done.Lost` says for each enclosure what did not come along; most often that is a signature, so send signed files as they are too. The label covers what is under it. A bundle is plain PDF, not PDF/A.

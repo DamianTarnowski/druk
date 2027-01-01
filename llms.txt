@@ -14,14 +14,14 @@ using static Druk.Units; // Mm, Cm, Inches
 
 ## How to think of it
 
-1. A document is a tree of immutable records: `Document` has a `Body` of blocks, and blocks contain blocks or, in paragraphs and headings, inlines. There are no containers, builders or callbacks, and no order of calls. What a block looks like are its properties, set with `{ … }` and changed with `with`.
+1. A document is a tree of immutable records: `Document` has a `Body` of blocks, and blocks contain blocks or, in paragraphs and headings, inlines. There are no containers and no builders, and no order of calls. What a block looks like are its properties, set with `{ … }` and changed with `with`.
 2. Units are points (1/72 inch). `Units.Mm(20)`, `Units.Cm(2)` and `Units.Inches(1)` give points. `Sides` is `(all)`, `(horizontal, vertical)` or `(left, top, right, bottom)`, and a plain number works as one.
 3. A string works as a block, as an inline and as a cell, and so does one inline such as `new Text("b", TextStyle.Strong)` or `new PageNumber()`. `new Paragraph("a ", new Text("b", TextStyle.Strong))` mixes looks in a line; `\n` in a text breaks the line.
 4. Room between the blocks of the body is `Document.Gap`; `Column`, `Row`, `List` and `MultiColumn` have their own `Gap`. `SpaceBefore` and `SpaceAfter` add to it.
 5. `TextStyle` says only what differs from the text around it. Styles go down from `Document.Style` through frames, columns, tables, rows and cells to a `Text`. The `Style` of a paragraph is an object, so write `Style = new() { Size = 9 }`; there is no `FontSize` or `Bold` on a paragraph.
 6. The typeface is a `FontFamily`: `Liberation.Sans`, or `new FontFamily(Font.Load(bytes)) { Bold = Font.Load(…) }`. Fonts of the system are never used, and there are no names of fonts as strings. Set `Fallback = [Noto.Emoji]` where text may have emoji.
 7. `ToPdf` does not throw for what a document says. It returns `PdfResult.Done` or `PdfResult.Rejected`: a character that no font has, a table whose cells do not add up, a link to nowhere. Always handle both, and show `Reason`, `Where` and `Message`. `PdfOptions.Replacement` prints a sign such as `new Rune('?')` for missing characters instead.
-8. The same document gives the same bytes. Druk never looks at the clock, so give a date yourself.
+8. The same document gives the same bytes. Druk never looks at the clock, so give a date yourself. The few functions in a document, such as `Table.Footer` and `List.Marker`, are called several times, so they must answer the same each time; an exception of theirs comes out of `ToPdf`.
 
 ## Where things are
 
@@ -118,7 +118,7 @@ var invoice = new Document
             Header = [new("Item", "Quantity", new Cell("Price") { Align = Align.Right }, new Cell("Amount") { Align = Align.Right })], // comes back on every page
             Rows = [.. items.Select(item => new TableRow(item.Name, $"{item.Quantity}", Money(item.Price), Money(item.Amount)))],
             // Called for the part of the table on each page. SoFar is the range of all rows up to here, Rows that of this page.
-            Footer = part => [new(new Cell(part.IsLast ? "Total" : "Carried forward") { Columns = 3 }, Money(items[part.SoFar].Sum(item => item.Amount)))],
+            Footer = part => [new(new Cell(part.IsLast ? "Total" : "Carried forward") { Columns = 3 }, Money(items.Take(part.SoFar).Sum(item => item.Amount)))],
             RowLine = line,
             HeaderLine = new(1, Colour.Black),
             HeaderBackground = Colour.Grey(240),
@@ -246,6 +246,7 @@ var labels = new Document
 <!-- a contract as PDF and as a Word file -->
 ```csharp
 Block Party(string name) => new Column(new Rule(new(0.7, Colour.Black)), new Paragraph(name) { Align = Align.Centre });
+List Clauses(params Block[] points) => new(points) { Marker = List.Numbers, Reference = ".{0}" }; // "ust. {0}" for "§ 1 ust. 2"
 var contract = new Document
 {
     Font = Liberation.Serif,
@@ -258,9 +259,9 @@ var contract = new Document
     [
         new Paragraph(new Text("Contract of sale", new() { Size = 18, Bold = true })) { Align = Align.Centre },
         new Heading(1, "Goods"),
-        new List("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters }) { Id = "check" }) { Marker = number => $"1.{number}" },
+        Clauses("The seller sells forty road signs.", new Column("The buyer checks", new List("the number,", "the colours.") { Marker = List.Letters }) { Id = "check" }),
         new Heading(1, "Payment"),
-        new List(new Paragraph("The buyer pays within 14 days after the check of clause ", new NumberOf("check"), ".")) { Marker = number => $"2.{number}" }, // 1.2; for "§ 1 ust. 2" see List.Reference
+        Clauses(new Paragraph("The buyer pays within 14 days after the check of clause ", new NumberOf("check"), ".")), // 1.2, and 2.2 as soon as a section comes before it; never write such numbers yourself
         new Row(Party("Seller"), Party("Buyer")) { Gap = 60, SpaceBefore = 50, LinesBefore = 1 }, // stays with the last clause
     ],
 };
@@ -282,14 +283,14 @@ Document Contract(string term, params Block[] more) => new()
 };
 var template = Contract("14 days");
 var values = new Dictionary<string, string> { ["date"] = "4 May 2026", ["buyer"] = "Robin Example" };
-var first = template.Fill(values); // first.Blanks() lists what is still missing; blanks stand in brackets until then, and in Word they are fields to type into
+var first = template.Fill(values); // first.Blanks() lists what is still missing, and an empty text counts as filled in; blanks stand in brackets until then, and in Word they are fields to type into
 
 var second = Contract("30 days", new Heading(1, "Delivery"), "The seller brings the signs to the buyer.").Fill(values);
 var compared = second.ChangesSince(first, author: "Robin Example", time: new DateTimeOffset(2026, 5, 6, 12, 0, 0, TimeSpan.Zero));
 foreach (var change in compared.Changes) Console.WriteLine($"{change.Section}: {change.Before} -> {change.After}"); // 1. Payment: 14 -> 30
 
 var marked = compared.Document.ToPdf(); // what is new is underlined and blue, what is gone struck out and red; see Document.Markup
-var tracked = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked changes of Word, to accept or to reject one by one
+var tracked = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked changes of Word, to accept or to reject one by one; with TrackChanges Word goes on marking what people change after that
 var final = compared.Document.AcceptChanges().ToPdf(new() { Final = true }); // refused as long as a change, a comment or a blank is left
 
 var remark = new Text("30 days", new() { Comment = new("Why so long?") { Author = "Anna" } }); // a note in the PDF, a comment in Word
@@ -435,18 +436,20 @@ foreach (var one in file.Paragraphs) log($"{one.Number} {one.Label} {one.Text}")
 var number = file.Paragraphs.First(one => one.Text.Contains("30 days")).Number;
 var result = file.Revise(
 [
-    new WordEdit.Replace(number, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }, // Old has to stand there once; without it, Text is the whole paragraph
+    new WordEdit.Replace(number, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }, // where Old stands there twice, At says which; without Old, Text is the whole paragraph
     new WordEdit.Insert(number, "Later payments bear interest."), // a paragraph of its own behind that one, numbered like it
     new WordEdit.Remark(1, "Which version is this?"),
 ], new() { Author = "A. Lawyer" }); // all numbers mean the file as it was; either all edits are made or none
 if (result is WordReviseResult.Rejected no) log(string.Join('\n', no.Problems.Select(one => one.Message)));
-
-if (WordFile.Open(newer) is WordOpenResult.Opened(var other)) // what came back without any marks
-{
-    var comparison = file.ChangesTo(other); // comparison.Notices has what cannot be shown as a change
-    result = file.Revise(comparison.Edits, new() { Author = "The other side" });
-}
 return (result as WordReviseResult.Done)?.Bytes; // Word shows what is new and what is gone, to be accepted or refused
+```
+
+<!-- two Word files compared -->
+```csharp
+if (WordFile.Open(sent) is not WordOpenResult.Opened(var file) || WordFile.Open(cameBack) is not WordOpenResult.Opened(var other)) return null; // package Druk.Docx
+var (edits, notices) = file.ChangesTo(other); // for a file that came back without any marks
+foreach (var notice in notices) log(notice); // always show these as well: what differs and cannot be a change, such as a new table, another picture or hidden words
+return (file.Revise(edits, new() { Author = "The other side" }) as WordReviseResult.Done)?.Bytes; // the file that was sent, with what came back as tracked changes
 ```
 
 <!-- a model changes a Word file of somebody else -->
@@ -467,7 +470,7 @@ return null;
 
 <!-- pages as PNG pictures -->
 ```csharp
-if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Done drawn) return; // refused for the same reasons as by ToPdf
+if (document.ToImages(new() { Width = 1000, Pages = ..3 }) is not ImageResult.Done drawn) return; // what cannot be laid out is refused as by ToPdf; only that one looks at attachments and the rules of PDF/A
 foreach (var page in drawn.Pages) File.WriteAllBytes($"page-{page.Number}.png", page.Png);
 
 if (document.ToThumbnail(300) is ImageResult.Done { Pages: [var first] }) File.WriteAllBytes("small.png", first.Png); // the first page alone, quickly
@@ -486,7 +489,8 @@ var bundle = new Bundle // package Druk.Pages, using Druk.Pages
 if (bundle.ToPdf() is BundleResult.Rejected { Unopened.Count: > 0 } some) // damaged, or locked with a password
 {
     foreach (var one in some.Unopened) log($"{one.Enclosure.Name}: {one.Reason}"); // whether to go on without them is yours to say
-    bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(some.Unopened.Select(one => one.Enclosure))] };
+    var skipped = some.Unopened.Select(one => one.Number).ToHashSet(); // counted from 1
+    bundle = bundle with { Enclosures = [.. bundle.Enclosures.Where((_, i) => !skipped.Contains(i + 1))] };
 }
 switch (bundle.ToPdf())
 {

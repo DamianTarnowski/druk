@@ -48,7 +48,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 | | |
 |---|---|
 | Layout | rows, frames, lists, text in several columns, watermarks, a cover or anything else under the page; the first of several variants that fits |
-| Tables | merged cells, a header on every page and at its bottom the sum of the page and what is carried forward, headings of groups that come back on the next page, numbers lined up at the decimal mark, totals that never stand alone on a new page |
+| Tables | merged cells, a header on every page and at its bottom the sum of the page and what is carried forward, headings of groups that come back on the next page, numbers lined up at the decimal mark, rows that stay with the one before, so that no total stands alone on a new page |
 | Books and reports | numbered headings, a table of contents, "see page 12" and "see section 2.3" that are always true, notes at the foot of the page, the title of the section in the header, page numbers in Roman numerals or from any number, other headers and margins on left and right pages, chapters that begin on the right |
 | Text | TrueType, OpenType and variable fonts (`.ttf`, `.otf`) cut down to what is used, kerning, ligatures, small capitals and old-style figures, fallback fonts, emoji in colours, justified text with line breaks chosen for the whole paragraph, words divided in 12 languages, no single lines left at the end or top of a page |
 | Polish, Czech, Slovak | no line ends with a one-letter word; in Polish, amounts, a day with its month and references such as *art. 15* stay in one piece |
@@ -91,7 +91,7 @@ var electronic = invoice with { Attachments = [Attachment.FacturX(xml, FacturXPr
 var result = electronic.ToPdf(new() { Standard = PdfStandard.PdfA3b });
 ```
 
-You bring the XML; Druk puts it in and says in the file what it is. With `Druk.Invoices` you bring only the data: it makes the XML and the pages, and lists what the rules of EN 16931 or XRechnung would not accept.
+You bring the XML; Druk puts it in and says in the file what it is. It does not compare the two, so they have to come from the same data. With `Druk.Invoices` they do: it makes the XML and the pages from one invoice, and lists what the rules of EN 16931 or XRechnung would not accept.
 
 Every page of a long table can end with sums. The function is told which rows stand on the page:
 
@@ -100,7 +100,7 @@ new Table(Width.Share(), new(Width.Auto) { LineUpAt = '.' })
 {
     Header = [new("Item", "Price")],
     Rows = [.. items.Select(item => new TableRow(item.Name, Money(item.Price)))],
-    Footer = part => [new(part.IsLast ? "Total" : "Carried forward", Money(items[part.SoFar].Sum(item => item.Price)))],
+    Footer = part => [new(part.IsLast ? "Total" : "Carried forward", Money(items.Take(part.SoFar).Sum(item => item.Price)))],
 }
 ```
 
@@ -116,7 +116,7 @@ Two versions of a contract, compared word by word:
 ```csharp
 var compared = second.ChangesSince(first, author: "Robin Example");
 var page = compared.Document.ToPdf();                              // new words are blue and underlined, old ones red and struck out
-var word = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked changes, to accept or to reject one by one
+var word = compared.Document.ToDocx();                              // tracked changes, to accept or to reject one by one
 foreach (var change in compared.Changes) Console.WriteLine($"{change.Section}: {change.Before} -> {change.After}");
 ```
 
@@ -136,7 +136,7 @@ The contract that the other side has sent, back to them as the same Word file wi
 ```csharp
 if (WordFile.Open(theirs) is WordOpenResult.Opened(var file))
 {
-    WordEdit[] edits = [new WordEdit.Replace(12, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }]; // or file.ChangesTo(newer).Edits for what differs in another version
+    WordEdit[] edits = [new WordEdit.Replace(12, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }]; // or compare it with another version: var (edits, notices) = file.ChangesTo(newer), and show the notices too
     if (file.Revise(edits, new() { Author = "A. Lawyer" }) is WordReviseResult.Done done) Send(done.Bytes);
 }
 ```
@@ -147,7 +147,7 @@ It does not turn HTML into PDF or make forms. Text that runs from right to left 
 
 - **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk, with tested recipes and the types of all packages, in some 20,000 tokens.
 - **A model that writes documents** in your program answers with JSON by the schema of `Druk.AI`, or with Markdown for `Druk.Markdown`. It says what stands in the document. Druk adds up the columns, writes numbers and dates as the language has them and decides how it looks. What cannot be printed comes back as sentences that the model understands, each with its place.
-- **A model that changes a document** says only what changes, by a schema of its own, and Druk shows the old and the new side by side: a PDF or tracked changes of Word, for somebody to agree to. It can refer only to the sources you gave it, and writes `{{name of the buyer}}` for what it need not know.
+- **A model that changes a document** says only what changes, by a schema of its own, and Druk marks what is new and what is gone, in a PDF or as tracked changes of Word, for somebody to agree to. Give it a list of sources, and it can cite no others. It writes `{{name of the buyer}}` for what it need not know.
 - **A model that works on a contract from the other side** gets the Word file as numbered text and answers with changes and comments. Druk puts them into that very file as tracked changes and leaves the rest alone byte by byte, so everybody goes on in Word as they are used to.
 - **An assistant**, such as Claude, makes PDF and Word files by itself through the MCP server in `Druk.Tool`, and sees small pictures of the pages to check its work.
 - **A model that reads documents** gets them as text: `ToMarkdown()` of `Druk.AI` writes any document of Druk as Markdown, and `WithMarkdown()` puts that text into the PDF beside the pages.
@@ -163,9 +163,10 @@ switch (DocumentJson.Read(answer, new() { Font = Liberation.Sans }))
 
 ## A document that can be tested
 
-A template is code, so it can be tested like code. The result says where every block with an `Id` stands, and a refusal lists all mistakes at once:
+A template is code, so it can be tested like code. The result says where every block with an `Id` stands, and a refusal has not only the first mistake but up to twenty more in `Others`:
 
 ```csharp
+// in the invoice: new Paragraph("Fitting") { Id = "last item" } and new Paragraph("To pay: ", …) { Id = "total" }
 var done = (PdfResult.Done)invoice.ToPdf();
 Assert.Equal(done.Areas["last item"][^1].Page, done.Areas["total"][0].Page); // the total stands with the last item
 Assert.Empty(done.Shortened);                                                // no name was cut off by MaxLines
@@ -186,7 +187,7 @@ Fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids
 
 ## Versions
 
-Druk follows [semantic versioning](https://semver.org). Within 1.x, what compiles goes on compiling and what runs goes on running, and a test watches over every public name.
+Druk follows [semantic versioning](https://semver.org). Within 1.x, what compiles goes on compiling and what runs goes on running, and a test watches over every public name. That is a promise about the code that you write and not about age: work on Druk began on 30 December 2026, so it has passed many checks, which the roadmap lists, but it does not have years of use behind it.
 
 - New blocks, properties, reasons and other values of enumerations come in minor versions, so give a `switch` over them a `default`. Of the types of Druk only `Canvas` is for deriving your own from.
 - **Pages may change in a minor version** when a mistake in the layout is mended: where a line or a page ends, and with it the bytes. One version always gives the same bytes. Tests that compare whole files will notice, and that is what they are for.

@@ -318,7 +318,12 @@ internal sealed class Finder : Rewriter
     public override Block? Block(Block? block)
     {
         base.Block(block);
-        if (block is Table { Footer: { } footer } table) Rows(footer(new(0, table.Rows.Count, true)), out _);
+        if (block is Table { Footer: { } footer } table)
+        {
+            // Where the table goes on on another page, its footer may say something else.
+            if (table.Rows.Count > 1) Rows(footer(new(0, table.Rows.Count - 1, false)), out _);
+            Rows(footer(new(0, table.Rows.Count, true)), out _);
+        }
         return block;
     }
 }
