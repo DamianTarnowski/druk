@@ -399,9 +399,6 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         if (phrase.HasFormula)
             foreach (var hunk in hunks)
                 if (hunk.From < hunk.To && phrase.Pieces.Exists(piece => piece.Run == piece.Node && hunk.From <= piece.From && piece.From <= hunk.To)) Note(WordProblemKind.Formula, hunk.Edits[0], $"A formula in paragraph {number} stays where it was, beside the words that changed.");
-        foreach (var (target, from, to) in file.Links(spot.Part, phrase))
-            if (hunks.Find(hunk => hunk.From >= from && hunk.To <= to && (hunk.Text.Length > 0 || hunk.From > from || hunk.To < to)) is { } hunk && Address(phrase.Text[from..to]) == Address(target))
-                Note(WordProblemKind.Link, hunk.Edits[0], $"The link in paragraph {number} still leads to '{Short(target)}', although its words have changed.");
         var remarks = plan.Remarks.ConvertAll(one => (one.Edit, one.From, one.To, ((WordEdit.Remark)edits[one.Edit]).Text));
         foreach (var edit in hunks.SelectMany(hunk => hunk.Edits).Concat(plan.Whole >= 0 ? [plan.Whole] : plan.Parts.Select(part => part.Edit)).Append(plan.Gone).Distinct())
             if (edit >= 0 && !(plan.IsQuiet && edit == plan.Gone) && edits[edit].Comment is { } comment)
@@ -420,6 +417,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 if (isWhole && !stays) Mark(element, "del");
                 var now = new Phrase(element, spot.Open);
                 isGood = now.Text == expected && now.Before == was;
+                if (isGood && hunks.Count > 0) Misled(number, spot.Part, phrase, now, hunks);
             }
             catch (UnreadableException) // a link more as a field, and there are too many fields in one another
             {
@@ -531,6 +529,20 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     }
 
     private static string Clean(string text) => text.ReplaceLineEndings("\n");
+
+    /// <summary>Tells of links whose words were the address to which they lead, and are not any more.</summary>
+    private void Misled(int number, OpenPart part, Phrase old, Phrase now, List<Hunk> hunks)
+    {
+        if (!old.HasLink) return;
+        var (before, after) = (file.Links(part, old).FindAll(link => link.Goal == WordFile.Goal.Outside), file.Links(part, now).FindAll(link => link.Goal == WordFile.Goal.Outside && link.From < link.To));
+        foreach (var (target, _, from, to) in before)
+            if (Says(old, from, to, target) && Others(after, now, target) > Others(before, old, target))
+                Note(WordProblemKind.Link, (hunks.Find(hunk => hunk.From <= to && hunk.To >= from) ?? hunks[0]).Edits[0], $"The link in paragraph {number} still leads to '{Short(target)}', although its words have changed.");
+
+        static bool Says(Phrase phrase, int from, int to, string target) => Address(phrase.Text[from..to]) == Address(target);
+
+        static int Others(List<(string Target, WordFile.Goal Goal, int From, int To)> links, Phrase phrase, string target) => links.Count(link => link.Target == target && link.From < link.To && !Says(phrase, link.From, link.To, target));
+    }
 
     /// <summary>An address as people write it.</summary>
     private static string Address(string text)

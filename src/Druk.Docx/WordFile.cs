@@ -24,18 +24,42 @@ public sealed class WordFile
     /// <param name="Seat">Where its cell stands in the table.</param>
     internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone, bool HasLink, Seat? Seat)
     {
-        /// <summary>Under which cell of the row with the most of them it stands, which mostly is the one with the names of the columns.</summary>
-        public int Column => Seat is null ? -1 : Seat.Columns.Starts.BinarySearch(Seat.At) is >= 0 and var at ? at : ~Seat.Columns.Starts.BinarySearch(Seat.At) - 1;
+        /// <summary>In which column it stands, where one begins wherever a cell begins in any row.</summary>
+        public int Column => Seat is null ? -1 : Seat.Columns.At(Seat.At);
+    }
+
+    /// <summary>Where a link leads: out of the file, to a place that somebody has named, or to one that has its name from Word, which gives it another whenever it likes.</summary>
+    internal enum Goal
+    {
+        Outside,
+        Place,
+        Own,
     }
 
     /// <summary>A place in the width of a table, near the left side of a cell.</summary>
     internal sealed record Seat(Columns Columns, long At);
 
-    /// <summary>Where the cells begin in the first row of a table that has the most of them.</summary>
+    /// <summary>Where the cells begin in the rows of a table that are not marked as deleted.</summary>
     internal sealed class Columns
     {
-        public List<long> Starts { get; set; } = [];
+        private readonly SortedSet<long> _all = [];
+        private long[]? _starts;
+
+        public void Add(long start) => _all.Add(start);
+
+        public int At(long place)
+        {
+            if (_starts is null)
+            {
+                var made = new List<long>();
+                foreach (var one in _all) if (made.Count == 0 || one > made[^1] + Hair) made.Add(one);
+                _starts = [.. made];
+            }
+            return Array.BinarySearch(_starts, place) is >= 0 and var at ? at : ~Array.BinarySearch(_starts, place) - 1;
+        }
     }
+
+    private const int Hair = 150; // in twentieths of a point, by which programs differ in where a cell begins
 
     /// <summary>Why nobody writes into a cell over which the one above it reaches. Its row may still come and go.</summary>
     internal const string Covered = "It stands in a part of a cell over which the cell above it reaches, so nobody would see it.";
@@ -63,17 +87,22 @@ public sealed class WordFile
         _numbering = Related(MainPath, "numbering").FirstOrDefault();
         var settings = Other("settings");
         if (settings?.Element(w + "documentProtection") is { } guard && (string?)guard.Attribute(w + "enforcement") is "1" or "true" or "on") Guard = (string?)guard.Attribute(w + "edit") ?? "none";
+        HasEven = Phrase.Is(settings?.Element(w + "evenAndOddHeaders"));
         IsSigned = Related("", "digital-signature/origin").Any();
 
         var made = new List<WordParagraph>();
         Read(main, body, WordPlace.Body, made);
+        // Each is read once, whatever refers to it, and headers in the order in which the sections show them, which another program keeps when it writes the file anew.
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { MainPath };
+        var shown = body.Descendants(w + "sectPr").SelectMany(section => section.Elements().Where(one => one.Name.LocalName is "headerReference" or "footerReference").OrderBy(Kind)).ToLookup(one => one.Name.LocalName[..6], Leads);
         foreach (var (kind, place) in (ReadOnlySpan<(string, WordPlace)>)[("footnotes", WordPlace.Footnote), ("endnotes", WordPlace.Endnote), ("header", WordPlace.Header), ("footer", WordPlace.Footer)])
-            foreach (var path in Related(MainPath, kind).Distinct(StringComparer.OrdinalIgnoreCase))
-                if (Part(path, paragraphs: true) is { } part && part.Root.Name.Namespace == w)
+            foreach (var path in shown[kind].OfType<string>().Concat(Related(MainPath, kind)))
+                if (known.Add(path) && Part(path, paragraphs: true) is { } part && part.Root.Name.Namespace == w)
                     if (place is WordPlace.Header or WordPlace.Footer) Read(part, part.Root, place, made);
                     // The first ones are only the lines above the notes.
                     else foreach (var note in part.Root.Elements().Where(note => (string?)note.Attribute(w + "type") is null or "normal")) Read(part, note, place, made);
         _paragraphs = Fixed<WordParagraph>.Of(made);
+        if (Related(MainPath, "comments").Concat(Related(MainPath, "numbering")).FirstOrDefault(known.Contains) is { } both) throw new UnreadableException(WordRejection.Damaged, $"The file is damaged: '{both}' in it is meant to be two things at once.");
         if (Related(MainPath, "comments").Select(path => Part(path)).FirstOrDefault() is { } said && said.Root.Name.Namespace == w) Said(said.Root);
         Changes = Fixed<WordChange>.Of(_changes);
         Comments = Fixed<WordComment>.Of([.. _comments.OrderBy(one => one.Paragraph == 0 ? int.MaxValue : one.Paragraph)]);
@@ -197,12 +226,18 @@ public sealed class WordFile
 
     internal bool IsSigned { get; }
 
+    /// <summary>Whether every second page has headers and footers of its own.</summary>
+    internal bool HasEven { get; }
+
     /// <summary>The files that one of them refers to in this way.</summary>
     internal IEnumerable<string> Related(string path, string kind) => Relations(path) is not { } relations ? [] : relations.Root.Elements()
         .Where(one => ((string?)one.Attribute("Type"))?.EndsWith("/" + kind, StringComparison.Ordinal) == true && (string?)one.Attribute("TargetMode") != "External")
         .Select(one => Resolve(path, (string?)one.Attribute("Target") ?? "")).Where(target => Zip.Find(target) is not null);
 
-    /// <summary>Which pictures a drawing shows: their sums, which stay the same when Word writes the file anew, or where they are when they are not in the file.</summary>
+    /// <summary>
+    /// What a drawing shows: the sums of its pictures, which stay the same when Word writes the file anew, or where they are when they are not in the file, the words that are bent
+    /// into a shape, such as those of a watermark, and the words and numbers of charts.
+    /// </summary>
     /// <param name="part">Where it stands.</param>
     /// <param name="drawing">The drawing.</param>
     /// <param name="damage">Why nobody can tell, if that is so.</param>
@@ -210,24 +245,100 @@ public sealed class WordFile
     {
         damage = null;
         var shown = drawing.Name.LocalName == "AlternateContent" ? Phrase.Shown(drawing) : drawing;
-        var names = shown?.Descendants().Where(one => one.Name.LocalName is "blip" or "svgBlip" or "imagedata").Select(Name).OfType<string>().ToArray();
-        if (names is not { Length: > 0 }) return "";
-        (var targets, damage) = Targets(part.Path);
-        return string.Join(' ', names.Select(name => !targets.TryGetValue(name, out var target) ? "?" : target.IsOutside ? "at " + target.Path : Zip.Find(target.Path) is { } file ? $"{file.Check:x8}-{file.Size}" : "?"));
+        var made = new List<string>();
+        foreach (var one in shown?.Descendants() ?? [])
+        {
+            if (one.Name.LocalName == "textpath" && (string?)one.Attribute("string") is { } words) made.Add($"'{words}'");
+            var isWords = one.Name.LocalName is "chart" or "relIds";
+            if (!isWords && one.Name.LocalName is not ("blip" or "svgBlip" or "imagedata") || Name(one) is not { } name) continue;
+            var (targets, trouble) = Targets(part.Path);
+            damage ??= trouble;
+            if (!targets.TryGetValue(name, out var target)) made.Add("?");
+            else if (target.IsOutside) made.Add("at " + target.Path);
+            else if (isWords) made.Add(Spoken(target.Path, ref damage));
+            else made.Add(Zip.Find(target.Path) is { } file ? $"{file.Check:x8}-{file.Size}" : "?");
+        }
+        return string.Join(' ', made);
 
         // A picture that is in the file comes before the place from which it was taken.
-        static string? Name(XElement one) => one.Attributes().Where(its => its.Name.LocalName is "embed" or "id" or "link" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal) && its.Value.Length > 0)
+        static string? Name(XElement one) => one.Attributes().Where(its => its.Name.LocalName is "embed" or "id" or "link" or "dm" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal) && its.Value.Length > 0)
             .OrderBy(its => its.Name.LocalName == "link" ? 1 : 0).FirstOrDefault()?.Value;
     }
 
-    /// <summary>The links in a paragraph that lead out of the file, in their order.</summary>
-    internal List<(string Target, int From, int To)> Links(OpenPart part, Phrase phrase)
+    /// <summary>The words and numbers of a chart or something like that. Programs write one number with more digits than others.</summary>
+    private string Spoken(string path, ref string? damage)
+    {
+        var (said, trouble) = _spoken.GetOrAdd(path, path =>
+        {
+            try
+            {
+                return (string.Join('|', Part(path)?.Root.Descendants().Where(one => one.Name.LocalName is "v" or "t" or "pt" && !one.HasElements)
+                    .Select(one => double.TryParse(one.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number.ToString("G10", CultureInfo.InvariantCulture) : one.Value) ?? ["?"]), null);
+            }
+            catch (UnreadableException problem)
+            {
+                return ("?", problem.Message);
+            }
+        });
+        damage ??= trouble;
+        return said;
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Said, string? Damage)> _spoken = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The links in a paragraph in their order: the address, or the words of the place in this file to which one leads. Word makes links of its own, as in a list of contents.</summary>
+    internal List<(string Target, Goal Goal, int From, int To)> Links(OpenPart part, Phrase phrase)
     {
         if (!phrase.HasLink) return [];
-        var made = new List<(string Target, int From, int To)>();
-        foreach (var (id, from, to) in phrase.Links) if (Targets(part.Path).Known.TryGetValue(id, out var target) && target.IsOutside) made.Add((target.Path, from, to));
-        foreach (var field in phrase.Fields) if (field.From < field.To && field.Target is { } there) made.Add((there, field.From, field.To));
+        var made = new List<(string, Goal, int From, int)>();
+        foreach (var (id, place, from, to) in phrase.Links)
+            if (id is null) made.Add((At(place!), Of(place!), from, to));
+            else if (Targets(part.Path).Known.TryGetValue(id, out var target) && target.IsOutside) made.Add((target.Path + (place is null ? "" : "#" + place), Goal.Outside, from, to));
+        foreach (var field in phrase.Fields)
+            if (field.Target is { } there) made.Add((there + (field.Place is { } its ? "#" + its : ""), Goal.Outside, field.From, field.To));
+            else if (field.Place is { } here) made.Add((At(here), Of(here), field.From, field.To));
         return [.. made.OrderBy(one => one.From)];
+
+        static Goal Of(string place) => place.StartsWith('_') ? Goal.Own : Goal.Place;
+
+        string At(string place) => Places.TryGetValue(place, out var number) && _paragraphs[number - 1].Text is { Length: > 0 } text ? text[..Math.Min(text.Length, 200)] : Of(place) == Goal.Own ? "" : place;
+    }
+
+    /// <summary>In which paragraph the places with a name are.</summary>
+    private Dictionary<string, int> Places => _places ??= Named();
+
+    private Dictionary<string, int>? _places;
+
+    private Dictionary<string, int> Named()
+    {
+        var made = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var (numbers, parts, waiting) = (new Dictionary<XElement, int>(ReferenceEqualityComparer.Instance), new HashSet<OpenPart>(), new List<string>());
+        for (var i = 0; i < Spots.Count; i++) numbers.TryAdd(Spots[i].Element, i + 1);
+        foreach (var spot in Spots)
+            if (parts.Add(spot.Part))
+            {
+                waiting.Clear();
+                Look(spot.Part.Root, 0);
+            }
+        return made;
+
+        // No part is deeper than it may be, or it would not have been opened.
+        void Look(XElement parent, int number)
+        {
+            foreach (var one in parent.Elements())
+                if (numbers.TryGetValue(one, out var own))
+                {
+                    foreach (var name in waiting) made.TryAdd(name, own); // they began between two paragraphs
+                    waiting.Clear();
+                    Look(one, own);
+                }
+                else if (one.Name.LocalName == "bookmarkStart" && (string?)one.Attribute(one.Name.Namespace + "name") is { } name)
+                {
+                    if (number > 0) made.TryAdd(name, number);
+                    else waiting.Add(name);
+                }
+                else Look(one, number);
+        }
     }
 
     /// <summary>The file in this one to which an element of the text refers, such as a header.</summary>
@@ -313,7 +424,7 @@ public sealed class WordFile
                         foreach (var (line, guard) in Inside(one, "tr", locked))
                         {
                             row++;
-                            var (column, about, starts) = (0, line.Element(w + "trPr"), new List<long>());
+                            var (column, about) = (0, line.Element(w + "trPr"));
                             var went = gone || about?.Element(w + "del") is not null;
                             var next = Whole(about?.Element(w + "gridBefore")?.Attribute(w + "val"), 0, MostColumns);
                             long left = 0;
@@ -325,12 +436,11 @@ public sealed class WordFile
                                 var merged = says?.Element(w + "vMerge");
                                 var (around, right) = (seat, left);
                                 for (var end = next + Whole(says?.Element(w + "gridSpan")?.Attribute(w + "val"), 1, MostColumns); next < end; next++) right += Wide(next);
-                                starts.Add(left);
-                                seat = new(columns, left + Math.Min((right - left) / 2, 150)); // files differ by a hair in where a cell begins
+                                if (!went) columns.Add(left);
+                                seat = new(columns, left + Math.Min((right - left) / 2, Hair));
                                 Walk(its, new(table, row, ++column), closed, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
                                 (seat, left) = (around, right);
                             }
-                            if (starts.Count > columns.Starts.Count) columns.Starts = starts;
                         }
 
                         long Wide(int column) => column < widths.Length && widths[column] > 0 ? widths[column] : 1000;
@@ -393,6 +503,9 @@ public sealed class WordFile
             }
         }
     }
+
+    /// <summary>Over which pages of its section a header stands: 0 for all that have no other, 1 for the first one, 2 for every second one.</summary>
+    internal static int Kind(XElement reference) => (string?)reference.Attribute(reference.Name.Namespace + "type") switch { "first" => 1, "even" => 2, _ => 0 };
 
     private const int MostColumns = 1000; // Word itself stops at 63
 

@@ -115,8 +115,9 @@ public sealed record Document
     public Document RejectChanges() => new Versions.Settler(ChangeKind.Inserted).Write(this);
 
     /// <summary>
-    /// The names of all <see cref="Blank"/> places that are still to be filled in, in the order of the document and each once. Those in the footer of a table are among them also
-    /// when they stand only where the table goes on on another page.
+    /// The names of all <see cref="Blank"/> places that are still to be filled in, in the order of the document and each once. Where the pages end is not known here, so the footer
+    /// of a table is asked as if the table stood on one page and as if it went over several, and what it says only for certain rows may be missing.
+    /// <see cref="PdfOptions.Final"/> looks at the pages themselves.
     /// </summary>
     public IReadOnlyList<string> Blanks()
     {
@@ -133,21 +134,25 @@ public sealed record Document
     public Document Fill(IReadOnlyDictionary<string, string> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        // Footers of tables ask later, when somebody may have changed them.
-        var all = new Dictionary<string, string>(values is Dictionary<string, string> own ? own.Comparer : TellsCase(values) ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, value) in values) all.TryAdd(name, value);
-        // Another kind of dictionary may find names that are written otherwise, and only it knows which.
-        if (values is not Dictionary<string, string>) foreach (var name in Blanks()) if (values.TryGetValue(name, out var value)) all[name] = value;
+        // Footers of tables ask later, when somebody may have changed them. Each kind has its own way to compare names, and of those that are not known here only the names asked for now count.
+        IReadOnlyDictionary<string, string> all = values switch
+        {
+            Dictionary<string, string> own => new Dictionary<string, string>(own, own.Comparer),
+            SortedDictionary<string, string> own => new SortedDictionary<string, string>(own, own.Comparer),
+            SortedList<string, string> own => new SortedList<string, string>(own, own.Comparer),
+            System.Collections.Concurrent.ConcurrentDictionary<string, string> own => new System.Collections.Concurrent.ConcurrentDictionary<string, string>(own, own.Comparer),
+            System.Collections.Frozen.FrozenDictionary<string, string> or System.Collections.Immutable.ImmutableDictionary<string, string> or System.Collections.Immutable.ImmutableSortedDictionary<string, string> => values,
+            _ => Copied(),
+        };
         return Fill(name => all.TryGetValue(name, out var value) ? new Text(value) : null);
-    }
 
-    // Not every kind of dictionary can be asked how it compares names, but any can be asked for one in other letters.
-    private static bool TellsCase(IReadOnlyDictionary<string, string> values)
-    {
-        foreach (var name in values.Keys)
-            foreach (var other in (ReadOnlySpan<string>)[name.ToUpperInvariant(), name.ToLowerInvariant()])
-                if (other != name) return !values.ContainsKey(other) || values.Keys.Contains(other, StringComparer.Ordinal);
-        return true;
+        Dictionary<string, string> Copied()
+        {
+            var made = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (name, value) in values) made.TryAdd(name, value);
+            foreach (var name in Blanks()) if (values.TryGetValue(name, out var value)) made[name] = value;
+            return made;
+        }
     }
 
     /// <summary>The same, with whatever may stand in a paragraph: a link, bold text or a drawing.</summary>

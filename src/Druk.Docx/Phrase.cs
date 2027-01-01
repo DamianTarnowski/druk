@@ -43,10 +43,21 @@ internal sealed partial class Field(XElement? Simple)
     public int To { get; set; }
 
     /// <summary>Where it leads, if it is a link out of the file.</summary>
-    public string? Target => Leading().Match(Code.ToString()) is { Success: true } said ? Regex.Replace(said.Groups[1].Value + said.Groups[2].Value, @"\\(.)", "$1", RegexOptions.CultureInvariant) : null;
+    public string? Target => Said(Leading());
+
+    /// <summary>The name of the place in the file, or in the other one, to which it leads.</summary>
+    public string? Place => IsLink().IsMatch(Code.ToString()) ? Said(Within()) : null;
+
+    private string? Said(Regex what) => what.Match(Code.ToString()) is { Success: true } said ? Regex.Replace(said.Groups[1].Value + said.Groups[2].Value, @"\\(.)", "$1", RegexOptions.CultureInvariant) : null;
 
     [GeneratedRegex("""^\s*HYPERLINK\s+(?:"((?:[^"\\]|\\.)+)"|([^\s"\\]\S*))""", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex Leading();
+
+    [GeneratedRegex("""\s\\l\s+(?:"((?:[^"\\]|\\.)+)"|([^\s"\\]\S*))""", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Within();
+
+    [GeneratedRegex("""^\s*HYPERLINK\s""", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex IsLink();
 
     /// <summary>Whether its text is changed only together with it. What a link shows and what somebody has typed into a form stays as it is written.</summary>
     public bool IsWhole => Code.ToString().AsSpan().Trim() is var code && !code.StartsWith("HYPERLINK", StringComparison.OrdinalIgnoreCase) && !code.StartsWith("FORMTEXT", StringComparison.OrdinalIgnoreCase);
@@ -93,11 +104,11 @@ internal sealed class Phrase
 
     public List<Field> Fields { get; } = [];
 
-    /// <summary>The links to places outside of the file that are no fields: the name under which the part knows the place, and the words.</summary>
-    public List<(string Id, int From, int To)> Links { get; } = [];
+    /// <summary>The links that are no fields: the name under which the part knows the address, that of the place in this file or in that one, and what one clicks on.</summary>
+    public List<(string? Id, string? Place, int From, int To)> Links { get; } = [];
 
-    /// <summary>Whether words in it lead out of the file.</summary>
-    public bool HasLink => Links.Count > 0 || Fields.Exists(one => one.Target is not null);
+    /// <summary>Whether something in it leads elsewhere.</summary>
+    public bool HasLink => Links.Count > 0 || Fields.Exists(one => one.Target is not null || one.Place is not null);
 
     /// <summary>Whether it is a part of a field that goes over several paragraphs, such as a table of contents.</summary>
     public bool IsInField { get; }
@@ -219,9 +230,11 @@ internal sealed class Phrase
                     _lock = before;
                     break;
                 case "hyperlink" or "smartTag" or "customXml" or "dir" or "bdo":
-                    var start = _text.Length;
+                    var (start, pieces) = (_text.Length, Pieces.Count);
                     Read(one, depth + 1);
-                    if (_text.Length > start && one.Name.LocalName == "hyperlink" && one.Attributes().FirstOrDefault(its => its.Name.LocalName == "id" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal)) is { } place) Links.Add((place.Value, start, _text.Length));
+                    if (one.Name.LocalName == "hyperlink" && (_text.Length > start || Pieces.Skip(pieces).Any(piece => piece.Kind == Bit.Thing))
+                        && (one.Attributes().FirstOrDefault(its => its.Name.LocalName == "id" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal))?.Value, (string?)one.Attribute(_w + "anchor")) is var (address, place) && (address ?? place) is not null)
+                        Links.Add((address, place, start, _text.Length));
                     break;
                 case "commentRangeStart" or "commentRangeEnd" when (string?)one.Attribute(_w + "id") is { } id:
                     Comments.Add((id, _text.Length, one.Name.LocalName == "commentRangeStart"));
@@ -233,6 +246,9 @@ internal sealed class Phrase
     /// <summary>Whether a content control holds plain text or one thing: a date, a choice, a picture. Word opens no file with the mark of a comment or a second paragraph in one of these.</summary>
     public static bool IsPlain(XElement control) =>
         control.Element(control.Name.Namespace + "sdtPr")?.Elements().Any(one => one.Name.LocalName is "text" or "date" or "dropDownList" or "comboBox" or "picture" or "checkbox") == true;
+
+    /// <summary>Whether something is switched on that is either there or not.</summary>
+    public static bool Is(XElement? says) => says is not null && (string?)says.Attribute(says.Name.Namespace + "val") is null or "1" or "true" or "on";
 
     /// <summary>Why nobody may write into a content control, if nobody may.</summary>
     public static string? LockOf(XElement control)

@@ -125,7 +125,7 @@ internal sealed partial class Binder
             if (note.Place.Kind == Kind.Reference) here.TryAdd(note.Place.Target, number);
             kept.Add((note, number, action));
         }
-        var links = new List<(Box Area, string Body)>();
+        var links = new List<(Box Area, int Flags, string Body)>();
         Below(page, Matrix.Move(0, 0));
         if (kept.Count + links.Count == 0) return;
         to.Text(" /Annots [");
@@ -146,9 +146,9 @@ internal sealed partial class Binder
             _out.Set(number, body.Text(">>").ToArray());
             to.Int(number).Text(" 0 R ");
         }
-        foreach (var (area, body) in links)
+        foreach (var (area, flags, body) in links)
         {
-            var link = new ByteWriter(256).Text($"<</Type /Annot /Subtype /Link /F 4 /P {_numbers[position]} 0 R /Rect ");
+            var link = new ByteWriter(256).Text($"<</Type /Annot /Subtype /Link /F {flags} /P {_numbers[position]} 0 R /Rect ");
             Write(link, new Box(Rounding.To(area.Left, 4), Rounding.To(area.Bottom, 4), Rounding.To(area.Right, 4), Rounding.To(area.Top, 4)));
             to.Int(_out.Add(Latin(link.Text(body).Text(">>")))).Text(" 0 R ");
         }
@@ -174,7 +174,9 @@ internal sealed partial class Binder
                     }
                     var body = new ByteWriter(64).Text(action);
                     foreach (var key in (ReadOnlySpan<string>)["Border", "BS", "C", "H"]) if (note.About.Has(key)) Entry(body, other, (key, note.About[key]));
-                    links.Add((own.Around(area), Latin(body)));
+                    // One that nobody sees there is not seen here either (ISO 32000-1, 12.5.3).
+                    var flags = other.Source.Resolve(note.About["F"], _work);
+                    links.Add((own.Around(area), flags.IsNumber ? (int)Math.Clamp(flags.AsNumber, 0, 1023) : 4, Latin(body)));
                 }
                 Below(layer.Page, own);
             }

@@ -328,9 +328,48 @@ public class ChangeTests
         sheet.Fill(new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["last"] = "Total", ["amount"] = "100" }).Print(new() { Final = true });
         Assert.Equal(DocumentRejection.NotFinal, sheet.Fill(new SortedDictionary<string, string>(StringComparer.Ordinal) { ["last"] = "Total", ["amount"] = "100" }).Refuse(new() { Final = true }));
         Assert.Equal(DocumentRejection.NotFinal, sheet.Fill(new SortedDictionary<string, string>(StringComparer.Ordinal) { ["last"] = "Total", ["amount"] = "100", ["Amount"] = "1" }).Refuse(new() { Final = true }));
+        // The pages in the middle and the last one of many are asked as well.
+        sheet = Document(new Table(Width.Share()) { Rows = [.. Enumerable.Repeat(new TableRow("Item"), 200)], Footer = part => [new(new Cell(new Paragraph(new Blank(part.First == 0 ? "opening" : part.IsLast ? "closing" : "carried"))))] });
+        Assert.Equal(["carried", "closing", "opening"], sheet.Blanks().Order(StringComparer.Ordinal));
         full.Print(new() { Final = true });
         var body = DocxTests.Part(DocxTests.Word(template), "word/document.xml");
         Assert.Equal(["name", "amount", "date", "sum"], body.Descendants(W + "sdt").Select(one => one.Descendants(W + "alias").Single().Attribute(W + "val")!.Value));
+    }
+
+    [Fact]
+    public void A_name_is_found_as_the_dictionary_finds_it()
+    {
+        // In Turkish, I and i are two letters, and every other pair is one.
+        var turkish = StringComparer.Create(new System.Globalization.CultureInfo("tr-TR"), true);
+        var template = Document(new Paragraph(new Blank("ID")), new Paragraph(new Blank("id")));
+        var values = new Dictionary<string, string>(turkish) { ["abc"] = "yes", ["id"] = "300", ["ID"] = "200" };
+        IReadOnlyDictionary<string, string>[] all =
+        [
+            values, new SortedDictionary<string, string>(values, turkish), new SortedList<string, string>(values, turkish), new System.Collections.Concurrent.ConcurrentDictionary<string, string>(values, turkish),
+            System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(values, turkish), System.Collections.Immutable.ImmutableDictionary.ToImmutableDictionary(values, turkish),
+            System.Collections.Immutable.ImmutableSortedDictionary.ToImmutableSortedDictionary(values, turkish), new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(values),
+        ];
+        foreach (var one in all) Assert.Equal(["200", "300"], template.Fill(one).Body.Cast<Paragraph>().Select(line => ((Text)line.Content[0]).Value));
+        values.Remove("ID");
+        foreach (var one in (IReadOnlyDictionary<string, string>[])[values, new SortedDictionary<string, string>(values, turkish), new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(values)]) Assert.Equal(["ID"], template.Fill(one).Blanks());
+    }
+
+    [Fact]
+    public void Tables_in_the_footers_of_tables_are_asked_once()
+    {
+        Block block = new Paragraph(new Blank("amount"));
+        var asked = 0;
+        for (var i = 0; i < 20; i++)
+        {
+            var inner = block;
+            block = new Table(Width.Share()) { Rows = [new("Item"), new("Fee")], Footer = _ => { asked++; return [new(new Cell(inner))]; } };
+        }
+        Assert.Equal(["amount"], Document(block).Blanks());
+        Assert.InRange(asked, 20, 100);
+        // One that makes another one every time has no end.
+        Table Endless() => new(Width.Share()) { Rows = [new("Item"), new("Fee"), new("Tax")], Footer = _ => { asked++; return [new(new Cell(Endless()))]; } };
+        Assert.Empty(Document(Endless()).Blanks());
+        Assert.InRange(asked, 64, 100_000);
     }
 
     [Fact]

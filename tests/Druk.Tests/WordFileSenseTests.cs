@@ -455,8 +455,9 @@ public partial class WordFileTests
             return made.ToArray();
         }
         var comparison = Compared(With("a", "b", "Copy A"), With("b", "a", "Copy B"));
-        Assert.Single(comparison.Edits);
-        Assert.Contains("another header or footer", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+        // Each is compared with the one over the same words, so the two change places.
+        Assert.Equal(["Copy B", "Draft", "Approved"], comparison.Edits.Cast<WordEdit.Replace>().Select(one => one.Text));
+        Assert.Empty(comparison.Notices);
         Assert.Empty(Compared(With("a", "b", "Copy A"), With("a", "b", "Copy B", "<w:pgNumType w:start=\"1\"/>")).Notices);
     }
 
@@ -476,7 +477,7 @@ public partial class WordFileTests
             Assert.Contains(Old, problem.Message, StringComparison.Ordinal);
             // One program writes a link as an element, another as a field.
             Assert.Empty(Compared(older, With(Old, Old)).Notices);
-            Assert.Empty(Compared(older, Field(Old + "/", Old)).Notices);
+            Assert.Single(Compared(older, Field(Old + "/", Old)).Notices);
             Assert.Contains("the other file has none there", Assert.Single(Compared(older, Made(P("Pay at " + Old))).Notices), StringComparison.Ordinal);
             Assert.Contains("here there is none", Assert.Single(Compared(Made(P("Pay at " + Old)), older).Notices), StringComparison.Ordinal);
         }

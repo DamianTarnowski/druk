@@ -613,6 +613,9 @@ public class PagesTests
         var same = Write(page.With(over: map));
         Assert.Empty(same.Lost);
         Assert.Contains(Link + " /IsMap true>>", string.Concat(Everything(same.Bytes)), StringComparison.Ordinal);
+        // What nobody sees in the one file is not seen in the other either.
+        foreach (var (flags, its) in new[] { ("", 4), ("/F 2", 2), ("/F 32", 32), ("/F 99999", 1023), ("/F (x)", 4) })
+            Assert.Contains($"/Subtype /Link /F {its} ", string.Concat(Everything(Write(page.With(over: Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /Annots [<</Subtype /Link {flags} /Rect [0 0 9 9] /A <</S /URI /URI (u)>>>>]>> endobj ").Pages)).Bytes)), StringComparison.Ordinal);
         // Turned or in another size, every place on it would be told wrongly.
         var turned = Write([page[0].With(over: map[0].Turned(90))]);
         Assert.Equal([PagesLoss.Actions], turned.Lost);

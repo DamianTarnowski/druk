@@ -303,7 +303,11 @@ internal sealed class Filler(Func<string, Inline?> value) : Rewriter
 /// <summary>Finds the names of the blanks. What it makes is thrown away.</summary>
 internal sealed class Finder : Rewriter
 {
+    private const int Most = 10_000;
+
     private readonly HashSet<string> _known = new(StringComparer.Ordinal);
+    private readonly HashSet<Table> _asked = new(ReferenceEqualityComparer.Instance);
+    private int _depth; // of tables in the footers of others
 
     public List<string> Names { get; } = [];
 
@@ -318,12 +322,16 @@ internal sealed class Finder : Rewriter
     public override Block? Block(Block? block)
     {
         base.Block(block);
-        if (block is Table { Footer: { } footer } table)
-        {
-            // Where the table goes on on another page, its footer may say something else.
-            if (table.Rows.Count > 1) Rows(footer(new(0, table.Rows.Count - 1, false)), out _);
-            Rows(footer(new(0, table.Rows.Count, true)), out _);
-        }
+        // A footer may make a table with a footer, and that one another, each time anew.
+        if (block is not Table { Footer: { } footer } table || _depth >= Layout.Builder.Deepest || _asked.Count >= Most || !_asked.Add(table)) return block;
+        _depth++;
+        // It may say something else on the first page, on those in the middle and on the last one.
+        var (all, half) = (table.Rows.Count, table.Rows.Count / 2);
+        if (all > 1) Rows(footer(new(0, half, false)), out _);
+        if (all > 2) Rows(footer(new(half, all - 1, false)), out _);
+        if (all > 1) Rows(footer(new(half, all, true)), out _);
+        Rows(footer(new(0, all, true)), out _);
+        _depth--;
         return block;
     }
 }
