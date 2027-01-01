@@ -426,13 +426,53 @@ public partial class WordFileTests
     [InlineData("The fee, \u00B9 and no more EUR.", null, "The fee, 1 and no more EUR.")]
     [InlineData("The fee, bis EUR.", "\u00B9 EUR.", "bis EUR.")]
     [InlineData("The fee, \u00B2 EUR.", "1 EUR", "2 EUR")]
+    [InlineData("The fee, 250.", "1 EUR", "250")]
     public void New_words_beside_a_small_digit_are_no_small_ones(string now, string? old, string text)
     {
         var bytes = Bytes(Made(Runs(R("The fee, "), R("1", Up), R(" EUR."))), new WordEdit.Replace(1, text) { Old = old });
         var file = Open(bytes).Paragraphs[0];
         Assert.Equal(now, file.Raised ?? file.Text);
         var made = Assert.Single(XDocument.Parse(Entry(bytes, "word/document.xml")).Descendants(W + "ins"));
-        Assert.Equal(text.StartsWith('2'), made.Descendants(W + "vertAlign").Any(one => (string?)one.Attribute(W + "val") == "superscript"));
+        Assert.Equal(text == "2 EUR", made.Descendants(W + "vertAlign").Any(one => (string?)one.Attribute(W + "val") == "superscript"));
+    }
+
+    // Another exponent, or two marks of remarks for one, are small like the one before.
+    [Theory]
+    [InlineData("The limit is 10", "-2", "-3")]
+    [InlineData("The limit is 10", "\u22122", "-3")]
+    [InlineData("The limit is 10", "\u22122", "\u221212")]
+    [InlineData("All exclusions apply.", "1", "2,3")]
+    [InlineData("All exclusions apply.", "1", "2, 3")]
+    [InlineData("All exclusions apply ", "1)", "2)")]
+    public void Small_digits_that_come_for_others_are_small(string before, string old, string now)
+    {
+        var (file, other) = (Made(Runs(R(before), R(old, Up), R(" units."))), Made(Runs(R(before), R(now, Up), R(" units."))));
+        var (edits, notices) = Compared(file, other);
+        Assert.Empty(notices);
+        foreach (WordEdit[] one in new WordEdit[][] { [new WordEdit.Replace(1, $"{before}{now} units.")], [new WordEdit.Replace(1, now + " units") { Old = old + " units" }], [new WordEdit.Replace(1, Open(other).ToText())], [.. edits] })
+        {
+            var made = Open(Bytes(file, one)).Paragraphs[0];
+            Assert.Equal(Open(other).ToText(), made.Raised ?? made.Text); // from ToText they come as such signs, which need no look
+            Assert.Equal(Open(file).Paragraphs[0].Raised, made.RaisedBefore);
+        }
+    }
+
+    [Fact]
+    public void The_sign_of_an_exponent_may_stand_in_a_run_of_its_own()
+    {
+        var file = Open(Made(Runs(R("Less than 10"), R("\u2212", Up), R("2", Up), R(" and x"), R("-", Down), R("1", Down), R(", from 5"), R("-", Up), R("7."))));
+        Assert.Equal("Less than 10⁻² and x₋₁, from 5-7.", file.Paragraphs[0].Raised);
+        Assert.Equal(file.Paragraphs[0].Raised, file.ToText());
+    }
+
+    [Fact]
+    public void A_number_that_is_partly_small_and_changes_is_told()
+    {
+        var file = Made(Runs(R("A fee of 10"), R("2", Up), R(" EUR.")));
+        var edit = new WordEdit.Replace(1, "A fee of 1000 EUR.");
+        Assert.Equal("A fee of 1000 EUR.", Revised(file, edit).ToText());
+        Assert.StartsWith("'102' in paragraph 1, of which something stood above or below the line, has changed, and all of '1000' stands on the line.", Assert.Single(Notices(file, edit)).Message, StringComparison.Ordinal);
+        Assert.StartsWith("Digits above or below the line in paragraph 1 stay as they are", Assert.Single(Notices(file, new WordEdit.Replace(1, "No fee of 102 EUR."))).Message, StringComparison.Ordinal);
     }
 
     // What somebody names ends before a box or begins behind one, and so do the new words.
@@ -452,6 +492,14 @@ public partial class WordFileTests
         var after = Revised(file, new WordEdit.Replace(1, Open(file).ToText().Replace("Lot 1\t", "Lot 1 East\t", StringComparison.Ordinal)));
         Assert.Equal("Lot 1 East\t500 EUR\t100 EUR", after.ToText().Split('\n')[1]);
         Assert.Equal(["Inserted  East"], after.Changes.Select(one => $"{one.Kind} {one.Text}"));
+        // With changes at both ends nearly all of it is new, but every word stands in its column.
+        var both = Open(file).ToText().Replace("Lot 1\t", "Lot 1 East\t", StringComparison.Ordinal).Replace("Lot 400\t", "Lot 400 West\t", StringComparison.Ordinal);
+        Assert.Equal(both, Revised(file, new WordEdit.Replace(1, both)).ToText());
+        // Whoever writes spaces for the tabs wants no others, so nothing but the word changes.
+        var halls = Made("<w:p>" + string.Concat(Enumerable.Range(1, 500).Select(hall => $"<w:r>{(hall > 1 ? "<w:br/>" : "")}<w:t>hall {hall} north</w:t><w:tab/><w:t>leased</w:t><w:tab/><w:t>paid</w:t></w:r>")) + "</w:p>");
+        var spaces = Revised(halls, new WordEdit.Replace(1, Open(halls).ToText().Replace("hall 7 north", "hall 7 far north", StringComparison.Ordinal).Replace('\t', ' ')));
+        Assert.Equal(["Inserted far "], spaces.Changes.Select(one => $"{one.Kind} {one.Text}"));
+        Assert.Equal("hall 7 far north\tleased\tpaid", spaces.ToText().Split('\n')[6]);
     }
 
     [Fact]

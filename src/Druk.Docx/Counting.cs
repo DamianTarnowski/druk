@@ -116,7 +116,7 @@ internal sealed class Counting
             made ??= phrase.Text.ToCharArray();
             Raise(made.AsSpan(piece.From, piece.To - piece.From), piece.Run, paragraph);
         }
-        return made is null ? null : new(made);
+        return Signed(made, phrase.Text, phrase.Pieces.Where(piece => piece.Kind == Bit.Text).Select(piece => (piece.Run, piece.To)), paragraph);
     }
 
     /// <summary>The same for what it said before the changes that are marked in it.</summary>
@@ -129,6 +129,15 @@ internal sealed class Counting
             made ??= phrase.Before.ToCharArray();
             Raise(made.AsSpan(from, to - from), run, paragraph);
         }
+        return Signed(made, phrase.Before, phrase.Earlier.Select(one => (one.Run, one.To)), paragraph);
+    }
+
+    // The sign of an exponent stands often in a run of its own.
+    private string? Signed(char[]? made, string text, IEnumerable<(XElement Run, int To)> runs, XElement? paragraph)
+    {
+        foreach (var (run, to) in runs)
+            if (to > 0 && to < text.Length && text[to - 1] is '-' or '\u2212' or '\u2013' && RaisedDigits.SideOf(made is null ? text[to] : made[to]) is not 0 and var side && ScriptOf(run, paragraph) == side)
+                (made ??= text.ToCharArray())[to - 1] = side > 0 ? '\u207B' : '\u208B';
         return made is null ? null : new(made);
     }
 

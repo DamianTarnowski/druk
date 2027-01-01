@@ -133,7 +133,7 @@ internal sealed class Phrase
     /// <summary>All that people see in it, in the order of the file.</summary>
     public List<Sight> Sights { get; } = [];
 
-    /// <summary>The runs with digits in what it said before the changes, and where in <see cref="Before"/> they stand.</summary>
+    /// <summary>The runs with digits or a sign before one in what it said before the changes, and where in <see cref="Before"/> they stand.</summary>
     public List<(XElement Run, int From, int To)> Earlier { get; } = [];
 
     /// <summary>Where comments begin and end.</summary>
@@ -396,7 +396,7 @@ internal sealed class Phrase
         }
         if (_came is null)
         {
-            if (text.AsSpan().ContainsAnyInRange('0', '9')) Earlier.Add((run, _before.Length, _before.Length + text.Length));
+            if (text.AsSpan().ContainsAnyInRange('0', '9') || text.AsSpan().TrimEnd("-\u2212\u2013").Length < text.Length) Earlier.Add((run, _before.Length, _before.Length + text.Length));
             _before.Append(text);
         }
         if (_went is { } went) Tell(ChangeKind.Deleted, text, went);

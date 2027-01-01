@@ -522,17 +522,31 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 if (near.FindLast(one => one.At == from) is { Node: not null } ahead) parts[0] = parts[0] with { First = parts[0].First ?? ahead.Order };
                 if (near.Find(one => one.At == to) is { Node: not null } next) parts[^1] = parts[^1] with { Last = parts[^1].Last ?? next.Order - 1 };
             }
-            var seen = phrase.Text;
+            var (seen, isPlain) = (phrase.Text, false);
             if (raised[from..to] != seen[from..to])
                 // Whoever writes article 417¹ says what people see, unless the new words are nearer to what the file holds: then such a digit is new, and all others stay as they are.
                 if (IsSeen(edits[edit] is WordEdit.Replace { Old: { } old } ? old : null)) seen = raised;
-                else Note(WordProblemKind.Same, edit, $"Digits above or below the line in paragraph {number} stay as they are, although the new text has them as ordinary ones. To change that, say in {nameof(WordEdit.Replace.Old)} what people see there, such as 417¹.");
+                else isPlain = true;
             if (parts.TrueForAll(part => seen[part.From..part.To] == part.Text))
             {
+                if (isPlain) Stay();
                 Note(WordProblemKind.Same, edit, $"Paragraph {number} says that already.");
                 return;
             }
+            var before = hunks.Count;
             foreach (var part in parts) Compare(edit, seen, part.From, part.To, part.Text, part.First, part.Last);
+            if (isPlain)
+                if (hunks.Skip(before).FirstOrDefault(hunk => IsPartly(hunk.From, hunk.To)) is { } other) Note(WordProblemKind.Same, edit, $"'{Short(phrase.Text[other.From..other.To])}' in paragraph {number}, of which something stood above or below the line, has changed, and all of '{Short(other.Text)}' stands on the line. To have it otherwise, write such digits as people see them, such as 417¹.");
+                else Stay();
+
+            void Stay() => Note(WordProblemKind.Same, edit, $"Digits above or below the line in paragraph {number} stay as they are, although the new text has them as ordinary ones. To change that, say in {nameof(WordEdit.Replace.Old)} what people see there, such as 417¹.");
+
+            bool IsPartly(int at, int end)
+            {
+                var small = 0;
+                for (var i = at; i < end; i++) if (raised[i] != phrase.Text[i]) small++;
+                return small > 0 && small < end - at;
+            }
 
             bool IsSeen(string? old)
             {
@@ -576,8 +590,22 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 var begin = i;
                 while (i + 1 < runs.Count && !runs[i + 1].Same) i++;
                 var (at, end) = (from + runs[begin].Old, from + runs[i].OldEnd);
-                hunks.Add(new(at, end, text[runs[begin].New..runs[i].NewEnd], [edit]) { IsSeen = seen != phrase.Text, Behind = at != end ? null : at == from && first is not null ? first : at == to ? last : null });
+                var came = text[runs[begin].New..runs[i].NewEnd];
+                if (seen == phrase.Text && Exponent(at, end, came) is { } small) (at, end, came) = small;
+                hunks.Add(new(at, end, came, [edit]) { IsSeen = seen != phrase.Text, Behind = at != end ? null : at == from && first is not null ? first : at == to ? last : null });
             }
+        }
+
+        // 10⁻² is one word for whom the file holds 10-2. When it becomes 10-3, only what is above the line changes, and stays there.
+        (int From, int To, string Text)? Exponent(int at, int end, string came)
+        {
+            if (file.Paragraphs[number - 1].Raised is not { } raised || raised.Length != phrase.Text.Length) return null;
+            var (first, last) = (at, end);
+            while (first < end && raised[first] == phrase.Text[first]) first++;
+            while (last > first && raised[last - 1] == phrase.Text[last - 1]) last--;
+            if (first == at || first == end || raised[first] is not ('⁻' or '⁺' or '₋' or '₊') || came.Length <= first - at + end - last || came[first - at] is not ('-' or '+' or '\u2010' or '\u2011' or '\u2212' or '\u2013')) return null;
+            var (front, back) = (phrase.Text[at..first], phrase.Text[last..end]);
+            return came.StartsWith(front, StringComparison.Ordinal) && came.EndsWith(back, StringComparison.Ordinal) ? (first, last, came[front.Length..^back.Length]) : null;
         }
 
         // What ToText says and is no text here, such as a formula, comes back in the new words of whoever has worked on that, and would stand there twice. So the words are cut where it is.
@@ -1143,12 +1171,16 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 else if (other is { } its && its.Run.Ancestors().Contains(parent)) break;
                 else at = parent;
         }
-        // Words beside a small digit, or in its place, are no small ones. Another digit may be.
-        var isLine = like is not null && !hunk.Text.All(char.IsAsciiDigit) && string.Concat(like.Elements().Where(one => one.Name.LocalName is "t" or "delText").Select(one => one.Value)) is { Length: > 0 } says && !says.Any(char.IsLetter);
+        // Words beside a small digit, or in its place, are no small ones. What comes for nothing but such a digit may be another one: −3 for −2, or 2, 3 for the mark of a remark.
+        var isLine = like is not null && !(Said(hunk.Made) is var went && IsSmall(went) && IsSmall(went.Length > 0 ? hunk.Text.Replace(", ", ",", StringComparison.Ordinal) : hunk.Text)) && Said([like]) is { Length: > 0 } says && !says.Any(char.IsLetter);
         var made = Inserted(hunk.Text, look, paragraph, isLine || hunk.IsSeen && (hunk.Text.AsSpan().ContainsAnyInRange('0', '9') || hunk.Text.AsSpan().ContainsAny(RaisedDigits.All)));
         if (behind) at.AddAfterSelf(made);
         else at.AddBeforeSelf(made);
         hunk.Made.Add(made);
+
+        static bool IsSmall(string text) => text.All(one => char.IsAsciiDigit(one) || "+-\u2010\u2011\u2212\u2013,;()*".Contains(one, StringComparison.Ordinal));
+
+        static string Said(IEnumerable<XElement> nodes) => string.Concat(nodes.DescendantsAndSelf().Where(one => one.Name.LocalName is "t" or "delText").Select(one => one.Value));
 
         // New words look like those before them, unless they belong to those behind them.
         bool Prefers(Atom before, Atom next)

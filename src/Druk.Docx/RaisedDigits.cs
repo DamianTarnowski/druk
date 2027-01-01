@@ -10,6 +10,9 @@ internal static class RaisedDigits
     /// <summary>All signs that stand above or below the line as such.</summary>
     public static readonly SearchValues<char> All = SearchValues.Create(Above + Below + "⁻₋");
 
+    /// <summary>Whether a sign is a digit above the line (1), one below it (-1), or neither.</summary>
+    public static int SideOf(char sign) => Above.Contains(sign, StringComparison.Ordinal) ? 1 : Below.Contains(sign, StringComparison.Ordinal) ? -1 : 0;
+
     /// <summary>A digit as it is written above or below the line.</summary>
     public static char Lifted(char digit, bool isRaised) => (isRaised ? Above : Below)[digit - '0'];
 }
