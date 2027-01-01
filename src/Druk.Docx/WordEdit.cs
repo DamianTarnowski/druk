@@ -19,8 +19,11 @@ public abstract record WordEdit
     /// <param name="Text">What it is to say, or what comes in the place of <see cref="Old"/>. <c>\n</c> ends a line inside the paragraph.</param>
     public sealed record Replace(int Paragraph, string Text) : WordEdit
     {
-        /// <summary>The words that <see cref="Text"/> replaces, as they stand in the paragraph. They must stand there once. Without them it is the whole paragraph.</summary>
+        /// <summary>The words that <see cref="Text"/> replaces, as they stand in the paragraph. They must stand there once, unless <see cref="At"/> says where. Without them it is the whole paragraph.</summary>
         public string? Old { get; init; }
+
+        /// <summary>Where <see cref="Old"/> begins in <see cref="WordParagraph.Text"/>, counted from 0. It is needed only when the same words stand there more than once.</summary>
+        public int? At { get; init; }
     }
 
     /// <summary>Takes a paragraph out.</summary>
@@ -63,14 +66,17 @@ public abstract record WordEdit
     /// <param name="Text">What it says. <c>\n</c> begins a new paragraph in it.</param>
     public sealed record Remark(int Paragraph, string Text) : WordEdit
     {
-        /// <summary>The words it is about, as they stand in the paragraph. They must stand there once. Without them it is the whole paragraph.</summary>
+        /// <summary>The words it is about, as they stand in the paragraph. They must stand there once, unless <see cref="At"/> says where. Without them it is the whole paragraph.</summary>
         public string? Quote { get; init; }
+
+        /// <summary>Where <see cref="Quote"/> begins in <see cref="WordParagraph.Text"/>, counted from 0. It is needed only when the same words stand there more than once.</summary>
+        public int? At { get; init; }
     }
 }
 
 /// <summary>What another version of a file says otherwise.</summary>
-/// <param name="Edits">What has to be done to the file so that it says the same. All of them can be made.</param>
-/// <param name="Notices">What differs and cannot be shown as a change, for people: a new row of a table, for example, or words that are locked.</param>
+/// <param name="Edits">What has to be done to the file so that it says the same. All of them can be made, except in a file with a <see cref="WordFile.Lock"/>: nothing can be done to such a file, and the edits only tell what differs.</param>
+/// <param name="Notices">What differs and cannot be shown as a change, for people: another picture or another kind of numbers, for example, or words that are locked.</param>
 public sealed record WordComparison(IReadOnlyList<WordEdit> Edits, IReadOnlyList<string> Notices);
 
 /// <summary>Whose changes these are.</summary>

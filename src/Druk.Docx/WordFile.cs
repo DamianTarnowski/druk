@@ -22,6 +22,9 @@ public sealed class WordFile
     /// <param name="IsGone">Whether nothing is left of it, not even its end, when what is marked as deleted goes.</param>
     internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone);
 
+    /// <summary>Why nobody writes into a cell over which the one above it reaches. Its row may still come and go.</summary>
+    internal const string Covered = "It stands in a part of a cell over which the cell above it reaches, so nobody would see it.";
+
     private CancellationToken _ct;
     private readonly Counting _counting;
     private readonly string? _numbering;
@@ -38,7 +41,7 @@ public sealed class WordFile
         MainPath = Related("", "officeDocument").FirstOrDefault() ?? throw new UnreadableException(WordRejection.Damaged, "This is no Word file: it does not say where its text is.");
         var main = Part(MainPath, paragraphs: true) ?? throw new UnreadableException(WordRejection.Damaged, "This is no Word file, or it is damaged: its text is not there.");
         var w = main.Root.Name.Namespace;
-        if (main.Root.Name.LocalName != "document" || main.Root.Element(w + "body") is not { } body) throw new UnreadableException(WordRejection.Damaged, "This is no Word file: it holds something else, such as a table of Excel.");
+        if (main.Root.Name.LocalName != "document" || w.NamespaceName is not ("http://schemas.openxmlformats.org/wordprocessingml/2006/main" or "http://purl.oclc.org/ooxml/wordprocessingml/main") || main.Root.Element(w + "body") is not { } body) throw new UnreadableException(WordRejection.Damaged, "This is no Word file: it holds something else, such as a table of Excel.");
         Document = main;
         XElement? Other(string kind) => Related(MainPath, kind).Select(path => Part(path)).FirstOrDefault()?.Root is { } root && root.Name.Namespace == w ? root : null;
         _counting = new(Other("styles"), Other("numbering"));
@@ -136,6 +139,7 @@ public sealed class WordFile
     /// What has to be done to this file so that it says what another version of it says, for example the one that came back from the other side without any marks. Give the edits
     /// to <see cref="Revise"/>, and Word shows what is new and what is gone. Only words are compared, not how they look, and changes that are marked in one of the files count
     /// as made. What is no word and differs, such as a picture, hidden words or the kind of numbers, is told in the notices as far as it is found.
+    /// The edits are made once before they are given, so what they bring is known and not guessed.
     /// </summary>
     /// <param name="newer">The other version.</param>
     /// <param name="ct">Stops the work.</param>
@@ -182,6 +186,15 @@ public sealed class WordFile
     internal IEnumerable<string> Related(string path, string kind) => Relations(path) is not { } relations ? [] : relations.Root.Elements()
         .Where(one => ((string?)one.Attribute("Type"))?.EndsWith("/" + kind, StringComparison.Ordinal) == true && (string?)one.Attribute("TargetMode") != "External")
         .Select(one => Resolve(path, (string?)one.Attribute("Target") ?? "")).Where(target => Zip.Find(target) is not null);
+
+    /// <summary>Which pictures a drawing shows: their sums, which stay the same when Word writes the file anew.</summary>
+    internal string Pictures(OpenPart part, XElement drawing)
+    {
+        var shown = drawing.Name.LocalName == "AlternateContent" ? Phrase.Shown(drawing) : drawing;
+        var names = shown?.Descendants().Where(one => one.Name.LocalName is "blip" or "imagedata").Select(one => (string?)one.Attributes().FirstOrDefault(its => its.Name.LocalName is "embed" or "id" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal))).OfType<string>().ToArray();
+        if (names is not { Length: > 0 } || Relations(part.Path) is not { } relations) return "";
+        return string.Join(' ', names.Select(name => relations.Root.Elements().FirstOrDefault(one => (string?)one.Attribute("Id") == name) is { } its && Zip.Find(Resolve(part.Path, (string?)its.Attribute("Target") ?? "")) is { } file ? $"{file.Check:x8}-{file.Size}" : "?"));
+    }
 
     internal static string RelationsOf(string path) => path[..(path.LastIndexOf('/') + 1)] + "_rels/" + path[(path.LastIndexOf('/') + 1)..] + ".rels";
 
@@ -292,7 +305,7 @@ public sealed class WordFile
                 Hidden = covered ? (gone || line.Text.Length == 0 ? null : line.Text) : string.Concat(line.Pieces.Where(piece => piece.From < piece.To && _counting.IsHidden(piece.Run, says)).Select(piece => line.Text[piece.From..piece.To])) is { Length: > 0 } hidden ? hidden : null,
                 Place = place, Cell = cell, Before = gone || line.Changes.Count > 0 || marks.Length > 0 ? line.Before : null,
                 Lock = place == WordPlace.TextBox ? "It stands in a text box." : gone ? "It is marked as deleted with all that stands around it."
-                    : line.IsInField ? "It belongs to a field that goes over several paragraphs, such as a table of contents, and Word would write it anew." : locked,
+                    : line.IsInField ? "It belongs to a field that goes over several paragraphs, such as a table of contents, and Word would write it anew." : locked ?? (covered ? Covered : null),
             });
             if (gone && line.Text.Length > 0) _changes.Add(new(number, ChangeKind.Deleted, line.Text));
             else foreach (var (kind, text, author, time) in line.Changes) _changes.Add(new(number, kind, text.ToString()) { Author = author, Time = time });
@@ -304,7 +317,7 @@ public sealed class WordFile
             {
                 var before = (open, story);
                 (open, story) = (Phrase.IsEven(box) ? [] : Phrase.Loose, box);
-                Walk(box, null, null, gone, covered, WordPlace.TextBox);
+                Walk(box, null, null, gone || box.Ancestors().TakeWhile(one => one != element).Any(one => one.Name == w + "del" || one.Name == w + "moveFrom"), covered, WordPlace.TextBox);
                 (open, story) = before;
             }
         }

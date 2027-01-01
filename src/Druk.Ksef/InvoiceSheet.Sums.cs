@@ -23,7 +23,7 @@ internal sealed partial class InvoiceSheet
     {
         if (rates.Length == 1) return rates;
         var used = rates.Where(rate => _invoice.Lines.Concat(_invoice.Order).Any(line => line.Rate == rate.ToString("0", System.Globalization.CultureInfo.InvariantCulture))).ToArray();
-        if (used.Length == 1) return used;
+        if (used.Length > 0) return used; // the lines say it, also when there are two of them
         if (sum.Net == 0 || sum.Tax is not { } tax) return rates;
         // Not divided by the net amount, because that may be very small.
         return rates.Where(rate => Math.Abs(sum.Net * rate - tax * 100) < 0.4m * Math.Abs(sum.Net)).ToArray() is { Length: 1 } one ? one : rates;

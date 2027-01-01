@@ -340,6 +340,7 @@ internal sealed class Press
             _builder.NoteWidth = width;
             var to = from;
             while (to < _document.Body.Count && _document.Body[to] is not PageBreak) to++;
+            _shaper.Chapters.Letter = part;
             var body = _builder.Stack(_document.Body, nameof(Document.Body), from, to, width, _around, Check(_document.Gap, nameof(Document.Gap)));
             if (id is not null) body.Marks = new(id, width);
             sections.Add(new(setup, where, anew ? setup.FirstNumber ?? 1 : starts ? setup.FirstNumber : null, side, body, part));
@@ -348,7 +349,11 @@ internal sealed class Press
             (id, side) = (next.Id, next.Side);
             CheckSide(next, next.Page ?? setup, to);
             (starts, anew) = (next.Page is not null, next.StartsAnew);
-            if (anew) part++;
+            if (anew)
+            {
+                part++;
+                _builder.Forget(); // a note has another number in the next letter
+            }
             if (next.Page is not null) (setup, where) = (next.Page, $"{nameof(Document.Body)}[{to}].{nameof(PageBreak.Page)}");
             from = to + 1;
         }
@@ -396,7 +401,9 @@ internal sealed class Press
         var seen = -1; // how many pages have been looked through for them, or -1 until somebody asks
         foreach (var (section, (setup, where, from, side, body, part)) in sections.Index())
         {
-            if (side is not null && pages.Count > 0 && pages[^1] is var last && last.Number % 2 != 0 == (side == PageSide.Right))
+            _shaper.Chapters.Letter = part;
+            // Where the numbers begin anew, the last one says nothing of the side that the last page is on. That follows from the first page of the file.
+            if (side is not null && pages.Count > 0 && pages[^1] is var last && (from is null ? last.Number : pages[0].Number + pages.Count - 1) % 2 != 0 == (side == PageSide.Right))
             {
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(PdfRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
                 pages.Add(new(last.Setup.Watermark is null ? last.Setup : last.Setup with { Watermark = null }, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom) { Part = part == last.Part ? part : -1 }); // nothing is on it

@@ -392,7 +392,7 @@ public sealed record PageBreak(PageSetup? Page = null) : Block
 {
     /// <summary>
     /// On which side what follows has to begin, such as every chapter of a book on the right. Pages with an odd number are on the right. When the next one is not,
-    /// it stays empty, without a header and a footer, and is counted all the same.
+    /// it stays empty, without a header and a footer, and is counted all the same. Where the numbers begin anew, it is the side of the sheet in the whole file that counts.
     /// </summary>
     public PageSide? Side { get; init; }
 

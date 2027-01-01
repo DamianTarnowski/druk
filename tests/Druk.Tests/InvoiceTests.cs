@@ -539,4 +539,28 @@ public class InvoiceTests
             Notes = Some(0.3) ? [Name(), "Two\nlines"] : [],
         };
     }
+
+    [Fact]
+    public void Half_a_cent_goes_where_all_digits_say()
+    {
+        // 100000000000.004999999999999999949999 has more digits than a decimal holds.
+        Assert.Equal([100_000_000_000.00m], Fine(Plain with { Lines = [new("a", 99_999_999_999.999999m, 100_000_000_000.005001m, new Vat.Standard(1)) { PriceFor = 100_000_000_000 }], Paid = 0 }).Totals.LineNets);
+        Assert.Equal([-0.03m, 0.01m, -0.01m, 33.33m], Fine(Plain with
+        {
+            Lines =
+            [
+                new("a", 1, 0.005m, new Vat.Standard(19)) { Discounts = [new("b", 0.03m)] }, // -0.025 goes away from zero
+                new("c", 1, 0.005m, new Vat.Standard(19)), new("d", -1, 0.005m, new Vat.Standard(19)), new("e", 1, 100, new Vat.Standard(19)) { PriceFor = 3 },
+            ],
+        }).Totals.LineNets);
+        Assert.Contains("Lines[0]", Refused(Plain with { Lines = [new("a", 1_000_000_000_000, 1_000_000_000_000, new Vat.Standard(19))] }));
+    }
+
+    [Fact]
+    public void An_early_payment_has_a_day_in_the_calendar()
+    {
+        var late = Plain with { Issued = new(9999, 12, 30), Due = null, Terms = "At once", EarlyPayments = [new(7, 2)] };
+        Assert.Equal(["EarlyPayments[0].Days"], Refused(late));
+        Fine(late with { EarlyPayments = [new(1, 2)] });
+    }
 }

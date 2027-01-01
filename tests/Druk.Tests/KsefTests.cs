@@ -205,6 +205,13 @@ public class KsefTests
         // Nothing is divided by a net amount that is next to nothing.
         var tiny = Said(Change("simplified", "<P_15>246</P_15>", "<P_13_1>0.0000000000000000000000000001</P_13_1><P_14_1>999999999999999999</P_14_1><P_15>246</P_15>").Replace("<P_12>23</P_12>", ""));
         Assert.Contains("22%", tiny); // both rates, because nobody can tell which
+        // The lines name both rates, so the sum is of both, whatever the amounts are closer to.
+        var two = Said("""
+            <Faktura xmlns="http://crd.gov.pl/wzor/2025/06/25/13775/"><Podmiot1><DaneIdentyfikacyjne><NIP>1111111111</NIP><Nazwa>Seller</Nazwa></DaneIdentyfikacyjne></Podmiot1>
+            <Podmiot2><DaneIdentyfikacyjne><Nazwa>Buyer</Nazwa></DaneIdentyfikacyjne></Podmiot2><Fa><KodWaluty>PLN</KodWaluty><P_1>2026-03-01</P_1><P_2>01</P_2><P_13_1>100</P_13_1><P_14_1>22.90</P_14_1><P_15>122.90</P_15><RodzajFaktury>VAT</RodzajFaktury>
+            <FaWiersz><NrWierszaFa>1</NrWierszaFa><P_7>First</P_7><P_11>90</P_11><P_12>23</P_12></FaWiersz><FaWiersz><NrWierszaFa>2</NrWierszaFa><P_7>Second</P_7><P_11>10</P_11><P_12>22</P_12></FaWiersz></Fa></Faktura>
+            """);
+        Assert.Contains("23% / 22%", two);
         Assert.Contains("100,123456789", Said(Change("vat", "<P_15>8280.73<", "<P_15>100.123456789<")));
         Assert.Contains("\u2212500,00", Said(Change("vat", "<SumaOdliczen>500<", "<SumaOdliczen>+500.00<")));
         Assert.Contains("-abc", Said(Change("vat", "<SumaOdliczen>500<", "<SumaOdliczen>-abc<")));

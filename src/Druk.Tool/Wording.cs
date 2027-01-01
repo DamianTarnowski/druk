@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Xml;
 
 namespace Druk.Tool;
 
@@ -76,7 +77,7 @@ internal static class Wording
     private static Outcome Write(Files files, WordFile file, IReadOnlyList<WordEdit> edits, IReadOnlyList<string> notices, string output, string? author, bool replace)
     {
         if (string.IsNullOrWhiteSpace(author)) author = "Druk";
-        if (author.Any(char.IsControl) || author.Length > 200) return new(false, "The name of the author cannot be written.");
+        if (author.Length > 200 || !author.EnumerateRunes().All(one => !Rune.IsControl(one) && one != Rune.ReplacementChar && (one.Utf16SequenceLength == 2 || XmlConvert.IsXmlChar((char)one.Value)))) return new(false, "The name of the author cannot be written.");
         if (file.Revise(edits, new() { Author = author, Time = DateTimeOffset.Now }) is not WordReviseResult.Done done) return new(false, string.Join('\n', ((WordReviseResult.Rejected)file.Revise(edits, new() { Author = author })).Problems.Select(one => one.Message)));
         if (files.Write(output, done.Bytes, replace) is { } problem) return new(false, problem);
         var comments = edits.Count(edit => edit is WordEdit.Remark || edit.Comment is not null);

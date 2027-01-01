@@ -35,12 +35,12 @@ internal static class WordTables
         {
             var others = partners.TryGetValue(table, out var partner) ? after[partner] : [];
             var (i, j) = (0, 0);
+            var shapes = Enumerable.Range(0, rows.Count).GroupBy(one => rows[one].Count).ToDictionary(its => its.Key, its => its.ToList()); // the rows with as many cells
             foreach (var (row, its) in Rows(rows, others, old, now, alike).Order().Append((rows.Count, others.Count)))
             {
                 for (; i < row; i++) alone.Add(new(rows[i][0][0], false, 0, null));
                 for (; j < its; j++)
-                    if (Enumerable.Range(0, rows.Count).Where(one => rows[one].Count == others[j].Count).OrderBy(one => Math.Abs(one - row)).ThenBy(one => one).Select(one => (int?)one).FirstOrDefault() is { } like)
-                        alone.Add(new(rows[Math.Max(0, row - 1)][0][0], row == 0, rows[like][0][0], others[j]));
+                    if (shapes.TryGetValue(others[j].Count, out var like)) alone.Add(new(rows[Math.Max(0, row - 1)][0][0], row == 0, rows[Nearest(like, row)][0][0], others[j]));
                 if (row == rows.Count) break;
                 for (var column = 0; column < rows[row].Count; column++) Cells(rows[row][column], others[its][column], table);
                 (i, j) = (row + 1, its + 1);
@@ -77,6 +77,14 @@ internal static class WordTables
         {
             for (; from < one; from++) made.Add((from, -1));
             for (; to < other; to++) made.Add((-1, to));
+        }
+
+        static int Nearest(List<int> rows, int row)
+        {
+            var at = rows.BinarySearch(row);
+            if (at >= 0) return rows[at];
+            at = ~at; // the first one behind it
+            return at == rows.Count || at > 0 && row - rows[at - 1] <= rows[at] - row ? rows[at - 1] : rows[at];
         }
 
         // The paragraphs of a cell: those with the same words, and between them one after another.

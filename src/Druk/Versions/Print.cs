@@ -51,7 +51,7 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
     public string? Number(NumberOf asked) => Ask(() => _chapters.Find(asked));
 
     /// <summary>A heading with its number, as a list of contents has it.</summary>
-    public string Title(Heading heading) => Chapters.Title(heading, Ask(() => _chapters.Number(heading)));
+    public string Title(Heading heading) => Ask(() => _chapters.Title(heading, _chapters.Number(heading))) ?? Builder.Plain(heading.Content);
 
     private string? Ask(Func<string?> find)
     {

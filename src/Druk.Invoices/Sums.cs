@@ -1,9 +1,12 @@
+using System.Numerics;
+
 namespace Druk;
 
 /// <summary>The arithmetic of EN 16931: sums of rounded lines, and the VAT of each rate from its sum. Only for numbers that <see cref="InvoiceCheck"/> has looked at.</summary>
 internal static class Sums
 {
-    private const decimal Most = 1_000_000_000_000; // with it and six decimal places every product below is exact
+    private const decimal Most = 1_000_000_000_000;
+    private const int Parts = 1_000_000; // of a number with six decimal places
 
     public static decimal Round(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
@@ -16,10 +19,11 @@ internal static class Sums
     /// <summary>The net of a line, or nothing when it is too large to be true.</summary>
     public static decimal? Net(InvoiceLine line)
     {
-        var worth = line.Quantity * line.Price; // at most 10^24, which a decimal holds
-        if (Math.Abs(worth) > Most * 1_000 * Math.Max(1, line.PriceFor)) return null;
-        var net = Round(worth / line.PriceFor + line.Surcharges.Sum(one => one.Amount) - line.Discounts.Sum(one => one.Amount));
-        return Math.Abs(net) > Most ? null : net;
+        // In whole numbers, because a product may have more digits than a decimal holds, and the last ones decide which way half a cent goes.
+        var of = new BigInteger(line.PriceFor * Parts) * (Parts / 100);
+        var cents = new BigInteger(line.Quantity * Parts) * new BigInteger(line.Price * Parts) + new BigInteger((line.Surcharges.Sum(one => one.Amount) - line.Discounts.Sum(one => one.Amount)) * 100) * of;
+        var net = (2 * BigInteger.Abs(cents) + of) / (2 * of) * cents.Sign;
+        return BigInteger.Abs(net) > new BigInteger(Most * 100) ? null : (decimal)net / 100;
     }
 
     public static InvoiceTotals Of(Invoice invoice, decimal[] nets, Vat? common)

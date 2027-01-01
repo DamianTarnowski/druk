@@ -151,7 +151,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 var number = shaper.Chapters.Number(Headings);
                 var shape = Shape(heading, Numbered(heading, number, level.Style), level.Style, keep: false, number);
                 var box = Lines(shape, width, level.Align, 0, 1, shape.HasInk ? UnderHeadings(heading.Level) : Under("P")); // nobody hears an empty heading, so the ones under it may not count on it
-                box.Marks = new(null, width, heading.Bookmark ? (heading.Level, Chapters.Title(heading, number)) : null, Math.Max(0, Headings));
+                box.Marks = new(null, width, heading.Bookmark ? (heading.Level, shaper.Chapters.Title(heading, number)) : null, Math.Max(0, Headings));
                 return box;
             case Contents contents:
                 return MakeContents(contents, width, around);
@@ -302,8 +302,11 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
     }
 
     /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
-    public static string Plain(IReadOnlyList<Inline> content, int depth = 0) => depth > Shaper.Deepest ? "" :
-        string.Concat(content.Select(inline => inline switch { Text { Style.Change.Kind: ChangeKind.Deleted } => "", Text text => text.Value, Blank blank => blank.Shown, Link link => Plain(link.Content, depth + 1), InlineDrawing shown => shown.Drawing?.Description, _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+    /// <param name="content">The text.</param>
+    /// <param name="depth">In how many links it stands.</param>
+    /// <param name="number">What a reference to a heading or a point says. Without it, such a reference says nothing.</param>
+    public static string Plain(IReadOnlyList<Inline> content, int depth = 0, Func<NumberOf, string?>? number = null) => depth > Shaper.Deepest ? "" :
+        string.Concat(content.Select(inline => inline switch { Text { Style.Change.Kind: ChangeKind.Deleted } => "", Text text => text.Value, Blank blank => blank.Shown, Link link => Plain(link.Content, depth + 1, number), NumberOf asked => number?.Invoke(asked), InlineDrawing shown => shown.Drawing?.Description, _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
 
     public static void CheckVariants(FirstThatFits choice)
     {

@@ -140,6 +140,15 @@ internal sealed class Phrase
         && ((string?)one.Attribute("Requires") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).All(name => one.GetNamespaceOfPrefix(name)?.NamespaceName is { } its && (its.StartsWith("http://schemas.microsoft.com/office/", StringComparison.Ordinal) || its.StartsWith("http://schemas.openxmlformats.org/", StringComparison.Ordinal))))
         ?? alternatives.Elements().FirstOrDefault(one => one.Name.LocalName == "Fallback");
 
+    /// <summary>A paragraph to work on. It still knows the vocabularies that are named around it, because what Word shows of a thing may depend on them.</summary>
+    public static XElement Copy(XElement paragraph)
+    {
+        var made = new XElement(paragraph);
+        foreach (var name in paragraph.Ancestors().SelectMany(one => one.Attributes()).Where(one => one.IsNamespaceDeclaration))
+            if (made.Attribute(name.Name) is null) made.SetAttributeValue(name.Name, name.Value);
+        return made;
+    }
+
     /// <summary>Why nobody changes what stands there in that way.</summary>
     public const string Twice = "It stands there twice, for newer and for older programs.";
 
@@ -205,6 +214,10 @@ internal sealed class Phrase
             }
         }
     }
+
+    /// <summary>Whether a content control holds plain text or one thing: a date, a choice, a picture. Word opens no file with the mark of a comment or a second paragraph in one of these.</summary>
+    public static bool IsPlain(XElement control) =>
+        control.Element(control.Name.Namespace + "sdtPr")?.Elements().Any(one => one.Name.LocalName is "text" or "date" or "dropDownList" or "comboBox" or "picture" or "checkbox") == true;
 
     /// <summary>Why nobody may write into a content control, if nobody may.</summary>
     public static string? LockOf(XElement control)

@@ -674,7 +674,7 @@ sealed class Druk.Table : Block, IEquatable<Block>
   Colour? HeaderBackground { get; init; }
   Colour? Stripe { get; init; }
   Func<TablePart, IReadOnlyList<TableRow>>? Footer { get; init; }
-  IReadOnlyList<TableColumn> Columns { get; }
+  IReadOnlyList<TableColumn> Columns { get; init; }
   IReadOnlyList<TableRow> Header { get; init; }
   IReadOnlyList<TableRow> Rows { get; init; }
   Line? BottomLine { get; init; }
@@ -1119,12 +1119,14 @@ sealed class Druk.WordEdit.InsertRow : WordEdit, IEquatable<WordEdit>
 
 sealed class Druk.WordEdit.Remark : WordEdit, IEquatable<WordEdit>
   int Paragraph { get; init; }
+  int? At { get; init; }
   new(int Paragraph, string Text)
   string Text { get; init; }
   string? Quote { get; init; }
 
 sealed class Druk.WordEdit.Replace : WordEdit, IEquatable<WordEdit>
   int Paragraph { get; init; }
+  int? At { get; init; }
   new(int Paragraph, string Text)
   string Text { get; init; }
   string? Old { get; init; }

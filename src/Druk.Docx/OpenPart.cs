@@ -50,8 +50,12 @@ internal sealed class OpenPart
         }
     }
 
-    private Dictionary<XElement, (int Before, int Behind)>? _moved; // the paragraphs and rows that have to do with words that were moved away
-    private readonly HashSet<XElement> _ranges = []; // the beginnings and ends of places from where words were moved
+    /// <summary>What of the file has to do with words that were moved away.</summary>
+    /// <param name="Places">The paragraphs and rows.</param>
+    /// <param name="Ranges">The beginnings and ends of the places from where they were moved.</param>
+    private sealed record Moves(Dictionary<XElement, (int Before, int Behind)> Places, HashSet<XElement> Ranges);
+
+    private volatile Moves? _moves; // whole from the beginning, because several threads may ask at once
 
     public string Path { get; }
 
@@ -64,39 +68,39 @@ internal sealed class OpenPart
     /// How many ranges from which words have been moved away are open where a paragraph or a row begins, and where it ends. Who accepts the changes in Word takes out all that stands
     /// in such a range, whoever wrote it. One that never ends is none.
     /// </summary>
-    public (int Before, int Behind) Moved(XElement element)
+    public (int Before, int Behind) Moved(XElement element) => All().Places.GetValueOrDefault(element);
+
+    private Moves All()
     {
-        if (_moved is null)
+        if (_moves is { } known) return known;
+        var (places, ranges) = (new Dictionary<XElement, (int Before, int Behind)>(), new HashSet<XElement>());
+        if (Text.Contains("moveFromRangeEnd", StringComparison.Ordinal))
         {
-            _moved = [];
-            if (Text.Contains("moveFromRangeEnd", StringComparison.Ordinal))
+            var begun = new Dictionary<string, XElement>();
+            foreach (var one in Root.Descendants().Where(IsRange))
+                if ((string?)one.Attribute(one.Name.Namespace + "id") is not { } id) continue;
+                else if (one.Name.LocalName == "moveFromRangeStart") begun.TryAdd(id, one);
+                else if (begun.Remove(id, out var first)) ranges.UnionWith([first, one]);
+            var open = 0;
+            for (var (at, isNew) = (Root, true); ;)
             {
-                var begun = new Dictionary<string, XElement>();
-                foreach (var one in Root.Descendants().Where(IsRange))
-                    if ((string?)one.Attribute(one.Name.Namespace + "id") is not { } id) continue;
-                    else if (one.Name.LocalName == "moveFromRangeStart") begun.TryAdd(id, one);
-                    else if (begun.Remove(id, out var first)) _ranges.UnionWith([first, one]);
-                var open = 0;
-                for (var (at, isNew) = (Root, true); ;)
+                if (isNew)
                 {
-                    if (isNew)
+                    open += Step(ranges, at);
+                    if (open > 0 && at.Name.LocalName is "p" or "tr") places[at] = (open, 0);
+                    if (at.Elements().FirstOrDefault() is { } child)
                     {
-                        open += Step(at);
-                        if (open > 0 && at.Name.LocalName is "p" or "tr") _moved[at] = (open, 0);
-                        if (at.Elements().FirstOrDefault() is { } child)
-                        {
-                            at = child;
-                            continue;
-                        }
+                        at = child;
+                        continue;
                     }
-                    if (at.Name.LocalName is "p" or "tr" && (open > 0 || _moved.ContainsKey(at))) _moved[at] = (_moved.GetValueOrDefault(at).Before, open);
-                    if (at == Root) break;
-                    isNew = at.ElementsAfterSelf().FirstOrDefault() is not null;
-                    at = isNew ? at.ElementsAfterSelf().First() : at.Parent!;
                 }
+                if (at.Name.LocalName is "p" or "tr" && (open > 0 || places.ContainsKey(at))) places[at] = (places.GetValueOrDefault(at).Before, open);
+                if (at == Root) break;
+                isNew = at.ElementsAfterSelf().FirstOrDefault() is not null;
+                at = isNew ? at.ElementsAfterSelf().First() : at.Parent!;
             }
         }
-        return _moved.GetValueOrDefault(element);
+        return _moves = new(places, ranges);
     }
 
     /// <summary>The elements in a paragraph that are lost when somebody accepts the changes, because they stand where words have been moved away.</summary>
@@ -105,8 +109,9 @@ internal sealed class OpenPart
     public IEnumerable<XElement> Lost(XElement paragraph, XElement now)
     {
         var open = Moved(paragraph).Before;
-        if (_ranges.Count == 0) yield break;
-        var steps = new Queue<int>(paragraph.Descendants().Where(IsRange).Select(Step));
+        var ranges = All().Ranges;
+        if (ranges.Count == 0) yield break;
+        var steps = new Queue<int>(paragraph.Descendants().Where(IsRange).Select(one => Step(ranges, one)));
         foreach (var one in now.Descendants())
         {
             if (IsRange(one) && steps.TryDequeue(out var step)) open += step;
@@ -116,7 +121,7 @@ internal sealed class OpenPart
 
     private static bool IsRange(XElement one) => one.Name.LocalName is "moveFromRangeStart" or "moveFromRangeEnd";
 
-    private int Step(XElement one) => !_ranges.Contains(one) ? 0 : one.Name.LocalName == "moveFromRangeStart" ? 1 : -1;
+    private static int Step(HashSet<XElement> ranges, XElement one) => !ranges.Contains(one) ? 0 : one.Name.LocalName == "moveFromRangeStart" ? 1 : -1;
 
     /// <summary>How many elements it has.</summary>
     public int Elements { get; private set; }

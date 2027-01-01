@@ -74,6 +74,17 @@ internal abstract class Rewriter
 
     private Block Rows(Table table)
     {
+        if (table.Columns.Any(column => column?.Style?.Change is { } change && !ReferenceEquals(Change(change), change)))
+        {
+            // What a column says of its cells is said of each of them, because no column goes: its header and its width stay.
+            var (its, foot) = (table, table.Footer);
+            table = table with
+            {
+                Columns = [.. table.Columns.Select(column => column?.Style?.Change is null ? column! : column with { Style = column.Style with { Change = null } })],
+                Rows = TableBuilder.Signed(its, table.Rows),
+                Footer = foot is null ? null : part => TableBuilder.Signed(its, foot(part) ?? []),
+            };
+        }
         var (header, rows, _) = (Rows(table.Header, out _), Rows(table.Rows, out var kept), 0);
         var style = Style(table.Style);
         var (over, below) = (Style(table.HeaderStyle), Style(table.FooterStyle));

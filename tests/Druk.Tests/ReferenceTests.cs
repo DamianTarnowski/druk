@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Druk.Fonts;
 using static Druk.Tests.Printing;
 
@@ -143,5 +144,37 @@ public class ReferenceTests
         Assert.Contains("LiberationSans-Bold", file.Text(1).First(piece => piece.Text.StartsWith("How", StringComparison.Ordinal)).Font); // the header has a look of its own
         // Where there is no room even so, it breaks between words rather than inside one.
         Assert.Equal(["10 000", "EUR"], (Document(new Paragraph(new Text("10 000 EUR", new() { Unbroken = true }))) with { Page = Small(20) with { Width = 55 } }).Read().Lines(1).Select(line => line.TrimEnd()));
+    }
+
+    [Fact]
+    public void A_reference_in_a_heading_is_in_contents_titles_and_bookmarks()
+    {
+        var document = Document(new Contents(), new Heading(1, "Exception to clause ", new NumberOf("point")), new List(new Paragraph("One"), new Paragraph("Two") { Id = "point" }) { Marker = List.Numbers }) with
+        {
+            Page = Small(20) with { Height = 400, Header = new Paragraph("On: ", new RunningTitle()) },
+        };
+        var file = document.Read();
+        var lines = file.Lines(1).ConvertAll(line => line.Replace('\u00A0', ' '));
+        Assert.Contains("On: Exception to clause 2", lines);
+        Assert.Equal(3, lines.Count(line => line.Contains("Exception to clause 2", StringComparison.Ordinal)));
+        var word = DocxTests.Part(DocxTests.Word(document), "word/document.xml");
+        XNamespace W = word.Name.Namespace;
+        Assert.Equal(2, word.Descendants(W + "p").Count(one => string.Concat(one.Descendants(W + "t").Select(text => text.Value)).Replace('\u00A0', ' ').StartsWith("Exception to clause 2", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_column_that_goes_counts_with_what_it_says()
+    {
+        var gone = new TextStyle { Change = new(ChangeKind.Deleted) };
+        var kept = new TextStyle { Change = new(ChangeKind.Inserted) };
+        var points = new List(new Paragraph("Old"), new Paragraph("New") { Style = kept, Id = "x" }) { Marker = List.Numbers };
+        // The cell of the first row reaches into the second one, so the first cell there stands in the last column.
+        var table = new Table(Width.Share(), new(Width.Share()) { Style = gone }) { Rows = [new(new Cell("a") { Rows = 2 }, "b"), new(new Cell(points))] };
+        var document = Document(table);
+        Assert.Equal("See 1", Document(table, new Paragraph("See ", new NumberOf("x"))).Read().Lines(1)[^1].Replace('\u00A0', ' '));
+        // What the column says of its cells goes with the changes.
+        var after = document.AcceptChanges().Read().Lines(1);
+        Assert.Equal(["a"], after);
+        Assert.Contains("ab", document.RejectChanges().Read().Lines(1));
     }
 }

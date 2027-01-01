@@ -85,17 +85,22 @@ internal sealed partial class Reviser
             var plan = PlanOf(row, edit.Paragraph);
             if (plan.IsGone) Wrong(WordProblemKind.Clash, index, $"Another edit takes the row with paragraph {edit.Paragraph} out.");
             plan.IsGone = true;
+            var speaker = plan.First; // the paragraph that the comment is on
+            if (edit.Comment is not null)
+                while (speaker <= file.Paragraphs.Count && file.Spots[speaker - 1].Element.Ancestors(_w + "tr").FirstOrDefault() == row && (file.Paragraphs[speaker - 1].Place == WordPlace.TextBox || IsInPlain(speaker))) speaker++;
+            if (speaker > file.Paragraphs.Count || file.Spots[speaker - 1].Element.Ancestors(_w + "tr").FirstOrDefault() != row)
+                Wrong(WordProblemKind.Locked, index, $"All of the row with paragraph {edit.Paragraph} stands in controls for a plain text, a date or a choice, and Word allows no comment in them. Leave the comment out.");
             for (var number = plan.First; number <= file.Paragraphs.Count && file.Spots[number - 1].Element.Ancestors(_w + "tr").FirstOrDefault() == row; number++)
             {
                 if (file.Paragraphs[number - 1].Place == WordPlace.TextBox) continue;
-                if (file.Paragraphs[number - 1].Lock is { } reason)
+                if (file.Paragraphs[number - 1].Lock is { } reason && reason != WordFile.Covered)
                 {
                     Wrong(WordProblemKind.Locked, index, $"Paragraph {number} in that row cannot be changed. {reason}");
                     return;
                 }
                 if (!_plans.TryGetValue(number, out var its)) _plans[number] = its = new();
                 if (its.Gone >= 0 || its.Whole >= 0 || its.Parts.Count > 0 || its.Before.Count > 0 || its.After.Count > 0) Wrong(WordProblemKind.Clash, index, $"Another edit changes paragraph {number}, which goes with its row.");
-                (its.Gone, its.IsRow, its.IsQuiet) = (index, true, number != plan.First);
+                (its.Gone, its.IsRow, its.IsQuiet) = (index, true, number != speaker);
             }
         }
     }

@@ -152,6 +152,7 @@ internal sealed class DocxPress
             var (from, to, setup, _, side, anew) = sections[i];
             if (anew)
             {
+                if (i > 0) _shared.Shaper.Chapters.Letter++;
                 _shared.Footnotes.Restart();
                 waits = i > 0;
             }

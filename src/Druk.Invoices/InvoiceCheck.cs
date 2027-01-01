@@ -174,6 +174,7 @@ internal sealed class InvoiceCheck(Invoice invoice, FacturXProfile profile)
         Each(nameof(Invoice.EarlyPayments), invoice.EarlyPayments, 10, (where, one) =>
         {
             if (one.Days is < 0 or > 999) Wrong($"{where}.{nameof(one.Days)}", $"{one.Days} is not a number of days from 0 to 999.", "BR-DE-18");
+            else if (one.Days > DateOnly.MaxValue.DayNumber - invoice.Issued.DayNumber) Wrong($"{where}.{nameof(one.Days)}", "There is no such day any more in the calendar of computers, which ends with the year 9999.");
             if (!Sums.IsPercent(one.Percent) || one.Percent is 0 or > 100) Wrong($"{where}.{nameof(one.Percent)}", $"{Say(one.Percent)} is not a percentage above 0 and up to 100 with at most two decimal places.", "BR-DE-18");
         });
 

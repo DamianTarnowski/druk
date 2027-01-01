@@ -228,6 +228,23 @@ public partial class WordFileTests
         Assert.Throws<ArgumentException>(() => Open(file).Revise([null!], By));
     }
 
+    /// <summary>A program that has found the words itself knows which of them it means.</summary>
+    [Fact]
+    public void Words_that_stand_there_twice_are_told_apart_by_their_place()
+    {
+        var file = Made(P("The fee is 100, and the fine is 100\u00A0000."));
+        var text = Open(file).Paragraphs[0].Text;
+        var after = Bytes(file, new WordEdit.Replace(1, "200") { Old = "100", At = text.LastIndexOf("100", StringComparison.Ordinal) }, new WordEdit.Remark(1, "Why?") { Quote = "100", At = 11 });
+        Assert.Equal(["The fee is 100, and the fine is 200\u00A0000."], Decided(after, true));
+        Assert.Equal([text], Decided(after, false));
+        Assert.Equal("100", Assert.Single(Open(after).Comments).Quote);
+        // A plain space will do for one that holds words together, as everywhere.
+        Assert.Equal(["The fee is 100, and the fine is 7."], Decided(Bytes(file, new WordEdit.Replace(1, "7") { Old = "100 000", At = 32 }), true));
+        var problems = Problems(file, new WordEdit.Replace(1, "x") { Old = "100", At = 12 }, new WordEdit.Replace(1, "x") { Old = "100", At = -1 }, new WordEdit.Replace(1, "x") { Old = "100", At = int.MaxValue },
+            new WordEdit.Replace(1, "x") { At = 11 }, new WordEdit.Remark(1, "x") { At = 11 }, new WordEdit.Replace(1, "x") { Old = text + "!", At = 0 });
+        Assert.Equal([WordProblemKind.NotFound, WordProblemKind.NotFound, WordProblemKind.NotFound, WordProblemKind.Text, WordProblemKind.Text, WordProblemKind.NotFound], problems.OrderBy(one => one.Edit).Select(one => one.Kind));
+    }
+
     [Fact]
     public void What_is_protected_or_locked_stays_as_it_is()
     {

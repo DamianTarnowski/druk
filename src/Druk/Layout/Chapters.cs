@@ -21,9 +21,13 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     private int _notesNow, _notesBefore;
     private RefusedException? _refused;
     private bool _known, _moved; // the second one says that what is gone is counted here and has moved a number
-    private Dictionary<Footnote, int>? _places; // of the notes
+    private Dictionary<(object Note, int Letter), int>? _places; // of the notes
     private readonly List<(Footnote Note, string Mark, TextChange? Change)> _notes = [];
-    private readonly HashSet<Footnote> _repeated = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<(object Note, int Letter)> _repeated = new(Pairs.Same);
+    private int _letter; // in which the notes are that are looked for
+
+    /// <summary>In which of the documents that are printed as one the text stands that is laid out now, from 0. The same note may stand in each of them, and each counts for itself.</summary>
+    public int Letter { get; set; }
 
     /// <summary>Whether any heading has a number.</summary>
     public bool Counts { get; } = document.HeadingNumbers.Count > 0;
@@ -81,20 +85,20 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     {
         if (_places is null)
         {
-            _places = new(ReferenceEqualityComparer.Instance);
+            _places = new(Pairs.Same);
             foreach (var block in document.Body) FindNotes(block, 0, document.Style?.Change);
         }
-        return _places.GetValueOrDefault(note);
+        return _places.GetValueOrDefault((note, Letter));
     }
 
     /// <summary>Whether a note stands in more than one place.</summary>
-    public bool IsRepeated(Footnote note) => Place(note) > 0 && _repeated.Contains(note);
+    public bool IsRepeated(Footnote note) => Place(note) > 0 && _repeated.Contains((note, Letter));
 
     /// <summary>A note, its number, and whether it came or went.</summary>
     public (Footnote Note, string Mark, TextChange? Change) Note(int place) => _notes[place - 1];
 
     /// <summary>What bookmarks and lists of contents call a heading.</summary>
-    public static string Title(Heading heading, string? number) => Builder.Plain(heading.Content) is { Length: > 0 } text ? string.IsNullOrEmpty(number) ? text : $"{number} {text}" : "";
+    public string Title(Heading heading, string? number) => Builder.Plain(heading.Content, number: Find) is { Length: > 0 } text ? string.IsNullOrEmpty(number) ? text : $"{number} {text}" : "";
 
     private void Find()
     {
@@ -152,7 +156,7 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     {
         around = Builder.ChangeOf(block) ?? around;
         return block is not Table table ? Inside(block).Select(inside => (inside, around))
-            : table.Header.Select(row => (Row: row, Style: (TextStyle?)table.HeaderStyle)).Concat(table.Rows.Select(row => (Row: row, Style: (TextStyle?)null)))
+            : table.Header.Select(row => (Row: row, Style: (TextStyle?)table.HeaderStyle)).Concat(TableBuilder.Signed(table, table.Rows).Select(row => (Row: row, Style: (TextStyle?)null)))
                 .SelectMany(line => (line.Row?.Cells ?? []).Select(cell => (cell?.Content, cell?.Style?.Change ?? line.Row?.Style?.Change ?? line.Style?.Change ?? around)));
     }
 
@@ -160,7 +164,7 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
     {
         if (block is null || depth > Builder.Deepest) return;
         effort.Add(1);
-        if (block is PageBreak { StartsAnew: true }) (_notesNow, _notesBefore) = (0, 0);
+        if (block is PageBreak { StartsAnew: true }) (_notesNow, _notesBefore, _letter) = (0, 0, _letter + 1);
         else if (block is Paragraph paragraph) FindNotes(paragraph.Content, 0, paragraph.Style?.Change ?? around);
         else if (block is Heading heading) FindNotes(heading.Content, 0, heading.Style?.Change ?? around);
         else if (block is FirstThatFits choice)
@@ -185,9 +189,9 @@ internal sealed partial class Chapters(Document document, Effort effort, bool al
             if (content[i] is Link link && depth < Shaper.Deepest) FindNotes(link.Content, depth + 1, link.Style?.Change ?? around);
             else if (content[i] is Footnote note)
             {
-                if (!_places!.TryAdd(note, _places.Count + 1))
+                if (!_places!.TryAdd((note, _letter), _places.Count + 1))
                 {
-                    _repeated.Add(note);
+                    _repeated.Add((note, _letter));
                     continue;
                 }
                 var change = note.Change ?? around;

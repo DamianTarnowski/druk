@@ -895,7 +895,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                 case Link link:
                     var (look, to) = (Checked(link.Style, style), CheckTarget(link.Target));
                     Way.Enter(nameof(Link.Content), i);
-                    Flatten(link.Content, look, new(to, tagged ? Builder.Plain(link.Content) : ""), pieces, depth + 1);
+                    Flatten(link.Content, look, new(to, tagged ? Builder.Plain(link.Content, number: Chapters.Find) : ""), pieces, depth + 1);
                     Way.Back(Way.Length - 1);
                     break;
                 case InlineDrawing drawing:
@@ -929,7 +929,7 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     if (Page is not null || Chapters.Place(note) is not (> 0 and var its)) throw NoPlaceForNote();
                     Notes.Add(its);
                     HasNotes = true;
-                    pieces.Add(new(Accents.Compose(Chapters.Note(its).Mark), Raised(Marked(note.Change, style)), new("#" + Builder.NameOfNote(its), tagged ? Builder.Plain(note.Content) : "", its)));
+                    pieces.Add(new(Accents.Compose(Chapters.Note(its).Mark), Raised(Marked(note.Change, style)), new("#" + Builder.NameOfNote(its), tagged ? Builder.Plain(note.Content, number: Chapters.Find) : "", its)));
                     break;
                 case RunningTitle title:
                     CheckTitle(title, Page is not null);

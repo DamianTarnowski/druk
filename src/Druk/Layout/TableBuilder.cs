@@ -174,6 +174,33 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         return places;
     }
 
+    /// <summary>The rows with what the columns say of coming and going said of every cell, so that whoever only reads the table need not know which cell stands in which column.</summary>
+    public static IReadOnlyList<TableRow> Signed(Table table, IReadOnlyList<TableRow> rows)
+    {
+        if (table.Columns.Count > MostColumns || !table.Columns.Any(column => column?.Style?.Change is not null)) return rows;
+        var (taken, made) = (new int[table.Columns.Count], new List<TableRow>(rows.Count));
+        foreach (var row in rows)
+        {
+            if (row is null)
+            {
+                made.Add(null!);
+                continue;
+            }
+            var (column, cells) = (0, new Cell[row.Cells.Count]);
+            for (var i = 0; i < cells.Length; i++)
+            {
+                var cell = row.Cells[i] ?? Empty;
+                while (column < taken.Length && taken[column] > 0) column++;
+                var change = column < taken.Length && (row.Style?.Change ?? cell.Style?.Change) is null ? table.Columns[column]?.Style?.Change : null;
+                cells[i] = change is null ? cell : cell with { Style = (cell.Style ?? new()) with { Change = change } };
+                for (var left = Math.Min(Math.Max(cell.Columns, 1), taken.Length - column); left > 0; left--) taken[column++] = Math.Max(cell.Rows, 1);
+            }
+            made.Add(row with { Cells = cells });
+            for (var i = 0; i < taken.Length; i++) if (taken[i] > 0) taken[i]--;
+        }
+        return made;
+    }
+
     private Func<int, Need> Measurer(List<Place>[] header, List<Place>[] body)
     {
         Need[]? found = null;

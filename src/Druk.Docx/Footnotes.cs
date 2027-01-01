@@ -17,13 +17,17 @@ internal sealed class Footnotes(Shared shared, Func<Part> open)
     /// <param name="Bookmark">What other places in the text find it by, when there are any.</param>
     public sealed record Entry(int Id, string Mark, bool Counted, string? Bookmark);
 
-    private readonly Dictionary<Footnote, Entry> _entries = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Footnote, Entry> _entries = new(ReferenceEqualityComparer.Instance); // of this letter, where there are many
     private Part? _part;
     private Flow? _flow;
-    private int _counted;
+    private int _counted, _all;
 
-    /// <summary>Counts from 1 again.</summary>
-    public void Restart() => _counted = 0;
+    /// <summary>Counts from 1 again, in a document of its own.</summary>
+    public void Restart()
+    {
+        _counted = 0;
+        _entries.Clear();
+    }
 
     public bool Any => _part is not null;
 
@@ -38,7 +42,7 @@ internal sealed class Footnotes(Shared shared, Func<Part> open)
             shared.Notes.Add(DocxChangeKind.Numbering, "The number of a note is plain text, because Word would count it otherwise: there are notes in blocks that were not chosen.");
         }
         if (counted) _counted++;
-        var id = _entries.Count + 1;
+        var id = ++_all;
         var entry = _entries[note] = new(id, Words.InAttribute(mark), counted, shared.Shaper.Chapters.IsRepeated(note) ? string.Create(CultureInfo.InvariantCulture, $"_Note{id}") : null);
         if (_part is null)
         {

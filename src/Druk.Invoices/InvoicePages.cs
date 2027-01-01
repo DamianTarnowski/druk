@@ -234,7 +234,7 @@ internal sealed class InvoicePages(InvoiceResult.Done done, InvoiceLook look)
         if (Clean(_invoice.Terms) is { } terms) said.Add(new Paragraph(terms));
         foreach (var one in _invoice.EarlyPayments)
         {
-            var last = DateOnly.FromDayNumber(Math.Min(_invoice.Issued.DayNumber + one.Days, DateOnly.MaxValue.DayNumber));
+            var last = _invoice.Issued.AddDays(one.Days);
             said.Add(new Paragraph(_labels.EarlyPayment.Replace("{percent}", _labels.Percent(one.Percent)).Replace("{date}", _labels.Date(last))));
         }
         if (said.Count == 0) return null;

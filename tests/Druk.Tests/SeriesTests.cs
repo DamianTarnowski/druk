@@ -172,4 +172,33 @@ public class SeriesTests
         Assert.Equal(300, many.Pages);
         Assert.InRange(many.Bytes.Length, one.Bytes.Length, one.Bytes.Length * 60);
     }
+
+    [Fact]
+    public void The_same_note_counts_in_every_letter_for_itself()
+    {
+        var shared = new Footnote("Shared.");
+        Block[] letter = [new Paragraph("a", shared), new Paragraph("b", new Footnote("Own.")), new Paragraph("c", shared)];
+        var document = Document([.. letter, .. Anew([new Paragraph("before", new Footnote("First.")), .. letter])]) with { Page = Paper with { Height = 400 } };
+        var pages = Pages(document);
+        Assert.Equal(["1", "2", "1", "1", "2"], pages[0].Where(line => line is "1" or "2" or "3" or "4")); // in the text and at the bottom
+        Assert.Equal(["1", "2", "3", "2", "1", "2", "3"], pages[1].Where(line => line is "1" or "2" or "3" or "4"));
+        Assert.All(pages, page => Assert.Single(page, line => line.EndsWith("Shared.", StringComparison.Ordinal)));
+        // Word has a note of its own for every letter as well.
+        var done = DocxTests.Word(document);
+        var notes = DocxTests.Part(done, "word/footnotes.xml");
+        XNamespace W = notes.Name.Namespace;
+        Assert.Equal(["Shared.", "Own.", "First.", "Shared.", "Own."], notes.Elements(W + "footnote").Where(note => note.Attribute(W + "type") is null).Select(note => note.Descendants(W + "t").Last().Value));
+        Assert.Equal(["1", "2", "3", "4", "5"], DocxTests.Part(done, "word/document.xml").Descendants(W + "footnoteReference").Select(note => note.Attribute(W + "id")!.Value));
+    }
+
+    [Fact]
+    public void A_side_is_that_of_the_sheet_where_numbers_begin_anew()
+    {
+        var right = new PageBreak { Side = PageSide.Right };
+        // The second letter asked for no side and is on the left with the number 1. The third begins on the next sheet, without an empty page.
+        Assert.Equal(["first 1/1", "first 1/1", "first 1/1"], Ends(Document(["a", .. Anew(["b"]), .. Anew(["c"], right)]) with { Page = Paper }));
+        Assert.Equal(["first 1/1", "first 1/2", "on 2/2", "", "first 1/1"], Ends(Document(["a", .. Anew(["b", new PageBreak(), "c"]), .. Anew(["d"], right)]) with { Page = Paper }));
+        // A file whose first page is on the left.
+        Assert.Equal(["first 2/2", "on 101/2"], Ends(Document(["a", right with { Page = Paper with { FirstNumber = 101 } }]) with { Page = Paper with { FirstNumber = 2 } }));
+    }
 }

@@ -67,9 +67,10 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     private int _next, _hints;
 
     /// <param name="only">Whether nobody wants the file, only what is wrong.</param>
-    public WordReviseResult Revise(bool only = false)
+    /// <param name="always">Whether the file may be one that allows no changes, because nobody gets the new one.</param>
+    public WordReviseResult Revise(bool only = false, bool always = false)
     {
-        if (file.Lock is { } closed && edits.Count > 0 && !(!file.IsSigned && file.Guard == "comments" && edits.All(edit => edit is WordEdit.Remark)))
+        if (!always && file.Lock is { } closed && edits.Count > 0 && !(!file.IsSigned && file.Guard == "comments" && edits.All(edit => edit is WordEdit.Remark)))
             return new WordReviseResult.Rejected(Fixed<WordProblem>.Of([new(WordProblemKind.Protected, -1, closed)]));
         for (var i = 0; i < edits.Count; i++) Prepare(i);
         if (_problems.Count > 0) return Rejected();
@@ -107,6 +108,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         WordReviseResult.Rejected Rejected() => new(Fixed<WordProblem>.Of([.. _problems.OrderBy(one => one.Edit)]));
     }
 
+    /// <summary>Whether all of a paragraph stands in a control that takes no second one and no mark of a comment.</summary>
+    private bool IsInPlain(int number) => file.Spots[number - 1].Element.Ancestors(_w + "sdt").Any(Phrase.IsPlain);
+
     private void Wrong(WordProblemKind kind, int edit, string message) => _problems.Add(new(kind, edit, message));
 
     private void Note(WordProblemKind kind, int edit, string message)
@@ -136,8 +140,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         {
             if (string.IsNullOrWhiteSpace(says)) Wrong(WordProblemKind.Text, i, "The comment is empty.");
             else if (IsText(says) && paragraph.Place != WordPlace.Body) Wrong(WordProblemKind.Locked, i, $"Paragraph {number} stands in a note, a header, a footer or a box, and only the text itself can have comments.");
+            else if (edit is WordEdit.Replace or WordEdit.Delete or WordEdit.Remark && IsInPlain(number)) Wrong(WordProblemKind.Locked, i, $"Paragraph {number} stands in a control for a plain text, a date or a choice, and Word allows no comment in it. Leave the comment out, or put it on another paragraph.");
         }
-        if (paragraph.Lock is { } reason && edit is not WordEdit.Remark)
+        if (paragraph.Lock is { } reason && edit is not WordEdit.Remark && !(reason == WordFile.Covered && edit is WordEdit.InsertRow or WordEdit.DeleteRow))
         {
             Wrong(WordProblemKind.Locked, i, $"Paragraph {number} cannot be changed. {reason}");
             return;
@@ -157,7 +162,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         switch (edit)
         {
             case WordEdit.Replace one:
-                if (!IsText(one.Text)) return;
+                if (!IsText(one.Text) || IsPlaceAlone(one.Old, one.At)) return;
                 if (plan.Gone >= 0 || plan.Whole >= 0 || one.Old is null && plan.Parts.Count > 0)
                 {
                     Wrong(WordProblemKind.Clash, i, $"Another edit changes the whole of paragraph {number}, or this one does and another one a part of it.");
@@ -169,7 +174,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                     plan.Whole = i;
                     return;
                 }
-                if (!IsText(one.Old) || Find(one.Old) is not { } place) return;
+                if (!IsText(one.Old) || Find(one.Old, one.At) is not { } place) return;
                 if (plan.Parts.Exists(part => part.From < place.To && place.From < part.To)) Wrong(WordProblemKind.Clash, i, $"Two edits change the same words of paragraph {number}.");
                 else plan.Parts.Add((i, place.From, place.To, one.Text));
                 return;
@@ -197,7 +202,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 }
                 if (isFront && file.Spots[side - 1].Element.Descendants().Any(its => its.Name == _w + "footnoteRef" || its.Name == _w + "endnoteRef"))
                     Wrong(WordProblemKind.Locked, i, $"Paragraph {number} begins with the number of a note, so nothing can stand before it. Put the text in behind it.");
-                else if (file.Spots[side - 1].Element.Ancestors(_w + "sdt").Any(control => control.Element(_w + "sdtPr")?.Element(_w + "text") is not null))
+                else if (IsInPlain(side))
                     Wrong(WordProblemKind.Locked, i, $"Paragraph {number} stands in a control that takes only one paragraph.");
                 else if (one.Restarts && file.Counting.ListOf(file.Spots[(one.Like ?? number) - 1].Element) is null)
                     Wrong(WordProblemKind.List, i, $"Paragraph {one.Like ?? number} has no number, so no list can begin with one that is like it.");
@@ -205,8 +210,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 else (isFront ? plan.Before : plan.After).Add(i);
                 return;
             case WordEdit.Remark one:
+                if (IsPlaceAlone(one.Quote, one.At)) return;
                 if (one.Quote is null) plan.Remarks.Add((i, 0, paragraph.Text.Length));
-                else if (IsText(one.Quote) && Find(one.Quote) is { } quoted) plan.Remarks.Add((i, quoted.From, quoted.To));
+                else if (IsText(one.Quote) && Find(one.Quote, one.At) is { } quoted) plan.Remarks.Add((i, quoted.From, quoted.To));
                 return;
         }
 
@@ -264,7 +270,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             return made.Length == 2 && char.IsAsciiLetter(made[0]) && !char.IsLetterOrDigit(made[1]) ? "a" + made[1] : made.ToString();
         }
 
-        (int From, int To)? Find(string words)
+        bool IsPlaceAlone(string? words, int? place)
+        {
+            if (place is null || words is not null) return false;
+            Wrong(WordProblemKind.Text, i, "It says where the words begin, but not which words they are.");
+            return true;
+        }
+
+        (int From, int To)? Find(string words, int? place)
         {
             if (words.Length == 0)
             {
@@ -272,6 +285,13 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 return null;
             }
             words = words.ReplaceLineEndings("\n");
+            if (place is { } known)
+            {
+                if (known >= 0 && known <= paragraph.Text.Length - words.Length && paragraph.Text.AsSpan(known, words.Length) is var there
+                    && (there.SequenceEqual(words) || Fold(there.ToString()) == Fold(words))) return (known, known + words.Length);
+                Wrong(WordProblemKind.NotFound, i, $"Paragraph {number} does not say '{Short(words)}' at place {known}, counted from 0. It says: '{Short(paragraph.Text)}'.");
+                return null;
+            }
             var (text, sought) = (paragraph.Text, words);
             var at = text.IndexOf(sought, StringComparison.Ordinal);
             if (at < 0)
@@ -344,7 +364,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
     private string? Write(int number, Plan plan, WordFile.Spot spot)
     {
-        var (element, around) = (new XElement(spot.Element), spot.Element.Parent!);
+        var (element, around) = (Phrase.Copy(spot.Element), spot.Element.Parent!);
         var follows = plan.IsRow || IsFollowed(spot.Element);
         var (isWhole, stays, touched, into) = (plan.Gone >= 0, false, false, -1);
         List<int> before = [.. plan.Before.OrderBy(Beside)], after = [.. plan.After.OrderBy(Beside)];
@@ -503,7 +523,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                     while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
                     var went = old[at..last];
                     var came = text[its..next];
-                    if (!came.SequenceEqual(went) && came.Length > 0 && (came is not " " || went.Contains('\n')) && !(edits[edit].IsExact && Tokens.Plain(came.ToString()) == Tokens.Plain(went.ToString()) && !came.ContainsAny('\n', '\t') && !went.ContainsAny('\n', '\t')))
+                    if (!came.SequenceEqual(went) && came.Length > 0 && (came is not " " || went.Contains('\n') || edits[edit].IsExact && went.Contains('\t')) && !(edits[edit].IsExact && Tokens.Plain(came.ToString()) == Tokens.Plain(went.ToString()) && !came.ContainsAny('\n', '\t') && !went.ContainsAny('\n', '\t')))
                         hunks.Add(new(at, last, came.ToString(), [edit]));
                     (at, its) = (last, next);
                 }
@@ -614,7 +634,8 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             for (var at = i; at < end; at++)
             {
                 var run = atoms[at].Run;
-                foreach (var text in run.Elements(_w + "t")) text.Name = _w + "delText";
+                // Words with their reading above them are runs within a run.
+                foreach (var text in run.Elements(_w + "t").Concat(run.Elements(_w + "ruby").Descendants(_w + "t")).ToList()) text.Name = _w + "delText";
                 foreach (var text in run.Elements(_w + "instrText")) text.Name = _w + "delInstrText";
                 marks.Add(run, mark);
             }
@@ -1180,12 +1201,20 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             paragraph.Add(Edge("commentRangeStart"), Edge("commentRangeEnd"), mark);
             return;
         }
-        Outside(first).AddBeforeSelf(Edge("commentRangeStart"));
-        Outside(last).AddAfterSelf(Edge("commentRangeEnd"), mark);
+        Outside(first, isFirst: true).AddBeforeSelf(Edge("commentRangeStart"));
+        var end = Edge("commentRangeEnd");
+        Outside(last, isFirst: false).AddAfterSelf(end);
+        // Word opens no file in which the mark stands in a control for a plain text, a date or a choice, but the words it is about may.
+        (end.Ancestors(_w + "sdt").LastOrDefault(Phrase.IsPlain) is { } control ? Outside(control, isFirst: false) : end).AddAfterSelf(mark);
 
-        XElement Outside(XElement one)
+        // What somebody has put in or taken out is cut in two where the words begin or end, so that the comment is not about all of it.
+        XElement Outside(XElement one, bool isFirst)
         {
-            while (one.Parent is { } parent && (IsMark(parent) || parent.Name == _w + "fldSimple")) one = parent;
+            for (; one.Parent is { } parent && (IsMark(parent) || parent.Name == _w + "fldSimple"); one = one.Parent)
+            {
+                var behind = !isFirst;
+                if (IsMark(parent)) Halve(one, ref behind);
+            }
             return one;
         }
     }

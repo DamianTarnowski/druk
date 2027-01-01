@@ -12,7 +12,7 @@ public sealed record Table : Block
     }
 
     /// <summary>The columns, from the left.</summary>
-    public IReadOnlyList<TableColumn> Columns { get; }
+    public IReadOnlyList<TableColumn> Columns { get; init => field = Fixed<TableColumn>.Of(value); }
 
     /// <summary>Rows at the top, repeated on every page.</summary>
     public IReadOnlyList<TableRow> Header { get; init => field = Fixed<TableRow>.Of(value); } = Fixed<TableRow>.Empty;
