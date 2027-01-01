@@ -32,6 +32,12 @@ internal sealed partial class Binder
         /// <summary>The pages that come along, by themselves or drawn on others.</summary>
         public HashSet<int> Used { get; } = [];
 
+        /// <summary>What pages draw with, by the number of the object.</summary>
+        public Dictionary<int, Entries?> Resources { get; } = [];
+
+        /// <summary>The address from which those in this file are seen, or nothing when it says none. Null until somebody asks.</summary>
+        public string? Address { get; set; }
+
         /// <summary>For what pages have in common, how many of those use it.</summary>
         public Dictionary<object, int>? Users { get; set; }
 
@@ -209,7 +215,7 @@ internal sealed partial class Binder
     /// <summary>What to draw before the drawing of a page and after it.</summary>
     private (string Before, string After) Around(Part part, Leaf leaf, List<Stamp> under, List<Stamp> over, Flow flow, List<(string, int)> names)
     {
-        var taken = Dictionary(part, Dictionary(part, leaf.Resources)?["XObject"] ?? default);
+        var taken = Dictionary(part, ResourcesOf(part, leaf)?["XObject"] ?? default);
         var next = 0;
         var text = new StringBuilder();
         Add(under);
@@ -308,7 +314,7 @@ internal sealed partial class Binder
     private void Resources(ByteWriter to, Part part, int index, List<(string Name, int Form)> names)
     {
         var resources = part.Source.Pages[index].Resources;
-        if (Dictionary(part, resources) is not { } all)
+        if (ResourcesOf(part, part.Source.Pages[index]) is not { } all)
         {
             all = new();
             resources = default;
@@ -366,6 +372,14 @@ internal sealed partial class Binder
                 for (var i = 0; i < some.Count; i++)
                     if (flow.Names.Contains(some[i].Key) && Dictionary(part, some[i].Value) is { } one && (one["Subtype"].Is("Form") || one["Subtype"].Is("Type3")) && !one.Has("Resources")) return null;
         return flow.Names;
+    }
+
+    /// <summary>What a page draws with. Each of a thousand pages may refer to the same long list, so that is read once.</summary>
+    private Entries? ResourcesOf(Part part, Leaf leaf)
+    {
+        if (leaf.Resources.Kind != Kind.Reference) return Dictionary(part, leaf.Resources);
+        if (!part.Resources.TryGetValue(leaf.Resources.Target, out var known)) part.Resources[leaf.Resources.Target] = known = Dictionary(part, leaf.Resources);
+        return known;
     }
 
     private Entries? Dictionary(Part part, Value value) => part.Source.Resolve(value, _work).AsDictionary;

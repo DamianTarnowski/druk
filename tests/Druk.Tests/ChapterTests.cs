@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using static Druk.Tests.Printing;
 
@@ -35,6 +36,18 @@ public class ChapterTests
     [InlineData("{1:x}")]
     [InlineData("{1:Ia}")]
     public void A_number_written_in_no_known_way_is_refused(string format) => Assert.Equal(DocumentRejection.WrongNumber, (Document(new Heading(1, "x")) with { HeadingNumbers = [format] }).Refuse());
+
+    [Fact]
+    public void A_bookmark_says_only_what_stays()
+    {
+        static TextStyle Style(ChangeKind kind) => new() { Change = new(kind) };
+        var document = Document(new Heading(1, "Fees") { Id = "fees" }, new Heading(1, "Rent") { Id = "rent" }, new Heading(1, "See ", new NumberOf("fees", Style(ChangeKind.Deleted)), new NumberOf("rent", Style(ChangeKind.Inserted)),
+            new Link("https://example.com", " then", new Text(" now")) { Style = Style(ChangeKind.Deleted) }, new Blank("day", Style(ChangeKind.Deleted)), new Link("https://example.com", " or later"))) with { HeadingNumbers = ["{1}."], Title = "T" };
+        var file = document.Read();
+        Assert.Equal(["1. Fees", "2. Rent", "3. See 2 or later"], file.Numbers.Select(number => Regex.Match(file.Object(number), @"/Title \((\d[^)]*)\)").Groups[1].Value).Where(title => title.Length > 0));
+        file = document.AcceptChanges().Read();
+        Assert.Equal(["1. Fees", "2. Rent", "3. See 2 or later"], file.Numbers.Select(number => Regex.Match(file.Object(number), @"/Title \((\d[^)]*)\)").Groups[1].Value).Where(title => title.Length > 0));
+    }
 
     [Fact]
     public void A_number_is_the_same_everywhere()

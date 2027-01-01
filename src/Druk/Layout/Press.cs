@@ -404,8 +404,8 @@ internal sealed class Press
         foreach (var (section, (setup, where, from, side, body, part)) in sections.Index())
         {
             _shaper.Chapters.Letter = part;
-            // Where the numbers begin anew, the last one says nothing of the side that the last page is on. That follows from the first page of the file.
-            if (side is not null && pages.Count > 0 && pages[^1] is var last && (from is null ? last.Number : pages[0].Number + pages.Count - 1) % 2 != 0 == (side == PageSide.Right))
+            // Where numbers have begun anew, the last one says nothing of the side that the last page is on. That follows from the first page of the file.
+            if (side is not null && pages.Count > 0 && pages[^1] is var last && (pages[0].Number + pages.Count - 1) % 2 != 0 == (side == PageSide.Right))
             {
                 if (pages.Count >= _options.MaxPages) throw new RefusedException(DocumentRejection.TooManyPages, $"The document has over {_options.MaxPages} pages.");
                 pages.Add(new(last.Setup.Watermark is null ? last.Setup : last.Setup with { Watermark = null }, last.Number + 1, null, null, last.Setup.Margins.Top, new SpaceBox(0), null, last.Setup.Margins.Bottom) { Part = part == last.Part ? part : -1 }); // nothing is on it

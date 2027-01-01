@@ -130,8 +130,12 @@ public sealed record Document
     public Document Fill(IReadOnlyDictionary<string, string> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        if (values is Dictionary<string, string> own) values = new Dictionary<string, string>(own, own.Comparer); // footers of tables ask later, when somebody may have changed it
-        return Fill(name => values.TryGetValue(name, out var value) ? new Text(value) : null);
+        // Footers of tables ask later, when somebody may have changed them.
+        var all = new Dictionary<string, string>(values is Dictionary<string, string> own ? own.Comparer : StringComparer.Ordinal);
+        foreach (var (name, value) in values) all.TryAdd(name, value);
+        // Another kind of dictionary may find names that are written otherwise, and only it knows which.
+        if (values is not Dictionary<string, string>) foreach (var name in Blanks()) if (values.TryGetValue(name, out var value)) all[name] = value;
+        return Fill(name => all.TryGetValue(name, out var value) ? new Text(value) : null);
     }
 
     /// <summary>The same, with whatever may stand in a paragraph: a link, bold text or a drawing.</summary>

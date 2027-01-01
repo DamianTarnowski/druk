@@ -193,8 +193,16 @@ public sealed class WordFile
         var shown = drawing.Name.LocalName == "AlternateContent" ? Phrase.Shown(drawing) : drawing;
         var names = shown?.Descendants().Where(one => one.Name.LocalName is "blip" or "imagedata").Select(one => (string?)one.Attributes().FirstOrDefault(its => its.Name.LocalName is "embed" or "id" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal))).OfType<string>().ToArray();
         if (names is not { Length: > 0 } || Relations(part.Path) is not { } relations) return "";
-        return string.Join(' ', names.Select(name => relations.Root.Elements().FirstOrDefault(one => (string?)one.Attribute("Id") == name) is { } its && Zip.Find(Resolve(part.Path, (string?)its.Attribute("Target") ?? "")) is { } file ? $"{file.Check:x8}-{file.Size}" : "?"));
+        var targets = _targets.GetOrAdd(part.Path, _ =>
+        {
+            var made = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var one in relations.Root.Elements()) if ((string?)one.Attribute("Id") is { } id) made.TryAdd(id, Resolve(part.Path, (string?)one.Attribute("Target") ?? ""));
+            return made;
+        });
+        return string.Join(' ', names.Select(name => targets.TryGetValue(name, out var target) && Zip.Find(target) is { } file ? $"{file.Check:x8}-{file.Size}" : "?"));
     }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Dictionary<string, string>> _targets = [];
 
     internal static string RelationsOf(string path) => path[..(path.LastIndexOf('/') + 1)] + "_rels/" + path[(path.LastIndexOf('/') + 1)..] + ".rels";
 

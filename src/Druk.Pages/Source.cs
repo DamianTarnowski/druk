@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace Druk.Pages;
 
 /// <summary>An object of a file with a number of its own. A stream also has a place where its data lie.</summary>
@@ -463,6 +465,7 @@ internal sealed class Source
         PageOf.Clear();
         var way = new Stack<Node>();
         var above = new HashSet<int>();
+        var known = new Dictionary<int, bool>(); // whether there is anything where many pages may look
         way.Push(new(-1, [top], new()));
         while (way.TryPeek(out var node))
         {
@@ -483,7 +486,7 @@ internal sealed class Source
             foreach (var key in Handed)
             {
                 var value = own[key];
-                if (Resolve(value, work).IsNull) value = node.Given[key];
+                if (IsNothing(value)) value = node.Given[key];
                 if (!value.IsNull) given.Set(key, value);
             }
             if (Resolve(own["Kids"], work).AsArray is { } kids && !own["Type"].Is("Page"))
@@ -494,6 +497,13 @@ internal sealed class Source
             }
             if (own["Type"].Is("Pages")) continue; // a node without anything below it
             Add(place.Target, own, given, work);
+        }
+
+        bool IsNothing(Value value)
+        {
+            if (value.Kind != Kind.Reference) return value.IsNull;
+            if (!known.TryGetValue(value.Target, out var isNothing)) known[value.Target] = isNothing = Resolve(value, work).IsNull;
+            return isNothing;
         }
     }
 
@@ -522,11 +532,16 @@ internal sealed class Source
         }
     }
 
-    public IEnumerable<object> Shared(Leaf page, Work work)
+    private readonly ConcurrentDictionary<int, object[]> _shared = [];
+
+    public object[] Shared(Leaf page, Work work)
     {
-        if (Resolve(page.Resources, work).AsDictionary is not { } resources) yield break;
-        yield return page.Resources.Kind == Kind.Reference ? page.Resources.Target : resources;
-        if (resources["XObject"].Kind == Kind.Reference) yield return resources["XObject"].Target;
+        if (page.Resources.Kind != Kind.Reference) return Resolve(page.Resources, work).AsDictionary is { } own ? Of(own, own) : [];
+        // Each of a thousand pages may refer to the same long list.
+        if (_shared.TryGetValue(page.Resources.Target, out var known)) return known;
+        return _shared[page.Resources.Target] = Resolve(page.Resources, work).AsDictionary is { } resources ? Of(resources, page.Resources.Target) : [];
+
+        static object[] Of(Entries resources, object name) => resources["XObject"].Kind == Kind.Reference ? [name, resources["XObject"].Target] : [name];
     }
 
     /// <summary>A rectangle from any two of its corners, or null when it is none or has no room.</summary>

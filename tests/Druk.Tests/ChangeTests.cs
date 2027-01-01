@@ -317,6 +317,11 @@ public class ChangeTests
         Assert.Equal(["sum"], template.Fill(new Dictionary<string, string>(values) { ["sum"] = null! }).Blanks());
         var full = template.Fill(values);
         Assert.Empty(full.Blanks());
+        // What is filled in stays so, whatever becomes of the dictionary, and it may find names that are written otherwise.
+        var sorted = new SortedDictionary<string, string>(values.ToDictionary(one => one.Key.ToUpperInvariant(), one => one.Value), StringComparer.OrdinalIgnoreCase);
+        var (still, before) = (template.Fill(sorted), full.Print().Bytes);
+        sorted["SUM"] = "6";
+        Assert.Equal(before, still.Print().Bytes);
         full.Print(new() { Final = true });
         var body = DocxTests.Part(DocxTests.Word(template), "word/document.xml");
         Assert.Equal(["name", "amount", "date", "sum"], body.Descendants(W + "sdt").Select(one => one.Descendants(W + "alias").Single().Attribute(W + "val")!.Value));

@@ -198,6 +198,9 @@ public class SeriesTests
         // The second letter asked for no side and is on the left with the number 1. The third begins on the next sheet, without an empty page.
         Assert.Equal(["first 1/1", "first 1/1", "first 1/1"], Ends(Document(["a", .. Anew(["b"]), .. Anew(["c"], right)]) with { Page = Paper }));
         Assert.Equal(["first 1/1", "first 1/2", "on 2/2", "", "first 1/1"], Ends(Document(["a", .. Anew(["b", new PageBreak(), "c"]), .. Anew(["d"], right)]) with { Page = Paper }));
+        // So it stays in all that follows, whatever the numbers say.
+        Assert.Equal(["first 1/1", "first 1/2", "on 2/2"], Ends(Document(["a", .. Anew(["b", right, "c"])]) with { Page = Paper }));
+        Assert.Equal(["first 1/1", "first 1/3", "on 2/3", "on 3/3"], Ends(Document(["a", .. Anew(["b", right, "c", new PageBreak { Side = PageSide.Left }, "d"])]) with { Page = Paper }));
         // A file whose first page is on the left.
         Assert.Equal(["first 2/2", "on 101/2"], Ends(Document(["a", right with { Page = Paper with { FirstNumber = 101 } }]) with { Page = Paper with { FirstNumber = 2 } }));
     }

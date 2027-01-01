@@ -164,6 +164,7 @@ internal sealed partial class Binder
                 foreach (var note in Notes(other, layer.Page.Leaf))
                 {
                     if (note.Kind != "Link" || other.Source.Rectangle(note.About["Rect"], _work) is not { } area || Follow(other, note.About, position, layer.Page.Index) is not { } action) continue;
+                    if (note.About.Has("AA")) other.Lost.Add(PagesLoss.Actions);
                     var body = new ByteWriter(64).Text(action);
                     foreach (var key in (ReadOnlySpan<string>)["Border", "BS", "C", "H"]) if (note.About.Has(key)) Entry(body, other, (key, note.About[key]));
                     links.Add((own.Around(area), Latin(body)));
@@ -171,6 +172,15 @@ internal sealed partial class Binder
                 Below(layer.Page, own);
             }
         }
+    }
+
+    /// <summary>An address as it is without the file that it stood in, which may say from where all of them are seen (ISO 32000-1, 12.6.4.7).</summary>
+    private byte[] Whole(Part part, byte[] address)
+    {
+        part.Address ??= Dictionary(part, part.Source.Root["URI"]) is { } about && part.Source.Resolve(about["Base"], _work).AsText is { } from ? Encoding.Latin1.GetString(from) : "";
+        if (part.Address.Length == 0) return address;
+        _work.Add(part.Address.Length + address.Length);
+        return Encoding.Latin1.GetBytes(WebAddress.Whole(part.Address, Encoding.Latin1.GetString(address)));
     }
 
     /// <summary>What a link does, written for this file, or null when it does nothing here. Only what leads somewhere stays: no scripts, no programs to start.</summary>
@@ -186,8 +196,9 @@ internal sealed partial class Binder
             case "URI" when part.Source == _plan?.Contents && part.Source.Resolve(action["URI"], _work).AsText is { } own && Encoding.Latin1.GetString(own) is var enclosure && enclosure.StartsWith(BundlePlan.Address, StringComparison.Ordinal):
                 return _plan.Targets.TryGetValue(enclosure, out var first) ? $" /Dest [{_numbers[first]} 0 R /Fit]" : null;
             case "URI" when part.Source.Resolve(action["URI"], _work).AsText is { } address:
-                var to = new ByteWriter(address.Length + 40).Text(" /A <</S /URI /URI ");
-                Text(to, address);
+                var whole = Whole(part, address);
+                var to = new ByteWriter(whole.Length + 40).Text(" /A <</S /URI /URI ");
+                Text(to, whole);
                 return Latin(to.Text(">>"));
             case "Named" or "GoToR":
                 var body = new ByteWriter(64).Text(" /A <<");
@@ -308,6 +319,7 @@ internal sealed partial class Binder
             var kids = depth < DeepestMark ? Marks(part, about, met, depth + 1, start, end) : [];
             if (depth == DeepestMark && Dictionary(part, about["First"]) is not null) part.Lost.Add(PagesLoss.Bookmarks);
             var action = about.Has("Dest") ? null : Dictionary(part, about["A"]);
+            if (action?.Has("Next") == true && action["S"].Is("GoTo")) part.Lost.Add(PagesLoss.Actions); // what was to happen after it
             var target = action is null ? about["Dest"] : action["S"].Is("GoTo") ? action["D"] : default;
             var lead = "";
             if (action is not null && !action["S"].Is("GoTo")) lead = Follow(part, about, 0, 0) ?? ""; // an address, as in a link

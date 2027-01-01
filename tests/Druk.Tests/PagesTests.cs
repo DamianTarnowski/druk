@@ -575,10 +575,74 @@ public class PagesTests
         Assert.Matches(@"/A <</S /GoToR/F \(b\.pdf\)/D \[0 /Fit \]>> /Prev \d+ 0 R /Title \(b\)", text);
         Assert.DoesNotContain("secret", text, StringComparison.Ordinal);
 
+        // What was to happen after one that leads to a page, and links of pages that lie on others.
+        Assert.Equal([PagesLoss.Actions], Made("", "/Outlines 5 0 R", $"5 0 obj <</First 6 0 R>> endobj 6 0 obj <</Title (a) /A <</S /GoTo /D [3 0 R /Fit] /Next {Script}>>>> endobj ").Lost);
+        var link = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /Annots [<</Subtype /Link /Rect [0 0 9 9] /A <</S /URI /URI (https://example.com)>> /AA <</E {Script}>>>>]>> endobj ").Pages;
+        Assert.Equal([PagesLoss.Actions], Write(Open(Document("a").Print().Bytes).Pages.With(over: link)).Lost);
+
         // So deep that nobody can have meant it.
         static string Deep(int levels) => "5 0 obj <</First 100 0 R>> endobj " + string.Concat(Enumerable.Range(100, levels).Select(i => $"{i} 0 obj <</Title (a) /Dest [3 0 R /Fit] {(i + 1 < 100 + levels ? $"/First {i + 1} 0 R" : "")}>> endobj "));
         Assert.Empty(Made("", "/Outlines 5 0 R", Deep(61)).Lost);
         Assert.Equal([PagesLoss.Bookmarks], Made("", "/Outlines 5 0 R", Deep(62)).Lost);
+    }
+
+    [Fact]
+    public void Addresses_seen_from_another_one_become_whole()
+    {
+        const string Root = "/Outlines 5 0 R /URI <</Base (https://example.org/reports/index.html)>>";
+        static string Made(string root, string address) => string.Concat(Everything(Write(Open(Plain("/Kids [3 0 R]", root) + $"3 0 obj <</Type /Page /Annots [<</Subtype /Link /A <</S /URI /URI ({address})>>>>]>> endobj 5 0 obj <</First 6 0 R>> endobj 6 0 obj <</Title (a) /A <</S /URI /URI (january.pdf)>>>> endobj ").Pages).Bytes));
+        var text = Made(Root, "../2026/january.pdf?a=1#b");
+        Assert.Contains("(https://example.org/2026/january.pdf?a=1#b)", text, StringComparison.Ordinal);
+        Assert.Contains("(https://example.org/reports/january.pdf)", text, StringComparison.Ordinal);
+        Assert.Contains("(mailto:me@example.com)", Made(Root, "mailto:me@example.com"), StringComparison.Ordinal);
+        Assert.Contains("(other.pdf)", Made("", "other.pdf"), StringComparison.Ordinal);
+    }
+
+    /// <summary>The examples of RFC 3986, 5.4.</summary>
+    [Theory]
+    [InlineData("g:h", "g:h")]
+    [InlineData("g", "http://a/b/c/g")]
+    [InlineData("./g", "http://a/b/c/g")]
+    [InlineData("g/", "http://a/b/c/g/")]
+    [InlineData("/g", "http://a/g")]
+    [InlineData("//g", "http://g")]
+    [InlineData("?y", "http://a/b/c/d;p?y")]
+    [InlineData("g?y", "http://a/b/c/g?y")]
+    [InlineData("#s", "http://a/b/c/d;p?q#s")]
+    [InlineData("g?y#s", "http://a/b/c/g?y#s")]
+    [InlineData(";x", "http://a/b/c/;x")]
+    [InlineData("", "http://a/b/c/d;p?q")]
+    [InlineData(".", "http://a/b/c/")]
+    [InlineData("./", "http://a/b/c/")]
+    [InlineData("..", "http://a/b/")]
+    [InlineData("../g", "http://a/b/g")]
+    [InlineData("../..", "http://a/")]
+    [InlineData("../../g", "http://a/g")]
+    [InlineData("../../../g", "http://a/g")]
+    [InlineData("/./g", "http://a/g")]
+    [InlineData("/../g", "http://a/g")]
+    [InlineData("g.", "http://a/b/c/g.")]
+    [InlineData("..g", "http://a/b/c/..g")]
+    [InlineData("./../g", "http://a/b/g")]
+    [InlineData("./g/.", "http://a/b/c/g/")]
+    [InlineData("g/./h", "http://a/b/c/g/h")]
+    [InlineData("g;x=1/../y", "http://a/b/c/y")]
+    [InlineData("g?y/../x", "http://a/b/c/g?y/../x")]
+    public void An_address_is_made_whole_as_the_standard_says(string address, string whole)
+    {
+        Assert.Equal(whole, WebAddress.Whole("http://a/b/c/d;p?q", address));
+    }
+
+    [Fact]
+    public void A_thousand_pages_may_share_one_long_list()
+    {
+        const int Count = 1000;
+        var file = Open($"%PDF-1.7\n1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj 2 0 obj <</Type /Pages /Count {Count} /Kids [{string.Join(' ', Enumerable.Range(10, Count).Select(i => $"{i} 0 R"))}]>> endobj "
+            + $"3 0 obj <</XObject <<{string.Concat(Enumerable.Range(0, Count).Select(i => $"\n% The drawing for sheet number {i:D4} in the printed collection of diagrams.\n/Sheet{i:D4} 4 0 R"))}>>>> endobj 4 0 obj <</Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 3>> stream\n1 g\nendstream endobj "
+            + string.Concat(Enumerable.Range(0, Count).Select(i => $"{10 + i} 0 obj <</Type /Page /Parent 2 0 R /Resources 3 0 R /Contents {10 + Count + i} 0 R>> endobj {10 + Count + i} 0 obj <</Length 12>> stream\n/Sheet{i:D4} Do\nendstream endobj "))).Pages;
+        Assert.Equal(Count, Write(file).Pages);
+        Assert.Equal(Count / 2, Write(file[..(Count / 2)]).Pages);
+        Assert.Equal(Count, Write(file.With(over: file[..1])).Pages);
     }
 
     /// <summary>A filter that says the data are in plain words has no place in a file without a password.</summary>

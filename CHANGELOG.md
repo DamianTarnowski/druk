@@ -41,10 +41,13 @@ Mended:
 - `Druk.Pages`: only known kinds of notes stay on a page. Of films, sounds and 3D models the picture stays, and their scripts are left out and reported as `PagesLoss.Actions`.
 - `Druk.Pages`: bookmarks that lead to an address or another file are kept.
 - `Druk.Pages`: `Lost` also tells of scripts of pages and links, files attached with `/AF`, bookmarks over 60 levels deep and, with the new `PagesLoss.PageNumbers`, page numbers of their own.
+- `Druk.Pages`: links and bookmarks with only a part of an address, in a file that says from where they are seen, get the whole address.
 - `Druk`: after a new beginning of the page numbers, left and right pages follow the sheet of paper and not the number on it.
 - `Druk`: in two versions compared, the points of a list in a column of a table that is new or gone have the right numbers, and accepting the changes takes such a column away.
 - `Druk`: a reference in a heading has its number in the list of contents and in the running title as well.
 - `Druk`: the description of a link, which screen readers say, has the number of a reference in it.
+- `Druk`: bookmarks leave out every kind of text that is marked as gone, and a space at the beginning of a link in a heading stays.
+- `Druk`: what `Document.Fill` has put in stays, whichever kind of dictionary it came from and whatever becomes of that.
 - `Druk`: SVG drawings that use the same element many times are read faster, and long values used too many times are refused.
 - `Druk`: fonts with very many ligatures or composite glyphs no longer take minutes. A font may have up to 500 lists of substitutions for the features in use.
 - `Druk`: of several ICC profiles in a PNG file only the first is read.

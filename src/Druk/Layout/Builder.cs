@@ -303,10 +303,33 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
 
     /// <summary>The words of a piece of text. Links that stand too deep in one another say nothing, and are refused when they are laid out.</summary>
     /// <param name="content">The text.</param>
-    /// <param name="depth">In how many links it stands.</param>
     /// <param name="number">What a reference to a heading or a point says. Without it, such a reference says nothing.</param>
-    public static string Plain(IReadOnlyList<Inline> content, int depth = 0, Func<NumberOf, string?>? number = null) => depth > Shaper.Deepest ? "" :
-        string.Concat(content.Select(inline => inline switch { Text { Style.Change.Kind: ChangeKind.Deleted } => "", Text text => text.Value, Blank blank => blank.Shown, Link link => Plain(link.Content, depth + 1, number), NumberOf asked => number?.Invoke(asked), InlineDrawing shown => shown.Drawing?.Description, _ => "" })).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+    public static string Plain(IReadOnlyList<Inline> content, Func<NumberOf, string?>? number = null)
+    {
+        return Words(content, 0).Replace('\n', ' ').Replace("\u00AD", "").Trim();
+
+        // What is marked as gone says nothing, and a link that is gone takes all in it along.
+        string Words(IReadOnlyList<Inline> content, int depth) => depth > Shaper.Deepest ? "" : string.Concat(content.Select(inline => inline switch
+        {
+            _ when ChangeOf(inline)?.Kind == ChangeKind.Deleted => "",
+            Link link => Words(link.Content, depth + 1),
+            Text text => text.Value,
+            Blank blank => blank.Shown,
+            NumberOf asked => number?.Invoke(asked),
+            InlineDrawing shown => shown.Drawing?.Description,
+            _ => "",
+        }));
+    }
+
+    private static TextChange? ChangeOf(Inline? inline) => inline switch
+    {
+        Text text => text.Style?.Change,
+        Link link => link.Style?.Change,
+        Blank blank => blank.Style?.Change,
+        NumberOf number => number.Style?.Change,
+        InlineDrawing drawing => drawing.Change,
+        _ => null,
+    };
 
     public static void CheckVariants(FirstThatFits choice)
     {

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Text;
 using System.Xml.Linq;
 using Druk.AI;
 using Druk.Tool;
@@ -269,5 +271,92 @@ public partial class WordFileTests
         {
             Directory.Delete(folder, true);
         }
+    }
+
+    private const string Symbol = "<w:r><w:sym w:font=\"Wingdings\" w:char=\"F0FE\"/></w:r>";
+
+    [Fact]
+    public void Hidden_words_in_a_new_paragraph_are_told_of()
+    {
+        var hidden = $"<w:p>{R("You must ")}{R("not ", "<w:vanish/>")}{R("pay.")}</w:p>";
+        Assert.Contains("would see them: 'not '", Assert.Single(Compared(Made(P("Start.") + P("End.")), Made(P("Start.") + hidden + P("End."))).Notices), StringComparison.Ordinal);
+        var row = Cells(P("Fee"), P("10"));
+        var other = row.Replace("</w:tbl>", $"<w:tr><w:tc><w:tcPr/>{P("Tax")}</w:tc><w:tc><w:tcPr/><w:p>{R("100", "<w:vanish/>")}</w:p></w:tc></w:tr></w:tbl>", StringComparison.Ordinal);
+        var comparison = Compared(Made(row + P("End.")), Made(other + P("End.")));
+        Assert.IsType<WordEdit.InsertRow>(Assert.Single(comparison.Edits));
+        Assert.Contains("would see them: '100'", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_mark_that_goes_or_stays_while_the_words_around_it_change_is_told_of()
+    {
+        const string Mark = "<w:r><w:footnoteReference w:id=\"1\"/></w:r>";
+        static byte[] With(string inner) => Made($"<w:p>{inner}</w:p>", footnotes: $"<w:footnote w:id=\"1\">{P("Excludes tax.")}</w:footnote>");
+        // All of these words are others, so nobody can tell by them where the mark was.
+        Assert.NotEmpty(Compared(With(R("Owner") + Mark), With(Mark + R("Tenant"))).Notices);
+        // What counts is the file with the changes in it.
+        var (older, newer) = (With(R("A") + Mark + R("B")), With(R("X") + Mark + R("Y")));
+        var comparison = Compared(older, newer);
+        var made = Revised(older, [.. comparison.Edits]);
+        var isThere = Seen(made).Contains("X[1]Y", StringComparison.Ordinal);
+        Assert.Equal(isThere, comparison.Notices.Count == 0);
+        Assert.Empty(Compared(With(R("The owner pays") + Mark + R(" the tax.")), With(R("The tenant pays") + Mark + R(" the tax."))).Notices);
+
+        static string Seen(WordFile file) => string.Concat(file.Document.Root.Descendants().Where(one => !one.Ancestors(W + "del").Any()).Select(one => one.Name == W + "t" ? one.Value : one.Name == W + "footnoteReference" ? "[1]" : ""));
+    }
+
+    [Fact]
+    public void Something_new_that_is_no_text_is_told_of()
+    {
+        var comparison = Compared(Made(P("Start.") + P("End.")), Made(P("Start.") + $"<w:p>{Symbol}</w:p>" + P("End.")));
+        Assert.Empty(comparison.Edits); // and there is no empty paragraph in its place
+        Assert.Contains("Behind paragraph 1", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+        comparison = Compared(Made(P("Start.") + P("End.")), Made(P("Start.") + $"<w:p>{R("Yes ")}{Symbol}</w:p>" + P("End.")));
+        Assert.Equal("Yes ", Assert.IsType<WordEdit.Insert>(Assert.Single(comparison.Edits)).Text);
+        Assert.Contains("no text", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+        // An empty paragraph is only that.
+        comparison = Compared(Made(P("Start.") + P("End.")), Made(P("Start.") + "<w:p/>" + P("End.")));
+        Assert.Single(comparison.Edits);
+        Assert.Empty(comparison.Notices);
+    }
+
+    [Fact]
+    public void Another_number_before_a_picture_is_told_of()
+    {
+        static byte[] With(int start) => Made($"<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>{Symbol}</w:p>" + P("End."), Numbering.Replace("<w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"§ %1\"/>", $"<w:start w:val=\"{start}\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"§ %1\"/>", StringComparison.Ordinal));
+        Assert.Contains("has '§ 1' here and '§ 7' there", Assert.Single(Compared(With(1), With(7)).Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(With(7), With(7)).Notices);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(12)]
+    [InlineData(400)]
+    public void All_changes_that_are_given_can_be_made(int count)
+    {
+        // Behind a paragraph whose end is marked there is no place for any of them.
+        var older = Made(P("Start.", "<w:rPr><w:ins w:id=\"9\" w:author=\"Other\"/></w:rPr>"));
+        var comparison = Compared(older, Made(P("Start.") + string.Concat(Enumerable.Range(1, count).Select(i => P($"Added {i}.")))));
+        Assert.Empty(Open(older).Check(comparison.Edits));
+        Assert.True(comparison.Edits.Count == count || comparison.Notices.Count > 0);
+        Assert.InRange(comparison.Notices.Count, 0, 101);
+    }
+
+    [Fact]
+    public void A_damaged_list_of_pictures_is_a_notice()
+    {
+        var drawing = "<w:p><w:r><w:drawing><a:blip xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"x\"/></w:drawing></w:r></w:p>";
+        var file = Made(P("Start.") + "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"h\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"/></w:sectPr>", links: "<Relationship Id=\"h\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header.xml\"/>");
+        using var made = new MemoryStream();
+        made.Write(file);
+        using (var zip = new ZipArchive(made, ZipArchiveMode.Update, true))
+            foreach (var (name, text) in new[] { ("word/header.xml", $"<w:hdr xmlns:w=\"{W}\">{drawing}{drawing}</w:hdr>"), ("word/_rels/header.xml.rels", "<broken") })
+            {
+                using var stream = zip.CreateEntry(name).Open();
+                stream.Write(Encoding.UTF8.GetBytes(text));
+            }
+        var comparison = Compared(made.ToArray(), made.ToArray());
+        Assert.Empty(comparison.Edits);
+        Assert.Contains("Some pictures could not be compared", Assert.Single(comparison.Notices), StringComparison.Ordinal);
     }
 }
