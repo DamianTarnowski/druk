@@ -12,7 +12,7 @@ internal static class QuestFiles
     static QuestFiles()
     {
         QuestPDF.Settings.License = LicenseType.Community;
-        foreach (var style in new[] { "Regular", "Bold", "Italic" }) FontManager.RegisterFontFromStream(DrukFiles.Font("LiberationSans-" + style));
+        foreach (var style in new[] { "Regular", "Bold", "Italic" }) FontManager.RegisterFont(DrukFiles.Font("LiberationSans-" + style));
     }
 
     public static byte[] Invoice()

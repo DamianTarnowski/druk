@@ -108,25 +108,27 @@ An invoice of two pages with 30 items, and a report of about 200 pages with 20 t
 
 Apple M2, macOS, .NET 11, 1 January 2027, every row in a process of its own:
 
-| Druk 1.0 / QuestPDF 2026.9.2 / MigraDoc 6.2.4 | Invoice | Report |
+| Druk 1.0 / QuestPDF 2026.5.0 / MigraDoc 6.2.4 | Invoice | Report |
 |---|---|---|
-| First document, ms | 117 / 136 / 119 | 490 / 930 / 1715 |
-| Next ones, median, ms | 5.2 / 6.8 / 11.6 | 114 / 560 / 759 |
-| File, KB | 18 / 36 / 48 | 460 / 873 / 870 |
-| Memory allocated by .NET, median, MB | 0.9 / 0.4 / 5.1 | 50 / 26 / 618 |
+| First document, ms | 122 / 142 / 123 | 537 / 1568 / 1735 |
+| Next ones, median, ms | 5.3 / 11.4 / 12.7 | 123 / 1043 / 816 |
+| File, KB | 18 / 38 / 48 | 460 / 948 / 870 |
+| Memory allocated by .NET, median, MB | 0.9 / 1.4 / 5.1 | 50 / 158 / 618 |
 
-Each number is the median of five rounds in which the three took turns, on a machine that had other work as well. Within a row they differed by up to 12%, but for the first invoice of QuestPDF, which took 330 ms once. The first document is timed inside the process, after .NET has started. QuestPDF does its work in native code, whose memory .NET does not count. Since version 6.5 MigraDoc is under the AGPL, so we measured the last one under the MIT licence.
+Each number is the median of five rounds in which the three took turns, on a machine that had other work as well. Within a row they differed by up to 15%, but for the first invoice of QuestPDF, which took 293 ms once. The first document is timed inside the process, after .NET has started. QuestPDF does part of its work in native code, whose memory .NET does not count.
 
-A program compiled with NativeAOT that prints the invoice (`bench/Native`), on the same machine, the middle one of seven starts:
+**These are the last versions of both under the MIT licence, and not their newest.** MigraDoc is under the AGPL since 6.5. QuestPDF has a licence of its own since 2026.6, by which it may not be used to develop or market a library that competes with it, so we do not use those versions. Its newer versions are faster and leaner than the one here: measure them yourself before you choose by speed.
+
+A program compiled with NativeAOT that prints the invoice (`bench/Native`), with the same versions on the same machine, the middle one of seven starts:
 
 | | Druk | QuestPDF | MigraDoc |
 |---|---|---|---|
-| Everything it needs on disk, MB | 7.7, of which 4.4 are fonts | 19.5 | 7.3 |
-| First invoice, ms | 4 | 65 | stops with a `KeyNotFoundException` |
-| Second one, ms | 4 | 5 | |
+| Everything it needs on disk, MB | 7.7, of which 4.4 are fonts | 26.1, of which 11.4 are fonts | 7.3 |
+| First invoice, ms | 4 | 57 | stops with a `KeyNotFoundException` |
+| Second one, ms | 4 | 9 | |
 
 Where there is work left:
 
-- Druk allocates almost twice as much .NET memory as QuestPDF for a long report, and keeps the whole document in memory until it is written. Remembering 1024 short texts instead of 128 was tried: 5% less for the report, 3 to 5% more for an invoice and no change in time, so it stays as it is.
+- Druk keeps the whole document in memory until it is written. Remembering 1024 short texts instead of 128 was tried: 5% less for the report, 3 to 5% more for an invoice and no change in time, so it stays as it is.
 - Without NativeAOT, most of the time of the first document is .NET compiling the library.
 - There was no quiet Linux or Windows machine for the comparison of speed, so it stands on one processor.

@@ -31,4 +31,4 @@ Samples: `dotnet run --project samples/Druk.Samples -c Release -f net11.0 -- <fo
 
 Before a package goes out: `dotnet pack` every project in `src` from a commit into an empty folder, then `python eng/check_packages.py <folder>`.
 
-Benchmark: `dotnet run --project bench/Druk.Bench -c Release`. It uses QuestPDF under its Community licence; check that you may use it too.
+Benchmark: `dotnet run --project bench/Druk.Bench -c Release`. It uses the last versions of QuestPDF and MigraDoc under the MIT licence. Do not raise them: the newer QuestPDF may not be used for a library that competes with it, and the newer MigraDoc is under the AGPL.

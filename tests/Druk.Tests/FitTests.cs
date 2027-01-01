@@ -278,7 +278,7 @@ public class FitTests
         var plain = watch.Elapsed;
         watch.Restart();
         Assert.InRange(Document(new MultiColumn(2, blocks) { ColumnGap = 10 }).Print().Pages, pages * 0.9, pages * 1.3);
-        Assert.True(watch.Elapsed < plain * 4 + TimeSpan.FromSeconds(1), $"{watch.Elapsed} against {plain}");
+        Assert.True(watch.Elapsed < plain * 4 + Printing.Patience(1), $"{watch.Elapsed} against {plain}");
     }
 
     [Fact]

@@ -8,7 +8,7 @@ Three things follow from that:
 - A part of a document is a value: a method that returns a `Block`, a `Select` over your data, or `document with { … }`. Two documents that say the same are equal, which is handy in tests.
 - There are no global settings. The font stands in the document, and the same document gives the same bytes everywhere.
 
-What is said here about QuestPDF comes from [its documentation](https://www.questpdf.com/); the examples were compiled with version 2026.9.2. The licences of the libraries differ, so read both. Every example of Druk below is compiled and printed by the tests of this repository.
+What is said here about QuestPDF comes from [its documentation](https://www.questpdf.com/); the examples were compiled with version 2026.5.0, the last one under the MIT licence for those who need not pay. The licences of the libraries differ, so read both. Every example of Druk below is compiled and printed by the tests of this repository.
 
 ```
 dotnet add package Druk
