@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- `Table.Description`: what a table is about, for those who have it read out. It is in accessible PDF files and in Word files, and it is not printed.
 - The server for language models (`Druk.Tool`) no longer tells a model where the folder is: the way to it mostly has the name of a person in it. `list_files` understands the name of the folder itself.
 
 ## 1.2.1 (2027-01-02)

@@ -28,7 +28,7 @@ internal sealed partial class Flow
         var widths = Widths([.. table.Columns.Select(column => column.Width)], place.Width, () => builder.Widths(header, body));
         BeforeTable(place, before);
         var grid = OpenTable(place.Left, widths, new(Border.Of(table.TopLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), Border.Of(table.BottomLine ?? table.Outline, _notes), Border.Of(table.Outline, _notes), null),
-            Border.Of(table.RowLine, _notes), Border.Of(table.ColumnLine, _notes), table.Padding, names: table.Columns[0].NamesRows, header: header.Length > 0);
+            Border.Of(table.RowLine, _notes), Border.Of(table.ColumnLine, _notes), table.Padding, names: table.Columns[0].NamesRows, header: header.Length > 0, table.Description);
         if (others) _notes.Add(DocxChangeKind.TableFooter, "The footer of a table stands only at its end, and speaks of the whole table as of one page. Those of the pages before are only in the PDF, because Word does not count what stands on a page.");
         var line = body.Length + footer.Length > 0 ? table.HeaderLine : null;
         var lower = foot.FirstOrDefault()?.LineAbove ?? (footer.Length > 0 ? table.FooterLine : null);
@@ -280,7 +280,8 @@ internal sealed partial class Flow
     /// <param name="padding">Room in the cells.</param>
     /// <param name="names">Whether the first column says what the rows are about.</param>
     /// <param name="header">Whether the first row says what the columns are about.</param>
-    private int[] OpenTable(double left, double[] widths, Box box, Border? across, Border? down, Sides padding, bool names = false, bool header = false)
+    /// <param name="description">What is read out of it.</param>
+    private int[] OpenTable(double left, double[] widths, Box box, Border? across, Border? down, Sides padding, bool names = false, bool header = false, string? description = null)
     {
         var grid = new int[widths.Length];
         double edge = 0;
@@ -315,6 +316,7 @@ internal sealed partial class Flow
             part.With("val", header ? "06A0" : "0680").With("firstRow", header ? 1 : 0).With("lastRow", 0).With("firstColumn", 1).With("lastColumn", 0).With("noHBand", 1).With("noVBand", 1);
             part.End();
         }
+        if (!string.IsNullOrWhiteSpace(description)) part.Value("tblDescription", Words.InAttribute(description));
         part.End();
         part.Start("tblGrid");
         foreach (var width in grid)

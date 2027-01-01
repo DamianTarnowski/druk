@@ -71,6 +71,11 @@ public sealed record Table : Block
 
     /// <summary>The look of text in the table.</summary>
     public TextStyle? Style { get; init; }
+
+    /// <summary>
+    /// What the table is about and how it is made up, for those who have it read out. It is not printed. Only files with <see cref="PdfOptions.Accessible"/> have it, and Word files.
+    /// </summary>
+    public string? Description { get; init; }
 }
 
 /// <summary>A column of a <see cref="Table"/>.</summary>

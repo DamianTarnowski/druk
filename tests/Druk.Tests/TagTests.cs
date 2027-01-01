@@ -47,6 +47,7 @@ public class TagTests
         Assert.Equal("Document(Table(THead(TR(TH TH'Both') TR(TH'Name' TH'A' TH'B')) TBody(TR(TH'x' TD'1' TD) TR(TH'y' TD(P'2' P'3') TD'4') TR(TD'5' TD))))", tree.ToString());
         Assert.Contains("/Scope /Column /ColSpan 2", tree.All.Single(element => element.ToString() == "TH'Both'").Dictionary);
         Assert.Contains("/Scope /Row /RowSpan 2", tree.All.Single(element => element.ToString() == "TH'y'").Dictionary);
+        Assert.Contains("/A <</O /Table /Summary (Who has what)>>", Tree(Titled(new Table(50) { Rows = [new("a")], Description = "Who has what" })).All.Single(element => element.Kind == "Table").Dictionary);
         Assert.Equal("Document(Table(TR(TD'a')))", Tree(Titled(new Table(50) { Rows = [new("a")] })).ToString());
         Assert.Equal("Document(Table(TR(TH'a')))", Tree(Titled(new Table(50) { Header = [new("a")] })).ToString());
     }

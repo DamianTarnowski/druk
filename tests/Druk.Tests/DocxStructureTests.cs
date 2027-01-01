@@ -140,6 +140,14 @@ public class DocxStructureTests
     }
 
     [Fact]
+    public void A_table_keeps_what_is_read_out_of_it()
+    {
+        var file = DocxTests.Word(Document(new Table(new TableColumn(50) { NamesRows = true }, 50) { Rows = [new("a", "b")], Description = "Who has \"what\"" }));
+        var about = Part(file, "document")!.Descendants(W + "tblPr").Single().Elements().Last();
+        Assert.Equal(("tblDescription", "Who has \"what\""), (about.Name.LocalName, Value(about)));
+    }
+
+    [Fact]
     public void A_list_and_headings_have_numbers_of_their_own()
     {
         var done = DocxTests.Word(Document(new List("a", "b") { Marker = List.Numbers }, new Heading(1, "A"), new List("c") { Marker = List.Numbers }, new Heading(1, "B")) with { HeadingNumbers = ["{1}."] });

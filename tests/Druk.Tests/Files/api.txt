@@ -728,6 +728,7 @@ sealed record Druk.Table : Block, IEquatable<Block>
   TextStyle HeaderStyle { get; init; }
   TextStyle? Style { get; init; }
   new(params IReadOnlyList<TableColumn> columns)
+  string? Description { get; init; }
 
 sealed record Druk.TableColumn
   Align Align { get; init; }

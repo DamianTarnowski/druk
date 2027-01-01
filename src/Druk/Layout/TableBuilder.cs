@@ -40,7 +40,7 @@ internal sealed class TableBuilder(Builder builder, Table table, double width, B
         LineUp(body);
         var headerAround = around.With(table.HeaderStyle);
         var outside = builder.Parent;
-        var whole = builder.Parent = builder.Under("Table");
+        var whole = builder.Parent = builder.Under("Table", string.IsNullOrWhiteSpace(table.Description) ? "" : $" /A <</O /Table /Summary {Pdf.PdfFile.TextString(table.Description)}>>");
         // The standard has no header without a body. When there are no rows, those that end the table are the body.
         var parted = table.Rows.Count > 0 ? table.Header.Count > 0 || table.Footer is not null : whole is not null && table.Footer is not null && FooterRows(new(0, 0, true)).Count > 0;
         if (parted && table.Header.Count > 0) builder.Parent = builder.Under("THead");
