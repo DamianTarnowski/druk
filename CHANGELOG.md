@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 1.3.0 (2027-01-02)
 
 - `InlineImage`: a picture in a line of text, such as a logo or a scanned signature. Until now only drawings could stand there. It is in PDF, PNG, SVG and Word files, with its description for those who have a document read out.
 - `Table.Description`: what a table is about, for those who have it read out. It is in accessible PDF files and in Word files, and it is not printed.
