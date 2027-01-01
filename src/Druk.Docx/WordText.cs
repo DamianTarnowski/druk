@@ -388,7 +388,7 @@ internal sealed class WordText
         // One after the other, with what of it is not said by the file itself.
         var made = new StringBuilder(signs.Length + 16);
         var own = new List<(int From, int To)>();
-        var (waits, wasNumber, hand, about) = (0, false, default((ChangeKind Kind, string? Author)?), _hasComments ? About(parts) : []);
+        var (waits, wasNumber, hand, about, next) = (0, false, default((ChangeKind Kind, string? Author)?), _hasComments ? About(parts) : [], 0); // and where the next one is that is no comment
         for (var i = 0; i < parts.Count; i++)
         {
             var (step, text, isOwn, isNumber) = parts[i];
@@ -398,8 +398,7 @@ internal sealed class WordText
                 var said = opens > 0 ? "{==" : (opens < 0 ? "==}" : "") + (step.Node.Name.LocalName != "commentRangeStart" && (string?)step.Node.Attribute(_w + "id") is { } id ? Remark(id, inCell) : "");
                 if (said.Length == 0) continue;
                 // A change that does not go on ends before it, with the name of whoever made it.
-                var next = i + 1;
-                while (next < parts.Count && parts[next].IsRemark) next++;
+                if (next <= i) for (next = i + 1; next < parts.Count && parts[next].IsRemark;) next++;
                 if (hand is { } open && (next == parts.Count || HandOf(next) != hand)) End(open, true);
                 Own(said);
                 continue;
@@ -407,7 +406,7 @@ internal sealed class WordText
             if (HandOf(i) is var its && its != hand)
             {
                 // Whose it is stands behind a change, and behind the last one of several that touch.
-                if (hand is { } before) End(before, its is not { } next || next.Author != before.Author);
+                if (hand is { } before) End(before, its is not { } other || other.Author != before.Author);
                 if (its is { } begins) Own(begins.Kind == ChangeKind.Inserted ? "{++" : "{--");
                 hand = its;
             }
@@ -539,6 +538,23 @@ internal sealed class WordText
                 return Things.Say(step, _file.Counting) is var (text, isNumber) ? (Clean(text).Replace('\n', ' '), false, isNumber) : null;
         }
     }
+
+    /// <summary>What it says in a paragraph that is no text there, such as a formula or the mark of a note, in the order of the file.</summary>
+    /// <param name="phrase">The paragraph.</param>
+    /// <param name="says">What is said of it.</param>
+    /// <param name="hasNotes">Whether the marks of notes are asked for, which are known only when all has been read.</param>
+    public List<(int At, XElement Node, string Words, bool IsNumber)> Between(Phrase phrase, XElement? says, bool hasNotes)
+    {
+        if (hasNotes && !_isRead) Write();
+        _isRead |= hasNotes;
+        var made = new List<(int, XElement, string, bool)>();
+        foreach (var step in phrase.Sights)
+            if (step.From == step.To && step.Gone is null && step.Kind != ChangeKind.Deleted && !new Part(step, null, false, false).IsRemark && !(step.Run is { } run && _file.Counting.IsHidden(run, says))
+                && (hasNotes || step.Node.Name.LocalName is not ("footnoteReference" or "endnoteReference")) && Thing(step, false) is { Text.Length: > 0 } thing) made.Add((step.From, step.Node, thing.Text, thing.IsNumber));
+        return made;
+    }
+
+    private bool _isRead;
 
     // No bracket in it ends what stands in brackets.
     private static string Closed(string text)

@@ -487,10 +487,15 @@ internal sealed class Comparer
     }
 
     /// <summary>What two texts have in common and what not, by their characters.</summary>
-    public List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Texts(string before, string after, bool verbatim = false)
+    /// <param name="before">The old one.</param>
+    /// <param name="after">The new one.</param>
+    /// <param name="verbatim">Whether it matters which space, dash or quotation mark it is.</param>
+    /// <param name="all">Whether also little that they have in common counts, which would make changes hard to read.</param>
+    public List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> Texts(string before, string after, bool verbatim = false, bool all = false)
     {
         var (old, now) = (Atoms(before, verbatim, out var olds), Atoms(after, verbatim, out var news));
-        return Tidy(old, now, Runs(old, now)).ConvertAll(run => (run.Same, olds[run.Old], olds[run.OldEnd], news[run.New], news[run.NewEnd]));
+        var runs = Runs(old, now);
+        return (all ? runs : Tidy(old, now, runs)).ConvertAll(run => (run.Same, olds[run.Old], olds[run.OldEnd], news[run.New], news[run.NewEnd]));
 
         // Every token, and where it begins; at the end also where the last one ends.
         static List<Atom> Atoms(string text, bool verbatim, out List<int> starts)

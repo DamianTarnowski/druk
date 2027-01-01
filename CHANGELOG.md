@@ -6,6 +6,9 @@
 - **Article 417¹ is not article 4171.** In a Word file the small digit is an ordinary one with a look, so until now it was read as one. `WordParagraph.Raised` and `RaisedBefore` have the text with such digits as people see them, and so has `WordJson.Numbered` for a model. `Revise` and `WordJson.Read` find words in both ways, and digits above the line stay there.
 - `WordComment.Text` has such digits as well, and no longer the words that Word hides.
 - `druk read contract.docx --markdown` and `--text`.
+- `Revise` takes what `ToText` says: the words of a formula, a field or the mark of a note that come back in the new text of a paragraph stay where they are and do not come in a second time. Whoever changes them is told that they are no text.
+- Fixed: a word put in before a tab brought the tab along, which stood there twice then.
+- Fixed: of two places that differ only in the kind of a space, dash or quotation mark, `Revise` took the one with the plain one without a word. Now it says that the words stand there twice.
 
 ## 1.0.0 (2027-01-01)
 

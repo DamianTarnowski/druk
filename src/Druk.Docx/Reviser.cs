@@ -25,6 +25,12 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
         /// <summary>The marks for them.</summary>
         public List<XElement> Made { get; } = [];
+
+        /// <summary>Whether digits above or below the line are written as such in the text, so that all others stand on it.</summary>
+        public bool IsSeen { get; init; }
+
+        /// <summary>Which of the things that stand at its place and are no text it comes behind, counted from 0, or -1 when it comes before the first one. Nothing when nobody knows.</summary>
+        public int? Behind { get; init; }
     }
 
     /// <summary>A run, or what is left of one, all of which has the same fate.</summary>
@@ -64,6 +70,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     private readonly Dictionary<int, (int First, int Last)> _groups = [];
     private readonly Dictionary<OpenPart, Dictionary<string, string>> _targets = []; // of links
     private OpenPart? _numbering;
+    private WordText? _reader;
     private int _next, _hints;
 
     /// <param name="only">Whether nobody wants the file, only what is wrong.</param>
@@ -165,7 +172,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                     plan.Whole = i;
                     return;
                 }
-                if (!IsText(one.Old) || Find(one.Old, one.At) is not { } place) return;
+                if (!IsText(one.Old) || Find(one.Old, one.At, one.Text) is not { } place) return;
                 if (plan.Parts.Exists(part => part.From < place.To && place.From < part.To)) Wrong(WordProblemKind.Clash, i, $"Two edits change the same words of paragraph {number}.");
                 else plan.Parts.Add((i, place.From, place.To, one.Text));
                 return;
@@ -268,7 +275,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             return true;
         }
 
-        (int From, int To)? Find(string words, int? place)
+        (int From, int To)? Find(string words, int? place, string fresh = "")
         {
             if (words.Length == 0)
             {
@@ -283,48 +290,45 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 Wrong(WordProblemKind.NotFound, i, $"Paragraph {number} does not say '{Short(words)}' at place {known}, counted from 0. It says: '{Short(paragraph.Text)}'.");
                 return null;
             }
-            // Whoever writes article 417¹ says what people see, and the file holds the digits of 4171, which may be another article in the same paragraph.
-            var (text, sought, at) = ("", "", -1);
-            if (paragraph.Raised is { } raised && words.AsSpan().ContainsAny(RaisedDigits.All)) Look(raised);
-            if (at < 0) Look(paragraph.Text);
-            if (at < 0)
+            // Whoever writes article 417¹ says what people see, and the file holds the digits of 4171, which may be another article in the same paragraph. So it is one or the other.
+            var all = paragraph.Raised is { } raised && (words.AsSpan().ContainsAny(RaisedDigits.All) || fresh.AsSpan().ContainsAny(RaisedDigits.All)) ? raised : paragraph.Text;
+            // Nobody sees which space, dash or quotation mark it is, and models write the plain ones. So a plain one may mean any, and another one only itself, if that is there.
+            var (text, plain) = (Fold(all), Fold(words));
+            var (first, exact, count, exacts) = (-1, -1, 0, 0);
+            for (var at = text.IndexOf(plain, StringComparison.Ordinal); at >= 0 && count < 100; at = text.IndexOf(plain, at + 1, StringComparison.Ordinal))
+            {
+                if (count++ == 0) first = at;
+                var its = all.AsSpan(at, words.Length);
+                var same = 0;
+                while (same < words.Length && (words[same] == its[same] || words[same] == plain[same])) same++;
+                if (same == words.Length && exacts++ == 0) exact = at;
+                if (exacts > 1) break;
+            }
+            if (count == 0)
             {
                 var other = _hints++ < 50 ? file.Paragraphs.Where(one => one.Text.Contains(words, StringComparison.Ordinal)).Select(one => one.Number).Take(3).ToArray() : [];
-                Wrong(WordProblemKind.NotFound, i, $"Paragraph {number} does not say '{Short(words)}'. " + (other.Length > 0 ? $"That stands in paragraph {string.Join(" and ", other)}." : $"It says: '{Short(paragraph.Text)}'."));
+                Wrong(WordProblemKind.NotFound, i, $"Paragraph {number} does not say '{Short(words)}'. " + (other.Length > 0 && !other.Contains(number) ? $"That stands in paragraph {string.Join(" and ", other)}." : $"It says: '{Short(all)}'."));
                 return null;
             }
-            return text.IndexOf(sought, at + 1, StringComparison.Ordinal) >= 0 ? Twice() : (at, at + sought.Length);
-
-            void Look(string all)
-            {
-                (text, sought) = (all, words);
-                at = text.IndexOf(sought, StringComparison.Ordinal);
-                if (at >= 0) return;
-                // Nobody sees which space, dash or quotation mark it is, and models write the plain ones.
-                (text, sought) = (Fold(all), Fold(words));
-                at = text.IndexOf(sought, StringComparison.Ordinal);
-            }
-
-            (int, int)? Twice()
-            {
-                Wrong(WordProblemKind.FoundTwice, i, $"Paragraph {number} says '{Short(words)}' more than once. Give more of the words around it.");
-                return null;
-            }
+            if (exacts == 1 || exacts == 0 && count == 1) return exacts == 1 ? (exact, exact + words.Length) : (first, first + words.Length);
+            Wrong(WordProblemKind.FoundTwice, i, $"Paragraph {number} says '{Short(words)}' more than once. Give more of the words around it.");
+            return null;
         }
-
-        static string Fold(string text) => string.Create(text.Length, text, (to, from) =>
-        {
-            for (var at = 0; at < from.Length; at++)
-                to[at] = from[at] switch
-                {
-                    '\u00A0' or '\u202F' or '\u2009' or '\t' => ' ',
-                    '\u201C' or '\u201D' or '\u201E' or '\u00AB' or '\u00BB' => '"',
-                    '\u2018' or '\u2019' or '\u201A' => '\'',
-                    '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2014' or '\u2212' => '-',
-                    var one => one,
-                };
-        });
     }
+
+    /// <summary>The same with plain spaces, dashes and quotation marks, sign by sign.</summary>
+    private static string Fold(string text) => string.Create(text.Length, text, (to, from) =>
+    {
+        for (var at = 0; at < from.Length; at++)
+            to[at] = from[at] switch
+            {
+                '\u00A0' or '\u202F' or '\u2009' or '\t' => ' ',
+                '\u201C' or '\u201D' or '\u201E' or '\u00AB' or '\u00BB' => '"',
+                '\u2018' or '\u2019' or '\u201A' => '\'',
+                '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2014' or '\u2212' => '-',
+                var one => one,
+            };
+    });
 
     private static string Short(string text) => Words.Short(text, 300);
 
@@ -368,6 +372,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         List<int> before = [.. plan.Before.OrderBy(Beside)], after = [.. plan.After.OrderBy(Beside)];
         var phrase = new Phrase(element, spot.Open);
         var hunks = new List<Hunk>();
+        var (held, beside) = (new HashSet<XElement>(), new HashSet<XElement>()); // what is no text: what the new words have as well, and what they do not
         if (isWhole)
         {
             if (phrase.HasFormula)
@@ -400,12 +405,20 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         {
             if (plan.Whole >= 0) Differ(plan.Whole, 0, phrase.Text.Length, ((WordEdit.Replace)edits[plan.Whole]).Text);
             foreach (var (edit, from, to, text) in plan.Parts.OrderBy(part => part.From)) Differ(edit, from, to, text);
-            hunks = Joined(hunks, phrase, number);
+            hunks = Joined(hunks, phrase, number, [.. phrase.Sights.Where(step => held.Contains(step.Node)).Select(step => step.From)]);
         }
         if (IsLocked(phrase, hunks, plan.Gone, number)) return null;
-        if (phrase.HasFormula)
-            foreach (var hunk in hunks)
-                if (hunk.From < hunk.To && phrase.Pieces.Exists(piece => piece.Run == piece.Node && hunk.From <= piece.From && piece.From <= hunk.To)) Note(WordProblemKind.Formula, hunk.Edits[0], $"A formula in paragraph {number} stays where it was, beside the words that changed.");
+        if (_problems.Count > 0) return null;
+        foreach (var piece in phrase.Pieces)
+        {
+            var (isFormula, isBeside) = (piece.Run == piece.Node, beside.Contains(piece.Node));
+            if (!isFormula && !isBeside || held.Contains(piece.Node) || hunks.Find(IsNear) is not { } near) continue;
+            Note(WordProblemKind.Formula, near.Edits[0], $"{(isFormula ? "A formula" : "Something")} in paragraph {number}{(isFormula ? "" : " that is no text, such as a field or a picture,")} stays where it was, beside the words that changed.");
+
+            // With nothing but spaces between. A sign such as that of a telephone matters only when another one comes.
+            bool IsNear(Hunk hunk) => !isBeside ? hunk.From < hunk.To && hunk.From <= piece.From && piece.From <= hunk.To
+                : (piece.Node.Name.LocalName != "sym" || hunk.Text.Any(char.IsSymbol)) && (hunk.From > piece.From ? phrase.Text.AsSpan(piece.From, hunk.From - piece.From) : piece.From > hunk.To ? phrase.Text.AsSpan(hunk.To, piece.From - hunk.To) : []).IsWhiteSpace();
+        }
         var remarks = plan.Remarks.ConvertAll(one => (one.Edit, one.From, one.To, ((WordEdit.Remark)edits[one.Edit]).Text));
         foreach (var edit in hunks.SelectMany(hunk => hunk.Edits).Concat(plan.Whole >= 0 ? [plan.Whole] : plan.Parts.Select(part => part.Edit)).Append(plan.Gone).Distinct())
             if (edit >= 0 && !(plan.IsQuiet && edit == plan.Gone) && edits[edit].Comment is { } comment)
@@ -489,18 +502,38 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         void Differ(int edit, int from, int to, string text)
         {
             text = Clean(text);
-            var (old, seen) = (phrase.Text[from..to], phrase.Text);
-            if (!edits[edit].IsExact && file.Paragraphs[number - 1].Raised is { } raised && raised.Length == seen.Length && raised[from..to] != old)
+            var raised = edits[edit].IsExact || file.Paragraphs[number - 1].Raised is not { } its || its.Length != phrase.Text.Length ? phrase.Text : its;
+            List<(int From, int To, string Text, int? First, int? Last)> parts = edits[edit].IsExact ? [(from, to, text, null, null)] : Around(edit, raised, from, to, text);
+            var seen = phrase.Text;
+            if (raised[from..to] != seen[from..to])
                 // Whoever writes article 417¹ says what people see, so that is what the new words are held against. Without any such digit they are those that the file holds.
-                if (text.AsSpan().ContainsAny(RaisedDigits.All) || edits[edit] is WordEdit.Replace { Old: { } its } && its.AsSpan().ContainsAny(RaisedDigits.All)) (old, seen) = (raised[from..to], raised);
+                if (parts.Exists(part => part.Text.AsSpan().ContainsAny(RaisedDigits.All)) || edits[edit] is WordEdit.Replace { Old: { } old } && old.AsSpan().ContainsAny(RaisedDigits.All)) seen = raised;
                 else Note(WordProblemKind.Same, edit, $"Digits above or below the line in paragraph {number} stay as they are, although the new text has them as ordinary ones. To change that, say in {nameof(WordEdit.Replace.Old)} what people see there, such as 417¹.");
-            if (old == text)
+            if (parts.TrueForAll(part => seen[part.From..part.To] == part.Text))
             {
                 Note(WordProblemKind.Same, edit, $"Paragraph {number} says that already.");
                 return;
             }
+            foreach (var part in parts) Compare(edit, seen, part.From, part.To, part.Text, part.First, part.Last);
+        }
+
+        // First and last say behind which of the things at its beginning and at its end the words stand.
+        void Compare(int edit, string seen, int from, int to, string text, int? first, int? last)
+        {
+            var old = seen[from..to];
+            if (old == text) return;
             var runs = _comparer.Texts(old, text);
             if (runs.TrueForAll(run => run.Same)) runs = _comparer.Texts(old, text, verbatim: true); // only the spaces differ, so they are what it is about
+            // A word that comes before a tab brings a space with it. That is not the tab, which would be there twice then, but stands before it.
+            for (var i = 0; i + 1 < runs.Count; i++)
+            {
+                if (runs[i] is not { Same: true } one || runs[i + 1] is not { Same: false } added || added.Old < added.OldEnd) continue;
+                var (went, came) = (Gap(old.AsSpan(one.Old..one.OldEnd)), Gap(text.AsSpan(one.New..one.NewEnd)));
+                if (went == 0 || came == 0 || old.AsSpan(one.OldEnd - went, went) is var gap && (text.AsSpan(one.NewEnd - came, came).SequenceEqual(gap) || added.NewEnd - added.New <= went || !text.AsSpan(added.New..added.NewEnd).EndsWith(gap))) continue;
+                runs[i] = (true, one.Old, one.OldEnd - went, one.New, one.NewEnd - came);
+                runs[i + 1] = (false, one.OldEnd - went, one.OldEnd - went, one.NewEnd - came, added.NewEnd - went);
+                runs.Insert(i + 2, (true, one.OldEnd - went, one.OldEnd, added.NewEnd - went, added.NewEnd));
+            }
             for (var i = 0; i < runs.Count; i++)
             {
                 if (runs[i].Same)
@@ -508,10 +541,77 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                     Spaces(edit, seen, from + runs[i].Old, from + runs[i].OldEnd, text.AsSpan(runs[i].New..runs[i].NewEnd));
                     continue;
                 }
-                var first = i;
+                var begin = i;
                 while (i + 1 < runs.Count && !runs[i + 1].Same) i++;
-                hunks.Add(new(from + runs[first].Old, from + runs[i].OldEnd, text[runs[first].New..runs[i].NewEnd], [edit]));
+                var (at, end) = (from + runs[begin].Old, from + runs[i].OldEnd);
+                hunks.Add(new(at, end, text[runs[begin].New..runs[i].NewEnd], [edit]) { IsSeen = seen != phrase.Text, Behind = at != end ? null : at == from && first is not null ? first : at == to ? last : null });
             }
+        }
+
+        static int Gap(ReadOnlySpan<char> text) => text.Length - text.TrimEnd().Length;
+
+        // What ToText says and is no text here, such as a formula, comes back in the new words of whoever has worked on that, and would stand there twice. So the words are cut where it is.
+        List<(int From, int To, string Text, int? First, int? Last)> Around(int edit, string seen, int from, int to, string text)
+        {
+            List<(int, int, string, int?, int?)> whole = [(from, to, text, null, null)];
+            if (!phrase.Sights.Exists(step => step.From == step.To && step.Gone is null)) return whole;
+            var isAll = edits[edit] is WordEdit.Replace { Old: null };
+            var things = (_reader ??= new(file, new(), ct)).Between(phrase, element.Element(_w + "pPr"), text.Contains("[^", StringComparison.Ordinal))
+                .FindAll(one => (isAll ? one.At >= from && one.At <= to : one.At > from && one.At < to) && !phrase.Fields.Exists(field => field.From < one.At && one.At < field.To));
+            if (things.Count is 0 or > 1000) return whole;
+            var (now, old) = (Fold(text), Fold(seen));
+            // The paragraph as ToText has it.
+            var (all, places, done) = (new StringBuilder(), new List<(int From, int To)>(), from);
+            foreach (var (i, one) in things.Index())
+            {
+                all.Append(old, done, one.At - done);
+                done = one.At;
+                var (begin, words) = (all.Length, Fold(one.Words));
+                if ((one.IsNumber || i > 0 && things[i - 1].At == one.At && things[i - 1].IsNumber) && Things.IsOneNumber(all, words)) all.Append(' ');
+                all.Append(words);
+                if (one.IsNumber && done < to && (i + 1 == things.Count || things[i + 1].At > done) && Things.IsOneNumber(all, old.AsSpan(done))) all.Append(' ');
+                places.Add((begin, all.Length));
+            }
+            all.Append(old, done, to - done);
+            var runs = _comparer.Texts(all.ToString(), now, verbatim: true, all: true);
+            // Or the new words come from the text alone, and say the same as one of the things by chance, which a longer one hardly does where it stands.
+            if (!things.Index().Any(one => one.Item.Words.Length > 2 && Stays(one.Index, out _)) && Far(runs) >= Far(_comparer.Texts(old[from..to], now, verbatim: true, all: true)))
+            {
+                // Nobody writes a box that is ticked beside one that is not: it is to be the other one.
+                if (things.Find(one => one.Words is "☐" or "☒") is { Words: { } box } && Boxes(now) > Boxes(old.AsSpan(from, to - from))) Fixed(box);
+                else beside.UnionWith(things.Where(one => !one.Words.StartsWith('[') || !one.Words.StartsWith("[^", StringComparison.Ordinal) && now.AsSpan().Count('[') > old.AsSpan(from, to - from).Count('[')).Select(one => one.Node));
+                return whole;
+            }
+            var (made, at, place, last) = (new List<(int, int, string, int?, int?)>(), 0, from, default(int?));
+            foreach (var (i, one) in things.Index())
+            {
+                var (begin, end) = places[i];
+                if (!Stays(i, out var run))
+                {
+                    if (one.Node.Name.LocalName is "footnoteReference" or "endnoteReference" || !runs.Exists(its => !its.Same && its.Old < end && begin < its.OldEnd && its.New < its.NewEnd))
+                        Note(WordProblemKind.Formula, edit, $"'{Short(one.Words)}' in paragraph {number} is no text but something like a formula or the mark of a note. It stays where it was, although the new text does not have it.");
+                    else
+                    {
+                        Fixed(one.Words);
+                        return whole;
+                    }
+                    continue;
+                }
+                var order = Standing(phrase, one.At).FindIndex(step => step.Node == one.Node);
+                made.Add((place, one.At, text[at..(begin - run.Old + run.New)], last, order - 1));
+                (at, place, last) = (end - run.Old + run.New, one.At, order);
+                held.Add(one.Node);
+            }
+            made.Add((place, to, text[at..], last, null));
+            return made;
+
+            bool Stays(int i, out (bool Same, int Old, int OldEnd, int New, int NewEnd) run) => (run = runs.Find(run => run.Same && run.Old <= places[i].From && places[i].To <= run.OldEnd)).Same;
+
+            void Fixed(string words) => Wrong(WordProblemKind.Locked, edit, $"'{Short(words)}' in paragraph {number} is no text but something like a formula, a picture or a box to tick, so it cannot be changed. Leave it as it is, or change only the words beside it.");
+
+            static int Boxes(ReadOnlySpan<char> text) => text.Count('☐') + text.Count('☒');
+
+            static long Far(List<(bool Same, int Old, int OldEnd, int New, int NewEnd)> runs) => runs.Sum(run => run.Same ? 0L : run.OldEnd - run.Old + run.NewEnd - run.New);
         }
 
         // Tabs, ends of lines and spaces of another kind between words that are the same. A plain space for one that holds words together is no wish of anybody: models write only those.
@@ -586,7 +686,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     }
 
     /// <summary>In their order. What touches a field takes all of it, since Word would write its text anew, and what stands side by side is one.</summary>
-    private List<Hunk> Joined(List<Hunk> hunks, Phrase phrase, int number)
+    private List<Hunk> Joined(List<Hunk> hunks, Phrase phrase, int number, HashSet<int> held)
     {
         hunks = [.. hunks.OrderBy(hunk => hunk.From).ThenBy(hunk => hunk.To)]; // what comes to one place stays in its order
         foreach (var field in phrase.Fields)
@@ -603,14 +703,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             }
             text.Append(phrase.Text, at, to - at);
             if (text.Length > 0) Note(WordProblemKind.Field, its[0].Edits[0], $"'{Short(phrase.Text[field.From..field.To])}' in paragraph {number} was written by Word itself, for example as a reference or a date. What stands there now is plain text.");
-            hunks[hunks.IndexOf(its[0])] = new(from, to, text.ToString(), [.. its.SelectMany(hunk => hunk.Edits).Distinct()]);
+            hunks[hunks.IndexOf(its[0])] = new(from, to, text.ToString(), [.. its.SelectMany(hunk => hunk.Edits).Distinct()]) { IsSeen = its.Exists(hunk => hunk.IsSeen) };
             hunks.RemoveAll(its.Contains);
         }
         for (var i = 1; i < hunks.Count; i++)
         {
             var (one, other) = (hunks[i - 1], hunks[i]);
-            if (one.To < other.From) continue;
-            hunks[i - 1] = new(one.From, other.To, one.Text + other.Text, [.. one.Edits.Concat(other.Edits).Distinct()]);
+            if (one.To < other.From || held.Contains(other.From)) continue;
+            hunks[i - 1] = new(one.From, other.To, one.Text + other.Text, [.. one.Edits.Concat(other.Edits).Distinct()]) { IsSeen = one.IsSeen || other.IsSeen };
             hunks.RemoveAt(i--);
         }
         return hunks;
@@ -659,6 +759,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         Open(Links(phrase, hunks, gone, isWhole));
 
         var atoms = Split(phrase, hunks, gone, plan, remarks);
+        // Before anything goes, because that has no place in the text then.
+        var cut = hunks.Exists(hunk => hunk.Behind is not null) ? new Phrase(paragraph, spot.Open) : null;
+        var sides = hunks.ConvertAll(hunk => hunk.Behind is { } order && Standing(cut!, hunk.From) is { Count: > 0 } there ? Side(there[Math.Clamp(order, 0, there.Count - 1)], order >= 0) : default((XElement At, bool IsBehind)?));
         var end = 0;
         var marks = new Dictionary<XElement, XElement>(); // for every run that goes
         for (var i = 0; i < atoms.Count; i = end)
@@ -702,7 +805,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         for (var (i, at) = (0, 0); i < hunks.Count; i++)
         {
             while (at < texts.Count && texts[at].From < hunks[i].From) at++; // the first one behind it
-            if (hunks[i].Text.Length > 0) Put(paragraph, hunks[i], atoms, at > 0 ? texts[at - 1] : null, at < texts.Count ? texts[at] : null, firsts.GetValueOrDefault(i), looks.GetValueOrDefault(i));
+            if (hunks[i].Text.Length > 0) Put(paragraph, hunks[i], atoms, at > 0 ? texts[at - 1] : null, at < texts.Count ? texts[at] : null, firsts.GetValueOrDefault(i), looks.GetValueOrDefault(i), sides[i]);
         }
         foreach (var (edit, from, to, text) in remarks)
         {
@@ -712,6 +815,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             Speak(paragraph, its, text);
         }
 
+        // The first or the last element of something that is no text.
+        (XElement, bool) Side(Sight thing, bool isBehind)
+        {
+            if (thing.Node.Name.LocalName != "fldChar") return (thing.Run is { } run && thing.Node.Ancestors().Contains(run) ? run : thing.Node, isBehind);
+            var field = atoms.Find(atom => atom.Run == thing.Run).Field;
+            return (field < 0 ? thing.Run! : isBehind ? atoms.FindLast(atom => atom.Field == field).Run : atoms.Find(atom => atom.Field == field).Run, isBehind);
+        }
+
         void Open(IEnumerable<XElement> elements)
         {
             if (!Unfold(elements, spot.Part)) return;
@@ -719,6 +830,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             gone = Going(phrase, hunks, isWhole);
         }
     }
+
+    /// <summary>What stands at a place between the signs of a text and is none itself.</summary>
+    private static List<Sight> Standing(Phrase phrase, int at) => phrase.Sights.FindAll(step => step.From == at && step.To == at && step.Gone is null && step.Node.Name.LocalName is not ("commentRangeStart" or "commentRangeEnd" or "commentReference"));
 
     /// <summary>The links of which nothing stays. An empty one is not seen in Word, but when it renews its fields, its address is written there. So Word itself turns one that goes into a field.</summary>
     private List<XElement> Links(Phrase phrase, List<Hunk> hunks, List<bool> gone, bool isWhole)
@@ -874,7 +988,8 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     /// <param name="next">The text behind it.</param>
     /// <param name="gone">The first words that go.</param>
     /// <param name="look">How words look that go.</param>
-    private void Put(XElement paragraph, Hunk hunk, List<Atom> atoms, Atom? before, Atom? next, XElement? gone, XElement? look)
+    /// <param name="side">Beside what they stand, if that is known.</param>
+    private void Put(XElement paragraph, Hunk hunk, List<Atom> atoms, Atom? before, Atom? next, XElement? gone, XElement? look, (XElement At, bool IsBehind)? side)
     {
         XElement at;
         var behind = true;
@@ -902,6 +1017,16 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             // What somebody has put into a control is not its hint any more.
             foreach (var control in at.Ancestors(_w + "sdt")) control.Element(_w + "sdtPr")?.Element(_w + "showingPlcHdr")?.Remove();
         }
+        else if (side is { } known)
+        {
+            (at, behind) = known;
+            while (at.Parent is { } parent && parent != paragraph)
+                if (IsMark(parent)) at = Halve(at, ref behind);
+                else if (parent.Name.LocalName is not ("sdt" or "fldSimple") && (behind ? at.ElementsAfterSelf() : at.ElementsBeforeSelf()).Any(one => one.Name.LocalName is not ("rPr" or "smartTagPr" or "customXmlPr"))) break;
+                else at = parent;
+            var mine = (behind ? next ?? before : before ?? next)?.Run;
+            look = mine is null ? paragraph.Element(_w + "pPr")?.Element(_w + "rPr") : mine.Ancestors(_w + "hyperlink").FirstOrDefault() is { } link && !at.Ancestors().Contains(link) ? null : mine.Element(_w + "rPr");
+        }
         else
         {
             if (before is null && next is null)
@@ -923,7 +1048,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 else if (other is { } its && its.Run.Ancestors().Contains(parent)) break;
                 else at = parent;
         }
-        var made = Inserted(hunk.Text, look, paragraph);
+        var made = Inserted(hunk.Text, look, paragraph, hunk.IsSeen);
         if (behind) at.AddAfterSelf(made);
         else at.AddBeforeSelf(made);
         hunk.Made.Add(made);
@@ -1035,11 +1160,20 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     /// <param name="text">The words.</param>
     /// <param name="look">How they look.</param>
     /// <param name="paragraph">Where they come.</param>
-    private XElement Inserted(string text, XElement? look, XElement paragraph)
+    /// <param name="isSeen">Whether digits above or below the line are written as such, so that all others stand on it.</param>
+    private XElement Inserted(string text, XElement? look, XElement paragraph, bool isSeen = false)
     {
         var mark = Signed("ins");
         var run = Spoken(text, look);
         mark.Add(run);
+        if (isSeen && (text.AsSpan().ContainsAnyInRange('0', '9') || text.AsSpan().ContainsAny(RaisedDigits.All)) && file.Counting.ScriptOf(run, paragraph.Element(_w + "pPr")) != 0)
+        {
+            if (run.Element(_w + "rPr") is not { } own) run.AddFirst(own = new(_w + "rPr"));
+            own.Elements(_w + "vertAlign").Remove();
+            var level = new XElement(_w + "vertAlign", new XAttribute(_w + "val", "baseline"));
+            if (own.Elements().FirstOrDefault(one => one.Name.Namespace != _w || one.Name.LocalName is "rtl" or "cs" or "em" or "lang" or "eastAsianLayout" or "specVanish" or "oMath" or "rPrChange") is { } behind) behind.AddBeforeSelf(level);
+            else own.Add(level);
+        }
         // Nobody would learn of new words that are hidden like those beside them.
         if (!file.Counting.IsHidden(run, paragraph.Element(_w + "pPr"))) return mark;
         if (run.Element(_w + "rPr") is not { } its) run.AddFirst(its = new(_w + "rPr"));

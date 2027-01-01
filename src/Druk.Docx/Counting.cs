@@ -141,8 +141,8 @@ internal sealed class Counting
             else if (text[i] is '-' or '\u2212' or '\u2013' && i + 1 < text.Length && text[i + 1] > '\u007F' && char.IsNumber(text[i + 1])) text[i] = script > 0 ? '\u207B' : '\u208B';
     }
 
-    // Above the line, below it, or neither, by what is said of a run itself or by a style.
-    private int ScriptOf(XElement run, XElement? paragraph)
+    /// <summary>Above the line (1), below it (-1), or neither, by what is said of a run itself or by a style.</summary>
+    public int ScriptOf(XElement run, XElement? paragraph)
     {
         var w = run.Name.Namespace;
         return Script(run.Element(w + "rPr")) ?? In((string?)run.Element(w + "rPr")?.Element(w + "rStyle")?.Attribute(w + "val")) ?? In((string?)paragraph?.Element(w + "pStyle")?.Attribute(w + "val") ?? _usual) ?? 0;

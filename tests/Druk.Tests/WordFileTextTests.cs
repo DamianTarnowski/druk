@@ -11,6 +11,8 @@ public partial class WordFileTests
 
     private static string Marked(string body, string? numbering = null, string? comments = null) => Open(Made(body, numbering, comments: comments)).ToText(new() { Markdown = true, Changes = true, Comments = true });
 
+    private const string Up = "<w:vertAlign w:val=\"superscript\"/>", Down = "<w:vertAlign w:val=\"subscript\"/>";
+
     private static string Runs(params string[] runs) => $"<w:p>{string.Concat(runs)}</w:p>";
 
     [Fact]
@@ -31,7 +33,6 @@ public partial class WordFileTests
     [Fact]
     public void A_raised_digit_stays_above_the_line()
     {
-        const string Up = "<w:vertAlign w:val=\"superscript\"/>", Down = "<w:vertAlign w:val=\"subscript\"/>";
         var body = Runs(R("art. 417"), R("1", Up), R(" KC, 10"), R("-3", Up), R(" m"), R("3", Up), R(", CO"), R("2", Down), R(", the 1"), R("st", Up));
         var file = Open(Made(body));
         Assert.Equal("art. 4171 KC, 10-3 m3, CO2, the 1st", file.Paragraphs[0].Text);
@@ -47,7 +48,6 @@ public partial class WordFileTests
     [Fact]
     public void A_change_may_name_a_raised_digit_as_people_see_it()
     {
-        const string Up = "<w:vertAlign w:val=\"superscript\"/>";
         var file = Made(Runs(R("Under art. 417"), R("1", Up), R(" and art. 4171 the tenant pays.")));
         foreach (var (old, now) in new[] { ("art. 417¹ and", "art. 417¹ § 2 and"), ("art. 4171 and", "art. 4171 § 2 and"), ("417¹", "417¹ § 2"), ("Under art. 417¹ and art. 4171", "Under art. 417¹ § 2 and art. 4171") })
         {
@@ -184,7 +184,6 @@ public partial class WordFileTests
     [Fact]
     public void A_raised_digit_leads_an_edit_to_its_own_article()
     {
-        const string Up = "<w:vertAlign w:val=\"superscript\"/>";
         var file = Made(Runs(R("Buyer: art. 417"), R("1", Up), R("; Seller: art. 4171.")));
         // The seller has no article 417¹, so nothing may be changed there.
         Assert.Equal(WordProblemKind.NotFound, Assert.Single(Problems(file, new WordEdit.Replace(1, "Seller: art. 999") { Old = "Seller: art. 417¹" })).Kind);
@@ -275,6 +274,7 @@ public partial class WordFileTests
         // Formulas and buttons of the time when Word had only fields for them.
         static string Field(string code) => $"<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
         Assert.Equal("Udział 1/2 i 1 3/4, 1,5/2.", Text(Runs(R("Udział "), Field(@" EQ \f(1;2) "), R(" i 1"), Field(@"EQ \f(3,4)"), R(", "), Field(@"eq \f(1,5;2)"), R("."))));
+        Assert.Equal("Supply: ¹⁴₆C, R²₁, x^a_(i+1), 12 3 and 4.", Text(Runs(R("Supply: "), Field(@"EQ \s(14,6)C"), R(", "), Field(@"EQ R\s(2;1)"), R(", "), Field(@"EQ x\s(a;i+1)"), R(", "), Field(@"EQ \o(12;3)"), R(" and "), Field(@"EQ \x(4)"), R("."))));
         Assert.Equal("3√(x+1) a² b_(i+1) [x] ∑_(i=1)^n i/(n+1) ○3 1, 2 f(x)", Text(Runs(Field(@"EQ \r(3;x+1) a\s\up8(2) b\s\do 5(i+1) \b\bc\[(x) \i\su(i=1;n;\f(i;n+1)) \o\ac(○;3) \l(1,2) f\(x\)"))));
         Assert.Equal("Dear [Name], see 7", Text(Runs(R("Dear "), Field(" MACROBUTTON NoMacro [Name]"), R(", "), $"<w:fldSimple w:instr=\"GOTOBUTTON there see 7\"/>")));
         Assert.Equal("Dear", Text(Runs(R("Dear "), Field(" DATE "), Field(" EQ "), Field("MACROBUTTON"), Field(@"EQ \f("), Field(@"EQ \"))));
@@ -313,5 +313,148 @@ public partial class WordFileTests
         using var stop = new CancellationTokenSource();
         stop.Cancel();
         Assert.Throws<OperationCanceledException>(() => Open(Made(P("x"))).ToText(ct: stop.Token));
+    }
+
+    /// <summary>What a model gives back that has read the file with ToText and changed some words of it.</summary>
+    private static (string Now, string Marked, IReadOnlyList<WordProblem> Notices) Returned(byte[] file, string old, string now)
+    {
+        var text = Open(file).ToText();
+        Assert.Contains(old, text, StringComparison.Ordinal);
+        var done = Assert.IsType<WordReviseResult.Done>(Open(file).Revise([new WordEdit.Replace(1, text.Split("\n[^")[0].Replace(old, now, StringComparison.Ordinal))], new() { Author = "Ada" }));
+        var after = Open(done.Bytes);
+        Assert.Equal(text, Before(Open(done.Bytes)));
+        return (after.ToText(), after.ToText(new() { Changes = true }), done.Notices);
+    }
+
+    // What it says when the changes are refused.
+    private static string Before(WordFile file)
+    {
+        var w = file.Document.Root.Name.Namespace;
+        foreach (var one in file.Document.Root.Descendants(w + "ins").ToArray()) one.Remove();
+        foreach (var one in file.Document.Root.Descendants(w + "del").ToArray())
+        {
+            foreach (var text in one.Descendants(w + "delText").ToArray()) text.Name = w + "t";
+            foreach (var text in one.Descendants(w + "delInstrText").ToArray()) text.Name = w + "instrText";
+            one.ReplaceWith(one.Nodes());
+        }
+        return file.ToText();
+    }
+
+    [Fact]
+    public void What_is_no_text_comes_back_once()
+    {
+        const string Half = "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>";
+        const string Root = "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>x</m:t></m:r></m:oMath>";
+        static string Field(string code) => $"<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+        var deposit = Made(Runs(R("Deposit: "), Field(" MACROBUTTON NoMacro 500"), R(" EUR within 30 days.")));
+        var (now, marked, notices) = Returned(deposit, "30 days", "60 days");
+        Assert.Equal(("Deposit: 500 EUR within 60 days.", "Deposit: 500 EUR within {--30--}{++60++}{>>Ada<<} days."), (now, marked));
+        Assert.Empty(notices);
+        // What has changed beside something that stays is told when nobody can know what was meant.
+        var photo = Made(Runs(R("See "), "<w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\" alt=\"Plan\"/></w:pict></w:r>", R("for the rooms.")));
+        (now, _, notices) = Returned(photo, "[Plan]for", "[Sketch]for");
+        Assert.Equal("See [Sketch][Plan]for the rooms.", now);
+        Assert.Equal("Something in paragraph 1 that is no text, such as a field or a picture, stays where it was, beside the words that changed.", Assert.Single(notices).Message);
+        // Whoever works on the text alone does not know of it.
+        var alone = Assert.IsType<WordReviseResult.Done>(Open(deposit).Revise([new WordEdit.Replace(1, "Deposit:  EUR within 60 days.")], new() { Author = "Ada" }));
+        Assert.Equal("Deposit: 500 EUR within 60 days.", Open(alone.Bytes).ToText());
+
+        Assert.Equal("Interest: 1/2% a year, 2 1/2% when late.", Returned(Made(Runs(R("Interest: "), Field(@" EQ \f(1,2)"), R("% a month, 2"), Half, R("% when late."))), "month", "year").Now);
+        // On the side where it was written, whatever stands beside it.
+        foreach (var thing in new[] { Root, Field(" MACROBUTTON NoMacro x"), "<w:fldSimple w:instr=\" MACROBUTTON NoMacro x\"/>", "<w:r><w:t xml:space=\"preserve\">In </w:t><w:sym w:font=\"Symbol\" w:char=\"F078\"/><w:t xml:space=\"preserve\"> all</w:t></w:r>" })
+            foreach (var (before, behind) in new[] { ("", " days"), ("", ""), ("in ", ""), ("in ", " days") })
+            {
+                var its = Open(Made(Runs(R(before), thing, R(behind)))).ToText();
+                var sign = its.Contains('x') ? "x" : "ξ";
+                foreach (var (old, fresh) in new[] { (sign, "about " + sign), (sign, sign + " full"), (sign, "about " + sign + " full") })
+                {
+                    var made = Returned(Made(Runs(R(before), thing, R(behind))), old, fresh);
+                    Assert.Equal(its.Replace(old, fresh, StringComparison.Ordinal), made.Now);
+                    Assert.True(made.Notices.Count == 0, $"{thing} {its} {fresh} {made.Marked} {string.Concat(made.Notices)}");
+                }
+            }
+        // Two of them without a word between, a mark of a note, a box to tick and a picture.
+        Assert.Equal("Sum xx, due", Returned(Made(Runs(R("Sum "), Root, Root, R(" due"))), "xx due", "xx, due").Now);
+        var note = Made(Runs(R("Net of tax"), "<w:r><w:footnoteReference w:id=\"1\"/></w:r>", R(" in 14 days")), footnotes: $"<w:footnote w:id=\"1\">{P("At 23%.")}</w:footnote>");
+        Assert.Equal("Gross[^1] in 7 days\n[^1]: At 23%.", Returned(note, "Net of tax[^1] in 14", "Gross[^1] in 7").Now);
+        Assert.Equal("Yes ☒ or never ☐", Returned(Made(Runs(R("Yes "), "<w:r><w:sym w:font=\"Wingdings\" w:char=\"F0FD\"/></w:r>", R(" or no "), "<w:r><w:sym w:font=\"Wingdings\" w:char=\"F0A8\"/></w:r>")), "no", "never").Now);
+        Assert.Equal(2, Returned(Made(Runs(R("Interest: 2"), Half, Field(" MACROBUTTON NoMacro yearly"), R(" when late."))), "yearly", "monthly").Notices.Count); // for the formula and for the field
+        // What is not text cannot be changed as such.
+        foreach (var (one, old, fresh) in new[] { (deposit, "500", "600"), (Made(Runs(R("Interest: 2"), Half, R(" "), Field(" MACROBUTTON NoMacro yearly"), R(" when late."))), "yearly", "monthly"), (Made(Runs(R("Sum "), Field(@" EQ \f(rent + costs;12)"), R(" due"))), "costs", "fees"), (Made(Runs("<w:r><w:sym w:font=\"Wingdings\" w:char=\"F0A8\"/></w:r>", R(" yes"))), "☐", "☒") })
+        {
+            var no = Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(one).Revise([new WordEdit.Replace(1, Open(one).ToText().Replace(old, fresh, StringComparison.Ordinal))], new() { Author = "Ada" })).Problems);
+            Assert.Equal(WordProblemKind.Locked, no.Kind);
+            Assert.Contains("is no text but something like a formula", no.Message, StringComparison.Ordinal);
+        }
+        // A mark that the new text leaves out stays. Where another one shows that it was known, that is told.
+        Assert.Empty(Returned(note, "tax[^1] in 14", "tax in 7").Notices);
+        note = Made(Runs(R("Net of tax"), "<w:r><w:footnoteReference w:id=\"1\"/></w:r>", R(" in 14 days for all rooms"), "<w:r><w:footnoteReference w:id=\"2\"/></w:r>"), footnotes: $"<w:footnote w:id=\"1\">{P("At 23%.")}</w:footnote><w:footnote w:id=\"2\">{P("Two.")}</w:footnote>");
+        (now, _, notices) = Returned(note, "tax[^1] in 14", "tax in 7");
+        Assert.Equal("Net of tax[^1] in 7 days for all rooms[^2]\n[^1]: At 23%.\n[^2]: Two.", now);
+        Assert.StartsWith("'[^1]' in paragraph 1 is no text", Assert.Single(notices).Message, StringComparison.Ordinal);
+        // Words that are the same as those of a formula by chance.
+        var chance = Assert.IsType<WordReviseResult.Done>(Open(Made(Runs(R("Let "), Root, R(" be a number.")))).Revise([new WordEdit.Replace(1, "Let  be a number, and x too.")], new() { Author = "Ada" }));
+        Assert.Equal("Let x be a number, and x too.", Open(chance.Bytes).ToText());
+    }
+
+    [Theory]
+    [InlineData("Name\t\tDate", "Name and place\t\tDate")]
+    [InlineData("Services\t", "Services and goods\t")]
+    [InlineData("from    to    12", "from 1    to    12")]
+    [InlineData("Name\tDate", "Full name\tDate")]
+    [InlineData("Name\tDate", "Name\tFull Date")]
+    [InlineData("Name\tDate", "Name or title\tPlace\tDate")]
+    [InlineData("a\nb", "a c\nb")]
+    public void A_tab_stays_one_when_a_word_comes_before_it(string old, string now)
+    {
+        string Body(string text) => "<w:p><w:r>" + string.Concat(text.Split('\t').SelectMany((part, i) => (string[])[i > 0 ? "<w:tab/>" : "", $"<w:t xml:space=\"preserve\">{part.Replace("\n", "</w:t><w:br/><w:t>", StringComparison.Ordinal)}</w:t>"])) + "</w:r></w:p>";
+        Assert.Equal(now, Revised(Made(Body(old)), new WordEdit.Replace(1, now)).Paragraphs[0].Text);
+    }
+
+    [Fact]
+    public void Which_words_are_meant_is_never_guessed()
+    {
+        var both = Made(Runs(R("Buyer: art.\u00A0417"), R("1", Up), R(". Seller: art. 417"), R("1", Up), R(".")));
+        var twice = Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(both).Revise([new WordEdit.Replace(1, "art. 999") { Old = "art. 417¹" }], new() { Author = "Ada" })).Problems);
+        Assert.Equal(WordProblemKind.FoundTwice, twice.Kind);
+        // With the space that only one of them has, it is clear.
+        Assert.Equal("Buyer: art. 999. Seller: art. 417¹.", Revised(both, new WordEdit.Replace(1, "art.\u00A0999") { Old = "art.\u00A0417¹" }).ToText());
+        var two = Made(Runs(R("Buyer: art.\u00A04171. Seller: art. 417"), R("1", Up), R(".")));
+        Assert.Equal("Buyer: art. 999¹. Seller: art. 417¹.", Revised(two, new WordEdit.Replace(1, "art. 999¹") { Old = "art. 4171" }).ToText());
+        Assert.Equal("Buyer: art. 4171. Seller: art. 999.", Revised(two, new WordEdit.Replace(1, "art. 999") { Old = "art. 417¹" }).ToText());
+        Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(two).Revise([new WordEdit.Replace(1, "art. 999") { Old = "art. 4171" }], new() { Author = "Ada" })).Problems).Kind);
+        // What people do not see there is not found, and the answer says what they see.
+        var gone = Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(Made(Runs(R("Under art. 417"), R("1", Up)))).Revise([new WordEdit.Replace(1, "art. 999¹") { Old = "art. 4171" }], new() { Author = "Ada" })).Problems);
+        Assert.Equal((WordProblemKind.NotFound, "Paragraph 1 does not say 'art. 4171'. It says: 'Under art. 417¹'."), (gone.Kind, gone.Message));
+        Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(Made(P(new string('a', 5000)))).Revise([new WordEdit.Replace(1, "b") { Old = new string('a', 2000) }], new() { Author = "Ada" })).Problems).Kind);
+    }
+
+    [Theory]
+    [InlineData("²", "2", "Fee: 102 EUR.")]
+    [InlineData("²", "3", "Fee: 103 EUR.")]
+    [InlineData("²", "³", "Fee: 10³ EUR.")]
+    [InlineData("10²", "102", "Fee: 102 EUR.")]
+    [InlineData("10²", "10⁻²", "Fee: 10⁻² EUR.")]
+    public void Digits_come_on_the_line_or_above_it_as_they_are_written(string old, string now, string says)
+    {
+        foreach (var look in new[] { Up, "<w:vertAlign w:val=\"subscript\"/><w:lang w:val=\"en-GB\"/>", "<w:rStyle w:val=\"High\"/>" })
+        {
+            var sought = look.Contains("sub", StringComparison.Ordinal) ? old.Replace('²', '₂') : old;
+            var file = Made(Runs(R("Fee: 10"), R("2", look), R(" EUR.")), styles: "<w:style w:type=\"character\" w:styleId=\"High\"><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr></w:style>");
+            var after = Revised(file, new WordEdit.Replace(1, now) { Old = sought });
+            Assert.Equal(says, after.ToText());
+            Assert.DoesNotContain(after.Document.Root.Descendants().Where(one => one.Name.LocalName == "ins").SelectMany(one => one.Descendants()), one => one.Name.LocalName == "vertAlign" && (string?)one.Attributes().First() != "baseline");
+        }
+    }
+
+    [Fact]
+    public void Many_comments_in_one_place_are_read_in_one_go()
+    {
+        string Text(int count) => Open(Made("<w:p>" + R("Rent.") + string.Concat(Enumerable.Range(1, count).Select(id => $"<w:r><w:commentReference w:id=\"{id}\"/></w:r>")) + "</w:p>",
+            comments: string.Concat(Enumerable.Range(1, count).Select(id => $"<w:comment w:id=\"{id}\">{P("No.")}</w:comment>")))).ToText(new() { Comments = true, Changes = true });
+        Text(10);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal("Rent.".Length + 40_000 * "{>>No.<<}".Length, Text(40_000).Length);
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, Printing.Patience(5));
     }
 }

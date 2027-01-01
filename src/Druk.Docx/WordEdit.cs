@@ -164,7 +164,7 @@ public enum WordProblemKind
     /// <summary>A notice: the mark of a note went with the words around it, and the note with it.</summary>
     Note,
 
-    /// <summary>A notice: a formula stayed where it is, between words that changed.</summary>
+    /// <summary>A notice: a formula, or something else that is no text, stayed where it is, although the words around it changed or the new text does not have it.</summary>
     Formula,
 
     /// <summary>A notice: an empty paragraph stays where one was taken out, because something has to stand there.</summary>

@@ -23,9 +23,9 @@ public partial class WordFileTests
         """;
 
     /// <summary>A Word file with this text and, if they are given, these other parts.</summary>
-    private static byte[] Made(string body, string? numbering = null, string? settings = null, string? comments = null, string? footnotes = null, string? extra = null, string links = "")
+    private static byte[] Made(string body, string? numbering = null, string? settings = null, string? comments = null, string? footnotes = null, string? extra = null, string links = "", string? styles = null)
     {
-        (string Name, string? Inner)[] parts = [.. new (string Name, string? Inner)[] { ("numbering", numbering), ("settings", settings), ("comments", comments), ("footnotes", footnotes) }.Where(part => part.Inner is not null)];
+        (string Name, string? Inner)[] parts = [.. new (string Name, string? Inner)[] { ("numbering", numbering), ("settings", settings), ("comments", comments), ("footnotes", footnotes), ("styles", styles) }.Where(part => part.Inner is not null)];
         const string Kind = "application/vnd.openxmlformats-officedocument.wordprocessingml", Relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", Package = "http://schemas.openxmlformats.org/package/2006";
         var files = new List<(string Name, string Text)>
         {

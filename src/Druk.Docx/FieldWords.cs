@@ -108,10 +108,14 @@ internal static partial class Formulas
                 if (parts.Count == 2 && parts[0].Length > 0) to.Append(Grouped(parts[0]));
                 to.Append("√(").Append(parts[^1]).Append(')');
                 break;
-            case "s" when raised != 0:
-                foreach (var part in parts)
-                    if (part.Length > 0 && !part.AsSpan().ContainsAnyExceptInRange('0', '9')) foreach (var digit in part) to.Append(RaisedDigits.Lifted(digit, raised > 0));
-                    else if (part.Length > 0) to.Append(raised > 0 ? '^' : '_').Append(Grouped(part));
+            case "s" when raised != 0 || parts.Count == 2:
+                // Two stand one above the other, as the numbers before the sign of an element do.
+                foreach (var (i, part) in parts.Index())
+                {
+                    var isUp = raised != 0 ? raised > 0 : i == 0;
+                    if (part.Length > 0 && !part.AsSpan().ContainsAnyExceptInRange('0', '9')) foreach (var digit in part) to.Append(RaisedDigits.Lifted(digit, isUp));
+                    else if (part.Length > 0) to.Append(isUp ? '^' : '_').Append(Grouped(part));
+                }
                 break;
             case "b":
                 to.Append(opens).AppendJoin(between, parts).Append(closes);
@@ -126,7 +130,11 @@ internal static partial class Formulas
                 to.AppendJoin(name == "a" ? "; " : $"{between} ", parts);
                 break;
             default:
-                to.AppendJoin("", parts);
+                foreach (var part in parts)
+                {
+                    if (Things.IsOneNumber(to, part)) to.Append(' ');
+                    to.Append(part);
+                }
                 break;
         }
 
