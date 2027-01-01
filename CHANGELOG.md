@@ -2,8 +2,8 @@
 
 ## 1.2.0 (2027-01-02)
 
-- **A long Word file in passages** (`Druk.Docx`), for a search by meaning (RAG) or a model that cannot read all of it. `WordFile.ToPassages()` cuts the text of `ToText` at headings and clauses, says under which of them each passage stands and which paragraphs it has, repeats the first row of a table that goes on, and keeps notes with the words that refer to them.
-- Content controls that show data of the file say what Word shows. Word writes their text anew when it opens the file, from its properties or from what a server has put into it, so the one that is saved in the text may be an old one. Dates still say what was saved.
+- **A long Word file in passages** (`Druk.Docx`), for a search by meaning (RAG) or a model that cannot read all of it. `WordFile.ToPassages()` cuts the text of `ToText` at headings and clauses, says under which of them each passage stands and which paragraphs it has, repeats the first row of a table that goes on, keeps the columns of a row that is longer than a passage, and puts notes behind the words that refer to them.
+- `Revise` refuses to change a field that Word fills from data in the file also where the newer element of Word 2013 binds it (`w15:dataBinding`). Until now such an edit was made, and Word wrote the old words again when it opened the file, with no trace of the change.
 
 ## 1.1.0 (2027-01-01)
 

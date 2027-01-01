@@ -111,7 +111,7 @@ foreach (var one in file.ToPassages(3000, new() { Markdown = true }))
 
 Each has at most as many characters as you say. It begins at a heading or a clause where one is near, a table that goes on has its first row again, and a note stands with the words that refer to it. `Above` names the headings it stands under, such as `§ 4 Payment`, for whoever reads it, and `First` and `Last` are numbers of paragraphs, so that an answer can lead back to the place, or `Revise` change it.
 
-In a trial with 90 questions about three made-up contracts, the clause with the answer came first for 89 of 100 questions, with passages of at most 600 characters and `text-embedding-3-large`. With pieces of 600 characters, cut wherever they end, it came first whole for 44, and at least half of it for 76.
+In a trial with 90 questions about three made-up contracts, the clause with the answer came first for 89% of them, with passages of at most 600 characters and `text-embedding-3-large`. With pieces of 600 characters, cut wherever they end, it came first whole for 44%, and at least half of it for 76%.
 - **Words that Word hides** are left out, so that nobody can say something to a machine that no person sees. They are in `Hidden` of each paragraph, and headers and footers in `Paragraphs`.
 
 ### Changes and comments

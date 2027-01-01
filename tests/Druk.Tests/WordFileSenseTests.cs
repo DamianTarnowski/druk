@@ -354,6 +354,24 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void Words_that_Word_takes_from_data_are_not_changed()
+    {
+        // Word would write 1500 again and say nothing of it, whichever of its two elements binds the field.
+        const string Newer = "xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\"";
+        static string Rent(string bound) => $"<w:p>{R("Rent is ")}<w:sdt><w:sdtPr>{bound}<w:text/></w:sdtPr><w:sdtContent>{R("1500")}</w:sdtContent></w:sdt>{R(" a month.")}</w:p>";
+        foreach (var bound in new[] { "<w:dataBinding w:xpath=\"/a\" w:storeItemID=\"{0}\"/>", $"<w15:dataBinding {Newer} w:xpath=\"/a\" w:storeItemID=\"{{0}}\"/>" })
+        {
+            var file = Open(Made(Rent(bound)));
+            Assert.Contains("data of the file", Assert.Single(file.Check([new WordEdit.Replace(1, "1700") { Old = "1500" }])).Message, StringComparison.Ordinal);
+            Assert.Empty(file.Check([new WordEdit.Replace(1, "a year") { Old = "a month" }]));
+            Assert.NotEmpty(Compared(Made(Rent(bound)), Made(P("Rent is 1700 a month."))).Notices);
+        }
+        // In a part that repeats, the words around the fields are those of the file.
+        var tenants = Open(Made($"<w:sdt><w:sdtPr><w15:dataBinding {Newer} w:xpath=\"/a\" w:storeItemID=\"{{0}}\"/><w15:repeatingSection {Newer}/></w:sdtPr><w:sdtContent>{P("Tenant: North Ltd")}</w:sdtContent></w:sdt>"));
+        Assert.Empty(tenants.Check([new WordEdit.Replace(1, "Lessee") { Old = "Tenant" }]));
+    }
+
+    [Fact]
     public void A_damaged_list_of_pictures_is_a_notice()
     {
         var drawing = "<w:p><w:r><w:drawing><a:blip xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"x\"/></w:drawing></w:r></w:p>";

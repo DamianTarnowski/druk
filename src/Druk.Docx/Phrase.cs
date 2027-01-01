@@ -277,7 +277,8 @@ internal sealed class Phrase
         var w = control.Name.Namespace;
         if (control.Element(w + "sdtPr") is not { } says) return null;
         if ((string?)says.Element(w + "lock")?.Attribute(w + "val") is "contentLocked" or "sdtContentLocked") return "It is locked by whoever made the file.";
-        if (says.Element(w + "dataBinding") is not null) return "Word takes this text from the data of the file, and would write the old one again.";
+        // Word 2013 has one of its own for what older ones do not know. Of a part that repeats, the words between its fields are not from there.
+        if (says.Elements().Any(one => one.Name.LocalName == "dataBinding") && !says.Elements().Any(one => one.Name.LocalName == "repeatingSection")) return "Word takes this text from the data of the file, and would write the old one again.";
         return says.Elements().Any(one => one.Name.LocalName is "dropDownList" or "comboBox" or "date" or "checkbox" or "picture" or "citation") ? "It is a field to choose from, such as a date or a list." : null;
     }
 
