@@ -49,7 +49,10 @@ public enum PagesLoss
     /// <summary>The claim to follow PDF/A, PDF/UA or another such standard.</summary>
     Standard,
 
-    /// <summary>Scripts and whatever else happened on its own or at a click, other than following a link.</summary>
+    /// <summary>
+    /// Scripts and whatever else happened on its own or at a click, other than following a link. Of films, sounds and models in three dimensions the picture
+    /// stays that stood for them on the page.
+    /// </summary>
     Actions,
 
     /// <summary>Links to pages that are not in the new file.</summary>
@@ -57,6 +60,9 @@ public enum PagesLoss
 
     /// <summary>Bookmarks to pages that are not in the new file.</summary>
     Bookmarks,
+
+    /// <summary>The numbers that viewers show for the pages, such as i, ii and iii before page 1. The new file has its pages counted from 1.</summary>
+    PageNumbers,
 }
 
 /// <summary>An open PDF or the reason there is none. A file that cannot be read is an ordinary outcome here, not an exception.</summary>

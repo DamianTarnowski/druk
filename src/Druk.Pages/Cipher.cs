@@ -18,8 +18,13 @@ internal sealed class Cipher
     private readonly byte[] _key;
     private readonly Method _texts, _streams;
 
-    private Cipher(byte[] key, Method texts, Method streams, bool restricted, bool leavesMetadata) =>
+    private Cipher(byte[] key, Method texts, Method streams, bool restricted, bool leavesMetadata)
+    {
         (_key, _texts, _streams, Restricted, LeavesMetadata) = (key, texts, streams, restricted, leavesMetadata);
+        // Each way of locking has keys of its own length, and a file may name one way and the revision of another.
+        foreach (var method in (ReadOnlySpan<Method>)[texts, streams])
+            if (method == Method.Aes && key.Length < 16 || method == Method.Aes256 && key.Length != 32) throw Damaged();
+    }
 
     /// <summary>Whether it was opened as a reader, and readers were asked not to change the file or take it apart.</summary>
     public bool Restricted { get; }

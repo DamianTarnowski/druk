@@ -12,6 +12,16 @@ internal sealed partial class Binder
         public bool IsField => Kind == "Widget";
     }
 
+    /// <summary>
+    /// What may stay on a page as it is: marks, notes and links (ISO 32000-1, 12.5.6). Films, sounds, models in three dimensions and whatever comes after them can
+    /// hold scripts in places of their own, so of them only the picture stays that is seen before anything moves.
+    /// </summary>
+    private static readonly HashSet<string> Kept =
+    [
+        "Link", "Text", "FreeText", "Line", "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline", "Squiggly", "StrikeOut", "Stamp", "Caret", "Ink", "Popup",
+        "FileAttachment", "Watermark", "Redact", "PrinterMark", "TrapNet",
+    ];
+
     private List<Note> Notes(Part part, Leaf leaf)
     {
         var notes = new List<Note>();
@@ -32,9 +42,9 @@ internal sealed partial class Binder
         {
             part.Lost.Add(PagesLoss.Fields);
             if (Handed(part, about, "FT").Is("Sig") && Handed(part, about, "V").AsDictionary is not null) part.Lost.Add(PagesLoss.Signatures);
-            if (about.Has("A") || about.Has("AA")) part.Lost.Add(PagesLoss.Actions);
         }
         else if (note.Kind == "FileAttachment") part.Lost.Add(PagesLoss.Attachments);
+        if (about.Has("A") || about.Has("AA") || !note.IsField && !Kept.Contains(note.Kind)) part.Lost.Add(PagesLoss.Actions);
         if (hidden) return null;
         var place = Dictionary(part, about["AP"])?["N"] ?? default;
         var shown = Shown(place);
@@ -43,7 +53,7 @@ internal sealed partial class Binder
             && Handed(part, about, "V") is { Kind: Kind.Text or Kind.Array or Kind.Name or Kind.Dictionary } said && said.AsText is not []) part.Lost.Add(PagesLoss.UnseenFields);
         if (shown is not { } look)
         {
-            if (!note.IsField) part.Lost.Add(PagesLoss.UnseenNotes);
+            if (Kept.Contains(note.Kind)) part.Lost.Add(PagesLoss.UnseenNotes);
             return null;
         }
         if (part.Source.Rectangle(about["Rect"], _work) is not { } target || part.Source.Rectangle(look.Stream!["BBox"], _work) is not { } box) return null;
@@ -102,10 +112,11 @@ internal sealed partial class Binder
         var here = new Dictionary<int, int>(); // notes that name one another
         foreach (var note in notes)
         {
-            if (note.IsField) continue;
+            if (!Kept.Contains(note.Kind)) continue;
             var action = "";
             if (note.Kind == "Link")
             {
+                if (note.About.Has("AA")) part.Lost.Add(PagesLoss.Actions);
                 if (Follow(part, note.About, position, page.Index) is not { } found) continue;
                 action = found;
             }
@@ -148,6 +159,7 @@ internal sealed partial class Binder
         {
             foreach (var layer in (IEnumerable<PdfPage.Layer>)[.. holder.Under, .. holder.Over])
             {
+                _work.Add(100); // thirty pages, each twice on the next, are a thousand million
                 var (other, own) = (_partOf[layer.Page.Source], Way(holder, layer).Then(way));
                 foreach (var note in Notes(other, layer.Page.Leaf))
                 {
@@ -166,6 +178,7 @@ internal sealed partial class Binder
     {
         if (link.Has("Dest")) return Lead(link["Dest"]);
         if (Dictionary(part, link["A"]) is not { } action) return null;
+        if (action.Has("Next")) part.Lost.Add(PagesLoss.Actions); // what was to happen after it
         switch (part.Source.Resolve(action["S"], _work).AsName)
         {
             case "GoTo":
@@ -249,6 +262,8 @@ internal sealed partial class Binder
 
     // Bookmarks
 
+    private const int DeepestMark = 60;
+
     private sealed record Mark(Part? Part, Entries About, string Lead, List<Mark> Kids)
     {
         /// <summary>What it says when it comes from no file.</summary>
@@ -260,7 +275,7 @@ internal sealed partial class Binder
         public int Seen => Kids.Sum(kid => 1 + (kid.IsOpen ? kid.Seen : 0));
     }
 
-    /// <summary>The bookmarks of all files, one after another in the order of their first pages here. One that leads to no page here stays only when others below it do.</summary>
+    /// <summary>The bookmarks of all files, one after another in the order of their first pages here. One that leads to no page here, and to no address either, stays only when others below it do.</summary>
     private int Outlines()
     {
         var all = new List<Mark>();
@@ -283,17 +298,20 @@ internal sealed partial class Binder
         return new(null, new(), $" /Dest [{_numbers[mark.Start]} 0 R /Fit]", kids) { Title = mark.Title };
     }
 
-    /// <summary>The bookmarks below another one that lead to pages from start to end.</summary>
+    /// <summary>The bookmarks below another one that lead to pages from start to end, or out of the file.</summary>
     private List<Mark> Marks(Part part, Entries above, HashSet<int> met, int depth, int start, int end)
     {
         var marks = new List<Mark>();
         for (var place = above["First"]; Dictionary(part, place) is { } about; place = about["Next"])
         {
             if (place.Kind != Kind.Reference || !met.Add(place.Target)) break;
-            var kids = depth < 60 ? Marks(part, about, met, depth + 1, start, end) : [];
-            var target = about.Has("Dest") ? about["Dest"] : Dictionary(part, about["A"]) is { } action && action["S"].Is("GoTo") ? action["D"] : default;
+            var kids = depth < DeepestMark ? Marks(part, about, met, depth + 1, start, end) : [];
+            if (depth == DeepestMark && Dictionary(part, about["First"]) is not null) part.Lost.Add(PagesLoss.Bookmarks);
+            var action = about.Has("Dest") ? null : Dictionary(part, about["A"]);
+            var target = action is null ? about["Dest"] : action["S"].Is("GoTo") ? action["D"] : default;
             var lead = "";
-            if (Destination(part, target) is var (page, rest))
+            if (action is not null && !action["S"].Is("GoTo")) lead = Follow(part, about, 0, 0) ?? ""; // an address, as in a link
+            else if (Destination(part, target) is var (page, rest))
             {
                 var places = part.Places.GetValueOrDefault(page) ?? [];
                 var at = places.BinarySearch(start) is var found && found < 0 ? ~found : found;
@@ -356,6 +374,7 @@ internal sealed partial class Binder
             foreach (var one in events)
             {
                 if (Dictionary(part, one) is not { } rule || part.Source.Resolve(rule["Event"], _work).AsName is not { } name || name is not ("View" or "Print" or "Export") || part.Source.Resolve(rule["Category"], _work).AsArray is not { } kinds) continue;
+                _work.Add(part.Layers.Count);
                 var those = Targets(rule["OCGs"]);
                 var to = new ByteWriter(64);
                 foreach (var kind in kinds) if (part.Source.Resolve(kind, _work) is { Kind: Kind.Name } said) Write(to, part, said);
@@ -375,11 +394,16 @@ internal sealed partial class Binder
     {
         var root = part.Source.Root;
         var names = Dictionary(part, root["Names"]);
-        if (names?.Has("EmbeddedFiles") ?? false) part.Lost.Add(PagesLoss.Attachments);
+        var pages = part.Used.Select(index => part.Source.Pages[index].Own).ToList();
+        if ((names?.Has("EmbeddedFiles") ?? false) || part.Source.Resolve(root["AF"], _work).AsArray is { Count: > 0 } || pages.Exists(page => page.Has("AF"))) part.Lost.Add(PagesLoss.Attachments);
         if (Dictionary(part, root["StructTreeRoot"]) is not null) part.Lost.Add(PagesLoss.Structure);
-        if ((names?.Has("JavaScript") ?? false) || root.Has("AA") || Dictionary(part, root["OpenAction"]) is not null) part.Lost.Add(PagesLoss.Actions);
+        if ((names?.Has("JavaScript") ?? false) || root.Has("AA") || pages.Exists(page => page.Has("AA")) || Dictionary(part, root["OpenAction"]) is not null) part.Lost.Add(PagesLoss.Actions);
+        if (Dictionary(part, root["PageLabels"]) is { } labels && !IsPlain(labels)) part.Lost.Add(PagesLoss.PageNumbers);
         if (((part.Source.Resolve(Dictionary(part, root["AcroForm"])?["SigFlags"] ?? default, _work).AsInteger ?? 0) & 1) != 0 || Dictionary(part, root["Perms"]) is not null) part.Lost.Add(PagesLoss.Signatures);
         if (root["Metadata"].Kind == Kind.Reference && part.Source.Get(root["Metadata"].Target, _work) is { Stream: not null } about && part.Source.Data(about, _work) is { } said
             && (said.AsSpan().IndexOf("pdfaid:part"u8) >= 0 || said.AsSpan().IndexOf("pdfuaid:part"u8) >= 0 || said.AsSpan().IndexOf("pdfxid:"u8) >= 0 || said.AsSpan().IndexOf("pdfx:GTS_PDFX"u8) >= 0)) part.Lost.Add(PagesLoss.Standard);
+
+        // From 1 on, as a file without them counts as well.
+        bool IsPlain(Entries labels) => part.Source.Resolve(labels["Nums"], _work).AsArray is [_, var only] && Dictionary(part, only) is { } way && part.Source.Resolve(way["S"], _work).Is("D") && !way.Has("P") && (!way.Has("St") || way["St"].AsInteger == 1);
     }
 }

@@ -56,6 +56,9 @@ public class PagesFiltersTests
     {
         var bomb = Deflate.Zlib(new byte[50_000_000]);
         Assert.Equal(PagesRejection.TooMuchWork, Assert.Throws<StoppedException>(() => Inflate.Zlib(bomb, Work(5_000_000))).Reason);
+        var noughts = new byte[10_000_000];
+        noughts.AsSpan().Fill((byte)'z'); // four bytes each
+        Assert.Equal(PagesRejection.TooMuchWork, Assert.Throws<StoppedException>(() => Filters.Open("A85", noughts, null, Work(30_000_000))).Reason);
     }
 
     [Fact]

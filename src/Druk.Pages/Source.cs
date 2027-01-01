@@ -37,7 +37,23 @@ internal sealed class Source
 
     private readonly record struct Entry(Place Place, int At, int Index);
 
-    private sealed record Pack(byte[] Data, (int Number, int At)[] Objects);
+    private sealed record Pack(byte[] Data, (int Number, int At)[] Objects)
+    {
+        private Dictionary<int, int>? _places; // two threads may both make one, and it comes out the same
+
+        /// <summary>Where an object lies for which the table has the wrong place, or -1. Of several the last one counts.</summary>
+        public int Find(int number, Work work)
+        {
+            if (_places is null)
+            {
+                work.Add(10L * Objects.Length);
+                var places = new Dictionary<int, int>(Objects.Length);
+                foreach (var (own, at) in Objects) places[own] = at;
+                _places = places;
+            }
+            return _places.GetValueOrDefault(number, -1);
+        }
+    }
 
     private readonly ReadOnlyMemory<byte> _file;
     private readonly Lock _gate = new();
@@ -236,9 +252,7 @@ internal sealed class Source
         work.Add(20);
         if (entry.Place == Place.Alone) return Alone(entry.At, number, work);
         if (Unpack(entry.At, work) is not { } pack) return null;
-        var at = -1;
-        if (entry.Index < pack.Objects.Length && pack.Objects[entry.Index].Number == number) at = pack.Objects[entry.Index].At;
-        else foreach (var one in pack.Objects) if (one.Number == number) at = one.At;
+        var at = entry.Index < pack.Objects.Length && pack.Objects[entry.Index].Number == number ? pack.Objects[entry.Index].At : pack.Find(number, work);
         return at < 0 ? null : new(new Reader(pack.Data, at, work).Next(), number, 0, 0, -1, false);
     }
 
@@ -264,6 +278,7 @@ internal sealed class Source
             var start = reader.At;
             var line = start;
             while (line < file.Length && file[line] is (byte)' ' or (byte)'\t') line++;
+            work.Add(line - start);
             if (line < file.Length && file[line] is (byte)'\r' or (byte)'\n') start = line;
             if (start < file.Length && file[start] == '\r') start++;
             if (start < file.Length && file[start] == '\n') start++;
@@ -300,7 +315,11 @@ internal sealed class Source
             if (file[after..].StartsWith("endstream"u8) || file[after..].StartsWith("endobj"u8)) return at;
         }
         var found = file[start..].IndexOf("endstream"u8);
-        if (found < 0) found = file[start..].IndexOf("endobj"u8);
+        if (found < 0)
+        {
+            work.Add((file.Length - start) / 8);
+            found = file[start..].IndexOf("endobj"u8);
+        }
         if (found < 0) found = file.Length - start;
         work.Add(found / 8 + 10);
         if (found > 0 && file[start + found - 1] == '\n') found--;

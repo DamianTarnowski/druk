@@ -99,7 +99,7 @@ internal sealed class Bundler(Bundle bundle, CancellationToken ct)
         _starts.Add(Total);
         _all.UnionWith(_pages.Select(page => (page.Source, page.Index)));
         var length = Files(0, Total).Sum(source => (long)source.Length);
-        _work = new(16 * Work.For(length) + 400_000L * Total, ct);
+        _work = new(16 * Work.For(length) + 400_000L * Work.Pages(_pages), ct);
         _most = 100_000_000 + 4 * length;
         _written = 10 * _most;
         return unopened;

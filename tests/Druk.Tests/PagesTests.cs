@@ -425,6 +425,173 @@ public class PagesTests
         Assert.Equal(PagesRejection.TooMuchWork, Assert.IsType<PagesResult.Rejected>(page.With(over: page).ToPdf()).Reason);
     }
 
+    private static string Packed(int number, string about, string data)
+    {
+        var packed = Encoding.Latin1.GetString(Druk.Pdf.Deflate.Zlib(Encoding.Latin1.GetBytes(data)));
+        return $"{number} 0 obj <<{about} /Length {packed.Length} /Filter /FlateDecode>> stream\n{packed}\nendstream endobj ";
+    }
+
+    private static PagesRejection Unwritten(PdfPages pages) => Assert.IsType<PagesResult.Rejected>(pages.ToPdf()).Reason;
+
+    /// <summary>A file with an object that is read a thousand times, each time with five million spaces or a long comment before it, and others that hide from the count.</summary>
+    [Fact]
+    public void Spaces_and_comments_are_work_as_well()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var room in new[] { new string(' ', 5_000_000), "%" + new string('a', 5_000_000) + "\n", $"<</A 1{new string(' ', 5_000_000)}>>", $"<</A 1 {new string('1', 5_000_000)}>>" })
+        {
+            var file = Plain($"/Kids [{string.Concat(Enumerable.Repeat("5 0 R ", 1000))}]") + Packed(4, "/Type /ObjStm /N 1 /First 4", $"5 0 {room}<</Type /Page>>");
+            Assert.Equal(PagesRejection.TooMuchWork, Refuse(Encoding.Latin1.GetBytes(file)));
+        }
+        foreach (var one in new[] { "1 0 obj%endobj ", "1 0 obj <<>> stream\nendobj " }) Assert.Equal(PagesRejection.TooMuchWork, Refuse(Encoding.Latin1.GetBytes("%PDF-1.7\n" + string.Concat(Enumerable.Repeat(one, 60_000)))));
+        var spaces = Plain($"/Kids [{string.Concat(Enumerable.Repeat("3 0 R ", 1000))}]") + $"3 0 obj <</Type /Page>> stream{new string(' ', 1_000_000)}\nendstream endobj ";
+        Assert.Equal(PagesRejection.TooMuchWork, Refuse(Encoding.Latin1.GetBytes(spaces)));
+        Assert.True(clock.Elapsed < Patience(20), clock.Elapsed.ToString());
+        // As many as people write are no trouble.
+        Assert.Equal(500, Open(Plain($"/Kids [{string.Concat(Enumerable.Repeat("3 0 R ", 500))}]") + $"3 0 obj %{new string('a', 2000)}\n{new string(' ', 2000)}<</Type /Page>> endobj ").Pages.Count);
+    }
+
+    [Fact]
+    public void An_object_is_found_quickly_where_the_table_has_the_wrong_place()
+    {
+        const int Others = 1_000_000;
+        var file = new StringBuilder("%PDF-1.7\n");
+        var places = new int[6];
+        void Add(int number, string text)
+        {
+            places[number] = file.Length;
+            file.Append(text);
+        }
+        Add(1, "1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj ");
+        Add(2, $"2 0 obj <</Type /Pages /Kids [{string.Concat(Enumerable.Repeat("5 0 R ", 20_000))}]>> endobj ");
+        var others = string.Concat(Enumerable.Repeat("6 0 ", Others));
+        Add(4, Packed(4, $"/Type /ObjStm /N {Others + 2} /First {others.Length + 9}", $"5 0 {others}5 16 <</Type /Pages>><</Type /Page>>"));
+        places[3] = file.Length;
+        string[] rows = ["0000000000", $"01{places[1]:X8}", $"01{places[2]:X8}", $"01{places[3]:X8}", $"01{places[4]:X8}", "0200000004"];
+        file.Append($"3 0 obj <</Type /XRef /Size 6 /W [1 4 1] /Root 1 0 R /Length 72 /Filter /ASCIIHexDecode>> stream\n{string.Concat(rows.Select(row => row + "07"))}\nendstream endobj startxref {places[3]} %%EOF");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var opened = Open(file.ToString());
+        Assert.Equal((20_000, false), (opened.Pages.Count, opened.Repaired)); // of two with one number the last counts, and only that is a page
+        Assert.True(clock.Elapsed < Patience(5), clock.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void What_a_file_repeats_does_not_make_it_larger_without_end()
+    {
+        // Streams that lie in one another: each is as long as all that are in it.
+        var inside = new string('x', 300_000);
+        for (var i = 399; i >= 0; i--) inside = $"{100 + i} 0 obj <</Length {inside.Length}>> stream\n{inside}";
+        inside += "\nendstream endobj ";
+        // Without a table the outermost would hide the others, so the file has one.
+        var file = $"%PDF-1.4\n1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj 2 0 obj <</Kids [3 0 R]>> endobj 3 0 obj <</Type /Page /Resources <</XObject <<{string.Concat(Enumerable.Range(100, 400).Select(i => $"/X{i} {i} 0 R "))}>>>>>> endobj {inside}";
+        var table = string.Concat(new[] { 1, 2, 3 }.Concat(Enumerable.Range(100, 400)).Select(i => $"{i} 1\n{file.IndexOf($"{i} 0 obj", StringComparison.Ordinal):D10} 00000 n \n"));
+        Assert.Equal(PagesRejection.TooMuchWork, Unwritten(Open($"{file}xref\n{table}trailer <</Root 1 0 R>> startxref {file.Length} %%EOF").Pages));
+
+        // A page that the file names two thousand times counts once, and a page that a program takes two thousand times counts as often.
+        var notes = $"4 0 obj [{string.Concat(Enumerable.Repeat("5 0 R ", 100))}] endobj 5 0 obj <</Subtype /Square /Contents ({new string('x', 200)})>> endobj 3 0 obj <</Type /Page /Annots 4 0 R>> endobj ";
+        var (often, once) = (Open(Plain($"/Kids [{string.Concat(Enumerable.Repeat("3 0 R ", 2000))}]") + notes).Pages, Open(Plain("/Kids [3 0 R]") + notes).Pages);
+        Assert.Equal((1, 2, 2000), (Work.Pages(often), Work.Pages([.. often, .. often]), Work.Pages(Enumerable.Repeat(once[0], 2000))));
+        Assert.Equal(PagesRejection.TooMuchWork, Unwritten(often));
+        Assert.Equal(2000, Write([.. Enumerable.Repeat(once[0], 2000)]).Pages);
+
+        // A page with itself on it, and that on itself again.
+        var one = once[0];
+        for (var i = 0; i < 30; i++) one = one.With(over: one);
+        Assert.Equal(PagesRejection.TooMuchWork, Unwritten(one));
+
+        // Two hundred thousand rules for ten thousand layers.
+        var layers = Plain("/Kids [3 0 R]", "/OCProperties <</D <</AS 4 0 R>>>>") + $"4 0 obj [{string.Concat(Enumerable.Repeat("5 0 R ", 200_000))}] endobj 5 0 obj <</Event /View /Category []>> endobj " +
+            $"3 0 obj <</Type /Page /Resources <</Properties <<{string.Concat(Enumerable.Range(100, 10_000).Select(i => $"/P{i} {i} 0 R "))}>>>>>> endobj {string.Concat(Enumerable.Range(100, 10_000).Select(i => $"{i} 0 obj <</Type /OCG>> endobj "))}";
+        Assert.Equal(PagesRejection.TooMuchWork, Unwritten(Open(layers).Pages));
+    }
+
+    /// <summary>The key of an old way of locking is too short for AES, which a file can name all the same.</summary>
+    [Theory]
+    [InlineData("AESV2")]
+    [InlineData("AESV3")]
+    public void A_file_locked_in_two_ways_at_once_is_damaged(string method)
+    {
+        var (owner, allowed) = (new byte[32], BitConverter.GetBytes(-4));
+        byte[] padding = [0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A];
+        var key = MD5.HashData((byte[])[.. padding, .. owner, .. allowed])[..5];
+        var state = Enumerable.Range(0, 256).Select(i => (byte)i).ToArray();
+        for (int i = 0, j = 0; i < 256; i++)
+        {
+            j = j + state[i] + key[i % 5] & 255;
+            (state[i], state[j]) = (state[j], state[i]);
+        }
+        for (int n = 0, i = 0, j = 0; n < 32; n++)
+        {
+            i = i + 1 & 255;
+            j = j + state[i] & 255;
+            (state[i], state[j]) = (state[j], state[i]);
+            padding[n] ^= state[state[i] + state[j] & 255];
+        }
+        var file = Plain($"/Kids [3 0 R] /X <{new string('0', 128)}>").Replace("trailer <<", $"trailer <</Encrypt <</Filter /Standard /V 5 /R 2 /P -4 /O <{Convert.ToHexString(owner)}> /U <{Convert.ToHexString(padding)}> /CF <</S <</CFM /{method}>>>> /StmF /S /StrF /S>> ", StringComparison.Ordinal) + "3 0 obj <</Type /Page>> endobj ";
+        Assert.Equal(PagesRejection.Damaged, Refuse(Encoding.Latin1.GetBytes(file)));
+    }
+
+    /// <summary>Of a film or a model the picture stays, and nothing that could start something, wherever it hides.</summary>
+    [Fact]
+    public void Of_things_that_move_only_the_picture_stays()
+    {
+        const string Rest = "5 0 obj <</Type /3D /OnInstantiate 6 0 R /Length 1>> stream\nx\nendstream endobj 6 0 obj <</Length 6>> stream\nsecret\nendstream endobj 8 0 obj <</BBox [0 0 9 9] /Length 3>> stream\n1 g\nendstream endobj ";
+        foreach (var kind in new[] { "3D", "RichMedia", "Screen", "Movie", "Sound", "SomethingNew" })
+            foreach (var look in new[] { "", "/AP <</N 8 0 R>>" })
+            {
+                var pages = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /Contents 9 0 R /Annots [4 0 R <</Subtype /Underline /Rect [0 0 9 9] /ExData <</3DA 4 0 R /3DD 5 0 R>>>>]>> endobj 4 0 obj <</Type /Annot /Subtype /{kind} /Rect [0 0 9 9] /3DD 5 0 R /RichMediaContent 5 0 R {look}>> endobj {Rest}").Pages;
+                var done = Write(pages);
+                Assert.Equal([PagesLoss.Actions], done.Lost);
+                var text = string.Concat(Everything(done.Bytes));
+                Assert.DoesNotContain("OnInstantiate", text, StringComparison.Ordinal);
+                Assert.DoesNotContain($"/Subtype /{kind}", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("secret", Encoding.Latin1.GetString(done.Bytes), StringComparison.Ordinal);
+                Assert.Contains("/Subtype /Underline", text, StringComparison.Ordinal);
+                Assert.Equal(look.Length > 0, Drawing(Open(done.Bytes).Pages).Contains("/Druk0 Do", StringComparison.Ordinal));
+                Assert.Contains(PagesLoss.Actions, Write(Open(Document("a").Print().Bytes).Pages.With(over: pages)).Lost);
+            }
+    }
+
+    [Fact]
+    public void What_else_stays_behind_is_told_of()
+    {
+        const string Script = "<</S /JavaScript /JS (secret)>>";
+        static PagesResult.Done Made(string page, string root = "", string rest = "") => Write(Open(Plain("/Kids [3 0 R]", root) + $"3 0 obj <</Type /Page {page}>> endobj {rest}").Pages);
+        Assert.Empty(Made("").Lost);
+        Assert.Equal([PagesLoss.Actions], Made($"/AA <</O {Script}>>").Lost);
+        Assert.Equal([PagesLoss.Actions], Made($"/Annots [<</Subtype /Link /A <</S /URI /URI (u) /Next {Script}>>>>]").Lost);
+        Assert.Equal([PagesLoss.Actions], Made($"/Annots [<</Subtype /Link /Dest [3 0 R /Fit] /AA <</E {Script}>>>>]").Lost);
+        Assert.Equal([PagesLoss.Attachments], Made("", "/AF [<<>>]").Lost);
+        Assert.Equal([PagesLoss.Attachments], Made("/AF [<<>>]").Lost);
+        Assert.Equal([PagesLoss.PageNumbers], Made("", "/PageLabels <</Nums [0 <</S /r>>]>>").Lost);
+        Assert.Equal([PagesLoss.PageNumbers], Made("", "/PageLabels <</Nums [0 <</S /D /St 5>>]>>").Lost);
+        Assert.Empty(Made("", "/PageLabels <</Nums [0 <</S /D>>]>>").Lost); // they are counted so without it
+
+        // Bookmarks that lead out of the file stay, as links do.
+        var marks = Made("", "/Outlines 5 0 R", $"5 0 obj <</First 6 0 R>> endobj 6 0 obj <</Title (a) /A <</S /URI /URI (https://example.com/)>> /Next 7 0 R>> endobj 7 0 obj <</Title (b) /A <</S /GoToR /F (b.pdf) /D [0 /Fit]>> /Next 8 0 R>> endobj 8 0 obj <</Title (c) /A {Script}>> endobj ");
+        Assert.Equal([PagesLoss.Actions], marks.Lost);
+        var text = string.Concat(Everything(marks.Bytes));
+        Assert.Matches(@"/A <</S /URI /URI \(https://example\.com/\)>> /Next \d+ 0 R /Title \(a\)", text);
+        Assert.Matches(@"/A <</S /GoToR/F \(b\.pdf\)/D \[0 /Fit \]>> /Prev \d+ 0 R /Title \(b\)", text);
+        Assert.DoesNotContain("secret", text, StringComparison.Ordinal);
+
+        // So deep that nobody can have meant it.
+        static string Deep(int levels) => "5 0 obj <</First 100 0 R>> endobj " + string.Concat(Enumerable.Range(100, levels).Select(i => $"{i} 0 obj <</Title (a) /Dest [3 0 R /Fit] {(i + 1 < 100 + levels ? $"/First {i + 1} 0 R" : "")}>> endobj "));
+        Assert.Empty(Made("", "/Outlines 5 0 R", Deep(61)).Lost);
+        Assert.Equal([PagesLoss.Bookmarks], Made("", "/Outlines 5 0 R", Deep(62)).Lost);
+    }
+
+    /// <summary>A filter that says the data are in plain words has no place in a file without a password.</summary>
+    [Fact]
+    public void A_page_in_plain_words_is_drawn_on_another()
+    {
+        var stamp = Open(Plain("/Kids [3 0 R]") + "3 0 obj <</Type /Page /Contents 8 0 R>> endobj 8 0 obj <</Length 14 /Filter [/Crypt /ASCIIHexDecode] /DecodeParms [<</Name /Identity>> null]>> stream\n302030203120726\n7>\nendstream endobj ").Pages;
+        var page = Open(Write(Open(Document("a").Print().Bytes).Pages.With(over: stamp)).Bytes).Pages[0];
+        var form = page.Source.Get(Dictionary(page, "Resources", "XObject")["Druk0"].Target, PagesFiltersTests.Work());
+        Assert.False(form.Stream!.Has("DecodeParms") || form.Stream["Filter"].AsArray is not null);
+        Assert.StartsWith("0 0 1 r", Encoding.Latin1.GetString(page.Source.Data(form, PagesFiltersTests.Work())!), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Work_can_be_called_off()
     {
