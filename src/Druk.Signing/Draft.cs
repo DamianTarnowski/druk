@@ -54,6 +54,7 @@ internal sealed class Draft
         var isCertified = Certify(catalogue, signature, fields.Exists(field => field["V"] is not null));
 
         var (page, area) = Place(catalogue, _options.Area);
+        var name = 1; // of the next signature
         // A place that was kept for a signature is taken before a new one is made: the one that is asked for, or without a wish the first.
         var own = fields.Find(field => field.Is("FT", "/Sig") && field["V"] is null && (area is null || field.Is("Rect", area.Value.Rectangle) && Values.Reference(field["P"]) == page));
         if (own is null)
@@ -74,7 +75,6 @@ internal sealed class Draft
         Entries Field(int page, (string Rectangle, string Size)? area, string description)
         {
             if (fields.Count == MostFields) throw new NotSignedException(SigningRejection.TooLarge, $"A file can have {MostFields} signatures.");
-            var name = 1;
             while (fields.Exists(field => field.Is("T", $"(Signature{name})"))) name++;
             var self = _free++;
             Append(form, "Fields", $"{self} 0 R");

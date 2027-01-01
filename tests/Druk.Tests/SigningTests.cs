@@ -203,6 +203,15 @@ public class SigningTests
 
     /// <summary>What was there already stays as it is, down to the pages, so a careful reader has nothing to ask.</summary>
     [Fact]
+    public void Places_for_many_have_names_of_their_own()
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var file = Signed(Letter.Print().Bytes, options: new() { PlacesForOthers = [.. Enumerable.Repeat(new Area(1, 10, 10, 20, 20), 990)] });
+        Assert.True(clock.Elapsed < Patience(2), clock.Elapsed.ToString());
+        Assert.Equal(2, Signatures(Signed(file)).Count);
+    }
+
+    [Fact]
     public void A_signature_in_a_place_that_was_kept_changes_only_that_place()
     {
         var pdf = Letter.Print(new() { Standard = PdfStandard.PdfA2a });
@@ -262,6 +271,7 @@ public class SigningTests
         Assert.True(loose.Length > answer!.Length);
         Assert.Equal(strict, Signed(pdf, options: new() { TimeStamp = (_, _) => new(loose) }));
         Assert.Single(Signatures(strict));
+        Assert.Single(Signatures(Signed(pdf, options: new() { TimeStamp = (request, _) => new(TestKeys.TimeStamp(request, time: "20260506070809.10Z")) }))); // strictly there is no nought at the end
 
         static byte[] Loose(AsnReader from)
         {
