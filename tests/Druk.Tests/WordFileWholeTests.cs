@@ -51,6 +51,15 @@ public partial class WordFileTests
         var moved = Compared(older, Pages(P("One.") + P("Two.") + EndsPage("Three.", Head("a")) + P("Four.") + Last(Head("b"))));
         Assert.Empty(moved.Edits);
         Assert.Contains(Other, Assert.Single(moved.Notices), StringComparison.Ordinal);
+        // Every page has its own text in both files, so the header over it is the one that has changed, also when another page said the same before.
+        foreach (var kind in new[] { "header", "footer" })
+        {
+            byte[] Two(string first, string second) => Whole(EndsPage("One.", Head("a", kind: kind)) + P("Two.") + Last(Head("b", kind: kind)), null, ("a", kind, P(first)), ("b", kind, P(second)));
+            var (draft, approved) = (Two("Draft", "Approved"), Two("Approved", "Rejected"));
+            var pages = Compared(draft, approved);
+            Assert.Empty(pages.Notices);
+            Assert.Equal(["Approved", "Rejected"], pages.Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
+        }
         // A page without a word between two others.
         older = Pages(P("One.") + P("") + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")));
         Assert.Contains(Other, Assert.Single(Compared(older, Pages(EndsPage("One.", Head("a")) + EndsPage("", Head("b")) + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")))).Notices), StringComparison.Ordinal);
@@ -136,6 +145,9 @@ public partial class WordFileTests
         static byte[] Thin(int first, string amount) => Made($"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2400\"/><w:gridCol w:w=\"150\"/><w:gridCol w:w=\"400\"/><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("+"))}{Cell(P("-"))}{Cell(P("Notes"))}</w:tr><w:tr>{Cell(P("Fee"), first)}{Cell(P(amount))}{Cell(P(""), 3 - first)}</w:tr></w:tbl>" + P("End."));
         Assert.Contains("such as the one that says '2'", Assert.Single(Compared(Thin(1, "1"), Thin(2, "2")).Notices), StringComparison.Ordinal);
         Assert.Empty(Compared(Thin(1, "1"), Thin(1, "2")).Notices);
+        // A row without a word moves nothing that somebody reads, also where it divides a column.
+        static byte[] Spaced(params int[] spans) => Made($"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"100\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"100\"/></w:tblGrid><w:tr>{Cell(P("Item"), 2)}{Cell(P("Amount"), 2)}</w:tr><w:tr>{Cell(P("Fee"), 2)}{Cell(P("200"), 2)}</w:tr><w:tr>{string.Concat(spans.Select(span => Cell(P(""), span)))}</w:tr></w:tbl>" + P("End."));
+        Assert.Empty(Compared(Spaced(1, 1, 2), Spaced(2, 1, 1)).Notices);
         // A row that is gone divides nothing.
         var live = $"<w:tr>{Cell(P("Item"), 3)}{Cell(P("Charge"))}</w:tr><w:tr>{Cell(P("Rent"), 3)}{Cell(P("200"))}</w:tr>";
         var gone = "<w:tr><w:trPr><w:del w:id=\"1\" w:author=\"Other\"/></w:trPr>" + string.Concat(Enumerable.Repeat(Cell("<w:p/>"), 4)) + "</w:tr>";
@@ -182,6 +194,11 @@ public partial class WordFileTests
         Assert.Contains("leads to", Only(With(Out(R("Pay")), There + "?account=A"), With(Out(R("Pay")), There + "?account=A/")), StringComparison.Ordinal);
         Assert.Contains("leads to", Only(With(Out(R("Pay")), "https://example.org?account=A"), With(Out(R("Pay")), "https://example.org?account=A/")), StringComparison.Ordinal);
         Assert.Empty(Compared(With(Out(R("Pay")), "https://example.org"), With(Out(R("Pay")), "https://example.org/")).Notices);
+        // An address that is too long for a notice is compared as a whole, and the notice shows where it differs.
+        const string Long = There + "?ref=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&amp;account=";
+        var account = Only(With(Out(R("Pay")), Long + "111"), With(Out(R("Pay")), Long + "222"));
+        Assert.Contains("account=111'", account, StringComparison.Ordinal);
+        Assert.Contains("account=222'", account, StringComparison.Ordinal);
         // A sign may be a link, and a place in the file the goal of one.
         Assert.Contains("leads to", Only(With(Out(Symbol)), With(Out(Symbol), There + "2")), StringComparison.Ordinal);
         Assert.Contains("leads to the place 'Rent', and in the other file to the place 'Deposit'", Only(With(Within("Rent")), With(Within("Deposit"))), StringComparison.Ordinal);
@@ -192,6 +209,12 @@ public partial class WordFileTests
         Assert.Empty(Compared(Contents("_Toc111"), Contents("_Toc222")).Notices);
         Assert.Empty(Compared(Contents("_Toc111"), Made(P("the schedule") + P("Delivery"))).Notices);
         Assert.Contains("the other file has none there", Only(Contents("Here"), Made(P("the schedule") + P("Delivery"))), StringComparison.Ordinal);
+        // Where both files say where such a place is, the words that lead there have to be the same.
+        static string Jump(string words) => $"<w:hyperlink w:anchor=\"_Ref123\">{R(words)}</w:hyperlink>";
+        static byte[] Meant(string inner) => Made($"<w:p>{inner}</w:p>" + Named("_Ref123", 1, "Terms"));
+        Assert.Contains("something else in paragraph 1 is the link to the place 'Terms'", Only(Meant(Jump("Rent") + R(" or Deposit")), Meant(R("Rent or ") + Jump("Deposit"))), StringComparison.Ordinal);
+        // A sign that is a link stands beside an address with the same goal.
+        Assert.Equal(WordProblemKind.Link, Assert.Single(Notices(With(Out(Symbol) + Out(R("example.org/pay"))), new WordEdit.Replace(1, "elsewhere.org/pay"))).Kind);
         // Words beside an address are no words of the link.
         foreach (var (before, after) in new[] { ("", " by Friday"), ("Here: ", "") })
             Assert.Empty(Notices(With(Out(R(There))), new WordEdit.Replace(1, before + There + after)));

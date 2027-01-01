@@ -540,7 +540,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         {
             for (; at < hunks.Count && hunks[at].To < from; at++) shift += hunks[at].Text.Length - (hunks[at].To - hunks[at].From);
             if (at == hunks.Count) break;
-            if (goal != WordFile.Goal.Outside || hunks[at].From > to) continue;
+            if (goal != WordFile.Goal.Outside || from == to || hunks[at].From > to) continue;
             // Where it is now: new words at its beginning or its end may be in it or beside it.
             var (start, end) = (Math.Min(from, hunks[at].From) + shift, to + shift);
             for (var i = at; i < hunks.Count && hunks[i].From <= to; i++) end = hunks[i].To <= to ? end + hunks[i].Text.Length - (hunks[i].To - hunks[i].From) : end - (to - hunks[i].From) + hunks[i].Text.Length;

@@ -22,11 +22,7 @@ public sealed class WordFile
     /// <param name="IsGone">Whether nothing is left of it, not even its end, when what is marked as deleted goes.</param>
     /// <param name="HasLink">Whether words in it lead out of the file.</param>
     /// <param name="Seat">Where its cell stands in the table.</param>
-    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone, bool HasLink, Seat? Seat)
-    {
-        /// <summary>In which column it stands, where one begins wherever a cell begins in any row.</summary>
-        public int Column => Seat is null ? -1 : Seat.Columns.At(Seat.At);
-    }
+    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone, bool HasLink, Seat? Seat);
 
     /// <summary>Where a link leads: out of the file, to a place that somebody has named, or to one that has its name from Word, which gives it another whenever it likes.</summary>
     internal enum Goal
@@ -36,29 +32,10 @@ public sealed class WordFile
         Own,
     }
 
-    /// <summary>A place in the width of a table: the left side of a cell.</summary>
-    internal sealed record Seat(Columns Columns, long At);
-
-    /// <summary>Where the cells begin in the rows of a table that are not marked as deleted. What lies within a hair is one place, unless a row has a cell between.</summary>
-    internal sealed class Columns
-    {
-        private readonly SortedDictionary<long, long> _all = []; // a place, and the nearest one before it in any row
-        private List<long>? _starts;
-
-        public void Add(long start, long before) => _all[start] = Math.Max(before, _all.GetValueOrDefault(start, -1));
-
-        public int At(long place)
-        {
-            if (_starts is null)
-            {
-                _starts = [];
-                foreach (var (one, before) in _all) if (_starts.Count == 0 || one > _starts[^1] + Hair || before >= _starts[^1]) _starts.Add(one);
-            }
-            return _starts.BinarySearch(place) is >= 0 and var at ? at : ~_starts.BinarySearch(place) - 1;
-        }
-    }
-
-    private const int Hair = 150; // in twentieths of a point, by which rows differ in where a cell begins
+    /// <summary>A place in the width of a table, in twentieths of a point: the left side of a cell.</summary>
+    /// <param name="Grid">How wide the columns are from which the cells of the table are made.</param>
+    /// <param name="Left">Where it is.</param>
+    internal sealed record Seat(long[] Grid, long Left);
 
     /// <summary>Why nobody writes into a cell over which the one above it reaches. Its row may still come and go.</summary>
     internal const string Covered = "It stands in a part of a cell over which the cell above it reaches, so nobody would see it.";
@@ -420,7 +397,7 @@ public sealed class WordFile
                         Paragraph(one, cell, locked, gone, covered, place);
                         break;
                     case "tbl":
-                        var (table, row, columns) = (++_tables, 0, new Columns());
+                        var (table, row) = (++_tables, 0);
                         long[] widths = [.. one.Element(w + "tblGrid")?.Elements(w + "gridCol").Take(MostColumns).Select(its => (long)Whole(its.Attribute(w + "w"), 0, 100_000)) ?? []];
                         foreach (var (line, guard) in Inside(one, "tr", locked))
                         {
@@ -428,7 +405,7 @@ public sealed class WordFile
                             var (column, about) = (0, line.Element(w + "trPr"));
                             var went = gone || about?.Element(w + "del") is not null;
                             var next = Whole(about?.Element(w + "gridBefore")?.Attribute(w + "val"), 0, MostColumns);
-                            var (left, last) = (0L, -1L);
+                            var left = 0L;
                             for (var i = 0; i < next; i++) left += Wide(i);
                             foreach (var (its, closed) in Inside(line, "tc", guard))
                             {
@@ -437,9 +414,7 @@ public sealed class WordFile
                                 var merged = says?.Element(w + "vMerge");
                                 var (around, right) = (seat, left);
                                 for (var end = next + Whole(says?.Element(w + "gridSpan")?.Attribute(w + "val"), 1, MostColumns); next < end; next++) right += Wide(next);
-                                if (!went) columns.Add(left, last);
-                                last = left;
-                                seat = new(columns, left);
+                                seat = new(widths, left);
                                 Walk(its, new(table, row, ++column), closed, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
                                 (seat, left) = (around, right);
                             }
