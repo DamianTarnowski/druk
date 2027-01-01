@@ -75,16 +75,16 @@ public partial class WordFileTests
     private static string[] Decided(byte[] file, bool isAccepted)
     {
         var root = XDocument.Parse(Entry(file, "word/document.xml"), LoadOptions.PreserveWhitespace).Root!;
-        var gone = isAccepted ? "del" : "ins";
-        root.Descendants(W + "tr").Where(row => row.Element(W + "trPr")?.Element(W + gone) is not null).ToList().ForEach(row => row.Remove());
+        string[] gone = isAccepted ? ["del", "moveFrom"] : ["ins", "moveTo"];
+        root.Descendants(W + "tr").Where(row => row.Element(W + "trPr")?.Element(W + gone[0]) is not null).ToList().ForEach(row => row.Remove());
         var said = new List<string>();
         var line = new StringBuilder();
         foreach (var paragraph in root.Descendants(W + "p"))
         {
             foreach (var one in paragraph.Descendants().Where(one => one.Name == W + "t" || one.Name == W + "delText"))
-                if (!one.Ancestors(W + gone).Any()) line.Append(one.Value);
+                if (!one.Ancestors().Any(up => gone.Any(name => up.Name == W + name))) line.Append(one.Value);
             // The end of a paragraph that goes lets the next one follow on the same line.
-            if (paragraph.Element(W + "pPr")?.Element(W + "rPr")?.Element(W + gone) is not null) continue;
+            if (paragraph.Element(W + "pPr")?.Element(W + "rPr")?.Elements().Any(mark => gone.Any(name => mark.Name == W + name)) == true) continue;
             said.Add(line.ToString());
             line.Clear();
         }

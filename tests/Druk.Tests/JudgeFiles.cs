@@ -27,7 +27,7 @@ public class JudgeFiles
     }
 
     /// <summary>Says that all is written and how many PDF files that is, so that the judges notice when some are missing.</summary>
-    private static void Done(string folder) => File.WriteAllText(folder + ".done", Directory.EnumerateFiles(folder, "*.pdf").Count().ToString(CultureInfo.InvariantCulture));
+    private static void Done(string folder, string kind = "*.pdf") => File.WriteAllText(folder + ".done", Directory.EnumerateFiles(folder, kind).Count().ToString(CultureInfo.InvariantCulture));
 
     private static IEnumerable<string> Given(string variable, params string[] kinds) =>
         Environment.GetEnvironmentVariable(variable) is { Length: > 0 } folder ? Directory.EnumerateFiles(folder).Where(path => kinds.Contains(Path.GetExtension(path))).Order(StringComparer.Ordinal) : [];
@@ -882,7 +882,7 @@ public class JudgeFiles
         }
         TestContext.Current.SendDiagnosticMessage($"{told} pairs differ in what cannot be a change");
         Assert.True(told < 60, $"{told}");
-        Done(folder);
+        Done(folder, "*.docx");
     }
 
     /// <summary>Random Markdown and what it is in HTML, for the reader that GitHub uses.</summary>

@@ -109,6 +109,9 @@ internal sealed partial class Reviser
             var part = plan.Spot.Part;
             if (!changed.TryGetValue(part, out var places)) changed[part] = places = [];
             var (from, to) = part.Place(row);
+            var moved = part.Moved(row);
+            if (plan.Before.Count > 0 && moved.Before > 0 || plan.After.Count > 0 && moved.Behind > 0)
+                Wrong(WordProblemKind.Locked, (plan.Before.Count > 0 && moved.Before > 0 ? plan.Before[0] : plan.After[0]).Item1, $"What stood beside the row with paragraph {plan.First} has been moved to another place in this file, and Word takes away all that stands where it was. Put the new row in somewhere else.");
             foreach (var (edit, like) in plan.Before) places.Add((from, from, OpenPart.Write(NewRow(edit, like, row), row.Parent!)));
             if (plan.IsGone)
             {

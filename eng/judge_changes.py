@@ -10,8 +10,8 @@ import sys
 from pathlib import Path
 
 import officehelper
-import uno
 from com.sun.star.beans import PropertyValue
+from com.sun.star.uno import RuntimeException
 
 
 def given(**values):
@@ -28,6 +28,8 @@ def main():
         document = desktop.loadComponentFromURL(file.resolve().as_uri(), "_blank", 0, given(Hidden=True))
         for command in commands:
             dispatcher.executeDispatch(document.CurrentController.Frame, command, "", 0, ())
+        if commands:
+            document.TextFields.refresh()  # a reference keeps the number that it had before, until somebody asks for the new one
         document.storeToURL(target.resolve().as_uri(), given(FilterName="Text (encoded)", FilterOptions="UTF8,LF"))
         document.close(True)
 
@@ -41,7 +43,7 @@ def main():
     finally:
         try:
             desktop.terminate()
-        except uno.RuntimeException:
+        except RuntimeException:
             pass  # it is gone already
 
 

@@ -229,6 +229,114 @@ public partial class WordFileTests
         Assert.Equal(["1 two three four 5.", "", "End."], After(file, new WordEdit.Replace(1, "1 two three four 5.")));
     }
 
+    [Theory] // Word takes away all that stands between the beginning and the end of a field that goes.
+    [InlineData("§ 4", "clause 9")]
+    [InlineData("4", "9")]
+    [InlineData("See § 4", "Read it")]
+    [InlineData("§ 4 here", "that")]
+    public void New_words_stand_behind_the_end_of_a_field_that_goes(string old, string text)
+    {
+        var link = $"<w:hyperlink w:anchor=\"a\">{R("§ 4")}</w:hyperlink>";
+        foreach (var inside in new[] { R("§ 4"), link, $"<w:sdt><w:sdtPr/><w:sdtContent>{R("§ 4")}</w:sdtContent></w:sdt>", R("§ ") + Field("begin") + "<w:r><w:instrText> PAGE </w:instrText></w:r>" + Field("separate") + R("4") + Field("end") })
+        {
+            var file = Made($"<w:p>{R("See ")}{Field("begin")}<w:r><w:instrText> TOC x </w:instrText></w:r>{Field("separate")}{inside}{Field("end")}{R(" here.")}</w:p>");
+            Assert.Equal(["See § 4 here.".Replace(old, text, StringComparison.Ordinal)], After(file, new WordEdit.Replace(1, text) { Old = old }));
+            var depth = 0;
+            foreach (var one in XDocument.Parse(Entry(Bytes(file, new WordEdit.Replace(1, text) { Old = old }), "word/document.xml")).Descendants())
+                if (one.Name == W + "fldChar") depth += (string?)one.Attribute(W + "fldCharType") switch { "begin" => 1, "end" => -1, _ => 0 };
+                else if (one.Name == W + "ins") Assert.Equal(0, depth);
+        }
+    }
+
+    [Fact] // Checked with Word 16: who accepts the changes loses all that stands there, whoever wrote it.
+    public void Nothing_new_is_put_where_words_have_been_moved_away()
+    {
+        const string By = "w:author=\"Other\" w:date=\"2026-01-01T00:00:00Z\"";
+        static string From(string text, string first = "") => $"<w:p><w:pPr><w:rPr><w:moveFrom w:id=\"1{(int)text[0]}\" {By}/></w:rPr></w:pPr>{first}<w:moveFrom w:id=\"2{(int)text[0]}\" {By}>{R(text)}</w:moveFrom></w:p>";
+        const string Begin = $"<w:moveFromRangeStart w:id=\"510\" {By} w:name=\"move1\"/>", End = "<w:moveFromRangeEnd w:id=\"510\"/>";
+        var usual = Made(P("A.") + From("B.", Begin) + From("C.") + End + P("D."));
+        string[] Kinds(byte[] file, params WordEdit[] edits) => Open(file).Revise(edits, new() { Author = "Reviewer" }) is WordReviseResult.Rejected(var problems) ? [.. problems.Select(one => $"{one.Kind} {one.Edit}")] : [];
+        Assert.Equal(["Locked 1"], Kinds(usual, new WordEdit.Replace(1, "X."), new WordEdit.Replace(2, "New.")));
+        Assert.Equal(["Locked 0"], Kinds(usual, new WordEdit.Replace(3, "New.")));
+        Assert.Equal(["A.", "New.", "D."], After(usual, new WordEdit.Insert(1, "New.")).Where(text => text.Length > 0));
+        Assert.Equal(["A.", "New.", "D."], After(usual, new WordEdit.Insert(2, "New.")).Where(text => text.Length > 0));
+        Assert.Equal(["A.", "New.", "D."], After(usual, new WordEdit.Insert(4, "New.") { Before = true }).Where(text => text.Length > 0));
+
+        // LibreOffice begins the range at the end of the paragraph before and ends it in the next one.
+        var early = Made($"<w:p>{R("A.")}{Begin}</w:p>" + From("B.") + From("C.") + $"<w:p>{End}{R("D.")}</w:p>" + P("E."));
+        Assert.Equal(["Locked 0"], Kinds(early, new WordEdit.Insert(1, "New.")));
+        Assert.Equal(["Locked 0"], Kinds(early, new WordEdit.Insert(2, "New.")));
+        Assert.Equal(["Locked 0"], Kinds(early, new WordEdit.Insert(4, "New.") { Before = true }));
+        Assert.Empty(Kinds(early, new WordEdit.Insert(1, "New.") { Before = true }, new WordEdit.Replace(1, "X."), new WordEdit.Replace(4, "Y."), new WordEdit.Insert(4, "New."), new WordEdit.Delete(2)));
+
+        // A range that never ends takes nothing away.
+        Assert.Empty(Kinds(Made(P("A.") + From("B.", Begin) + P("D.")), new WordEdit.Replace(2, "New."), new WordEdit.Insert(3, "New.")));
+        // Words moved inside of a paragraph are no hindrance.
+        var inner = Made($"<w:p>{R("Pay in ")}{Begin}<w:moveFrom w:id=\"502\" {By}>{R("ten ")}</w:moveFrom>{End}{R("days.")}</w:p>");
+        Assert.Equal(["Pay in 14 days."], After(inner, new WordEdit.Replace(1, "Pay in 14 days.")));
+        // Nor does a row of a table come there.
+        var row = "<w:tr><w:tc>" + P("x") + "</w:tc></w:tr>";
+        var table = Made($"<w:p>{R("A.")}{Begin}</w:p><w:tbl><w:tblPr/>{row}{row}</w:tbl>{End}" + P("D.") + $"<w:tbl><w:tblPr/>{row}</w:tbl>" + P("E."));
+        Assert.Equal(["Locked 0"], Kinds(table, new WordEdit.InsertRow(2, ["new"])));
+        Assert.Empty(Kinds(table, new WordEdit.InsertRow(5, ["new"])));
+    }
+
+    [Fact]
+    public void Whatever_is_edited_reads_as_asked_and_can_be_refused()
+    {
+        string[] words = ["the ", "tenant ", "pays ", "2,000 ", "żółć ", "in ", "cash, ", "14 ", "days "];
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var random = new Random(seed);
+            var id = 100;
+            string Say() => string.Concat(Enumerable.Range(0, random.Next(1, 4)).Select(_ => words[random.Next(words.Length)]));
+            string Piece(int depth) => random.Next(depth > 0 ? 3 : 11) switch
+            {
+                0 or 1 => R(Say()),
+                2 => R(Say(), "<w:b/>"),
+                3 => $"<w:hyperlink w:anchor=\"a\">{Piece(1)}{Piece(1)}</w:hyperlink>",
+                4 => $"<w:sdt><w:sdtPr/><w:sdtContent>{Piece(1)}</w:sdtContent></w:sdt>",
+                5 => Field("begin") + "<w:r><w:instrText> REF a </w:instrText></w:r>" + Field("separate") + R("§ 4") + Field("end"),
+                6 => $"<w:r><w:fldChar w:fldCharType=\"begin\"/><w:instrText>REF b</w:instrText><w:fldChar w:fldCharType=\"separate\"/><w:t>§ 5</w:t><w:fldChar w:fldCharType=\"end\"/></w:r>",
+                7 => $"<w:fldSimple w:instr=\"DATE\">{R("3 May")}</w:fldSimple>",
+                8 => $"<w:ins w:id=\"{id++}\" w:author=\"Other\">{R(Say())}{R(Say())}</w:ins>",
+                9 => Gone(R(Say()), id++),
+                _ => $"<w:bookmarkStart w:id=\"{id}\" w:name=\"b{id}\"/>{R(Say())}<w:bookmarkEnd w:id=\"{id++}\"/>",
+            };
+            var file = Made(string.Concat(Enumerable.Range(0, 4).Select(_ => "<w:p>" + string.Concat(Enumerable.Range(0, random.Next(1, 7)).Select(_ => Piece(0))) + "</w:p>")) + P("End."));
+            var (edits, wanted) = (new List<WordEdit>(), new List<string>());
+            foreach (var one in Open(file).Paragraphs)
+            {
+                if (random.Next(4) == 0) edits.Add(new WordEdit.Insert(one.Number, $"Before {one.Number}") { Before = true });
+                if (edits is [.., WordEdit.Insert { Before: true } first] && first.Paragraph == one.Number) wanted.Add(first.Text);
+                var from = random.Next(Math.Max(1, one.Text.Length));
+                var old = one.Text[from..random.Next(from, Math.Min(one.Text.Length, from + 25) + 1)];
+                switch (random.Next(5))
+                {
+                    case 0 when one.Text != "End.":
+                        edits.Add(new WordEdit.Delete(one.Number));
+                        break;
+                    case 1:
+                        edits.Add(new WordEdit.Replace(one.Number, Say()));
+                        wanted.Add(((WordEdit.Replace)edits[^1]).Text);
+                        break;
+                    case 2 or 3 when old.Length > 0 && one.Text.IndexOf(old, StringComparison.Ordinal) == from && one.Text.IndexOf(old, from + 1, StringComparison.Ordinal) < 0:
+                        edits.Add(new WordEdit.Replace(one.Number, random.Next(3) == 0 ? "" : Say()) { Old = old });
+                        wanted.Add(one.Text[..from] + ((WordEdit.Replace)edits[^1]).Text + one.Text[(from + old.Length)..]);
+                        break;
+                    default:
+                        wanted.Add(one.Text);
+                        break;
+                }
+                if (random.Next(4) != 0) continue;
+                edits.Add(new WordEdit.Insert(one.Number, $"After {one.Number}"));
+                wanted.Add($"After {one.Number}");
+            }
+            var have = After(file, [.. edits]);
+            if (!wanted.SequenceEqual(have)) Assert.Fail($"Seed {seed}: {string.Join(" | ", have)}\ninstead of {string.Join(" | ", wanted)}");
+        }
+    }
+
     [Fact]
     public void Edits_side_by_side_keep_the_order_of_the_text()
     {
@@ -252,9 +360,16 @@ public partial class WordFileTests
     {
         var file = Made($"<w:p>{R("See ")}<w:hyperlink w:anchor=\"a\">{R("our page", "<w:u w:val=\"single\"/>")}</w:hyperlink>{R(" for all prices.")}</w:p>");
         Assert.Equal(["See the annex."], After(file, new WordEdit.Replace(1, "the annex") { Old = "our page for all prices" }));
+        // Nothing stays of the link, so it goes as Word itself writes it: as a field. An empty link would say its address when Word renews its fields.
         var root = XDocument.Parse(Entry(Bytes(file, new WordEdit.Replace(1, "the annex") { Old = "our page for all prices" }), "word/document.xml"));
-        Assert.Empty(root.Descendants(W + "hyperlink").Single().Descendants(W + "ins"));
+        Assert.Empty(root.Descendants(W + "hyperlink"));
+        Assert.Equal("HYPERLINK \\l \"a\"", Assert.Single(root.Descendants(W + "delInstrText")).Value);
+        Assert.All(root.Descendants(W + "fldChar"), one => Assert.NotEmpty(one.Ancestors(W + "del")));
         Assert.Empty(root.Descendants(W + "ins").Single().Descendants(W + "u"));
+        Assert.Empty(XDocument.Parse(Entry(Bytes(file, new WordEdit.Delete(1)), "word/document.xml")).Descendants(W + "hyperlink"));
+        // A part of it goes together with words beside it: what comes stands outside.
+        root = XDocument.Parse(Entry(Bytes(file, new WordEdit.Replace(1, "annex") { Old = "page for all" }), "word/document.xml"));
+        Assert.Empty(root.Descendants(W + "hyperlink").Single().Descendants(W + "ins"));
         root = XDocument.Parse(Entry(Bytes(file, new WordEdit.Replace(1, "the list") { Old = "our page" }), "word/document.xml"));
         Assert.Single(root.Descendants(W + "hyperlink").Single().Descendants(W + "ins"));
     }

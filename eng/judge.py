@@ -587,8 +587,14 @@ def versions(folder, known, labels=True):
     files = sorted(folder.glob("*.both.docx"))
     problems = []
     with tempfile.TemporaryDirectory() as out:
-        code, said = run(Path(os.environ["SOFFICE"]).resolve().parent / "python", Path(__file__).with_name("judge_changes.py"), out, *files)
-        if code:
+        left = files
+        for attempt in range(3):  # LibreOffice falls over now and then, so it is started again for what is left; a file it never gets through stays a mistake
+            code, said = run(Path(os.environ["SOFFICE"]).resolve().parent / "python", Path(__file__).with_name("judge_changes.py"), out, *left)
+            left = [file for file in left if not (Path(out) / f"{file.name.split('.')[0]}.old.txt").exists()]
+            if not code or not left:
+                break
+            print(f"LibreOffice fell over before {left[0].name} and {'is started again' if attempt < 2 else 'is left alone'}: {said[-200:]}")
+        if left:
             problems.append(f"LibreOffice: {code} {said[-300:]}")
         for file in files:
             name = file.name.split(".")[0]
@@ -1352,12 +1358,12 @@ def profile(file):
 
 
 def missing(folder, pictures, fonts):
-    """What a full run lacks. Each test that writes files for the judges says at its end how many PDF files it has made, so one that was stopped shows."""
+    """What a full run lacks. Each test that writes files for the judges says at its end how many files it has made, so one that was stopped shows."""
     problems = []
     for group in ("samples", "attached", "origin", "answers", "texts", "invoices", "ksef", "xsd", "tagged", "locked", "text", "kerning", "codes", "pictures", "drawings", "barcodes", "docx", "changes", "revised", "svg", "images", "emoji", "math", "signed", "signed/locked"):
         finished = folder / f"{group}.done"
         wanted = int(finished.read_text()) if finished.exists() else 0
-        there = len(list((folder / group).glob("*.pdf")))
+        there = len(list((folder / group).glob("*.docx" if group == "revised" else "*.pdf")))
         if not wanted or there != wanted:
             problems.append(f"missing: {group}: {there} files, {wanted or 'none'} promised")
     if not os.environ.get("MUSTANG"):
