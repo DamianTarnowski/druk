@@ -108,6 +108,20 @@ public partial class WordFileTests
             Assert.NotEmpty(apart.Edits);
             Assert.Empty(apart.Notices);
         }
+        // A cross under one of two words in a header says which of them is meant. The second payment goes to the section of the first one.
+        static string Crossed(bool isFirst) => $"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr><w:tc>{P("Approved")}</w:tc><w:tc>{P("Rejected")}</w:tc></w:tr><w:tr><w:tc>{P(isFirst ? "X" : "")}</w:tc><w:tc>{P(isFirst ? "" : "X")}</w:tc></w:tr></w:tbl>{P("")}";
+        static byte[] Status(bool isLate) => Whole((isLate ? P("Payment 101") + EndsPage("Payment 102", Head("a")) : EndsPage("Payment 101", Head("a")) + P("Payment 102")) + P("Payment 103") + Last(Head("b")), null, ("a", "header", Crossed(true)), ("b", "header", Crossed(false)));
+        foreach (var isLate in new[] { true, false }) Assert.Contains(Other, Assert.Single(Compared(Status(isLate), Status(!isLate)).Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(Status(true), Status(true)).Notices);
+        // A form without a word in it goes to the next section. The words say which header is which, and that the form has another one now is told.
+        static byte[] Slip(bool isNew)
+        {
+            var form = $"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr><w:tc>{P("")}</w:tc></w:tr></w:tbl>";
+            return Whole(P("Payment 101") + (isNew ? "" : form) + EndsPage("", Head("a")) + (isNew ? form : "") + P("Payment 102") + Last(Head("b")), null, ("a", "header", P(isNew ? "Approved" : "Pending")), ("b", "header", P(isNew ? "Settled" : "Approved")));
+        }
+        var slip = Compared(Slip(false), Slip(true));
+        Assert.Equal(["Approved", "Settled"], slip.Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
+        Assert.Contains(Other, Assert.Single(slip.Notices), StringComparison.Ordinal);
         // Two headers with the same letters, and in one of them Word hides a word. Where that section goes, its page says something else.
         static byte[] Veil(bool isApart) => Whole(EndsPage("One.", Head("a")) + P("Two.") + (isApart ? Last(Head("b")) : Last("")), null, ("a", "header", P("Payment not approved")), ("b", "header", $"<w:p>{R("Payment ")}{R("not ", "<w:vanish/>")}{R("approved")}</w:p>"));
         foreach (var isApart in new[] { true, false }) Assert.Contains(Other, Assert.Single(Compared(Veil(isApart), Veil(!isApart)).Notices), StringComparison.Ordinal);
@@ -247,6 +261,17 @@ public partial class WordFileTests
         static byte[] Wider(int first, int span) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, 2000, 2000 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"))}{Cell(P("200", "<w:jc w:val=\"right\"/>"), span)}{(span == 1 ? Cell(P("")) : "")}</w:tr></w:tbl>" + P("End."));
         Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Wider(2000, 1), Wider(2600, 2)).Notices), StringComparison.Ordinal);
         Assert.Empty(Compared(Wider(2000, 1), Wider(2600, 1)).Notices);
+        // There the line with the date reaches over one more cell, in which nothing stands. Every word begins or ends where it did.
+        static byte[] Dated(int first, int span)
+        {
+            const string right = "<w:jc w:val=\"right\"/>";
+            return Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { first, 2000, 2000 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("Credit", right))}{Cell(P("Debit", right))}</w:tr><w:tr>{Cell(P("15 January"), span)}{(span == 1 ? Cell(P("")) : "")}{Cell(P(""))}</w:tr><w:tr>{Cell(P("Rent"))}{Cell(P(""))}{Cell(P("200", right))}</w:tr></w:tbl>" + P("End."));
+        }
+        foreach (var (wide, span) in new[] { (2600, 2), (2600, 1), (2000, 2) })
+        {
+            Assert.Empty(Compared(Dated(2000, 1), Dated(wide, span)).Notices);
+            Assert.Empty(Compared(Dated(wide, span), Dated(2000, 1)).Notices);
+        }
         // An amount at the right side comes into a cell that was empty and has its words at the left, over two columns.
         static byte[] Filled(string side, string amount) => Grid($"<w:tr>{Cell(P("Item"), 2)}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"), 2)}{Cell(P(amount, side), 2)}</w:tr>");
         Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Filled("", ""), Filled("<w:jc w:val=\"right\"/>", "200")).Notices), StringComparison.Ordinal);

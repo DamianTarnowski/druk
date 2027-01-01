@@ -188,7 +188,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
 
         // Which sections may be one: those with the same text in them, which count twice, and those that only stand between such.
         var (over, between) = (new Dictionary<(int Old, int New), int>(), new List<((int Old, int New) Pair, (int Old, int New) Before, (int Old, int New) Behind)>());
-        foreach (var (from, to, start, end, isText) in Stretches(_both.Where(pair => pair.Old.Place == WordPlace.Body), here, there))
+        foreach (var (from, to, start, end, isText) in Stretches(_both.Where(pair => pair.Old.Place == WordPlace.Body && IsFull(pair.Old)), here, there))
         {
             Between(from, start);
             if (to - from == end - start) for (var i = 1; i < to - from; i++) Between(from + i, start + i);
@@ -764,6 +764,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 foreach (var one in part)
                 {
                     if (!IsFull(one)) continue;
+                    if (file.Spots[one.Number - 1].Seat is { } seat) text.Append(CultureInfo.InvariantCulture, $"\0cell {one.Cell?.Row} {seat.Columns.At(seat.Left)}\0"); // a cross says what the word over it says
                     if (one.Label is not null) text.Append(one.Label).Append('\0');
                     text.Append(Spaces().Replace(Plain(one.Text), " "));
                     if (one.HasMore || one.Hidden is not null || HasLink(file, one))
@@ -962,7 +963,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 var (isAtStart, isTurned) = (IsAtStart(side, other), (side, other) is (Align.Left, Align.Right) or (Align.Right, Align.Left) && !HasSame(Edge(old, side), Edge(now, other)));
                 if (!isTurned && IsStill(old, now, isAtStart)) continue;
                 var (here, there) = (At(old), At(now));
-                if (!isTurned && here == there && (isSame || isAtStart || HasSame(old, now)) && (!isSame || (IsNear(old.Left, now.Left) && (isAtStart || IsNear(old.Right, now.Right)) || HasSame(old, now)) && known.All(its => its.Key == here ? its.Value == (there, there) : its.Key < here ? its.Value.Most < there : its.Value.Least > there))) Know(here, there);
+                if (!isTurned && here == there && (isSame || isAtStart || Last(old) == Last(now)) && (!isSame || (IsNear(old.Left, now.Left) && (isAtStart || IsNear(old.Right, now.Right)) || HasSame(old, now)) && known.All(its => its.Key == here ? its.Value == (there, there) : its.Key < here ? its.Value.Most < there : its.Value.Least > there))) Know(here, there);
                 else
                 {
                     if (first is null || one.Number < first.Number) first = one;
@@ -986,6 +987,8 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
         return first;
 
         static int At(WordFile.Seat seat) => seat.Columns.At(seat.Left);
+
+        static int Last(WordFile.Seat seat) => seat.Columns.At(Math.Max(seat.Left, seat.Right - WordFile.Columns.Hair - 1));
 
         static bool IsAtStart(Align here, Align there) => (here, there) is (Align.Left, Align.Left);
 
