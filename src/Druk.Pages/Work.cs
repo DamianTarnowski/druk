@@ -11,6 +11,22 @@ internal sealed class Work(long steps, CancellationToken ct)
     /// <summary>What a file of this length may ask for. Real files need a small part of it.</summary>
     public static long For(long length) => 60_000_000 + 60 * length;
 
+    /// <summary>
+    /// How many pages may ask for work of their own. A program may take a page as often as it likes, and each time counts. A file that names one page a
+    /// hundred thousand times takes no more room than for one, so there it counts once.
+    /// </summary>
+    public static int Pages(IEnumerable<PdfPage> pages)
+    {
+        var taken = new Dictionary<(Source, int), int>();
+        var known = new HashSet<(Source, int, int)>();
+        foreach (var page in pages)
+        {
+            var times = taken[(page.Source, page.Index)] = taken.GetValueOrDefault((page.Source, page.Index)) + 1;
+            known.Add((page.Source, page.Leaf.Number, times));
+        }
+        return known.Count;
+    }
+
     public long Left => _left;
 
     /// <summary>How many packed streams were found damaged, so that only a part of them, or nothing sensible, could be read.</summary>

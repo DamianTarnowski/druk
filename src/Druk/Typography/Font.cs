@@ -590,12 +590,14 @@ public sealed class Font
     }
 
     /// <summary>The outline of a glyph of a .ttf as it is in the file.</summary>
-    internal ReadOnlySpan<byte> GlyphData(ushort glyph)
+    internal ReadOnlySpan<byte> GlyphData(ushort glyph) => GlyphTable(glyph).Bytes;
+
+    internal FontTable GlyphTable(ushort glyph)
     {
         long start = _longOffsets ? _loca.U32(4 * glyph) : 2L * _loca.U16(2 * glyph);
         long end = _longOffsets ? _loca.U32(4 * glyph + 4) : 2L * _loca.U16(2 * glyph + 2);
         if (end < start || end > _glyf.Length) throw new DamagedFontException("The font has an outline outside its file.");
-        return _glyf.Slice((int)start, (int)(end - start));
+        return _glyf.Part((int)start, (int)(end - start));
     }
 
     /// <summary>

@@ -112,7 +112,7 @@ internal static class PngMaker
         return file.ToArray();
     }
 
-    private static void Chunk(Stream file, string kind, byte[] body)
+    internal static void Chunk(Stream file, string kind, byte[] body)
     {
         Span<byte> number = stackalloc byte[4];
         BinaryPrimitives.WriteInt32BigEndian(number, body.Length);

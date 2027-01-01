@@ -64,6 +64,10 @@ public sealed class PdfPages : IReadOnlyList<PdfPage>
         {
             return new OpenResult.Rejected(stopped.Reason, stopped.Message);
         }
+        catch (Layout.RefusedException) // a buffer cannot hold more than 2 GB
+        {
+            return new OpenResult.Rejected(PagesRejection.TooMuchWork, "The file has data that open up to over 2 GB.");
+        }
     }
 
     /// <summary>These pages as a list. It is what a collection expression calls.</summary>

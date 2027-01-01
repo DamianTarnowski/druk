@@ -8,6 +8,7 @@ namespace Druk.Vector;
 internal sealed class SvgReader
 {
     private const int MostShapes = 200_000, MostSteps = 1_000_000, MostGroups = 60; // a drawing takes 64 of them, one in another
+    private const long MostLetters = 400_000_000; // in values that are read, again each time a thing is drawn; 200,000 things with a page of them each
 
     private readonly SvgNode _root;
     private readonly Gaps _gaps;
@@ -43,7 +44,7 @@ internal sealed class SvgReader
         double? Side(string name, double whole)
         {
             if (Look(_root, name) is not { } said || said is "" or "auto") return null;
-            var scan = new Scanner(said);
+            var scan = Scan(said);
             if (scan.Number(out var number) && scan.Rest is "%") return box is null ? null : whole * number / 100;
             return Length(_root, name, said, default, Way.X);
         }
@@ -445,7 +446,7 @@ internal sealed class SvgReader
             {
                 "super" => whole * 0.35,
                 "sub" => -whole * 0.15,
-                _ when said.EndsWith('%') && new Scanner(said) is var scan && scan.Number(out var share) => whole * share / 100,
+                _ when said.EndsWith('%') && Scan(said) is var scan && scan.Number(out var share) => whole * share / 100,
                 _ => Length(node, "baseline-shift", said, port, Way.Y, whole) ?? 0,
             };
         }
@@ -488,7 +489,7 @@ internal sealed class SvgReader
         switch (node.Name)
         {
             case "path":
-                if (node.Steps is null)
+                if (node.Figure is null)
                 {
                     var text = node["d"] ?? "";
                     if (!PathText.TryRead(text is "none" ? "" : text, MostSteps, out var steps))
@@ -496,9 +497,9 @@ internal sealed class SvgReader
                         _gaps.Wrong($"{node} has an outline that cannot be read");
                         steps = [];
                     }
-                    node.Steps = new Shape.Path(steps).Steps; // copied once, and shared by all that use it
+                    node.Figure = new Shape.Path(steps); // shared by all that use it
                 }
-                return node.Steps.Count == 0 ? null : new Shape.Path(node.Steps);
+                return node.Figure;
             case "rect":
                 double x = X("x"), y = Y("y"), width = X("width"), height = Y("height");
                 double? across = Radius("rx", Way.X), down = Radius("ry", Way.Y);
@@ -516,21 +517,26 @@ internal sealed class SvgReader
             case "line":
                 return new Shape.Line(Attribute("x1", Way.X), Attribute("y1", Way.Y), Attribute("x2", Way.X), Attribute("y2", Way.Y));
             default:
-                var points = new List<Point>();
-                var scan = new Scanner(node["points"] ?? "");
-                while (scan.Number(out var left))
+                return node.Figure ??= new Polyline(Points()) { Closed = node.Name == "polygon" };
+        }
+
+        List<Point> Points()
+        {
+            var points = new List<Point>();
+            var scan = new Scanner(node["points"] ?? "");
+            while (scan.Number(out var left))
+            {
+                scan.Comma();
+                if (!scan.Number(out var top))
                 {
-                    scan.Comma();
-                    if (!scan.Number(out var top))
-                    {
-                        _gaps.Wrong($"{node} has a place with one number");
-                        return new Polyline(points) { Closed = node.Name == "polygon" };
-                    }
-                    points.Add((left, top));
-                    scan.Comma();
+                    _gaps.Wrong($"{node} has a place with one number");
+                    return points;
                 }
-                if (!scan.Ended) _gaps.Wrong($"{node} has places that cannot be read");
-                return points.Count == 0 ? null : new Polyline(points) { Closed = node.Name == "polygon" };
+                points.Add((left, top));
+                scan.Comma();
+            }
+            if (!scan.Ended) _gaps.Wrong($"{node} has places that cannot be read");
+            return points;
         }
 
         double Attribute(string name, Way way) => node[name] is { } said ? Length(node, name, said, port, way) ?? 0 : 0;
@@ -546,6 +552,17 @@ internal sealed class SvgReader
 
     private string? Look(SvgNode node, string name) => _styles.Of(node).GetValueOrDefault(name);
 
+    private long _letters;
+
+    /// <summary>A value that is about to be read. One element may be drawn two hundred thousand times, and each time what it says is read again.</summary>
+    private string Counted(string said)
+    {
+        if ((_letters += said.Length) > MostLetters) throw new WrongSvgException("The SVG file takes too much work: long values are used too many times.");
+        return said;
+    }
+
+    private Scanner Scan(string said) => new(Counted(said));
+
     /// <summary>What an element hands down, given what it got.</summary>
     private SvgLook Apply(SvgLook look, SvgNode node, Port port)
     {
@@ -556,6 +573,7 @@ internal sealed class SvgReader
         foreach (var (name, value) in _styles.Of(node))
         {
             if (value is "inherit") continue;
+            Counted(value);
             if (SvgLook.IsGap(name, value) && !(name == "d" && node["d"] == value))
             {
                 _gaps.Add($"{node}: {name}");
@@ -600,7 +618,7 @@ internal sealed class SvgReader
                     _gaps.Add($"{node}: {name} {value}");
                     break;
                 case "stroke-miterlimit":
-                    var scan = new Scanner(value);
+                    var scan = Scan(value);
                     if (scan.Number(out var limit) && scan.Ended && limit >= 1) look = look with { Miter = limit };
                     else Wrong(name, value);
                     break;
@@ -611,9 +629,9 @@ internal sealed class SvgReader
                     look = look with { DashStart = Length(node, name, value, port, Way.Both) ?? 0 };
                     break;
                 case "paint-order": // what is not named comes last, in the usual order
-                    var order = value.ToLowerInvariant().Split((char[])[' ', '\t', '\n', '\r'], 5, StringSplitOptions.RemoveEmptyEntries);
+                    var order = Scanner.Words(value.ToLowerInvariant(), 5);
                     if (order is [] or ["normal"]) look = look with { StrokeUnder = false };
-                    else if (order.All(one => one is "fill" or "stroke" or "markers") && order.Distinct().Count() == order.Length) look = look with { StrokeUnder = order.First(one => one != "markers" || order.Length == 1) == "stroke" };
+                    else if (order.All(one => one is "fill" or "stroke" or "markers") && order.Distinct().Count() == order.Count) look = look with { StrokeUnder = order.First(one => one != "markers" || order.Count == 1) == "stroke" };
                     else Wrong(name, value);
                     break;
                 case "visibility" when value is "visible" or "hidden" or "collapse":
@@ -624,7 +642,7 @@ internal sealed class SvgReader
                     else if (value is "bold") look = look with { Weight = 700 };
                     else if (value is "bolder") look = look with { Weight = look.Weight < 350 ? 400 : look.Weight < 550 ? 700 : Math.Max(look.Weight, 900) };
                     else if (value is "lighter") look = look with { Weight = look.Weight < 100 ? look.Weight : look.Weight < 550 ? 100 : look.Weight < 750 ? 400 : 700 };
-                    else if (new Scanner(value) is var weight && weight.Number(out var heavy) && weight.Ended && heavy is >= 1 and <= 1000) look = look with { Weight = (int)heavy };
+                    else if (Scan(value) is var weight && weight.Number(out var heavy) && weight.Ended && heavy is >= 1 and <= 1000) look = look with { Weight = (int)heavy };
                     else Wrong(name, value);
                     break;
                 case "font-style":
@@ -663,7 +681,7 @@ internal sealed class SvgReader
                     Gap(SvgWordGaps.WritingMode, value is not ("horizontal-tb" or "lr-tb" or "lr" or "rl-tb" or "rl" or ""));
                     break;
                 case "word-spacing":
-                    Gap(SvgWordGaps.WordSpacing, value is not ("normal" or "") && !(new Scanner(value) is var apart && apart.Number(out var room) && room == 0));
+                    Gap(SvgWordGaps.WordSpacing, value is not ("normal" or "") && !(Scan(value) is var apart && apart.Number(out var room) && room == 0));
                     break;
                 case "fill-rule" or "clip-rule" or "stroke-linecap" or "stroke-linejoin" or "visibility":
                     Wrong(name, value);
@@ -678,7 +696,7 @@ internal sealed class SvgReader
             {
                 "xx-small" => 9, "x-small" => 10, "small" => 13, "medium" => 16, "large" => 18, "x-large" => 24, "xx-large" => 32,
                 "smaller" => look.Size / 1.2, "larger" => look.Size * 1.2, "" => look.Size,
-                _ when value.EndsWith('%') && new Scanner(value) is var part && part.Number(out var share) => look.Size * share / 100,
+                _ when value.EndsWith('%') && Scan(value) is var part && part.Number(out var share) => look.Size * share / 100,
                 _ => Length(node, name, value, port, Way.Both, look.Size),
             };
             if (size is < 0) Wrong(name, value);
@@ -701,7 +719,7 @@ internal sealed class SvgReader
             if (value is "none" or "") return null;
             var dashes = new List<double>();
             double sum = 0;
-            foreach (var part in value.Split((char[])[' ', ',', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries))
+            foreach (var part in Scanner.Words(value, 1001, " ,\t\n\r"))
             {
                 if (Length(node, "stroke-dasharray", part, port, Way.Both) is not { } dash) return null;
                 if (dash < 0 || dashes.Count == 1000)
@@ -709,6 +727,7 @@ internal sealed class SvgReader
                     Wrong("stroke-dasharray", value);
                     return null;
                 }
+                _letters += 50; // each of them is read as a length and kept, which takes as long
                 dashes.Add(dash);
                 sum += dash;
             }
@@ -749,7 +768,7 @@ internal sealed class SvgReader
         return link is ['#', _, ..] ? link[1..] : null;
     }
 
-    private SvgNode? Target(string? link) => link?.Trim() is ['#', _, ..] id ? _ids.GetValueOrDefault(id[1..]) : null;
+    private SvgNode? Target(string? link) => link is not null && Counted(link).Trim() is ['#', _, ..] id ? _ids.GetValueOrDefault(id[1..]) : null;
 
     private Paint? Painted(SvgPaint said, double opacity, SvgLook look, Port port, SvgNode node, Func<Bounds> around)
     {
@@ -765,11 +784,11 @@ internal sealed class SvgReader
                 {
                     // On a line that runs straight across or down there is no box to count the gradient in.
                     if (Gradient(target, port, around, out var boxless) is { } gradient) return Faded(gradient, opacity);
-                    return boxless && said.Otherwise!.Length > 0 ? Painted(ReadPaint(said.Otherwise)!.Value, opacity, look, port, node, around) : null;
+                    return boxless && said.Otherwise!.Length > 0 ? Painted(ReadPaint(Counted(said.Otherwise))!.Value, opacity, look, port, node, around) : null;
                 }
                 if (target?.Name is "pattern") _gaps.Add($"{node} with a {target}");
                 else if (said.Otherwise!.Length == 0) _gaps.Wrong($"{node} is painted with #{SvgStyles.Short(said.Link!)}, which is not there");
-                return said.Otherwise!.Length == 0 ? null : Painted(ReadPaint(said.Otherwise)!.Value, opacity, look, port, node, around);
+                return said.Otherwise!.Length == 0 ? null : Painted(ReadPaint(Counted(said.Otherwise))!.Value, opacity, look, port, node, around);
             default:
                 return null;
         }
@@ -843,7 +862,7 @@ internal sealed class SvgReader
             double offset = 0;
             if (child["offset"] is { } said)
             {
-                var scan = new Scanner(said);
+                var scan = Scan(said);
                 if (!scan.Number(out offset)) _gaps.Wrong($"a stop of {node} has the offset '{SvgStyles.Short(said)}'");
                 if (scan.Rest.Trim() is "%") offset /= 100;
                 else if (scan.Rest.Trim().Length > 0)
@@ -857,7 +876,7 @@ internal sealed class SvgReader
             if (Look(child, "stop-color") is { } text && (text != "inherit" || (text = Look(node!, "stop-color")) is not (null or "inherit")))
             {
                 if (text.Equals("currentColor", StringComparison.OrdinalIgnoreCase)) colour = Apply(handed ??= Handed(node!, port), child, port).Color;
-                else if (!SvgColour.TryRead(text, out colour))
+                else if (!SvgColour.TryRead(Counted(text), out colour))
                 {
                     _gaps.Wrong($"a stop of {node} has the colour '{SvgStyles.Short(text)}'");
                     colour = Colour.Black;
@@ -874,7 +893,7 @@ internal sealed class SvgReader
     private List<Figure>? Clips(SvgNode node, Port port, Func<Bounds> size, int depth)
     {
         if (Look(node, "clip-path") is not { } said || said is "none" or "") return [];
-        if (Link(said, out var rest) is not { } id || rest.Length > 0)
+        if (Link(Counted(said), out var rest) is not { } id || rest.Length > 0)
         {
             _gaps.Add($"{node}: clip-path {SvgStyles.Short(said)}");
             return [];
@@ -969,7 +988,7 @@ internal sealed class SvgReader
     /// <param name="size">How large the letters are, if a length may be counted in them.</param>
     private double? Length(SvgNode node, string name, string said, Port port, Way way, double? size = null)
     {
-        var scan = new Scanner(said);
+        var scan = Scan(said);
         if (scan.Number(out var number))
         {
             double? unit = scan.Rest.Trim().ToString().ToLowerInvariant() switch
@@ -998,7 +1017,7 @@ internal sealed class SvgReader
     {
         if (Look(node, name) is not { } said || said is "") return otherwise;
         if (said is "inherit") return name is "opacity" or "stop-opacity" && node.Parent is { } above ? Share(above, name, otherwise) : otherwise;
-        var scan = new Scanner(said);
+        var scan = Scan(said);
         if (scan.Number(out var number))
         {
             if (scan.Rest.Trim() is "%") return Math.Clamp(number / 100, 0, 1);
@@ -1017,7 +1036,7 @@ internal sealed class SvgReader
     private Transform ReadTransform(SvgNode node, string name, string said)
     {
         var result = Transform.None;
-        var scan = new Scanner(said);
+        var scan = Scan(said);
         Span<double> numbers = stackalloc double[6];
         if (said is "none") return result;
         for (scan.Space(); !scan.Ended; scan.Comma())
@@ -1065,7 +1084,7 @@ internal sealed class SvgReader
     private Bounds? ViewBox(SvgNode node)
     {
         if (node["viewBox"] is not { } said || said.Trim() is "" or "none") return null;
-        var scan = new Scanner(said);
+        var scan = Scan(said);
         Span<double> numbers = stackalloc double[4];
         var count = 0;
         for (; count < 4 && scan.Number(out numbers[count]); count++) scan.Comma();
@@ -1079,16 +1098,16 @@ internal sealed class SvgReader
     {
         if (box.Width <= 0 || box.Height <= 0) return Transform.None;
         double x = width / box.Width, y = height / box.Height;
-        var words = (how ?? "").Split((char[])[' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        if (words is ["defer", ..]) words = words[1..];
-        var place = words.Length > 0 ? words[0] : "xMidYMid";
+        var words = Scanner.Words(Counted(how ?? ""), 3);
+        if (words is ["defer", ..]) words.RemoveAt(0);
+        var place = words.Count > 0 ? words[0] : "xMidYMid";
         if (place == "none") return new(x, 0, 0, y, -box.Left * x, -box.Top * y);
-        if (place is not ['x', 'M', _, _, 'Y', 'M', _, _] || Part(place.AsSpan(2, 2)) is not { } across || Part(place.AsSpan(6, 2)) is not { } down || words.Length > 1 && words[1] is not ("meet" or "slice"))
+        if (place is not ['x', 'M', _, _, 'Y', 'M', _, _] || Part(place.AsSpan(2, 2)) is not { } across || Part(place.AsSpan(6, 2)) is not { } down || words.Count > 1 && words[1] is not ("meet" or "slice"))
         {
             _gaps.Wrong($"a preserveAspectRatio of '{SvgStyles.Short(how!)}'");
             (across, down) = (0.5, 0.5);
         }
-        var scale = words.Length > 1 && words[1] == "slice" ? Math.Max(x, y) : Math.Min(x, y);
+        var scale = words.Count > 1 && words[1] == "slice" ? Math.Max(x, y) : Math.Min(x, y);
         return new(scale, 0, 0, scale, (width - box.Width * scale) * across - box.Left * scale, (height - box.Height * scale) * down - box.Top * scale);
 
         static double? Part(ReadOnlySpan<char> name) => name switch { "in" => 0, "id" => 0.5, "ax" => 1, _ => null };

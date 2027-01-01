@@ -261,6 +261,23 @@ public class SvgTests
         Assert.True(watch.Elapsed < Patience(4), $"{watch.Elapsed}");
     }
 
+    /// <summary>What an element says is read once or counted, however many times it is drawn.</summary>
+    [Fact]
+    public void Long_values_used_many_times_take_no_time()
+    {
+        var spaces = new string(' ', 1_000_000);
+        static byte[] Used(string element, int times) => Encoding.UTF8.GetBytes($"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><defs>{element}</defs>{string.Concat(Enumerable.Repeat("<use href='#a'/>", times))}</svg>");
+        var watch = Stopwatch.StartNew();
+        Assert.Equal(10_000, All(Drawing.LoadSvg(Used($"<polyline id='a' points='0 0{spaces}1 1'/>", 10_000)).Shapes).Count());
+        foreach (var element in (string[])[$"<path id='a' d='M0 0h9v9' stroke='red' stroke-dasharray='1{spaces}2'/>", $"<line id='a' x2='{spaces}5' stroke='red'/>", $"<g id='a' transform='{spaces}scale(2)'><rect width='9' height='9'/></g>",
+            $"<path id='a' d='M0 0h9v9' stroke='red' stroke-dasharray='{string.Concat(Enumerable.Repeat("1 ", 999))}'/>", $"<path id='a' d='M0 0h9v9' paint-order='stroke{spaces}fill'/>", $"<svg id='a' width='9' height='9' viewBox='0 0 9 9' preserveAspectRatio='xMidYMid{spaces}meet'><rect width='9' height='9'/></svg>"])
+            Assert.Contains("too much work", Problem(Used(element, 10_000)), StringComparison.Ordinal);
+        // An element with twenty thousand classes, and as many rules for those that have one more.
+        var classes = $"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><style>{string.Concat(Enumerable.Repeat(".a.b{}", 50_000))}.a.c7{{fill:red}}</style><rect width='9' height='9' class='a {string.Join(' ', Enumerable.Range(0, 50_000).Select(i => $"c{i}"))}'/></svg>";
+        Assert.Equal(new Paint.Solid(new(255, 0, 0)), Assert.IsType<Shape.Rectangle>(Assert.Single(All(Drawing.LoadSvg(Encoding.UTF8.GetBytes(classes)).Shapes))).Fill);
+        Assert.True(watch.Elapsed < Patience(15), $"{watch.Elapsed}");
+    }
+
     [Fact]
     public void Letters_may_have_a_line_around_them()
     {

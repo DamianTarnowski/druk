@@ -28,17 +28,26 @@ internal ref struct Reader(ReadOnlySpan<byte> data, int at, Work work)
 
     public void Skip()
     {
-        while (At < _data.Length)
+        var at = At;
+        while (at < _data.Length)
         {
-            var value = _data[At];
+            var value = _data[at];
             if (value == '%')
             {
-                var end = _data[At..].IndexOfAny((byte)'\r', (byte)'\n');
-                At = end < 0 ? _data.Length : At + end;
+                var end = _data[at..].IndexOfAny((byte)'\r', (byte)'\n');
+                at = end < 0 ? _data.Length : at + end;
             }
-            else if (!IsSpace(value)) return;
-            else At++;
+            else if (!IsSpace(value)) break;
+            else at++;
         }
+        Pass(at - At);
+        At = at;
+    }
+
+    /// <summary>Counts what was passed over. The little that stands between two objects is counted with them.</summary>
+    private readonly void Pass(int length)
+    {
+        if (length > 16) work.Add(length);
     }
 
     /// <summary>The next object with everything in it. At the end of the data and for a bracket too many it is a <see cref="Kind.Word"/>.</summary>
@@ -51,6 +60,7 @@ internal ref struct Reader(ReadOnlySpan<byte> data, int at, Work work)
         Skip();
         var digits = At;
         while (At < _data.Length && IsDigit(_data[At])) At++;
+        Pass(At - digits);
         if (At > digits)
         {
             Skip();

@@ -214,6 +214,28 @@ public class PictureTests
         }
     }
 
+    /// <summary>A file has one profile. Each of these opens to four megabytes.</summary>
+    [Fact]
+    public void Of_many_profiles_the_first_counts()
+    {
+        static byte[] Make(params IEnumerable<byte[]> profiles)
+        {
+            using var file = new MemoryStream();
+            file.Write([137, 80, 78, 71, 13, 10, 26, 10]);
+            PngMaker.Chunk(file, "IHDR", [0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+            foreach (var profile in profiles) PngMaker.Chunk(file, "iCCP", [(byte)'a', 0, 0, .. profile]);
+            PngMaker.Chunk(file, "IDAT", Druk.Pdf.Deflate.Zlib([0, 1, 2, 3]));
+            PngMaker.Chunk(file, "IEND", []);
+            return file.ToArray();
+        }
+        var (good, wrong) = (Druk.Pdf.Deflate.Zlib(Druk.Pdf.SrgbProfile.Bytes), Druk.Pdf.Deflate.Zlib(new byte[4_000_000]));
+        Assert.NotNull(Picture.Load(Make(good, wrong)).Data.Profile);
+        Assert.Null(Picture.Load(Make(wrong, good)).Data.Profile);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(Picture.Load(Make(Enumerable.Repeat(wrong, 2500))).Data.Profile);
+        Assert.True(clock.Elapsed < Patience(3), clock.Elapsed.ToString());
+    }
+
     private static byte[] Part(string kind, params byte[] body)
     {
         var part = new byte[12 + body.Length];

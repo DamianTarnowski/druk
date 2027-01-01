@@ -64,7 +64,7 @@ internal static class TestKeys
     public static byte[] Revoked(X509Certificate2 issuer) => new CertificateRevocationListBuilder().Build(issuer, 1, To, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
     /// <summary>A small time stamp service (RFC 3161).</summary>
-    public static byte[] TimeStamp(ReadOnlyMemory<byte> request, int status = 0)
+    public static byte[] TimeStamp(ReadOnlyMemory<byte> request, int status = 0, string? time = null)
     {
         var asked = new AsnReader(request, AsnEncodingRules.DER).ReadSequence();
         asked.ReadInteger();
@@ -76,7 +76,8 @@ internal static class TestKeys
             info.WriteObjectIdentifier("1.2.3.4");
             info.WriteEncodedValue(imprint.Span);
             info.WriteInteger(77);
-            info.WriteGeneralizedTime(new(2026, 5, 6, 7, 8, 9, TimeSpan.Zero), true);
+            if (time is null) info.WriteGeneralizedTime(new(2026, 5, 6, 7, 8, 9, TimeSpan.Zero), true);
+            else info.WriteEncodedValue([0x18, (byte)time.Length, .. System.Text.Encoding.ASCII.GetBytes(time)]);
         }
         var signed = new SignedCms(new ContentInfo(new("1.2.840.113549.1.9.16.1.4"), info.Encode()));
         signed.ComputeSignature(new CmsSigner(SubjectIdentifierType.IssuerAndSerialNumber, Clock, null, RSASignaturePadding.Pkcs1) { IncludeOption = X509IncludeOption.EndCertOnly });

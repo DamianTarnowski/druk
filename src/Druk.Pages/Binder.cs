@@ -86,7 +86,7 @@ internal sealed partial class Binder
             if (!places.TryGetValue(pages[i].Index, out var known)) places[pages[i].Index] = known = [];
             known.Add(i);
         }
-        _work = work ?? new(_parts.Sum(part => Work.For(part.Source.Length)) + 100_000L * pages.Length, ct);
+        _work = work ?? new(_parts.Sum(part => Work.For(part.Source.Length)) + 100_000L * Work.Pages(pages), ct);
 
         void Meet(PdfPage page)
         {
@@ -162,7 +162,7 @@ internal sealed partial class Binder
         if (part.Source.Resolve(leaf.Own["Group"], _work).AsDictionary is not null) Write(to.Text(" /Group "), part, leaf.Own["Group"]);
 
         var notes = Notes(part, leaf);
-        var (under, over) = Stamps(page, part, notes, fieldsOnly: true);
+        var (under, over) = Stamps(page, part, notes, keeps: true);
         var drawing = Draw(part, page.Index);
         var streams = new List<int>();
         List<(string, int)> names = [];
@@ -188,12 +188,12 @@ internal sealed partial class Binder
         return to.Text(">>").ToArray();
     }
 
-    /// <summary>What lies under and over a page: other pages, and the looks of fields, which become part of it.</summary>
-    private (List<Stamp> Under, List<Stamp> Over) Stamps(PdfPage page, Part part, List<Note> notes, bool fieldsOnly)
+    /// <summary>What lies under and over a page: other pages, and the looks of fields and of other things that are not kept, which become part of it.</summary>
+    private (List<Stamp> Under, List<Stamp> Over) Stamps(PdfPage page, Part part, List<Note> notes, bool keeps)
     {
         List<Stamp> under = [.. page.Under.Select(layer => new Stamp(Form(layer.Page), Way(page, layer)))], over = [];
         foreach (var note in notes)
-            if ((note.IsField || !fieldsOnly) && Look(part, note, page.Leaf.Turn) is { } look) over.Add(look);
+            if ((!keeps || !Kept.Contains(note.Kind)) && Look(part, note, page.Leaf.Turn) is { } look) over.Add(look);
         over.AddRange(page.Over.Select(layer => new Stamp(Form(layer.Page), Way(page, layer))));
         return (under, over);
     }
@@ -238,7 +238,7 @@ internal sealed partial class Binder
         var (part, leaf) = (_partOf[page.Source], page.Leaf);
         var plain = page.Under.Length + page.Over.Length == 0;
         if (plain ? part.Forms.TryGetValue(page.Index, out var known) : _forms.TryGetValue(page, out known)) return known;
-        var (under, over) = Stamps(page, part, Notes(part, leaf), fieldsOnly: false);
+        var (under, over) = Stamps(page, part, Notes(part, leaf), keeps: false);
         var drawing = Draw(part, page.Index);
         var flow = Flowing(part, drawing);
         var names = new List<(string, int)>();
@@ -251,8 +251,9 @@ internal sealed partial class Binder
         if (drawing.Streams.Count == 1 && before.Length == 0 && !flow.Mended)
         {
             var item = part.Source.Get(drawing.Streams[0], _work);
-            foreach (var key in (ReadOnlySpan<string>)["Filter", "DecodeParms", "DP"]) if (item.Stream!.Has(key)) Write(to.Text($" /{key} "), part, item.Stream[key]);
-            _out.SetStream(number, Latin(to), part.Source.Raw(item, _work).Span, pack: false);
+            var (data, isOpen) = Data(part, item);
+            foreach (var key in (ReadOnlySpan<string>)["Filter", "DecodeParms", "DP"]) if (!isOpen && item.Stream!.Has(key)) Write(to.Text($" /{key} "), part, item.Stream[key]);
+            _out.SetStream(number, Latin(to), data.Span, pack: isOpen);
         }
         else _out.SetStream(number, Latin(to), (byte[])[.. Encoding.Latin1.GetBytes(before), .. Flowing(part, drawing, withData: true).Data, .. Encoding.Latin1.GetBytes(after)]);
         if (plain) part.Forms[page.Index] = number;
@@ -327,6 +328,7 @@ internal sealed partial class Binder
             {
                 Name(to, key);
                 to.Text("<<");
+                _work.Add(some.Count);
                 for (var j = 0; j < some.Count; j++) if (called.Contains(some[j].Key) || some[j].Key.StartsWith("Default", StringComparison.Ordinal)) Entry(to, part, some[j]);
                 to.Text(">>");
             }
@@ -396,6 +398,7 @@ internal sealed partial class Binder
             {
                 // The trees of the other file stay there.
                 if (dictionary["Type"].AsName is "Page" or "Pages" or "Catalog" or "StructTreeRoot" or "StructElem") item = default;
+                else if (dictionary["Type"].Is("Annot") && dictionary["Subtype"].AsName is { } kind && !Kept.Contains(kind) && kind != "Widget") item = default; // something kept may name one that is not
                 else if (dictionary["Type"].Is("OCG")) part.Layers.Add((number, to));
             }
             Write(body, part, item.Value);
@@ -408,19 +411,28 @@ internal sealed partial class Binder
     {
         var about = item.Stream!;
         var to = new ByteWriter(256).Text(said);
-        var data = part.Source.Raw(item, _work);
-        var filter = part.Source.Resolve(about["Filter"], _work);
-        // A filter that says the data are not locked has no place in a file that is not.
-        var unlocked = (filter.Is("Crypt") || filter.AsArray is { } filters && filters.Exists(one => part.Source.Resolve(one, _work).Is("Crypt"))) ? part.Source.Data(item, _work) : null;
+        var (data, isOpen) = Data(part, item);
         for (var i = 0; i < about.Count; i++)
         {
             var key = about[i].Key;
-            if (key is "Length" or "F" or "FFilter" or "FDecodeParms" || unlocked is not null && key is "Filter" or "DecodeParms" || (leaveOut?.Invoke(key) ?? false)) continue;
+            if (key == "OnInstantiate") part.Lost.Add(PagesLoss.Actions); // the script of a model in three dimensions
+            if (key is "Length" or "F" or "FFilter" or "FDecodeParms" or "OnInstantiate" || isOpen && key is "Filter" or "DecodeParms" or "DP" || (leaveOut?.Invoke(key) ?? false)) continue;
             Entry(to, part, about[i]);
         }
-        _work.Add(data.Length / 16);
-        if (unlocked is not null) _out.SetStream(number, Latin(to), unlocked);
-        else _out.SetStream(number, Latin(to), data.Span, pack: false);
+        _out.SetStream(number, Latin(to), data.Span, pack: isOpen);
+    }
+
+    /// <summary>
+    /// What a stream has to be copied with, and whether it is unpacked. All of it is counted: objects may lie in one another, and then a file is copied over and
+    /// over. A filter that says the data are not locked has no place in a file that is not, so without it they are unpacked.
+    /// </summary>
+    private (ReadOnlyMemory<byte> Data, bool IsOpen) Data(Part part, Item item)
+    {
+        var filter = part.Source.Resolve(item.Stream!["Filter"], _work);
+        var open = filter.Is("Crypt") || filter.AsArray is { } filters && filters.Exists(one => part.Source.Resolve(one, _work).Is("Crypt")) ? part.Source.Data(item, _work) : null;
+        var data = open ?? part.Source.Raw(item, _work);
+        _work.Add(data.Length);
+        return (data, open is not null);
     }
 
     private static string Latin(ByteWriter text) => Encoding.Latin1.GetString(text.Written);
@@ -435,7 +447,7 @@ internal sealed partial class Binder
 
     private void Write(ByteWriter to, Part part, Value value)
     {
-        _work.Add(4);
+        _work.Add(4 + (value.AsName?.Length ?? value.AsText?.Length ?? 0));
         switch (value.Kind)
         {
             case Kind.Bool:

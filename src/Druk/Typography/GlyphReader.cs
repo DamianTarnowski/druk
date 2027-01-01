@@ -109,9 +109,8 @@ internal sealed class GlyphReader(Font font)
     {
         const int WideNumbers = 0x0001, Places = 0x0002, OneScale = 0x0008, More = 0x0020, TwoScales = 0x0040, Matrix = 0x0080, OwnWidth = 0x0200, ScaledPlaces = 0x0800;
         if (depth > Deepest || ++_parts > MostParts) throw Damaged();
-        var bytes = font.GlyphData(glyph).ToArray();
-        if (bytes.Length < 10) return; // a space
-        var data = new FontTable(bytes, 0, bytes.Length);
+        var data = font.GlyphTable(glyph);
+        if (data.Length < 10) return; // a space
         aside = font.Bearing(glyph) - data.S16(2);
         int contours = data.S16(0);
         if (contours >= 0)

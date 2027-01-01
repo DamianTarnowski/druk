@@ -42,7 +42,7 @@ internal sealed partial class SvgStyles
         var important = new List<(string, string)>();
         if (_rules.Count > 0)
         {
-            var classes = node["class"]?.Split((char[])[' ', '\t', '\n', '\r', '\f'], StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray() ?? [];
+            var classes = new HashSet<string>(node["class"]?.Split((char[])[' ', '\t', '\n', '\r', '\f'], StringSplitOptions.RemoveEmptyEntries) ?? [], StringComparer.Ordinal);
             var found = new List<Rule>();
             Find("#" + node["id"]);
             foreach (var one in classes) Find("." + one);

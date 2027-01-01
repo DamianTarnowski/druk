@@ -16,7 +16,7 @@ internal static class Filters
             case "ASCIIHexDecode" or "AHx":
                 return Hex(data);
             case "ASCII85Decode" or "A85":
-                return Ascii85(data);
+                return Ascii85(data, work);
             case "RunLengthDecode" or "RL":
                 return RunLength(data, work);
             default:
@@ -38,8 +38,9 @@ internal static class Filters
         return bytes[..((count + 1) / 2)];
     }
 
-    private static byte[] Ascii85(byte[] data)
+    private static byte[] Ascii85(byte[] data, Work work)
     {
+        work.Add(4L * data.AsSpan().Count((byte)'z')); // four bytes each
         var output = new Pdf.ByteWriter(data.Length);
         ulong group = 0;
         var count = 0;

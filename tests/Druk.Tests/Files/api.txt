@@ -1960,6 +1960,7 @@ enum Druk.Pages.PagesLoss
   Actions = 7
   Links = 8
   Bookmarks = 9
+  PageNumbers = 10
 
 sealed class Druk.Pages.PagesOptions
   new()

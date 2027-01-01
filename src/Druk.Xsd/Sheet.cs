@@ -212,20 +212,21 @@ internal sealed partial class Sheet
         Blocks();
         List<XsdUnshown> unknown = [], unshown = [];
         var files = _files.ToDictionary(file => file.Node.Number, _ => "");
-        Walk(_done.Root, "", unknown, unshown, files);
+        Walk(_done.Root, [], unknown, unshown, files);
         return new(_title, Fixed<XsdUnshown>.Of(unknown), Fixed<XsdUnshown>.Of(unshown), Fixed<XsdFile>.Of([.. _files.Select(file => new XsdFile(file.Name, files[file.Node.Number], file.Bytes))]));
     }
 
-    private void Walk(Node node, string where, List<XsdUnshown> unknown, List<XsdUnshown> unshown, Dictionary<int, string> files)
+    private void Walk(Node node, List<(string Name, int Number)> way, List<XsdUnshown> unknown, List<XsdUnshown> unshown, Dictionary<int, string> files)
     {
-        if (files.ContainsKey(node.Number)) files[node.Number] = where;
+        if (files.ContainsKey(node.Number)) files[node.Number] = Where(way);
         foreach (var attribute in node.Attributes)
         {
-            var name = where + (where.Length > 0 ? "/@" : "@") + attribute.Local;
-            if (attribute.IsStrange) unknown.Add(new(name, Short(attribute.Text)));
-            if (!_shown[attribute.Number] && attribute.HasText) unshown.Add(new(name, Short(attribute.Text)));
+            way.Add(("@" + attribute.Local, 0));
+            if (attribute.IsStrange) unknown.Add(new(Where(way), Short(attribute.Text)));
+            if (!_shown[attribute.Number] && attribute.HasText) unshown.Add(new(Where(way), Short(attribute.Text)));
+            way.RemoveAt(way.Count - 1);
         }
-        if (!_shown[node.Number] && node.HasText) unshown.Add(new(where.Length > 0 ? where : node.Local, Short(node.Text)));
+        if (!_shown[node.Number] && node.HasText) unshown.Add(new(way.Count > 0 ? Where(way) : Where([(node.Local, 0)]), Short(node.Text)));
         Dictionary<Name, int>? all = null, seen = null;
         if (node.Elements.Count > 1)
         {
@@ -235,11 +236,24 @@ internal sealed partial class Sheet
         foreach (var part in node.Elements)
         {
             if (Signature.Is(part)) continue;
-            var name = where + (where.Length > 0 ? "/" : "") + part.Local;
-            if (all is not null && all[part.Name] > 1) name += $"[{seen![part.Name] = seen.GetValueOrDefault(part.Name) + 1}]";
-            if (part.IsStrange) unknown.Add(new(name, Short(All(part))));
-            Walk(part, name, unknown, unshown, files);
+            way.Add((part.Local, all is not null && all[part.Name] > 1 ? seen![part.Name] = seen.GetValueOrDefault(part.Name) + 1 : 0));
+            if (part.IsStrange) unknown.Add(new(Where(way), Short(All(part))));
+            Walk(part, way, unknown, unshown, files);
+            way.RemoveAt(way.Count - 1);
         }
+    }
+
+    /// <summary>The way to an element in words, made only for what is told. A name may be as long as the file and have a million elements below it, so of a long way there is only the end.</summary>
+    private static string Where(List<(string Name, int Number)> way)
+    {
+        const int Most = 1000;
+        var text = "";
+        for (var i = way.Count - 1; i >= 0 && text.Length <= Most; i--)
+        {
+            var (name, number) = way[i];
+            text = (name.Length > Most ? name[^(Most + 1)..] : name) + (number > 0 ? $"[{number}]" : "") + (text.Length > 0 ? "/" : "") + text;
+        }
+        return text.Length <= Most ? text : "…" + text[^(char.IsLowSurrogate(text[^Most]) ? Most - 1 : Most)..];
     }
 
     private static string Short(string text) => Node.Line(text) is not { } line ? "" : line.Length <= 1000 ? line : line[..(char.IsHighSurrogate(line[999]) ? 999 : 1000)] + "…";

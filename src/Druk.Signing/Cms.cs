@@ -199,7 +199,7 @@ internal static class Cms
             signed.ReadEncodedValue();
             if (signed.HasData && signed.PeekTag().HasSameClassAndValue(One)) signed.ReadEncodedValue(); // what was withdrawn
             if (!signed.ReadSetOf(true).HasData) throw Wrong("What the time stamp service sent is not signed.");
-            var info = new AsnReader(inner.ReadSequence(Zero).ReadOctetString(), AsnEncodingRules.DER).ReadSequence();
+            var info = new AsnReader(inner.ReadSequence(Zero).ReadOctetString(), AsnEncodingRules.BER).ReadSequence(); // it should be DER, and some services end a fraction of a second with a nought
             if (info.ReadInteger() != 1) throw Wrong("The time stamp is of a kind that is not known here.");
             info.ReadObjectIdentifier();
             var imprint = info.ReadSequence();
