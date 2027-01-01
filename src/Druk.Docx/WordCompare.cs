@@ -188,7 +188,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
 
         // Which sections may be one: those with the same text in them, which count twice, and those that only stand between such.
         var (over, between) = (new Dictionary<(int Old, int New), int>(), new List<((int Old, int New) Pair, (int Old, int New) Before, (int Old, int New) Behind)>());
-        foreach (var (from, to, start, end, isText) in Stretches(_both.Where(pair => pair.Old.Place == WordPlace.Body && IsFull(pair.Old)), here, there))
+        foreach (var (from, to, start, end, isText) in Stretches(Telling(), here, there))
         {
             Between(from, start);
             if (to - from == end - start) for (var i = 1; i < to - from; i++) Between(from + i, start + i);
@@ -213,6 +213,28 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             taken.Add(other);
         }
         return [.. shown.Except(On(over.Keys.Select(pair => here.Of[pair.Old]), own)).Concat(voted.Where(one => !made.ContainsKey(one)))];
+
+        // The paragraphs that say which section is which. Cells without words are asked only where the words next to them do not tell.
+        IEnumerable<(WordParagraph Old, WordParagraph New)> Telling()
+        {
+            var (blank, old, now) = (new List<(WordParagraph, WordParagraph)>(), 0, 0);
+            foreach (var pair in _both.Where(pair => pair.Old.Place == WordPlace.Body))
+            {
+                if (!IsFull(pair.Old))
+                {
+                    blank.Add(pair);
+                    continue;
+                }
+                var (to, end) = (here.At[pair.Old.Number - 1], there.At[pair.New.Number - 1]);
+                if (!IsPlain(to, end)) foreach (var one in blank) yield return one;
+                yield return pair;
+                (old, now) = (to, end);
+                blank.Clear();
+            }
+            if (!IsPlain(here.Of.Count - 1, there.Of.Count - 1)) foreach (var one in blank) yield return one;
+
+            bool IsPlain(int to, int end) => (to - old, end - now) is (0, 0) or (1, 1);
+        }
 
         static IEnumerable<int> On(IEnumerable<string[]> sections, Dictionary<string, int> parts) => sections.SelectMany(section => section).Where(parts.ContainsKey).Select(path => parts[path]);
 
@@ -760,11 +782,16 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             var says = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var part in all.Where(one => one.Place is WordPlace.Header or WordPlace.Footer).GroupBy(one => file.Spots[one.Number - 1].Part.Path, StringComparer.OrdinalIgnoreCase))
             {
-                var text = new StringBuilder();
+                var (text, columns, row) = (new StringBuilder(), Columns(file, part), default((int, int)?));
                 foreach (var one in part)
                 {
                     if (!IsFull(one)) continue;
-                    if (file.Spots[one.Number - 1].Seat is { } seat) text.Append(CultureInfo.InvariantCulture, $"\0cell {one.Cell?.Row} {seat.Columns.At(seat.Left)}\0"); // a cross says what the word over it says
+                    if (one.Cell is { } cell && file.Spots[one.Number - 1].Seat is { } seat)
+                    {
+                        if (row != (cell.Table, cell.Row)) text.Append("\0row"); // a cross says what the word over it says
+                        row = (cell.Table, cell.Row);
+                        text.Append(CultureInfo.InvariantCulture, $"\0cell {columns[(cell.Table, seat.Left)]}\0");
+                    }
                     if (one.Label is not null) text.Append(one.Label).Append('\0');
                     text.Append(Spaces().Replace(Plain(one.Text), " "));
                     if (one.HasMore || one.Hidden is not null || HasLink(file, one))
@@ -782,6 +809,23 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 says.Add(part.Key, number);
             }
             return says;
+        }
+
+        // For every place at which a cell with something in it begins, which one it is in its table. Cells in which nothing stands may be divided in any way.
+        static Dictionary<(int, long), int> Columns(WordFile file, IEnumerable<WordParagraph> part)
+        {
+            var made = new Dictionary<(int, long), int>();
+            foreach (var table in part.Where(one => IsFull(one) && one.Cell is not null).Select(one => (one.Cell!.Value.Table, file.Spots[one.Number - 1].Seat)).Where(one => one.Seat is not null).GroupBy(one => one.Table, one => one.Seat!.Left))
+            {
+                var (count, last) = (0, long.MinValue);
+                foreach (var left in table.Distinct().Order())
+                {
+                    if (last != long.MinValue && left > last + WordFile.Columns.Hair) count++;
+                    made.Add((table.Key, left), count);
+                    last = left;
+                }
+            }
+            return made;
         }
     }
 
@@ -963,7 +1007,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 var (isAtStart, isTurned) = (IsAtStart(side, other), (side, other) is (Align.Left, Align.Right) or (Align.Right, Align.Left) && !HasSame(Edge(old, side), Edge(now, other)));
                 if (!isTurned && IsStill(old, now, isAtStart)) continue;
                 var (here, there) = (At(old), At(now));
-                if (!isTurned && here == there && (isSame || isAtStart || Last(old) == Last(now)) && (!isSame || (IsNear(old.Left, now.Left) && (isAtStart || IsNear(old.Right, now.Right)) || HasSame(old, now)) && known.All(its => its.Key == here ? its.Value == (there, there) : its.Key < here ? its.Value.Most < there : its.Value.Least > there))) Know(here, there);
+                if (!isTurned && here == there && (isSame || isAtStart || Last(old) == Last(now) && !(side == Align.Centre && other == Align.Centre && one.Text.Any(char.IsDigit) && Middle(old) != Middle(now))) && (!isSame || (IsNear(old.Left, now.Left) && (isAtStart || IsNear(old.Right, now.Right)) || HasSame(old, now)) && known.All(its => its.Key == here ? its.Value == (there, there) : its.Key < here ? its.Value.Most < there : its.Value.Least > there))) Know(here, there);
                 else
                 {
                     if (first is null || one.Number < first.Number) first = one;
@@ -987,6 +1031,9 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
         return first;
 
         static int At(WordFile.Seat seat) => seat.Columns.At(seat.Left);
+
+        // What an amount in the middle of a wide cell stands under. A title over several columns only goes along with them.
+        static int Middle(WordFile.Seat seat) => seat.Columns.At((seat.Left + seat.Right) / 2);
 
         static int Last(WordFile.Seat seat) => seat.Columns.At(Math.Max(seat.Left, seat.Right - WordFile.Columns.Hair - 1));
 
