@@ -30,7 +30,7 @@ namespace Druk.Tool
                 if (args.Length > 2 || !Directory.Exists(folder)) return Say(new(false, args.Length > 2 ? "After mcp there may be one folder." : $"There is no folder '{folder}'."), 2);
                 using var input = Console.OpenStandardInput();
                 using var output = Console.OpenStandardOutput();
-                new Server(new Files(folder, confined: true), folder, Version).Run(input, output);
+                new Server(new Files(folder, confined: true), Version).Run(input, output);
                 return 0;
             }
             var files = new Files(".", confined: false);

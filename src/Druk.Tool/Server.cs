@@ -8,7 +8,7 @@ namespace Druk.Tool;
 /// Serves language models over standard input and output, one message of the Model Context Protocol on every line. Speaks its version of 2026-07-28, in which every
 /// message stands by itself, and the ones before it, which begin with a greeting.
 /// </summary>
-internal sealed class Server(Files files, string folder, string version)
+internal sealed class Server(Files files, string version)
 {
     private const string Newest = "2026-07-28", Meta = "io.modelcontextprotocol/";
     private const int Longest = 32 * 1024 * 1024;
@@ -17,7 +17,7 @@ internal sealed class Server(Files files, string folder, string version)
 
     private bool _greeted; // by a client of an older version
 
-    private string Instructions => $"Makes PDF, Word and PNG files from Markdown, shows how their pages look, works on the pages of PDF files, and reads, changes and compares Word files that others have made. All files are in {folder}; names are given from there. Nothing is fetched from a network.";
+    private const string Instructions = "Makes PDF, Word and PNG files from Markdown, shows how their pages look, works on the pages of PDF files, and reads, changes and compares Word files that others have made. All files are in one folder; list_files says their names, and the other tools take them as they stand there. Nothing is fetched from a network.";
 
     /// <summary>Answers until the input ends.</summary>
     public void Run(Stream input, Stream output)
@@ -125,7 +125,7 @@ internal sealed class Server(Files files, string folder, string version)
                     json.WriteEndArray();
                     Capabilities(json);
                     json.WriteString("instructions", Instructions);
-                    Fresh(json, "private"); // it names the folder
+                    Fresh(json, "public");
                 });
             case "tools/list":
                 return Right(id, isNew, json =>

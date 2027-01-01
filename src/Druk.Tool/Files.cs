@@ -42,7 +42,7 @@ internal sealed class Files(string folder, bool confined)
         }
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException)
         {
-            problem = $"The file '{name}' cannot be read: {failed.Message}";
+            problem = $"The file '{name}' cannot be read: {Plain(failed)}";
         }
         return null;
     }
@@ -72,7 +72,7 @@ internal sealed class Files(string folder, bool confined)
         }
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException)
         {
-            return !replace && File.Exists(place) ? There(name) : $"The file '{name}' cannot be written: {failed.Message}";
+            return !replace && File.Exists(place) ? There(name) : $"The file '{name}' cannot be written: {Plain(failed)}";
         }
         finally
         {
@@ -98,8 +98,9 @@ internal sealed class Files(string folder, bool confined)
         var start = _folder;
         if (under is not null)
         {
-            if (Place(under, out var problem) is not { } place) return new(Key(under) == under && Path.GetFullPath(under, _folder) == _folder, problem);
-            start = place;
+            if (IsFolder(under)) { }
+            else if (Place(under, out var problem) is { } place) start = place;
+            else return new(false, problem);
         }
         if (!Directory.Exists(start)) return new(false, $"There is no folder '{under}'.");
         try
@@ -112,9 +113,19 @@ internal sealed class Files(string folder, bool confined)
         }
         catch (Exception failed) when (failed is IOException or UnauthorizedAccessException)
         {
-            return new(false, $"The folder cannot be read: {failed.Message}");
+            return new(false, $"The folder cannot be read: {Plain(failed)}");
         }
     }
+
+    /// <summary>Whether a name is that of the folder itself, in whichever way it is said.</summary>
+    private bool IsFolder(string name)
+    {
+        try { return Path.TrimEndingDirectorySeparator(Path.GetFullPath(name, _folder)).Equals(_folder, OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal); }
+        catch (Exception failed) when (failed is ArgumentException or IOException or NotSupportedException) { return false; }
+    }
+
+    /// <summary>What the system says of a failure, for a model without the name of the folder: that often has the name of a person in it.</summary>
+    private string Plain(Exception failed) => confined ? failed.Message.Replace(Root + Path.DirectorySeparatorChar, "", StringComparison.OrdinalIgnoreCase).Replace(Root, "the folder", StringComparison.OrdinalIgnoreCase) : failed.Message;
 
     private static string There(string name) => $"There is already a file '{name}'. Choose another name, or say that it may be replaced.";
 
@@ -131,7 +142,7 @@ internal sealed class Files(string folder, bool confined)
             var ignoring = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (!place.StartsWith(root, ignoring) || OperatingSystem.IsWindows() && place.AsSpan(root.Length).Contains(':')) // the second is a stream beside a file
             {
-                problem = $"'{name}' is outside the folder {Root}, and only files in it can be used.";
+                problem = $"'{name}' is outside the folder that may be used. Names are as list_files says them.";
                 return null;
             }
             place = root + place[root.Length..];
@@ -139,7 +150,7 @@ internal sealed class Files(string folder, bool confined)
             for (var part = place; part.Length > root.Length; part = Path.GetDirectoryName(part)!)
                 if (new FileInfo(part) is var file && (file.LinkTarget is not null || (file.Exists || Directory.Exists(part)) && (File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0))
                 {
-                    problem = $"'{name}' goes through a link, and only files that are in the folder {Root} themselves can be used.";
+                    problem = $"'{name}' goes through a link, and only files that are in the folder themselves can be used.";
                     return null;
                 }
             return place;

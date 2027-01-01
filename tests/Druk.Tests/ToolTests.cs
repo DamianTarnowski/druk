@@ -373,8 +373,29 @@ public sealed class ToolTests : IDisposable
     private JsonElement[] Talk(params string[] messages)
     {
         using var output = new MemoryStream();
-        new Server(Confined, _folder, "1.0").Run(new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\r\n", messages))), output);
+        new Server(Confined, "1.0").Run(new MemoryStream(Encoding.UTF8.GetBytes(string.Join("\r\n", messages))), output);
         return [.. Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonDocument.Parse(line).RootElement)];
+    }
+
+    [Fact]
+    public void A_model_is_not_told_where_the_folder_is()
+    {
+        // The way to it mostly has the name of a person in it.
+        Directory.CreateDirectory(Path.Combine(_folder, "sub"));
+        File.WriteAllText(Path.Combine(_folder, "sub", "text.md"), "# Text");
+        var said = new List<string> { Talk($$$"""{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{{{{Meta}}}}}""")[0].ToString() };
+        foreach (var name in new[] { "../out.pdf", "sub", "none.txt", Path.GetTempPath(), "sub/text.md/more" })
+        {
+            said.Add(Confined.List(name).Text);
+            said.Add(Report.Make(Confined, Confined, "# Text", name, Said(), false).Text);
+            _ = Confined.Read(name, out var problem);
+            said.Add(problem);
+        }
+        var own = Path.GetFileName(Path.TrimEndingDirectorySeparator(_folder));
+        Assert.All(said, one => Assert.DoesNotContain(own, one, StringComparison.OrdinalIgnoreCase));
+
+        // One that knows it may say it.
+        foreach (var name in new[] { "", ".", _folder, _folder + Path.DirectorySeparatorChar }) Assert.Contains("sub/text.md", Confined.List(name).Text, StringComparison.Ordinal);
     }
 
     [Fact]

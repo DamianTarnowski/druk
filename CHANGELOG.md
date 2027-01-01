@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- The server for language models (`Druk.Tool`) no longer tells a model where the folder is: the way to it mostly has the name of a person in it. `list_files` understands the name of the folder itself.
+
 ## 1.2.1 (2027-01-02)
 
 - **Update if you open PDF files of strangers** (`Druk.Pages`). In a file made for it, thousands of streams could each have their length in the next one. Following them used up the stack, which ends the whole program and cannot be caught. All versions up to 1.2.0 have this.
