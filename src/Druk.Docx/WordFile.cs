@@ -529,7 +529,7 @@ public sealed class WordFile
             // Neither the end of a section with nothing before it nor a paragraph that is gone has a number.
             var says = element.Element(w + "pPr");
             var ends = (says?.Element(w + "rPr") is { } its ? its.Element(w + "del") ?? its.Element(w + "moveFrom") : null) is not null;
-            var isEmpty = line.Text.Length == 0 && !line.Pieces.Exists(piece => piece.Kind == Bit.Thing);
+            var isEmpty = line.Text.Length == 0 && !line.HasBox && !line.Pieces.Exists(piece => piece.Kind == Bit.Thing);
             var joins = ends && !gone && Follows(element) is not null;
             var (heading, label) = _counting.Next(element, !gone && !covered && !(isEmpty && (ends || says?.Element(w + "sectPr") is not null)), joins);
             Spots.Add(new(part, element, open, story, gone || isEmpty && joins, !gone && line.HasLink, cell is null ? null : seat, covered));

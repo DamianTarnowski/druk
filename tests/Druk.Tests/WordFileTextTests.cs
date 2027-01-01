@@ -173,6 +173,16 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void A_box_to_tick_stays_when_only_the_end_of_its_paragraph_goes()
+    {
+        var box = "<w:r><w:fldChar w:fldCharType=\"begin\"><w:ffData><w:checkBox><w:checked/></w:checkBox></w:ffData></w:fldChar></w:r><w:r><w:instrText> FORMCHECKBOX </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+        var file = Open(Made($"<w:p><w:pPr><w:rPr><w:del w:id=\"7\" w:author=\"Ada\"/></w:rPr></w:pPr>{box}</w:p>{P(" Renew for twelve months.")}"));
+        Assert.Equal("\u2612 Renew for twelve months.", file.ToText());
+        Assert.DoesNotContain("{--\u2612", file.ToText(new() { Changes = true }), StringComparison.Ordinal);
+        Assert.Equal((1, 2), (file.ToPassages()[0].First, file.ToPassages()[0].Last));
+    }
+
+    [Fact]
     public void Several_may_read_one_file_at_once()
     {
         var table = "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>" + string.Concat(Enumerable.Range(0, 20).Select(row => $"<w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"{1 + row % 2}\"/></w:tcPr>{P("Support")}</w:tc>{(row % 2 == 0 ? $"<w:tc>{P("1")}</w:tc>" : "")}<w:tc>{P("700")}</w:tc></w:tr>")) + "</w:tbl>";
