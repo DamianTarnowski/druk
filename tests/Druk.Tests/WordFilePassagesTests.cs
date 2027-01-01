@@ -60,6 +60,22 @@ public sealed partial class WordFileTests
     }
 
     [Fact]
+    public void The_note_of_a_first_row_is_said_with_it_every_time()
+    {
+        var rows = string.Concat(Enumerable.Range(1, 30).Select(i => $"<w:tr><w:tc>{P($"Service {i}")}</w:tc><w:tc>{P($"{i * 10}")}</w:tc></w:tr>"));
+        var first = $"<w:tr><w:tc>{P("Service")}</w:tc><w:tc><w:p>{R("EUR")}<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p></w:tc></w:tr>";
+        var file = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>{first}{rows}</w:tbl>{P("End.")}", footnotes: $"<w:footnote w:id=\"1\">{P("Per user, without tax.")}</w:footnote>"));
+        foreach (var isMarkdown in new[] { false, true })
+        {
+            var made = file.ToPassages(200, new() { Markdown = isMarkdown }).Where(one => one.Text.Contains("Service ", StringComparison.Ordinal)).ToList();
+            Assert.True(made.Count > 2);
+            Assert.All(made, one => Assert.Contains("[^1]: Per user, without tax.", one.Text, StringComparison.Ordinal));
+            Assert.All(made, one => Assert.InRange(one.Text.Length, 1, 200));
+            Assert.Equal(30, made.Sum(one => System.Text.RegularExpressions.Regex.Count(one.Text, @"Service \d+")));
+        }
+    }
+
+    [Fact]
     public void A_long_row_keeps_its_columns()
     {
         static string Cell(string inner) => $"<w:tc>{inner}</w:tc>";

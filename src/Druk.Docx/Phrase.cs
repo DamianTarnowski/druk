@@ -266,7 +266,11 @@ internal sealed class Phrase
 
     /// <summary>Whether a content control holds plain text or one thing: a date, a choice, a picture. Word opens no file with the mark of a comment or a second paragraph in one of these.</summary>
     public static bool IsPlain(XElement control) =>
-        control.Element(control.Name.Namespace + "sdtPr")?.Elements().Any(one => one.Name.LocalName is "text" or "date" or "dropDownList" or "comboBox" or "picture" or "checkbox") == true;
+        control.Element(control.Name.Namespace + "sdtPr") is { } says && Meant(says).Any(one => one.Name.LocalName is "text" or "date" or "dropDownList" or "comboBox" or "picture" or "checkbox");
+
+    /// <summary>What a content control says of itself, with what newer programs take instead of what stands there for older ones.</summary>
+    private static IEnumerable<XElement> Meant(XElement says, int depth = 0) => says.Elements().SelectMany(one =>
+        one.Name.LocalName != "AlternateContent" ? [one] : depth < 5 && Shown(one) is { } shown ? Meant(shown, depth + 1) : []);
 
     /// <summary>Whether something is switched on that is either there or not.</summary>
     public static bool Is(XElement? says) => says is not null && (string?)says.Attribute(says.Name.Namespace + "val") is null or "1" or "true" or "on";
@@ -275,11 +279,12 @@ internal sealed class Phrase
     public static string? LockOf(XElement control)
     {
         var w = control.Name.Namespace;
-        if (control.Element(w + "sdtPr") is not { } says) return null;
-        if ((string?)says.Element(w + "lock")?.Attribute(w + "val") is "contentLocked" or "sdtContentLocked") return "It is locked by whoever made the file.";
+        if (control.Element(w + "sdtPr") is not { } own) return null;
+        var says = Meant(own).ToList();
+        if ((string?)says.Find(one => one.Name == w + "lock")?.Attribute(w + "val") is "contentLocked" or "sdtContentLocked") return "It is locked by whoever made the file.";
         // Word 2013 has one of its own for what older ones do not know. Of a part that repeats, the words between its fields are not from there.
-        if (says.Elements().Any(one => one.Name.LocalName == "dataBinding") && !says.Elements().Any(one => one.Name.LocalName == "repeatingSection")) return "Word takes this text from the data of the file, and would write the old one again.";
-        return says.Elements().Any(one => one.Name.LocalName is "dropDownList" or "comboBox" or "date" or "checkbox" or "picture" or "citation") ? "It is a field to choose from, such as a date or a list." : null;
+        if (says.Exists(one => one.Name.LocalName == "dataBinding") && !says.Exists(one => one.Name.LocalName == "repeatingSection")) return "Word takes this text from the data of the file, and would write the old one again.";
+        return says.Exists(one => one.Name.LocalName is "dropDownList" or "comboBox" or "date" or "checkbox" or "picture" or "citation") ? "It is a field to choose from, such as a date or a list." : null;
     }
 
     private (string?, DateTime?) Signed(XElement change) => ((string?)change.Attribute(_w + "author"), WordFile.Time((string?)change.Attribute(_w + "date")));

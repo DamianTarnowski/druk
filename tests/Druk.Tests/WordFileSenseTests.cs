@@ -359,7 +359,8 @@ public partial class WordFileTests
         // Word would write 1500 again and say nothing of it, whichever of its two elements binds the field.
         const string Newer = "xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\"";
         static string Rent(string bound) => $"<w:p>{R("Rent is ")}<w:sdt><w:sdtPr>{bound}<w:text/></w:sdtPr><w:sdtContent>{R("1500")}</w:sdtContent></w:sdt>{R(" a month.")}</w:p>";
-        foreach (var bound in new[] { "<w:dataBinding w:xpath=\"/a\" w:storeItemID=\"{0}\"/>", $"<w15:dataBinding {Newer} w:xpath=\"/a\" w:storeItemID=\"{{0}}\"/>" })
+        foreach (var bound in new[] { "<w:dataBinding w:xpath=\"/a\" w:storeItemID=\"{0}\"/>", $"<w15:dataBinding {Newer} w:xpath=\"/a\" w:storeItemID=\"{{0}}\"/>",
+            $"<mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" {Newer}><mc:Choice Requires=\"w15\"><w15:dataBinding w:xpath=\"/a\" w:storeItemID=\"{{0}}\"/></mc:Choice></mc:AlternateContent>" })
         {
             var file = Open(Made(Rent(bound)));
             Assert.Contains("data of the file", Assert.Single(file.Check([new WordEdit.Replace(1, "1700") { Old = "1500" }])).Message, StringComparison.Ordinal);

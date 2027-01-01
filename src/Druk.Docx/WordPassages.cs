@@ -228,7 +228,7 @@ internal sealed partial class WordText
     private int Next(int first, int most)
     {
         var (marks, next) = (_marks!, first + 1);
-        var room = most - (marks[first].Rank == RowRank ? HeadOf(marks[first], most).Length : 0);
+        var room = most - (marks[first].Rank == RowRank ? HeadOf(marks[first], most).Length + HeadNotes(marks[first], most) : 0);
         while (next < marks.Count && Length(next + 1) <= room) next++;
         if (next >= marks.Count) return marks.Count;
         var best = next;
@@ -265,6 +265,22 @@ internal sealed partial class WordText
         if (!_isMarkdown) return "";
         var rule = head[(head.LastIndexOf('\n') + 1)..].Trim();
         return rule.Length < most / 8 ? $"{rule.Replace("---", " ", StringComparison.Ordinal)}\n{rule}\n" : "";
+    }
+
+    private Dictionary<int, (int From, int To)>? _headNotes; // by table, which notes the row has that stands over the others
+
+    /// <summary>How much room the notes of that first row take, which are said once more with it, such as that prices are without tax. Long ones have to do with what is left.</summary>
+    private int HeadNotes(Mark row, int most)
+    {
+        if (_headNotes is null)
+        {
+            _headNotes = [];
+            for (var i = 0; i < _marks!.Count; i++)
+                if (_marks[i] is { Table: >= 0, Rank: not RowRank } top) _headNotes.TryAdd(top.Table, (top.Notes, i + 1 < _marks.Count ? _marks[i + 1].Notes : _notes.Count));
+        }
+        if (row.Table < 0 || _heads[row.Table].Length >= most / 2 || !_headNotes.TryGetValue(row.Table, out var its) || its.From == its.To) return 0;
+        var length = _noteStarts[its.To] - _noteStarts[its.From] + 2 * (its.To - its.From);
+        return length <= most / 3 ? length : 0;
     }
 
     // The words of a paragraph without those that Word hides.
