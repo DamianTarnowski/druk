@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Xml.Linq;
 using Druk.Docx;
 
@@ -579,12 +580,21 @@ public sealed class WordFile
             if (id is not null) Remarks.TryAdd(id, made);
         }
 
-        // As people see it: with raised digits as such, and without hidden words.
+        // As people see it: with raised digits as such and formulas in words, and without what is hidden.
         string Seen(XElement paragraph)
         {
-            var (phrase, says) = (new Phrase(paragraph, []), paragraph.Element(w + "pPr"));
+            var (phrase, says, made, isNumber) = (new Phrase(paragraph, []), paragraph.Element(w + "pPr"), new StringBuilder(), false);
             var text = _counting.Raise(phrase, says) ?? phrase.Text;
-            return phrase.Pieces.Exists(piece => piece.From < piece.To && _counting.IsHidden(piece.Run, says)) ? string.Concat(phrase.Pieces.Where(piece => piece.From < piece.To && !_counting.IsHidden(piece.Run, says)).Select(piece => text[piece.From..piece.To])) : text;
+            foreach (var step in phrase.Sights)
+            {
+                if (step.Kind == ChangeKind.Deleted || step.Run is { } run && _counting.IsHidden(run, says)) continue;
+                var (words, isThing) = step.To > step.From ? (text[step.From..step.To], false) : Things.Say(step, _counting) is { } said ? (said.Text, said.IsNumber) : ("", false);
+                if (words.Length == 0) continue;
+                if ((isThing || isNumber) && Things.IsOneNumber(made, words)) made.Append(' ');
+                made.Append(words);
+                isNumber = isThing;
+            }
+            return made.ToString();
         }
     }
 }

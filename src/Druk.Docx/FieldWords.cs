@@ -101,7 +101,7 @@ internal static partial class Formulas
         switch (name)
         {
             case "f" when parts.Count == 2:
-                if (to.Length > 0 && char.IsAsciiDigit(to[^1]) && parts[0].Length > 0 && char.IsAsciiDigit(parts[0][0])) to.Append(' ');
+                if (Things.IsOneNumber(to, parts[0])) to.Append(' ');
                 to.Append(Grouped(parts[0])).Append('/').Append(Grouped(parts[1])).Append(Edge);
                 break;
             case "r":
@@ -130,6 +130,6 @@ internal static partial class Formulas
                 break;
         }
 
-        static string Grouped(string part) => part.Length is > 0 and <= 30 && part.All(one => char.IsLetterOrDigit(one) || one is ',' or '.') ? part : $"({part})";
+        static string Grouped(string part) => part.Length is > 0 and <= 30 && part.EnumerateRunes().All(one => Rune.IsLetterOrDigit(one) || one.Value is ',' or '.') ? part : $"({part})";
     }
 }

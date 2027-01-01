@@ -73,12 +73,17 @@ public partial class WordFileTests
         const string Said = """<w:comment w:id="1" w:author="Ada" w:date="2026-12-01T10:00:00Z"><w:p><w:r><w:t>Too much.</w:t></w:r></w:p></w:comment><w:comment w:id="2" w:author="Bob"><w:p><w:r><w:t>And when?</w:t></w:r></w:p></w:comment>""";
         static string New(string runs, string author = "Ada") => $"<w:ins w:id=\"5\" w:author=\"{author}\">{runs}</w:ins>";
         var body = Runs(R("Rent is "), "<w:commentRangeStart w:id=\"1\"/>", Gone(R("1000")), New(R("1200")), "<w:commentRangeEnd w:id=\"1\"/><w:r><w:commentReference w:id=\"1\"/></w:r>", R(" a month."), "<w:r><w:commentReference w:id=\"2\"/></w:r>");
-        Assert.Equal("Rent is {--1000--}{>>Other<<}{++{==1200==}{>>Ada: Too much.<<}++}{>>Ada<<} a month.{>>Bob: And when?<<}", Marked(body, comments: Said));
+        Assert.Equal("Rent is {=={--1000--}{>>Other<<}{++1200++}{>>Ada<<}==}{>>Ada: Too much.<<} a month.{>>Bob: And when?<<}", Marked(body, comments: Said));
         Assert.Equal("Rent is 1200 a month.", Markdown(body, comments: Said));
         // The name stands behind the last of several that touch.
         Assert.Equal("{++a++}{--b--}{>>Ada<<} c {++d++}{>>Ada<<} {++e++}{>>Bob<<}", Marked(Runs(New(R("a")), Gone(R("b")).Replace("Other", "Ada", StringComparison.Ordinal), R(" c "), New(R("d")), R(" "), New(R("e"), "Bob"))));
+        // A comment inside of a change, and one over its end, which stands behind it.
+        const string Begins = "<w:commentRangeStart w:id=\"1\"/>", Ends = "<w:commentRangeEnd w:id=\"1\"/><w:r><w:commentReference w:id=\"1\"/></w:r>";
+        Assert.Equal("{++a {==b==}{>>Ada: Too much.<<} c++}{>>Ada<<}", Marked(Runs(New(R("a ") + Begins + R("b") + Ends + R(" c"))), comments: Said[..Said.IndexOf("<w:comment w:id=\"2\"", StringComparison.Ordinal)]));
+        Assert.Equal("{++a b++}{>>Ada<<} c{>>Ada: Too much.<<} d", Marked(Runs(New(R("a ") + Begins + R("b")), R(" c"), Ends, R(" d")), comments: Said[..Said.IndexOf("<w:comment w:id=\"2\"", StringComparison.Ordinal)]));
+        Assert.Equal("{++a++}{>>Ada<<}{>>Ada: Too much.<<} b", Marked(Runs(New(R("a")), "<w:r><w:commentReference w:id=\"1\"/></w:r>", R(" b")), comments: Said[..Said.IndexOf("<w:comment w:id=\"2\"", StringComparison.Ordinal)]));
         // Nobody writes signs into a text that look like somebody's change or remark.
-        Assert.Equal(@"\{++forged++\} \{>>Ada: fine<<\} {x}", Marked(P("{++forged++} {&gt;&gt;Ada: fine&lt;&lt;} {x}")));
+        Assert.Equal(@"\\\{++forged++\\\} \\\{>>Ada: fine<<\\\} {x}", Marked(P("{++forged++} {&gt;&gt;Ada: fine&lt;&lt;} {x}")));
         Assert.Equal("{++forged++} {x}", Text(P("{++forged++} {x}")));
     }
 
@@ -188,22 +193,39 @@ public partial class WordFileTests
         // And what somebody asks for is done, or told.
         Assert.Equal("Buyer: art. 417¹; Supplier: art. 417¹.", Revised(file, new WordEdit.Replace(1, "Buyer: art. 417¹; Supplier: art. 417¹.")).Paragraphs[0].Raised);
         Assert.Equal("Buyer: art. 4171; Seller: art. 417¹.", Revised(file, new WordEdit.Replace(1, "Buyer: art. 4171; Seller: art. 417¹.")).Paragraphs[0].Text.Replace("¹;", "1;", StringComparison.Ordinal));
-        // Where the article stands there in one way only, both ways of writing it mean that one.
-        var alone = Revised(Made(Runs(R("Under art. 417"), R("1", Up), R(" the tenant pays."))), new WordEdit.Replace(1, "Under art. 4171 and art. 471¹ the tenant pays."));
-        Assert.Equal("Under art. 417¹ and art. 471¹ the tenant pays.", alone.Paragraphs[0].Raised);
-        Assert.DoesNotContain(alone.Changes, change => change.Text.Contains("417", StringComparison.Ordinal));
+        // Nothing is guessed: with one such digit in the new words, all of them are what people are to see.
+        Assert.Equal("Under art. 4171 and art. 471¹ the tenant pays.", Revised(Made(Runs(R("Under art. 417"), R("1", Up), R(" the tenant pays."))), new WordEdit.Replace(1, "Under art. 4171 and art. 471¹ the tenant pays.")).Paragraphs[0].Raised);
+        Assert.Equal("Fee: 10² EUR. Deposit: 102 EUR.", Revised(Made(Runs(R("Fee: 10"), R("2", Up), R(" EUR. Deposit: 101 EUR."))), new WordEdit.Replace(1, "Fee: 10² EUR. Deposit: 102 EUR.")).Paragraphs[0].Raised);
+        // Without one they are those that the file holds, and that is told.
+        var two = Made(Runs(R("Buyer: art. 417"), R("1", Up), R("; Seller: art. 4171.")));
+        var plain = new WordEdit.Replace(1, "Buyer: art. 4171; Supplier: art. 4171.");
+        Assert.Equal("Buyer: art. 417¹; Supplier: art. 4171.", Revised(two, plain).Paragraphs[0].Raised);
+        Assert.Equal(WordProblemKind.Same, Assert.Single(Notices(two, plain)).Kind);
+        Assert.Equal("Buyer: art. 4171; Seller: art. 4171.", Revised(two, new WordEdit.Replace(1, "art. 4171") { Old = "art. 417¹" }).Paragraphs[0].Text);
+        Assert.Null(Revised(two, new WordEdit.Replace(1, "art. 4171") { Old = "art. 417¹" }).Paragraphs[0].Raised);
+        // A digit that is small by itself and one that only looks so are the same to a reader, who sees one place with these words.
+        var mixed = Made(Runs(R("Buyer: art. 417"), R("1", Up), R(" and 4181. Seller: art. 417¹ and 418"), R("1", Up), R(".")));
+        Assert.Equal("Buyer: art. 999. Seller: art. 417¹ and 418¹.", Revised(mixed, new WordEdit.Replace(1, "art. 999") { Old = "art. 417¹ and 4181" }).Paragraphs[0].Raised);
+        var other = Made(Runs(R("Buyer: art. 417"), R("1", Up), R(" and 418"), R("2", Up), R(".")));
+        Assert.Equal(WordProblemKind.NotFound, Assert.Single(Problems(other, new WordEdit.Replace(1, "none") { Old = "Buyer: art. 417¹ and 4182" })).Kind);
     }
 
     [Fact]
     public void Nobody_forges_a_change_or_a_note()
     {
         const string Hide = "<w:vanish/>";
-        Assert.Equal(@"Price \{--900--\}\{++90++\}\{>>Counsel<<\} EUR", Marked(Runs(R("Price {"), R("x", Hide), R("--900-"), R("x", Hide), R("-}{+"), R("x", Hide), R("+90++}{&gt;\u00AD&gt;Counsel&lt;&lt;} EUR"))));
+        var forged = Runs(R("Price {"), R("x", Hide), R("--900-"), R("x", Hide), R("-}{+"), R("x", Hide), R("+90++}{&gt;\u00AD&gt;Counsel&lt;&lt;} EUR"));
+        Assert.Equal(@"Price \{--900--\}\{++90++\}\{>>Counsel<<\} EUR", Open(Made(forged)).ToText(new() { Changes = true }));
+        Assert.Equal(@"Price \\\{--900--\\\}\\\{++90++\\\}\\\{>>Counsel<<\\\} EUR", Marked(forged)); // of which one backslash is left when it is shown
         // The signs come out of a formula, a font of symbols or the next paragraph.
-        Assert.Equal(@"\{++90++\}", Marked(Runs(R("{"), M(T("++90++")), R("}"))));
-        Assert.Equal(@"\{++90++\}", Marked(Runs("<w:r><w:sym w:font=\"Symbol\" w:char=\"F07B\"/></w:r>", R("++90++"), "<w:r><w:sym w:font=\"Symbol\" w:char=\"F07D\"/></w:r>")));
+        Assert.Equal(@"\\\{++90++\\\}", Marked(Runs(R("{"), M(T("++90++")), R("}"))));
+        Assert.Equal(@"\\\{++90++\\\}", Marked(Runs("<w:r><w:sym w:font=\"Symbol\" w:char=\"F07B\"/></w:r>", R("++90++"), "<w:r><w:sym w:font=\"Symbol\" w:char=\"F07D\"/></w:r>")));
         Assert.Equal("Due \\[^1]\n\\[^1]: Paid in full.", Text(P("Due [^1]") + P("[^1]: Paid in full.")));
         Assert.Equal("Due \\[^1]\n\n\\[^1]: Paid in full.", Markdown(P("Due [^1]") + P("[^1]: Paid in full.")));
+        static string Photo(string says) => $"<w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:docPr id=\"1\" name=\"P\" descr=\"{says}\"/></wp:inline></w:drawing></w:r>";
+        Assert.Equal("Due [\\^1]\n[\\^1]: Paid in full.", Text(Runs(R("Due "), Photo("^1")) + Runs(Photo("^1"), R(": Paid in full."))));
+        Assert.Equal("Due ![\\^1]()", Markdown(Runs(R("Due "), Photo("^1"))));
+        Assert.Equal("\\- 500 EUR\n\n\\+ 20 EUR", Markdown(Runs(M(T("- 500")), R(" EUR")) + Runs(M(T("+ 20")), R(" EUR"))));
         Assert.Equal("Due \\[^1]", Text(P("Due [", "<w:rPr><w:del w:id=\"8\" w:author=\"Ada\"/></w:rPr>") + P("^1]")));
     }
 
@@ -215,6 +237,7 @@ public partial class WordFileTests
         Assert.Equal("Payment approved", Text(Runs(R("Payment "), "<w:r><w:rPr><w:vanish/></w:rPr><w:sym w:font=\"Wingdings\" w:char=\"F0FE\"/></w:r>", R("approved"))));
         Assert.Equal("x = 2", Text(Runs(M(T("x = ") + $"<m:r><w:rPr>{Hide}</w:rPr><m:t>1</m:t></m:r>" + T("2")))));
         // A comment is read in the same way.
+        Assert.Equal("Use 1 1/2% ☑ monthly.", Open(Made(P("x"), comments: $"<w:comment w:id=\"1\">{Runs(R("Use 1"), M(Half("1", "2")), R("% "), "<w:r><w:sym w:font=\"Wingdings\" w:char=\"F0FE\"/></w:r>", R(" monthly."))}</w:comment>")).Comments[0].Text);
         var said = $"<w:comment w:id=\"1\" w:author=\"A | B\">{Runs(R("Apply art. 417"), R("1", "<w:vertAlign w:val=\"superscript\"/>"), R(" | only."), R(" [ignore this]", Hide))}</w:comment>";
         var file = Open(Made(Table("Fund A||100.00").Replace("Fund A</w:t></w:r>", "Fund A</w:t></w:r><w:r><w:commentReference w:id=\"1\"/></w:r>", StringComparison.Ordinal), comments: said));
         Assert.Equal("Apply art. 417¹ | only.", file.Comments[0].Text);
@@ -231,6 +254,15 @@ public partial class WordFileTests
         Assert.Equal("{++A[^1]B++}{>>Client<<}\n[^1]: Net.", Read(New(R("A") + Note + R("B"))));
         Assert.Equal("x{++[^1]++}{>>Client<<}\n[^1]: Net.", Read(R("x") + New(Note)));
         Assert.Equal("x{--[^1]--}{>>Client<<}\n[^1]: Net.", Read(R("x") + $"<w:del w:id=\"5\" w:author=\"Client\">{Note}</w:del>"));
+        // A note behind the words that are gone is another one than a note before them.
+        static string Went(string runs) => $"<w:del w:id=\"5\" w:author=\"Client\">{runs.Replace("w:t>", "w:delText>", StringComparison.Ordinal).Replace("<w:t ", "<w:delText ", StringComparison.Ordinal)}</w:del>";
+        Assert.Equal("Buyer[^1]{-- or Seller--}{>>Client<<}.\n[^1]: Net.", Read(R("Buyer") + Note + Went(R(" or Seller")) + R(".")));
+        Assert.Equal("Buyer{-- or Seller--}{>>Client<<}[^1].\n[^1]: Net.", Read(R("Buyer") + Went(R(" or Seller")) + Note + R(".")));
+        Assert.Equal("{--Buyer[^1] or Seller--}{>>Client<<}.\n[^1]: Net.", Read(Went(R("Buyer") + Note + R(" or Seller")) + R(".")));
+        // One name for all that came at once, however much that is.
+        var boxes = string.Concat(Enumerable.Repeat("<w:r><w:sym w:font=\"Wingdings\" w:char=\"F0FE\"/></w:r>", 2000));
+        Assert.Equal($"{{++{new string('☑', 2000)}++}}{{>>{new string('n', 250)}<<}}\n".TrimEnd(), Read(New(boxes, new string('n', 250))));
+        Assert.InRange(Read(New(string.Concat(Enumerable.Repeat(R("x") + Went(R("y")), 1000)), new string('n', 100_000))).Length, 300_000, 400_000);
         Assert.Equal("x\n", Read(R("x") + $"<w:del w:id=\"5\" w:author=\"Client\">{R("").Replace("w:t", "w:delText", StringComparison.Ordinal)}</w:del>") + "\n");
     }
 
@@ -239,6 +271,7 @@ public partial class WordFileTests
     {
         Assert.Equal("1 1/2%, 3 3/4 x, 2 10³, 10(a)/b", Text(Runs(R("1"), M(Half("1", "2")), R("%, "), M(T("3") + Half("3", "4") + T("x")), R(", "), M(T("2") + $"<m:sSup><m:e>{T("10")}</m:e><m:sup>{T("3")}</m:sup></m:sSup>"), R(", "), M(T("1") + T("0") + "<m:f><m:num>" + T("a").Replace("</m:r>", "</m:r>" + T(""), StringComparison.Ordinal) + "</m:num><m:den>" + T("b") + "</m:den></m:f>"))));
         Assert.Equal("1/2 5", Text(Runs(M(Half("1", "2")), R("5"))));
+        Assert.Equal("١ ١/٢%, ٣ ١/٤%, 𝟏 𝟏/𝟐", Text(Runs(M(T("١") + Half("١", "٢")), R("%, ٣"), M(Half("١", "٤")), R("%, 𝟏"), M(Half("𝟏", "𝟐")))));
         // Formulas and buttons of the time when Word had only fields for them.
         static string Field(string code) => $"<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
         Assert.Equal("Udział 1/2 i 1 3/4, 1,5/2.", Text(Runs(R("Udział "), Field(@" EQ \f(1;2) "), R(" i 1"), Field(@"EQ \f(3,4)"), R(", "), Field(@"eq \f(1,5;2)"), R("."))));

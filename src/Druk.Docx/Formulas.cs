@@ -19,7 +19,7 @@ internal static partial class Formulas
     private static string Settled(StringBuilder made)
     {
         for (var i = made.Length - 1; i >= 0; i--)
-            if (made[i] == Edge && i + 1 < made.Length && char.IsLetterOrDigit(made[i + 1])) made[i] = ' ';
+            if (made[i] == Edge && i + 1 < made.Length && (char.IsLetterOrDigit(made[i + 1]) || char.IsHighSurrogate(made[i + 1]))) made[i] = ' ';
         return made.Replace(Edge.ToString(), "").ToString();
     }
 
@@ -28,7 +28,12 @@ internal static partial class Formulas
         var start = to.Length;
         Say(one, to);
         // Three and three quarters are not 33/4. What stands in runs side by side is one number.
-        if (one.Name.LocalName is "f" or "sSup" or "sSub" or "sSubSup" or "sPre" or "rad" && start > 0 && to.Length > start && char.IsAsciiDigit(to[start]) && char.IsAsciiDigit(to[start - 1])) to.Insert(start, ' ');
+        if (one.Name.LocalName is not ("f" or "sSup" or "sSub" or "sSubSup" or "sPre" or "rad") || start == 0 || to.Length == start) return;
+        var said = to.ToString(start, Math.Min(2, to.Length - start));
+        var tail = to.ToString(start, to.Length - start);
+        to.Length = start;
+        if (Things.IsOneNumber(to, said)) to.Append(' ');
+        to.Append(tail);
     }
 
     private static void Say(XElement one, StringBuilder to)
@@ -135,6 +140,6 @@ internal static partial class Formulas
             else if (only is not null || one.Name.LocalName != "r" || IsHidden(one)) return null;
             else only = one;
         var words = only?.Elements().Where(one => one.Name.LocalName == "t").Take(2).ToArray() ?? [];
-        return words.Length == 1 && words[0].Value is { Length: > 0 and <= 30 } word && word.All(char.IsLetterOrDigit) ? word : null;
+        return words.Length == 1 && words[0].Value is { Length: > 0 and <= 30 } word && word.EnumerateRunes().All(Rune.IsLetterOrDigit) ? word : null;
     }
 }

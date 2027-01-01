@@ -30,6 +30,17 @@ internal enum Bit
 /// <param name="Lock">Why it cannot be changed, if it cannot.</param>
 internal readonly record struct Piece(XElement Run, XElement Node, int From, int To, Bit Kind, int Field, string? Lock);
 
+/// <summary>What stands in a paragraph, in the order of the file: words that stay, came or are gone, things that are no text, and where comments begin and end.</summary>
+/// <param name="From">Where in the text it begins.</param>
+/// <param name="To">Where it ends, which is the same place for all that is not in the text.</param>
+/// <param name="Run">The run it stands in, if it does.</param>
+/// <param name="Node">What it is.</param>
+/// <param name="Kind">Whether it came or went.</param>
+/// <param name="Author">Who has done so.</param>
+/// <param name="Gone">The words that are gone.</param>
+/// <param name="Field">The field that begins there.</param>
+internal readonly record struct Sight(int From, int To, XElement? Run, XElement Node, ChangeKind? Kind, string? Author, string? Gone = null, Field? Field = null);
+
 /// <summary>A field, such as a reference or a date: Word writes its text anew whenever it likes.</summary>
 /// <param name="Simple">The element, for a field that is one.</param>
 internal sealed partial class Field(XElement? Simple)
@@ -119,17 +130,8 @@ internal sealed class Phrase
     /// <summary>What came and went in it.</summary>
     public List<(ChangeKind Kind, StringBuilder Text, string? Author, DateTime? Time)> Changes { get; } = [];
 
-    /// <summary>For each of them, where it stands in the text.</summary>
-    public List<int> Places { get; } = [];
-
-    /// <summary>What is marked as deleted, run by run, with the change that it belongs to.</summary>
-    public List<(int Change, XElement Run, string Text)> Gone { get; } = [];
-
-    /// <summary>What is no text and has been put in, by the number of the piece, and who has done so.</summary>
-    public Dictionary<int, string?> NewThings { get; } = [];
-
-    /// <summary>What is no text and is marked as deleted.</summary>
-    public List<(int At, XElement Run, XElement Node, string? Author)> GoneThings { get; } = [];
+    /// <summary>All that people see in it, in the order of the file.</summary>
+    public List<Sight> Sights { get; } = [];
 
     /// <summary>The runs with digits in what it said before the changes, and where in <see cref="Before"/> they stand.</summary>
     public List<(XElement Run, int From, int To)> Earlier { get; } = [];
@@ -197,11 +199,12 @@ internal sealed class Phrase
         {
             if (one.Name.Namespace != _w)
             {
-                if (one.Name.LocalName is "oMath" or "oMathPara" && _went is null)
+                if (one.Name.LocalName is "oMath" or "oMathPara")
                 {
+                    Meet(null, one);
+                    if (_went is not null) continue;
                     HasFormula = true;
                     Pieces.Add(new(one, one, _text.Length, _text.Length, Bit.Thing, FieldNow, _lock ?? "A formula stands there, and it cannot be taken out as a change."));
-                    Part();
                 }
                 else if (one.Name.LocalName == "AlternateContent" && Shown(one) is { } shown)
                 {
@@ -234,6 +237,7 @@ internal sealed class Phrase
                     var simple = new Field(one) { From = _text.Length };
                     simple.Code.Append((string?)one.Attribute(_w + "instr"));
                     if (_open.Count == 0) Fields.Add(simple);
+                    Meet(one.Element(_w + "r"), one, simple);
                     _open.Add((simple, true));
                     Read(one, depth + 1);
                     _open.Remove((simple, true));
@@ -254,6 +258,7 @@ internal sealed class Phrase
                     break;
                 case "commentRangeStart" or "commentRangeEnd" when (string?)one.Attribute(_w + "id") is { } id:
                     Comments.Add((id, _text.Length, one.Name.LocalName == "commentRangeStart"));
+                    Sights.Add(new(_text.Length, _text.Length, null, one, null, null));
                     break;
             }
         }
@@ -333,6 +338,7 @@ internal sealed class Phrase
                         case "begin":
                             if (_open.Count >= MostOpen) throw TooDeep();
                             var field = new Field(null) { From = _text.Length };
+                            Meet(run, node, field);
                             if (_open.Count == 0) Fields.Add(field);
                             _open.Add((field, false));
                             Add(run, node, Bit.Code);
@@ -353,7 +359,11 @@ internal sealed class Phrase
                     if (_open.Count > _within && _went is null) _open[^1].Field.Code.Append(node.Value);
                     Add(run, node, Bit.Code);
                     break;
-                case "lastRenderedPageBreak" or "commentReference" or "annotationRef" or "footnoteRef" or "endnoteRef" or "separator" or "continuationSeparator":
+                case "commentReference":
+                    Sights.Add(new(_text.Length, _text.Length, run, node, null, null));
+                    Add(run, node, Bit.Mark);
+                    break;
+                case "lastRenderedPageBreak" or "annotationRef" or "footnoteRef" or "endnoteRef" or "separator" or "continuationSeparator":
                     Add(run, node, Bit.Mark);
                     break;
                 default:
@@ -378,6 +388,7 @@ internal sealed class Phrase
             Add(run, node, Bit.Code);
             return;
         }
+        if (text.Length > 0) Sights.Add(new(_text.Length, _went is null ? _text.Length + text.Length : _text.Length, run, node, Hand.Kind, Hand.Author, _went is null ? null : text));
         if (_went is null)
         {
             Pieces.Add(new(run, node, _text.Length, _text.Length + text.Length, Bit.Text, FieldNow, _lock));
@@ -388,11 +399,7 @@ internal sealed class Phrase
             if (text.AsSpan().ContainsAnyInRange('0', '9')) Earlier.Add((run, _before.Length, _before.Length + text.Length));
             _before.Append(text);
         }
-        if (_went is { } went)
-        {
-            Tell(ChangeKind.Deleted, text, went);
-            Gone.Add((Changes.Count - 1, run, text));
-        }
+        if (_went is { } went) Tell(ChangeKind.Deleted, text, went);
         else if (_came is { } came) Tell(ChangeKind.Inserted, text, came);
     }
 
@@ -401,10 +408,7 @@ internal sealed class Phrase
     {
         var from = kind == ChangeKind.Inserted ? _text.Length - text.Length : _text.Length;
         if (Changes.Count == 0 || from != _end || (Changes[^1].Kind, Changes[^1].Author, Changes[^1].Time) != (kind, who.Author, who.Time))
-        {
             Changes.Add((kind, new(), who.Author, who.Time));
-            Places.Add(from);
-        }
         Changes[^1].Text.Append(text);
         _end = _text.Length;
     }
@@ -415,15 +419,14 @@ internal sealed class Phrase
 
     private void Add(XElement run, XElement node, Bit kind)
     {
+        if (kind == Bit.Thing) Meet(run, node);
         if (_went is null) Pieces.Add(new(run, node, _text.Length, _text.Length, kind, FieldNow, _lock));
-        else if (kind == Bit.Thing) GoneThings.Add((_text.Length, run, node, _went.Value.Author));
-        if (kind == Bit.Thing) Part();
     }
 
-    // What is no text stands between two changes, unless it came with them.
-    private void Part()
+    private (ChangeKind? Kind, string? Author) Hand => _went is { } went ? (ChangeKind.Deleted, went.Author) : _came is { } came ? (ChangeKind.Inserted, came.Author) : (null, null);
+
+    private void Meet(XElement? run, XElement node, Field? field = null)
     {
-        if (_went is null && _came is { } came) NewThings.Add(Pieces.Count - 1, came.Author);
-        if (_came is not { } who || _went is not null || Changes.Count == 0 || (Changes[^1].Kind, Changes[^1].Author, Changes[^1].Time) != (ChangeKind.Inserted, who.Author, who.Time)) _end = -1;
+        if (IsSeen) Sights.Add(new(_text.Length, _text.Length, run, node, Hand.Kind, Hand.Author, null, field));
     }
 }

@@ -26,8 +26,15 @@ internal sealed class WordText
         Row,
     }
 
-    /// <summary>Signs around words, such as those of a change.</summary>
-    private sealed record Span(int From, int To, string Open, string Close);
+    /// <summary>A piece of a paragraph, in the order of the file.</summary>
+    /// <param name="Step">What it is made from.</param>
+    /// <param name="Text">What it says, if that is not in the text of the paragraph.</param>
+    /// <param name="IsOwn">Whether its signs are ours, and not those of the file.</param>
+    /// <param name="IsNumber">Whether it may be a number that is none with the one before it.</param>
+    private readonly record struct Part(Sight Step, string? Text, bool IsOwn, bool IsNumber)
+    {
+        public bool IsRemark => Step.Node.Name.LocalName is "commentRangeStart" or "commentRangeEnd" or "commentReference";
+    }
 
     private readonly WordFile _file;
     private readonly bool _isMarkdown, _hasChanges, _hasComments;
@@ -355,149 +362,153 @@ internal sealed class WordText
             Show(signs.AsSpan(piece.From..piece.To), piece.Run);
         }
 
-        var (spans, points) = (new List<Span>(), new List<(int At, string Text)>());
-        if (isGone) spans.Add(new(0, signs.Length, "{--", "--}"));
-        else
+        // What there is to see, in the order of the file.
+        var (parts, inserted) = (new List<Part>(), 0);
+        foreach (var its in phrase.Sights)
         {
-            if (_hasChanges) Changed();
-            for (var i = 0; i < phrase.Pieces.Count; i++)
-                if (phrase.Pieces[i] is { Kind: not Bit.Text } piece && !_file.Counting.IsHidden(piece.Run, says) && Thing(piece.Node, inCell) is { Length: > 0 } thing)
-                    points.Add((piece.From, _hasChanges && phrase.NewThings.TryGetValue(i, out var author) && !spans.Exists(span => span.From < piece.From && span.To > piece.From) ? $"{{++{thing}++}}{Whose(author)}" : thing));
-            // Fields that the file has no words for, though Word shows some.
-            var last = -1;
-            foreach (var piece in phrase.Pieces)
-                if (piece.Kind == Bit.Code && piece.Field > last)
-                {
-                    last = piece.Field;
-                    if (!_file.Counting.IsHidden(piece.Run, says)) Shown(phrase.Fields[last]);
-                }
-            foreach (var field in phrase.Fields) if (field.Element is not null) Shown(field);
-            if (_hasComments) Commented();
+            var step = isGone ? its with { Kind = ChangeKind.Deleted, Author = null } : _hasChanges ? its : its with { Kind = its.Kind == ChangeKind.Inserted ? null : its.Kind };
+            if (step.Kind == ChangeKind.Deleted && !_hasChanges) continue;
+            if (step.Kind == ChangeKind.Inserted) inserted += step.To - step.From;
+            if (new Part(step, null, false, false) is { IsRemark: true } remark)
+            {
+                if (_hasComments) parts.Add(remark);
+            }
+            else if (step.Run is { } run && _file.Counting.IsHidden(run, says)) continue;
+            else if (step.Gone is { } gone)
+            {
+                var words = gone.ToCharArray();
+                _file.Counting.Raise(words, step.Run!, says);
+                Show(words, step.Run!);
+                if (new string(words).Replace('\n', ' ').Replace("\u00AD", "", StringComparison.Ordinal) is { Length: > 0 } went) parts.Add(new(step, went, false, false));
+            }
+            else if (step.To > step.From) parts.Add(new(step, null, false, false));
+            else if (Thing(step, inCell) is { Text.Length: > 0 } thing) parts.Add(new(step, thing.Text, thing.IsOwn, thing.IsNumber));
         }
 
-        void Shown(Field field)
-        {
-            if (field.From == field.To && Formulas.Of(field.Code.ToString()) is { } its && Clean(its).Replace('\n', ' ').Trim() is { Length: > 0 } seen) points.Add((field.From, Guarded(seen, Start.Nothing, inCell)));
-        }
-
-        // All that will stand there, with what of it is not said by the file itself.
+        // One after the other, with what of it is not said by the file itself.
         var made = new StringBuilder(signs.Length + 16);
         var own = new List<(int From, int To)>();
-        var (at, waits) = (0, 0);
-        if (spans.Count + points.Count > 0)
+        var (waits, wasNumber, hand, about) = (0, false, default((ChangeKind Kind, string? Author)?), _hasComments ? About(parts) : []);
+        for (var i = 0; i < parts.Count; i++)
         {
-            var marks = new List<(int At, int Rank, int Inner, int Order, string Text)>();
-            for (var i = 0; i < spans.Count; i++)
+            var (step, text, isOwn, isNumber) = parts[i];
+            if (parts[i].IsRemark)
             {
-                marks.Add((spans[i].To, 0, -spans[i].From, -i, spans[i].Close));
-                marks.Add((spans[i].From, 2, -spans[i].To, i, spans[i].Open));
+                var opens = about.GetValueOrDefault(i);
+                var said = opens > 0 ? "{==" : (opens < 0 ? "==}" : "") + (step.Node.Name.LocalName != "commentRangeStart" && (string?)step.Node.Attribute(_w + "id") is { } id ? Remark(id, inCell) : "");
+                if (said.Length == 0) continue;
+                // A change that does not go on ends before it, with the name of whoever made it.
+                var next = i + 1;
+                while (next < parts.Count && parts[next].IsRemark) next++;
+                if (hand is { } open && (next == parts.Count || HandOf(next) != hand)) End(open, true);
+                Own(said);
+                continue;
             }
-            for (var i = 0; i < points.Count; i++) marks.Add((points[i].At, 1, 0, i, points[i].Text));
-            marks.Sort();
-            foreach (var mark in marks)
+            if (HandOf(i) is var its && its != hand)
             {
-                Words(mark.At);
-                Break();
-                if (made.Length > 0 && char.IsAsciiDigit(made[^1]) && char.IsAsciiDigit(mark.Text[0])) Own(" "); // one, and a formula with a half
-                Own(mark.Text);
+                // Whose it is stands behind a change, and behind the last one of several that touch.
+                if (hand is { } before) End(before, its is not { } next || next.Author != before.Author);
+                if (its is { } begins) Own(begins.Kind == ChangeKind.Inserted ? "{++" : "{--");
+                hand = its;
             }
-        }
-        Words(signs.Length);
-        return Guarded(made.ToString(), starts, inCell, own);
-
-        void Own(string text)
-        {
-            own.Add((made.Length, made.Length + text.Length));
-            made.Append(text);
-        }
-
-        void Words(int to)
-        {
-            for (; at < to; at++)
+            if (isOwn)
             {
-                if (hidden is not null && hidden[at] || signs[at] == '\u00AD') continue;
-                if (signs[at] == '\n')
+                Own(text!);
+                continue;
+            }
+            var words = text ?? new string(signs, step.From, step.To - step.From);
+            var start = made.Length;
+            for (var at = 0; at < words.Length; at++)
+            {
+                if (text is null && (hidden is not null && hidden[step.From + at] || words[at] == '\u00AD')) continue;
+                if (words[at] == '\n')
                 {
                     if (made.Length > 0) waits++;
                     continue;
                 }
                 Break();
-                if (char.IsAsciiDigit(signs[at]) && own.Count > 0 && own[^1].To == made.Length && char.IsAsciiDigit(made[^1])) Own(" ");
-                made.Append(inCell && signs[at] == '\t' ? ' ' : signs[at]);
+                if (made.Length == start && (isNumber || wasNumber) && Things.IsOneNumber(made, words.AsSpan(at))) Own(" "); // one, and a formula with a half
+                made.Append(inCell && words[at] == '\t' ? ' ' : words[at]);
             }
+            if (made.Length > start) wasNumber = isNumber;
+        }
+        if (hand is { } last) End(last, true);
+        if (_hasChanges && !isGone && says?.Element(_w + "rPr") is { } end)
+        {
+            if (one.JoinsNext && phrase.Text.Length > 0) Own("{--¶--}");
+            if ((end.Element(_w + "ins") ?? end.Element(_w + "moveTo")) is not null && inserted < signs.Length) Own("{++¶++}");
+        }
+        return Guarded(made.ToString(), starts, inCell, own);
+
+        (ChangeKind Kind, string? Author)? HandOf(int part) => parts[part].Step is { Kind: { } kind, Author: var author } ? (kind, author) : null;
+
+        void End((ChangeKind Kind, string? Author) change, bool isLast)
+        {
+            Own(change.Kind == ChangeKind.Inserted ? "++}" : "--}");
+            if (isLast && Words.Short(Clean(change.Author ?? "").Trim(), MostOfName) is { Length: > 0 } name) Own($"{{>>{Guarded(name, Start.Nothing, inCell)}<<}}");
+            hand = null;
+        }
+
+        void Own(string text)
+        {
+            Break();
+            own.Add((made.Length, made.Length + text.Length));
+            made.Append(text);
+            wasNumber = false;
         }
 
         // The end of a line counts only when something comes behind it.
         void Break()
         {
-            for (waits = Math.Min(waits, 50); waits > 0; waits--) Own(line);
+            for (waits = Math.Min(waits, 50); waits > 0; waits--)
+            {
+                own.Add((made.Length, made.Length + line.Length));
+                made.Append(line);
+            }
+        }
+    }
+
+    private const int MostOfName = 300; // Word itself stops at 255
+
+    /// <summary>Between which pieces the words stand that a comment is about: 1 where they begin and -1 where they end. Only where its signs cross no others, and not for a whole paragraph.</summary>
+    private Dictionary<int, int> About(List<Part> parts)
+    {
+        var (made, open, ends) = (new Dictionary<int, int>(), new Dictionary<string, int>(StringComparer.Ordinal), -1);
+        // How many pieces with something to see there are before each, and with which one the change began that it stands in.
+        var (seen, begins) = (new int[parts.Count + 1], new int[parts.Count]);
+        for (int i = 0, last = -1; i < parts.Count; i++)
+        {
+            seen[i + 1] = seen[i] + (parts[i].IsRemark ? 0 : 1);
+            if (parts[i].IsRemark) continue;
+            var isSame = last >= 0 && parts[i].Step.Kind is not null && (parts[i].Step.Kind, parts[i].Step.Author) == (parts[last].Step.Kind, parts[last].Step.Author);
+            begins[i] = isSame ? begins[last] : i;
+            last = i;
+        }
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (!parts[i].IsRemark || (string?)parts[i].Step.Node.Attribute(_w + "id") is not { } id) continue;
+            if (parts[i].Step.Node.Name.LocalName == "commentRangeStart") open.TryAdd(id, i);
+            else if (parts[i].Step.Node.Name.LocalName == "commentRangeEnd" && open.Remove(id, out var from) && from > ends && _file.Remarks.ContainsKey(id) && !_said.Contains(id)
+                && seen[i] > seen[from] && seen[i] - seen[from] < seen[^1] && IsWhole(from, i))
+            {
+                (made[from], made[i], ends) = (1, -1, i);
+            }
+        }
+        return made;
+
+        // Whether no change goes over one of its ends, unless it goes over both.
+        bool IsWhole(int from, int to)
+        {
+            var (first, last) = (Near(from, 1), Near(to, -1));
+            var (before, behind) = (Near(from, -1), Near(to, 1));
+            var (cutsFirst, cutsLast) = (before >= 0 && begins[before] == begins[first], behind < parts.Count && begins[behind] == begins[last]);
+            return !cutsFirst && !cutsLast || cutsFirst && cutsLast && begins[first] == begins[last];
         }
 
-        void Changed()
+        int Near(int at, int step)
         {
-            var (inserted, runs, isSaid) = (0, 0, false); // whether one of those that touch says something
-            for (var i = 0; i < phrase.Changes.Count; i++)
-            {
-                var (kind, text, author, _) = phrase.Changes[i];
-                var from = phrase.Places[i];
-                var to = kind == ChangeKind.Inserted ? from + text.Length : from;
-                // Whose it is stands behind a change, and behind the last one of several that touch.
-                var isLast = i + 1 == phrase.Changes.Count || phrase.Changes[i + 1].Author != author || phrase.Changes[i + 1].Kind == kind || phrase.Places[i + 1] != to;
-                var who = "";
-                if (isLast && Clean(author ?? "").Trim() is { Length: > 0 } name) who = Whose(name);
-                if (kind == ChangeKind.Inserted)
-                {
-                    inserted += text.Length;
-                    isSaid = !isLast;
-                    spans.Add(new(from, to, "{++", "++}" + who));
-                    continue;
-                }
-                var gone = new StringBuilder(text.Length);
-                for (; runs < phrase.Gone.Count && phrase.Gone[runs].Change == i; runs++)
-                {
-                    var (_, run, words) = phrase.Gone[runs];
-                    if (_file.Counting.IsHidden(run, says)) continue;
-                    var its = words.ToCharArray();
-                    _file.Counting.Raise(its, run, says);
-                    Show(its, run);
-                    gone.Append(its);
-                }
-                var was = Guarded(gone.Replace('\n', ' ').Replace("\u00AD", "").ToString(), Start.Nothing, inCell);
-                isSaid |= was.Length > 0;
-                if (isSaid) points.Add((from, was.Length > 0 ? "{--" + was + "--}" + who : who));
-                isSaid &= !isLast;
-            }
-            foreach (var (place, run, node, author) in phrase.GoneThings)
-                if (!_file.Counting.IsHidden(run, says) && Thing(node, inCell) is { Length: > 0 } went) points.Add((place, $"{{--{went}--}}{Whose(author)}"));
-            if (says?.Element(_w + "rPr") is not { } end) return;
-            if (one.JoinsNext && phrase.Text.Length > 0) points.Add((signs.Length, "{--¶--}"));
-            if ((end.Element(_w + "ins") ?? end.Element(_w + "moveTo")) is not null && inserted < signs.Length) points.Add((signs.Length, "{++¶++}"));
-        }
-
-        string Whose(string? author) => Clean(author ?? "").Trim() is { Length: > 0 } name ? $"{{>>{Guarded(name, Start.Nothing, inCell)}<<}}" : "";
-
-        void Commented()
-        {
-            var open = new Dictionary<string, int>(StringComparer.Ordinal);
-            var changes = spans.Count;
-            foreach (var (id, place, begins) in phrase.Comments)
-                if (begins) open.TryAdd(id, place);
-                else if (Remark(id, inCell) is { } remark)
-                {
-                    if (open.TryGetValue(id, out var from) && from < place && !(from == 0 && place == signs.Length) && IsFree(from, place)) spans.Add(new(from, place, "{==", "==}" + remark));
-                    else points.Add((place, remark));
-                }
-            foreach (var piece in phrase.Pieces)
-                if (piece.Node.Name == _w + "commentReference" && (string?)piece.Node.Attribute(_w + "id") is { } its && Remark(its, inCell) is { } alone) points.Add((piece.From, alone));
-
-            // Words are marked as those that a comment is about when its signs cross no others.
-            bool IsFree(int from, int to)
-            {
-                if (spans.Count > 100) return false;
-                for (var i = 0; i < spans.Count; i++)
-                    if (spans[i] is var span && span.To > from && span.From < to && (i >= changes || !(span.From <= from && span.To >= to || span.From >= from && span.To <= to))) return false;
-                return true;
-            }
+            for (at += step; at >= 0 && at < parts.Count && parts[at].IsRemark;) at += step;
+            return at;
         }
     }
 
@@ -510,30 +521,22 @@ internal sealed class WordText
     }
 
     /// <summary>What people see that is no text.</summary>
-    private string? Thing(XElement node, bool inCell)
+    private (string Text, bool IsOwn, bool IsNumber)? Thing(in Sight step, bool inCell)
     {
+        var node = step.Node;
         switch (node.Name.LocalName)
         {
             case "footnoteReference" or "endnoteReference" when (string?)node.Attribute(_w + "id") is { } id:
-                return Note(node.Name.LocalName == "footnoteReference" ? WordPlace.Footnote : WordPlace.Endnote, id, (string?)node.Attribute(_w + "customMarkFollows") is "1" or "true" or "on");
-            case "sym" when int.TryParse((string?)node.Attribute(_w + "char"), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var sign) && sign is > ' ' and < 0x10000 and not (>= 0xD800 and < 0xE000):
-                return Guarded(Symbols.Of((string?)node.Attribute(_w + "font"), (char)sign).ToString(), Start.Nothing, inCell);
-            case "fldChar" when node.Element(_w + "ffData")?.Element(_w + "checkBox") is { } box:
-                return Phrase.Is(box.Element(_w + "checked") ?? box.Element(_w + "default")) ? "☒" : "☐";
-            case "ruby": // how Chinese and Japanese signs are read stands above them, and behind them in a line
-                string Inside(string name) => Clean(string.Concat(node.Elements(_w + name).Descendants(_w + "t").Where(one => one.Parent is { } run && !_file.Counting.IsHidden(run, null)).Select(one => one.Value))).Replace('\n', ' ');
-                var (signs, sound) = (Inside("rubyBase"), Inside("rt"));
-                return Guarded(sound.Length > 0 ? $"{signs}({sound})" : signs, Start.Nothing, inCell);
-            case "oMath" or "oMathPara":
-                return Guarded(Clean(Formulas.Of(node)).Replace('\n', ' ').Trim(), Start.Nothing, inCell);
+                return Note(node.Name.LocalName == "footnoteReference" ? WordPlace.Footnote : WordPlace.Endnote, id, (string?)node.Attribute(_w + "customMarkFollows") is "1" or "true" or "on") is { } mark ? (mark, true, false) : null;
             case "drawing" or "pict" or "object" or "AlternateContent":
                 var shown = node.Name.LocalName == "AlternateContent" ? Phrase.Shown(node) : node;
                 var said = shown?.Descendants().Where(one => one.Name.LocalName is "docPr" or "shape" or "rect" or "imagedata").Select(one => (string?)one.Attribute("descr") ?? (string?)one.Attribute("alt")).FirstOrDefault(one => !string.IsNullOrWhiteSpace(one));
                 if (said is null) return null;
-                said = Clean(said).Replace('\n', ' ').Trim();
-                return _isMarkdown ? $"![{Closed(Guarded(said, Start.Nothing, inCell))}]()" : $"[{Guarded(said, Start.Nothing)}]";
+                said = Guarded(Clean(said).Replace('\n', ' ').Trim(), Start.Nothing, inCell);
+                if (said.StartsWith('^')) said = "\\" + said; // or it would be the mark of a note
+                return (_isMarkdown ? $"![{Closed(said)}]()" : $"[{said}]", true, false);
             default:
-                return null;
+                return Things.Say(step, _file.Counting) is var (text, isNumber) ? (Clean(text).Replace('\n', ' '), false, isNumber) : null;
         }
     }
 
@@ -602,7 +605,8 @@ internal sealed class WordText
         if (Guard(text, starts, inCell, own is not { Count: 0 }, own is null || _isJoined) is not { } guard) return text;
         foreach (var (from, to) in own ?? []) guard.AsSpan(from..to).Clear();
         var made = new StringBuilder(text.Length + 8);
-        for (var i = 0; i < text.Length; i++) made.Append(guard[i] ? "\\" : "").Append(text[i]);
+        // Markdown takes one backslash away, and what then stands there has to look other than a change all the same.
+        for (var i = 0; i < text.Length; i++) made.Append(!guard[i] ? "" : _isMarkdown && text[i] is '{' or '}' ? @"\\\" : @"\").Append(text[i]);
         return made.ToString();
     }
 

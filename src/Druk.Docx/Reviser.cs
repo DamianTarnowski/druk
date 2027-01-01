@@ -279,36 +279,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             if (place is { } known)
             {
                 if (known >= 0 && known <= paragraph.Text.Length - words.Length && paragraph.Text.AsSpan(known, words.Length) is var there
-                    && (there.SequenceEqual(words) || Fold(there.ToString()) == Fold(words))) return (known, known + words.Length);
+                    && (there.SequenceEqual(words) || Fold(there.ToString()) == Fold(words) || paragraph.Raised is { } lifted && Fold(lifted.Substring(known, words.Length)) == Fold(words))) return (known, known + words.Length);
                 Wrong(WordProblemKind.NotFound, i, $"Paragraph {number} does not say '{Short(words)}' at place {known}, counted from 0. It says: '{Short(paragraph.Text)}'.");
                 return null;
             }
-            var (text, sought) = (paragraph.Text, words);
-            var at = text.IndexOf(sought, StringComparison.Ordinal);
-            if (at < 0)
-            {
-                // Nobody sees which space, dash or quotation mark it is, and models write the plain ones.
-                (text, sought) = (Fold(text), Fold(words));
-                at = text.IndexOf(sought, StringComparison.Ordinal);
-            }
-            if (at < 0 && paragraph.Raised is { } raised && words.AsSpan().ContainsAny(RaisedDigits.All))
-            {
-                // Somebody writes article 417¹ as people see it, and the file holds the digits of 4171. Only where they stand above the line is it that article.
-                (text, sought, raised) = (RaisedDigits.Lower(Fold(text)), RaisedDigits.Lower(Fold(words)), Fold(raised));
-                var (first, tries) = (-1, 0);
-                for (at = text.IndexOf(sought, StringComparison.Ordinal); at >= 0 && tries < MostTries; at = text.IndexOf(sought, at + 1, StringComparison.Ordinal), tries++)
-                    if (!IsThere(at)) continue;
-                    else if (first < 0) first = at;
-                    else return Twice();
-                if (tries == MostTries) return Twice();
-                if (first >= 0) return (first, first + sought.Length);
-
-                bool IsThere(int place)
-                {
-                    for (var its = 0; its < words.Length; its++) if (RaisedDigits.All.Contains(words[its]) && raised[place + its] != words[its]) return false;
-                    return true;
-                }
-            }
+            // Whoever writes article 417¹ says what people see, and the file holds the digits of 4171, which may be another article in the same paragraph.
+            var (text, sought, at) = ("", "", -1);
+            if (paragraph.Raised is { } raised && words.AsSpan().ContainsAny(RaisedDigits.All)) Look(raised);
+            if (at < 0) Look(paragraph.Text);
             if (at < 0)
             {
                 var other = _hints++ < 50 ? file.Paragraphs.Where(one => one.Text.Contains(words, StringComparison.Ordinal)).Select(one => one.Number).Take(3).ToArray() : [];
@@ -316,6 +294,16 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 return null;
             }
             return text.IndexOf(sought, at + 1, StringComparison.Ordinal) >= 0 ? Twice() : (at, at + sought.Length);
+
+            void Look(string all)
+            {
+                (text, sought) = (all, words);
+                at = text.IndexOf(sought, StringComparison.Ordinal);
+                if (at >= 0) return;
+                // Nobody sees which space, dash or quotation mark it is, and models write the plain ones.
+                (text, sought) = (Fold(all), Fold(words));
+                at = text.IndexOf(sought, StringComparison.Ordinal);
+            }
 
             (int, int)? Twice()
             {
@@ -337,8 +325,6 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 };
         });
     }
-
-    private const int MostTries = 1000;
 
     private static string Short(string text) => Words.Short(text, 300);
 
@@ -504,12 +490,10 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         {
             text = Clean(text);
             var (old, seen) = (phrase.Text[from..to], phrase.Text);
-            // Whoever writes article 417¹ as people see it is understood in the same way everywhere.
-            if (!edits[edit].IsExact && text.AsSpan().ContainsAny(RaisedDigits.All) && file.Paragraphs[number - 1].Raised is { } raised && raised.Length == seen.Length)
-            {
-                text = RaisedDigits.Lift(text, raised[from..to], old);
-                (old, seen) = (raised[from..to], raised);
-            }
+            if (!edits[edit].IsExact && file.Paragraphs[number - 1].Raised is { } raised && raised.Length == seen.Length && raised[from..to] != old)
+                // Whoever writes article 417¹ says what people see, so that is what the new words are held against. Without any such digit they are those that the file holds.
+                if (text.AsSpan().ContainsAny(RaisedDigits.All) || edits[edit] is WordEdit.Replace { Old: { } its } && its.AsSpan().ContainsAny(RaisedDigits.All)) (old, seen) = (raised[from..to], raised);
+                else Note(WordProblemKind.Same, edit, $"Digits above or below the line in paragraph {number} stay as they are, although the new text has them as ordinary ones. To change that, say in {nameof(WordEdit.Replace.Old)} what people see there, such as 417¹.");
             if (old == text)
             {
                 Note(WordProblemKind.Same, edit, $"Paragraph {number} says that already.");
