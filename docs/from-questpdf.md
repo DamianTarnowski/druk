@@ -11,8 +11,8 @@ Three things follow from that:
 What is said here about QuestPDF comes from [its documentation](https://www.questpdf.com/); the examples were compiled with version 2026.9.2. The licences of the libraries differ, so read both. Every example of Druk below is compiled and printed by the tests of this repository.
 
 ```
-dotnet add package Druk --prerelease
-dotnet add package Druk.Fonts.Liberation --prerelease
+dotnet add package Druk
+dotnet add package Druk.Fonts.Liberation
 ```
 
 <!-- druk: first -->

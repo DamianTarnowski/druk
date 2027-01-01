@@ -1,15 +1,58 @@
 # Changelog
 
-## 0.2.0-preview.5 (2027-01-01)
+## 1.0.0 (2027-01-01)
+
+The first version that keeps its promises: within 1.x, what compiles goes on compiling and what runs goes on running. What exactly that means stands in the README under "Versions".
+
+**To change when you come from a preview**, all at once so that it need not happen later:
+
+| Before | Now |
+|---|---|
+| `PdfRejection`, `DocxRejection` | `DocumentRejection`, one list of reasons for PDF, Word, SVG and PNG |
+| `new PdfResult.Done(bytes, pages, places, replaced)` | `new PdfResult.Done(bytes, pages)`; the rest are properties to set. Only tests make one |
+| `ImageResult.Done.Count`, `SvgResult.Done.Count` | `TotalPages` |
+| `ToThumbnail(options)` | `ToThumbnail(300, options)` |
+| `Preview.Show(…)` | `Preview.ShowAsync(…)` |
+| `KsefInvoice.Paid` | `IsPaid` |
+| `new Invoice { … }` without a `Currency` was in euros | `Currency` has to be given |
+| `DocumentLook.Sources` was empty unless set | it is `null` unless set, and the model names its own sources. An empty list now means that there are none it may name |
+| `Picture.MaxPixels`, `KsefFile.MaxBytes`, `XsdSchemas.MaxBytes` and `MaxSchemaBytes` as constants | the same names as properties |
+
+`PdfSigner` takes any `ReadOnlyMemory<byte>`, so an array works as before.
+
+New since preview 4:
 
 - **References to clauses.** `NumberOf` says the number of a point of a list as well: give the point an `Id` and the list a `Reference` such as `"ust. {0}"` or `"({0})"`, and a text says "§ 3 ust. 2 pkt 1", or only "ust. 2" in the same section (`NumberOf.Path`). It is right after every change, a comparison shows it as changed when the clause has moved, and in Word it is a field. A reference that would mislead, such as one to a point under a heading without a number, is refused.
 - `Druk.AI`: contracts with numbered clauses. With `DocumentLook.Clauses`, for Polish or English contracts or your own way of counting, a model gives clauses names and writes `[[payment]]`; Druk counts them and writes what they are called. `DocumentJson.SchemaFor` and `EditSchemaFor` give the model the schemas for that.
 - **Many letters in one file.** After `new PageBreak { StartsAnew = true }` comes a document of its own: its pages are counted from 1, `PageCount` says how many it has, its first page has the first header and footer, and headings and notes start anew. In Word files as well.
-- **Word files of others** (`Druk.Docx`). `WordFile.Open` opens a `.docx` that somebody else has made, such as the contract that the other side has sent, and gives its paragraphs with the numbers that Word writes before them, the changes that are marked in it and its comments. `Revise` puts new words, paragraphs, rows of tables and comments in as tracked changes, which people accept or refuse in Word; only words that differ are marked, they keep their look, and all that nobody has touched stays byte by byte. `ChangesTo` compares two versions of a file that came back without any marks.
+- **Word files of others** (`Druk.Docx`). `WordFile.Open` opens a `.docx` that somebody else has made, such as the contract that the other side has sent, and gives its paragraphs with the numbers that Word writes before them, the changes that are marked in it and its comments. `Revise` puts new words, paragraphs, rows of tables and comments in as tracked changes, which people accept or refuse in Word; only words that differ are marked, they keep their look, and all that nobody has touched stays byte by byte. `ChangesTo` compares two versions of a file that came back without any marks, tables row by row and cell by cell, and names what differs and is no word.
 - `WordJson` in `Druk.AI`: a model reads such a file with a number before every paragraph and answers with changes by a schema. What cannot be done comes back as a message for the model.
 - `Druk.Tool`: `druk read`, `druk revise` and `druk compare`, and the tools `read_docx`, `revise_docx` and `compare_docx` for language models.
 - In Word files, no line ends between "§" and the number of a heading or a point any more.
 - Fixed: in a Word file with the changes between two versions, a number that is plain text there, such as that of a heading, counted what is gone as well. Whoever accepted all the changes read "§ 4" where the new version says "§ 3". Now such numbers are those of the new version.
+- `WordEdit` can say which of several equal words it means (`At`), and `WordProblem` tells notes, formulas and damaged parts from pictures.
+- `Comparison.IsTruncated` says that there were more changes than the list holds.
+- `llms.txt` lists the types of all packages.
+
+Mended:
+
+- `Druk.Pages`: small files that ask for endless work are refused quickly. Spaces and comments, objects in the wrong place, streams that lie in one another, pages named many times and rules for layers are all counted.
+- `Druk.Pages`: a file whose encryption contradicts itself, or whose data open up to over 2 GB, is refused instead of causing an exception.
+- `Druk.Pages`: only known kinds of notes stay on a page. Of films, sounds and 3D models the picture stays, and their scripts are left out and reported as `PagesLoss.Actions`.
+- `Druk.Pages`: bookmarks that lead to an address or another file are kept.
+- `Druk.Pages`: `Lost` also tells of scripts of pages and links, files attached with `/AF`, bookmarks over 60 levels deep and, with the new `PagesLoss.PageNumbers`, page numbers of their own.
+- `Druk`: after a new beginning of the page numbers, left and right pages follow the sheet of paper and not the number on it.
+- `Druk`: in two versions compared, the points of a list in a column of a table that is new or gone have the right numbers, and accepting the changes takes such a column away.
+- `Druk`: a reference in a heading has its number in the list of contents and in the running title as well.
+- `Druk`: the description of a link, which screen readers say, has the number of a reference in it.
+- `Druk`: SVG drawings that use the same element many times are read faster, and long values used too many times are refused.
+- `Druk`: fonts with very many ligatures or composite glyphs no longer take minutes. A font may have up to 500 lists of substitutions for the features in use.
+- `Druk`: of several ICC profiles in a PNG file only the first is read.
+- `Druk.Invoices`: sums of very large amounts are exact, and an early payment past the year 9999 is refused.
+- `Druk.Ksef`: when the rate of a line could be one of several, all of them are named. A value of `KsefSystem` that does not exist leads to the test system, never to the real one.
+- `Druk.Xsd`: `XsdUnshown.Where` is cut to its last 1000 characters, with "…" in front.
+- `Druk.Signing`: adding hundreds of places for other signatures is fast, and time stamps whose fraction of a second ends in a nought are accepted.
+- `Druk.Charts`: two charts with the same numbers are equal, and a list changed afterwards does not change the chart.
 
 ## 0.2.0-preview.4 (2026-12-31)
 

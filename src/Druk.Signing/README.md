@@ -3,7 +3,7 @@
 Electronic signatures for the PDF files of [Druk](https://www.nuget.org/packages/Druk), as PAdES says (ETSI EN 319 142-1): level B-B, and B-T with a time stamp.
 
 ```
-dotnet add package Druk.Signing --prerelease
+dotnet add package Druk.Signing
 ```
 
 ```csharp

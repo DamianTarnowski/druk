@@ -3,7 +3,7 @@ namespace Druk;
 /// <summary>
 /// A document: what it says and how it looks. The same document gives the same bytes on every machine, because nothing in the file comes from a clock, a
 /// random number or the fonts of the system. It is a plain value: lists are copied when they are set, and two documents that say the same are equal, with fonts
-/// and pictures counted as the same when they are one object.
+/// and pictures counted as the same when they are one object. Equality does not ask whether a <see cref="Footnote"/> in two places is one note or two.
 /// </summary>
 public sealed record Document
 {

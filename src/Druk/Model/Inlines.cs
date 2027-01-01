@@ -59,7 +59,7 @@ public sealed record PageOf(string Id, TextStyle? Style = null) : Inline;
 
 /// <summary>
 /// A note at the bottom of the page. Where it stands in the text there is only its number, raised, and a click on that leads to the note. Notes are counted through the
-/// document; the same object in two places is one note with one number. A note too long for its page goes on at the bottom of the next one. Works in the body of the
+/// document; the same object in two places is one note with one number, and two objects are two notes, also when <c>==</c> calls them equal because they say the same. A note too long for its page goes on at the bottom of the next one. Works in the body of the
 /// document.
 /// </summary>
 public sealed record Footnote : Inline

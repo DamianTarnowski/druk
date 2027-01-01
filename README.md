@@ -1,12 +1,12 @@
 # Druk
 
-[![Tests](https://github.com/DamianTarnowski/druk/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DamianTarnowski/druk/actions/workflows/tests.yml) [![NuGet](https://img.shields.io/nuget/vpre/Druk)](https://www.nuget.org/packages/Druk) [![Downloads](https://img.shields.io/nuget/dt/Druk)](https://www.nuget.org/packages/Druk) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/druk/blob/main/LICENSE)
+[![Tests](https://github.com/DamianTarnowski/druk/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/DamianTarnowski/druk/actions/workflows/tests.yml) [![NuGet](https://img.shields.io/nuget/v/Druk)](https://www.nuget.org/packages/Druk) [![Downloads](https://img.shields.io/nuget/dt/Druk)](https://www.nuget.org/packages/Druk) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/DamianTarnowski/druk/blob/main/LICENSE)
 
 Invoices, letters and reports as PDF and PDF/A, for .NET 10 and 11. *Druk* is Polish for "print".
 
 ```
-dotnet add package Druk --prerelease
-dotnet add package Druk.Fonts.Liberation --prerelease
+dotnet add package Druk
+dotnet add package Druk.Fonts.Liberation
 ```
 
 ```csharp
@@ -39,7 +39,7 @@ if (invoice.ToPdf(new() { Standard = PdfStandard.PdfA2b }) is PdfResult.Done pdf
 
 ![The cover of an offer, an invoice, a letter, a page of charts, two pages of a handbook, a statement and the report of an inspection](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/samples.png)
 
-- **A document is plain data**: a tree of immutable records. Two that say the same are equal, so you can build, compare and test them like any other value.
+- **A document is plain data**: a tree of immutable records. Two that are built of the same parts are equal, so you can build, compare and test them like any other value.
 - **The same document gives the same bytes** on Windows, Linux and macOS, x64 and ARM. Nothing comes from a clock, a random number or the fonts of the system.
 - **Nothing goes wrong quietly.** A character that no font has, a table that does not add up or a link to nowhere is a refusal that says why and where (`Body[2].Rows[17].Cells[3]`), not a question mark on the paper and not an exception.
 
@@ -126,7 +126,7 @@ The enclosures to a letter as one file, with a list of contents, "Enclosure 2, p
 
 ```csharp
 var bundle = new Bundle { Font = Liberation.Sans, Title = "Enclosures", Enclosures = [new("Contract", contract), new("Photographs", scan)], MaxBytes = 10_000_000 };
-if (bundle.ToPdf() is BundleResult.Done done) foreach (var part in done.Parts) Send(part.Bytes); // several files when one would be too large
+if (bundle.ToPdf() is BundleResult.Done done) foreach (var part in done.Parts) Send(part.Bytes); // several files when one would be too large; part.TooLarge when a single page is
 ```
 
 The contract that the other side has sent, back to them as the same Word file with changes that everybody can see (`Druk.Docx`):
@@ -143,7 +143,7 @@ It does not turn HTML into PDF or make forms. Text that runs from right to left 
 
 ## With language models
 
-- **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk in 10,000 tokens, with tested recipes and all types.
+- **A model that writes C#** gets [llms.txt](https://github.com/DamianTarnowski/druk/blob/main/llms.txt), which is in the package too: how to think of Druk, with tested recipes and the types of all packages, in some 20,000 tokens.
 - **A model that writes documents** in your program answers with JSON by the schema of `Druk.AI`, or with Markdown for `Druk.Markdown`. It says what stands in the document. Druk adds up the columns, writes numbers and dates as the language has them and decides how it looks. What cannot be printed comes back as sentences that the model understands, each with its place.
 - **A model that changes a document** says only what changes, by a schema of its own, and Druk shows the old and the new side by side: a PDF or tracked changes of Word, for somebody to agree to. It can refer only to the sources you gave it, and writes `{{name of the buyer}}` for what it need not know.
 - **A model that works on a contract from the other side** gets the Word file as numbered text and answers with changes and comments. Druk puts them into that very file as tracked changes and leaves the rest alone byte by byte, so everybody goes on in Word as they are used to.
@@ -174,7 +174,7 @@ Assert.Equal(expected, Convert.ToHexString(SHA256.HashData(done.Bytes)));    // 
 
 ## Nothing underneath
 
-Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 7 ms. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
+Plain C#: no packages, no native libraries and no `unsafe`. It runs wherever .NET does and works with trimming and NativeAOT, where a new process has its first invoice after 4 ms on an Apple M2. How it compares with QuestPDF and MigraDoc, for better and for worse, and which programs check its files, is in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).
 
 Fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids putting a part of them into a document; from a collection (`.ttc`), `Font.Load(file, "Helvetica-Bold")` takes one. A variable one gives all its weights: `font.At(("wght", 650))`.
 
@@ -182,6 +182,15 @@ Fonts, `.ttf` and `.otf`, work through `Font.Load`, unless their licence forbids
 
 [Skan](https://github.com/DamianTarnowski/skan) reads files instead of writing them: the text of PDF, Office, HTML and mail files, for search and for language models, also in plain C#.
 
-## Status
+## Versions
 
-Preview: the API may still change before 1.0. What changed is in [CHANGELOG.md](https://github.com/DamianTarnowski/druk/blob/main/CHANGELOG.md).
+Druk follows [semantic versioning](https://semver.org). Within 1.x, what compiles goes on compiling and what runs goes on running, and a test watches over every public name.
+
+- New blocks, properties, reasons and other values of enumerations come in minor versions, so give a `switch` over them a `default`. Of the types of Druk only `Canvas` is for deriving your own from.
+- **Pages may change in a minor version** when a mistake in the layout is mended: where a line or a page ends, and with it the bytes. One version always gives the same bytes. Tests that compare whole files will notice, and that is what they are for.
+- `Message` is written for people and may be put in better words. Programs look at `Reason`, `Kind` and `Where`.
+- All packages have the same version and belong together: update them at once.
+- .NET 10 and 11 today, and every version of .NET as long as Microsoft supports it.
+- Mistakes are mended in the newest version only, those of security too.
+
+What changed is in [CHANGELOG.md](https://github.com/DamianTarnowski/druk/blob/main/CHANGELOG.md), and what was measured and checked, also where it is weak, in [docs/roadmap.md](https://github.com/DamianTarnowski/druk/blob/main/docs/roadmap.md).

@@ -3,7 +3,7 @@
 Makes PDF and Word files and pictures of pages from Markdown, joins and splits PDF files, and does the same for language models as an [MCP](https://modelcontextprotocol.io) server. No browser, no LaTeX, no network: it is a small program in plain C#, built on [Druk](https://www.nuget.org/packages/Druk).
 
 ```
-dotnet tool install -g Druk.Tool --prerelease
+dotnet tool install -g Druk.Tool
 
 druk make report.md
 druk make offer.md offer.docx --language pl --header "Offer 12/2026"
@@ -30,7 +30,7 @@ With the .NET 10 SDK nothing has to be installed first. Give your client this co
 ```json
 {
   "mcpServers": {
-    "druk": { "command": "dnx", "args": ["Druk.Tool", "--prerelease", "--yes", "mcp", "C:/Users/me/Documents/reports"] }
+    "druk": { "command": "dnx", "args": ["Druk.Tool", "--yes", "mcp", "C:/Users/me/Documents/reports"] }
   }
 }
 ```

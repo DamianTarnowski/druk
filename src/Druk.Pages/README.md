@@ -3,7 +3,7 @@
 Whole pages of PDF files for [Druk](https://www.nuget.org/packages/Druk): join files, take them apart, put pages in another order, turn them, draw one on another, or make a bundle of them with contents, numbers and bookmarks. It opens files that other programs made, damaged and encrypted ones too. Plain C#, no native code.
 
 ```
-dotnet add package Druk.Pages --prerelease
+dotnet add package Druk.Pages
 ```
 
 ## Joining
@@ -96,7 +96,7 @@ bundle = bundle with { Enclosures = [.. bundle.Enclosures.Except(no.Unopened.Sel
 
 ## What stays and what does not
 
-Pages look as they did. Pictures and fonts are copied as they are, once each. Links and bookmarks work when the page they lead to is in the new file. Notes, layers and what is hidden in them stay.
+Pages look as they did. Pictures and fonts are copied as they are, once each. Links and bookmarks work when the page they lead to is in the new file, and those that lead to an address stay. Notes, layers and what is hidden in them stay.
 
 `Done.Lost` says what did not come along:
 
@@ -107,8 +107,9 @@ Pages look as they did. Pictures and fonts are copied as they are, once each. Li
 | `UnseenFields`, `UnseenNotes` | the file did not say how these look, so they are not on the page; other programs may have shown something |
 | `Attachments` | files attached to the document, such as the data of an electronic invoice |
 | `Structure`, `Standard` | tags for screen readers, and the claim to follow PDF/A or PDF/UA |
-| `Actions` | scripts and buttons |
+| `Actions` | scripts and buttons, and what films, sounds and 3D models do: of these the picture stays |
 | `Links`, `Bookmarks` | those that led to pages which are not here |
+| `PageNumbers` | numbers that the reader showed, such as i, ii and iii; the new pages are counted from 1 |
 
 A file that cannot be used is a `Rejected` with a reason, not an exception: `NotPdf`, `Damaged`, `NeedsPassword`, `UnknownEncryption`, `TooMuchWork`. `Opened.Repaired` says that the file was damaged and something may be missing; `Opened.Restricted` that its author asked not to change it or take it apart. Druk does not enforce that, and the new file is not encrypted.
 

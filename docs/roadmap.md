@@ -24,7 +24,7 @@ Goal: invoices, letters and reports that look right on paper and stay readable i
 | Charts, formulas, Markdown, Word files, SVG and live preview, a command with an MCP server | done, each a package of its own |
 | Signatures: PAdES B-B and B-T | done; B-LT, B-LTA and checking are not |
 | Whole pages of existing files: joining, splitting, stamps, letterheads | done; PDF/A and tags are lost on the way |
-| Package on NuGet | previews |
+| Package on NuGet | 1.0 |
 | Use in real programs | the first print with it |
 
 ## Order
@@ -106,24 +106,24 @@ QR codes hold text as UTF-8 without the mark that ISO/IEC 18004 has for it, on p
 
 An invoice of two pages with 30 items, and a report of about 200 pages with 20 tables of 330 rows. The rows of both are the same in all three, in the same font, Liberation Sans. The rest is close but not equal: paddings differ, so the report has 201 pages with Druk, 231 with QuestPDF and 181 with MigraDoc, and only the invoice of Druk has a QR code and a summary of tax. We wrote all three (`bench/Druk.Bench`), and somebody who knows the others better might get more out of them.
 
-Apple M2, macOS, .NET 11, every row in a process of its own:
+Apple M2, macOS, .NET 11, 1 January 2027, every row in a process of its own:
 
-| Druk 0.2 / QuestPDF 2026.9.2 / MigraDoc 6.2.4 | Invoice | Report |
+| Druk 1.0 / QuestPDF 2026.9.2 / MigraDoc 6.2.4 | Invoice | Report |
 |---|---|---|
-| First document, ms | 122 / 363 / 114 | 498 / 897 / 1782 |
-| Next ones, median, ms | 4.9 / 6.9 / 12.7 | 117 / 557 / 793 |
+| First document, ms | 117 / 136 / 119 | 490 / 930 / 1715 |
+| Next ones, median, ms | 5.2 / 6.8 / 11.6 | 114 / 560 / 759 |
 | File, KB | 18 / 36 / 48 | 460 / 873 / 870 |
-| Memory allocated by .NET, median, MB | 0.9 / 0.4 / 5.1 | 48 / 26 / 618 |
+| Memory allocated by .NET, median, MB | 0.9 / 0.4 / 5.1 | 50 / 26 / 618 |
 
-Each number is the middle one of three runs, on a machine that had other work as well. The first document is timed inside the process, after .NET has started; that of QuestPDF took between 0.5 and 1 second from one run to another. QuestPDF does its work in native code, whose memory .NET does not count. On Windows the whole process took at most 98 / 133 / 209 MB for the report (Druk 0.1).
+Each number is the median of five rounds in which the three took turns, on a machine that had other work as well. Within a row they differed by up to 12%, but for the first invoice of QuestPDF, which took 330 ms once. The first document is timed inside the process, after .NET has started. QuestPDF does its work in native code, whose memory .NET does not count. Since version 6.5 MigraDoc is under the AGPL, so we measured the last one under the MIT licence.
 
-A program compiled with NativeAOT that prints the invoice (`bench/Native`), Windows x64:
+A program compiled with NativeAOT that prints the invoice (`bench/Native`), on the same machine, the middle one of seven starts:
 
 | | Druk | QuestPDF | MigraDoc |
 |---|---|---|---|
-| Everything it needs on disk, MB | 7.5, of which 4.4 are fonts | 24.5 | 8.3 |
-| First invoice, ms | 7 | 71 to 119 | stops with a `KeyNotFoundException` |
-| Second one, ms | 10 | 9 | |
+| Everything it needs on disk, MB | 7.7, of which 4.4 are fonts | 19.5 | 7.3 |
+| First invoice, ms | 4 | 65 | stops with a `KeyNotFoundException` |
+| Second one, ms | 4 | 5 | |
 
 Where there is work left:
 

@@ -8,11 +8,11 @@ Three things follow from that:
 - Nothing can be changed later. `document with { Title = "Copy" }` makes another document and shares the rest.
 - Nothing comes from the machine: no system fonts, no culture, no clock. You give the font, you format the numbers and dates, and the same document gives the same bytes everywhere.
 
-What is said here about MigraDoc and PDFsharp comes from [their documentation](https://docs.pdfsharp.net/); the examples were compiled with version 6.2.4. The licences of the libraries differ, so read both. Every example of Druk below is compiled and printed by the tests of this repository.
+What is said here about MigraDoc and PDFsharp comes from [their documentation](https://docs.pdfsharp.net/); the examples were compiled with version 6.2.4, the last one under the MIT licence. From 6.5 on MigraDoc and PDFsharp are under the AGPL-3.0 or a commercial licence; Druk is under Apache-2.0. Every example of Druk below is compiled and printed by the tests of this repository.
 
 ```
-dotnet add package Druk --prerelease
-dotnet add package Druk.Fonts.Liberation --prerelease
+dotnet add package Druk
+dotnet add package Druk.Fonts.Liberation
 ```
 
 <!-- druk: first -->
