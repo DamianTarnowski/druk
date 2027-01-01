@@ -291,6 +291,13 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 (text, sought) = (Fold(text), Fold(words));
                 at = text.IndexOf(sought, StringComparison.Ordinal);
             }
+            if (at < 0 && paragraph.Raised is { } raised && words.AsSpan().ContainsAny(RaisedDigits.All))
+            {
+                // Somebody writes article 417¹ as people see it, and the text has the digits of 4171.
+                (text, sought) = (Fold(raised), Fold(words));
+                at = text.IndexOf(sought, StringComparison.Ordinal);
+                if (at < 0) at = (text = Fold(paragraph.Text)).IndexOf(sought = Fold(RaisedDigits.Lower(words, raised, paragraph.Text)), StringComparison.Ordinal);
+            }
             if (at < 0)
             {
                 var other = _hints++ < 50 ? file.Paragraphs.Where(one => one.Text.Contains(words, StringComparison.Ordinal)).Select(one => one.Number).Take(3).ToArray() : [];
@@ -481,8 +488,10 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
         void Differ(int edit, int from, int to, string text)
         {
-            text = Clean(text);
+            var came = Clean(text);
             var old = phrase.Text[from..to];
+            // Digits that stand above the line already stay there, whichever way they are written. What comes in is written as it was said.
+            text = edits[edit].IsExact || file.Paragraphs[number - 1].Raised is not { } raised || raised.Length != phrase.Text.Length ? came : RaisedDigits.Lower(came, raised.AsSpan(from, to - from), old);
             if (old == text)
             {
                 Note(WordProblemKind.Same, edit, $"Paragraph {number} says that already.");
@@ -499,7 +508,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 }
                 var first = i;
                 while (i + 1 < runs.Count && !runs[i + 1].Same) i++;
-                hunks.Add(new(from + runs[first].Old, from + runs[i].OldEnd, text[runs[first].New..runs[i].NewEnd], [edit]));
+                hunks.Add(new(from + runs[first].Old, from + runs[i].OldEnd, came[runs[first].New..runs[i].NewEnd], [edit]));
             }
         }
 

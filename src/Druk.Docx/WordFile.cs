@@ -191,6 +191,16 @@ public sealed class WordFile
     }
 
     /// <summary>
+    /// What it says as one text, for people, for a search or for a language model: with the numbers that Word writes before paragraphs (§ 3), rows of tables in one line, boxes of text
+    /// behind the paragraph that holds them, and notes, whose marks <c>[^1]</c> stand where they are referred to and again before the notes at the end. Digits above and below the line stay there
+    /// (art. 417¹), boxes to tick are ☒ and ☐, and spaces and hyphens at which no line may end are ordinary ones. Words that Word hides are left out, and so are headers and footers; both are in
+    /// <see cref="Paragraphs"/>. Lines end with <c>\n</c>.
+    /// </summary>
+    /// <param name="options">Whether it is Markdown, and whether marked changes and comments are seen.</param>
+    /// <param name="ct">Stops the work.</param>
+    public string ToText(WordTextOptions? options = null, CancellationToken ct = default) => new WordText(this, options ?? new(), ct).Write();
+
+    /// <summary>
     /// What has to be done to this file so that it says what another version of it says, for example the one that came back from the other side without any marks. Give the edits
     /// to <see cref="Revise"/>, and Word shows what is new and what is gone. Only words are compared, not how they look, and changes that are marked in one of the files count
     /// as made. What is no word and differs, such as a picture, hidden words or the kind of numbers, is told in the notices as far as it is found.
@@ -232,6 +242,9 @@ public sealed class WordFile
     internal OpenPart Document { get; }
 
     internal List<Spot> Spots { get; } = [];
+
+    /// <summary>The comments by the names that the file has for them.</summary>
+    internal Dictionary<string, WordComment> Remarks { get; } = new(StringComparer.Ordinal);
 
     internal string? Guard { get; }
 
@@ -505,11 +518,12 @@ public sealed class WordFile
             open = line.Open;
             var end = says?.Element(w + "rPr");
             var marks = new[] { ("ins", ChangeKind.Inserted), ("moveTo", ChangeKind.Inserted), ("del", ChangeKind.Deleted), ("moveFrom", ChangeKind.Deleted) }.Where(one => end?.Element(w + one.Item1) is not null).ToArray();
+            var isChanged = gone || line.Changes.Count > 0 || marks.Length > 0;
             made.Add(new(number, gone ? "" : line.Text)
             {
-                Label = label, Heading = heading, HasMore = line.HasBox || line.Pieces.Exists(piece => piece.Kind == Bit.Thing), JoinsNext = joins,
+                Raised = gone ? null : _counting.Raise(line, says), Label = label, Heading = heading, HasMore = line.HasBox || line.Pieces.Exists(piece => piece.Kind == Bit.Thing), JoinsNext = joins,
                 Hidden = covered ? (gone || line.Text.Length == 0 ? null : line.Text) : string.Concat(line.Pieces.Where(piece => piece.From < piece.To && _counting.IsHidden(piece.Run, says)).Select(piece => line.Text[piece.From..piece.To])) is { Length: > 0 } hidden ? hidden : null,
-                Place = place, Cell = cell, Before = gone || line.Changes.Count > 0 || marks.Length > 0 ? line.Before : null,
+                Place = place, Cell = cell, Before = isChanged ? line.Before : null, RaisedBefore = isChanged ? _counting.RaiseBefore(line, says) : null,
                 Lock = place == WordPlace.TextBox ? "It stands in a text box." : gone ? "It is marked as deleted with all that stands around it."
                     : line.IsInField ? "It belongs to a field that goes over several paragraphs, such as a table of contents, and Word would write it anew." : locked ?? (covered ? Covered : null),
             });
@@ -554,10 +568,13 @@ public sealed class WordFile
         foreach (var one in comments.Elements(w + "comment"))
         {
             var text = string.Join('\n', one.Descendants(w + "p").Select(paragraph => new Phrase(paragraph, []).Text));
-            var (paragraph, from, to) = (string?)one.Attribute(w + "id") is { } id ? _starts.GetValueOrDefault(id) : default;
+            var id = (string?)one.Attribute(w + "id");
+            var (paragraph, from, to) = id is null ? default : _starts.GetValueOrDefault(id);
             var quote = paragraph > 0 && _paragraphs[paragraph - 1].Text is var all && to <= all.Length ? all[from..Math.Min(to, from + left)] : "";
             left -= quote.Length;
-            _comments.Add(new(paragraph, quote, text) { Author = (string?)one.Attribute(w + "author"), Time = Time((string?)one.Attribute(w + "date")) });
+            var made = new WordComment(paragraph, quote, text) { Author = (string?)one.Attribute(w + "author"), Time = Time((string?)one.Attribute(w + "date")) };
+            _comments.Add(made);
+            if (id is not null) Remarks.TryAdd(id, made);
         }
     }
 }

@@ -23,7 +23,7 @@ internal sealed class Counting
 
     private sealed record Number(Kind Kind, Level?[] Own, int?[] Starts);
 
-    private sealed record Style(string? Under, int? Number, int? Level, int? Outline, bool? Hides, string? Side);
+    private sealed record Style(string? Under, int? Number, int? Level, int? Outline, bool? Hides, string? Side, int? Script);
 
     private readonly Dictionary<string, Style> _styles = new(StringComparer.Ordinal);
     private readonly Dictionary<int, Number> _numbers = [];
@@ -41,7 +41,7 @@ internal sealed class Counting
                 if ((string?)style.Attribute(w + "styleId") is not { } id) continue;
                 var look = style.Element(w + "pPr");
                 var number = look?.Element(w + "numPr");
-                _styles.TryAdd(id, new((string?)style.Element(w + "basedOn")?.Attribute(w + "val"), Whole(number?.Element(w + "numId")), Whole(number?.Element(w + "ilvl")), Whole(look?.Element(w + "outlineLvl")), Hides(style.Element(w + "rPr")), Side(look)));
+                _styles.TryAdd(id, new((string?)style.Element(w + "basedOn")?.Attribute(w + "val"), Whole(number?.Element(w + "numId")), Whole(number?.Element(w + "ilvl")), Whole(look?.Element(w + "outlineLvl")), Hides(style.Element(w + "rPr")), Side(look), Script(style.Element(w + "rPr"))));
                 if ((string?)style.Attribute(w + "type") == "paragraph" && IsOn((string?)style.Attribute(w + "default"))) _usual ??= id;
             }
         }
@@ -98,6 +98,58 @@ internal sealed class Counting
         bool? In(string? id)
         {
             for (var depth = 0; id is not null && depth < 50 && _styles.TryGetValue(id, out var style); depth++, id = style.Under) if (style.Hides is { } hides) return hides;
+            return null;
+        }
+    }
+
+    private static int? Script(XElement? look) => (string?)look?.Element(look.Name.Namespace + "vertAlign")?.Attribute(look.Name.Namespace + "val") switch { null => null, "superscript" => 1, "subscript" => -1, _ => 0 };
+
+    /// <summary>The text of a paragraph with raised and lowered digits as such, sign by sign, or nothing when it has none. Without that, "art. 417¹" is read as article 4171.</summary>
+    /// <param name="phrase">The text.</param>
+    /// <param name="paragraph">What is said of the paragraph.</param>
+    public string? Raise(Phrase phrase, XElement? paragraph)
+    {
+        char[]? made = null;
+        foreach (var piece in phrase.Pieces)
+        {
+            if (piece.Kind != Bit.Text || !phrase.Text.AsSpan(piece.From, piece.To - piece.From).ContainsAnyInRange('0', '9') || ScriptOf(piece.Run, paragraph) == 0) continue;
+            made ??= phrase.Text.ToCharArray();
+            Raise(made.AsSpan(piece.From, piece.To - piece.From), piece.Run, paragraph);
+        }
+        return made is null ? null : new(made);
+    }
+
+    /// <summary>The same for what it said before the changes that are marked in it.</summary>
+    public string? RaiseBefore(Phrase phrase, XElement? paragraph)
+    {
+        char[]? made = null;
+        foreach (var (run, from, to) in phrase.Earlier)
+        {
+            if (ScriptOf(run, paragraph) == 0) continue;
+            made ??= phrase.Before.ToCharArray();
+            Raise(made.AsSpan(from, to - from), run, paragraph);
+        }
+        return made is null ? null : new(made);
+    }
+
+    /// <summary>The same for the text of one run, in its place.</summary>
+    public void Raise(Span<char> text, XElement run, XElement? paragraph)
+    {
+        if (!text.ContainsAnyInRange('0', '9') || ScriptOf(run, paragraph) is not (not 0 and var script)) return;
+        for (var i = text.Length - 1; i >= 0; i--)
+            if (char.IsAsciiDigit(text[i])) text[i] = RaisedDigits.Lifted(text[i], script > 0);
+            else if (text[i] is '-' or '\u2212' or '\u2013' && i + 1 < text.Length && text[i + 1] > '\u007F' && char.IsNumber(text[i + 1])) text[i] = script > 0 ? '\u207B' : '\u208B';
+    }
+
+    // Above the line, below it, or neither, by what is said of a run itself or by a style.
+    private int ScriptOf(XElement run, XElement? paragraph)
+    {
+        var w = run.Name.Namespace;
+        return Script(run.Element(w + "rPr")) ?? In((string?)run.Element(w + "rPr")?.Element(w + "rStyle")?.Attribute(w + "val")) ?? In((string?)paragraph?.Element(w + "pStyle")?.Attribute(w + "val") ?? _usual) ?? 0;
+
+        int? In(string? id)
+        {
+            for (var depth = 0; id is not null && depth < 50 && _styles.TryGetValue(id, out var style); depth++, id = style.Under) if (style.Script is { } script) return script;
             return null;
         }
     }
@@ -161,6 +213,9 @@ internal sealed class Counting
         if (level is null && own is not null && Array.FindIndex(list.Kind.Levels, one => one?.Style == own) is >= 0 and var named) level = named;
         return (heading, its, Math.Clamp(level ?? 0, 0, Levels - 1));
     }
+
+    /// <summary>In which level of a list a paragraph stands, and whether that has a sign instead of a number.</summary>
+    public (int Level, bool IsSign) KindOf(XElement paragraph) => Of(paragraph) is (_, { } number, var level) ? (level, (_numbers[number].Own[level] ?? _numbers[number].Kind.Levels[level])?.Format == "bullet") : default;
 
     /// <summary>The list a paragraph belongs to, if it does, with its level there, the number with which that begins, and whether that says nothing of the levels above.</summary>
     public (int Number, int Level, int Start, bool IsAlone)? ListOf(XElement paragraph) => Of(paragraph) is (_, { } number, var level) && _numbers[number] is var list && (list.Own[level] ?? list.Kind.Levels[level]) is { } its && its.Format != "bullet" ? (number, level, its.Start, !Enumerable.Range(1, level).Any(other => its.Text.Contains($"%{other}", StringComparison.Ordinal))) : null;

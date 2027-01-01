@@ -55,6 +55,12 @@ public enum WordPlace
 /// <param name="Text">What it says when all changes that are marked in it are accepted. A tab is a tab, and the end of a line inside the paragraph is <c>\n</c>. Pictures, formulas and the marks of notes are not in it.</param>
 public sealed record WordParagraph(int Number, string Text)
 {
+    /// <summary>
+    /// The same text, sign by sign, with the digits that stand above or below the line as such: <c>art. 417¹</c> and <c>H₂O</c>, where <see cref="Text"/> has <c>art. 4171</c> and
+    /// <c>H2O</c>. Nothing when there are none. The words that an edit looks for may be written in both ways.
+    /// </summary>
+    public string? Raised { get; init; }
+
     /// <summary>What Word writes before it by itself, such as <c>§ 3</c>, <c>2)</c> or <c>•</c>. It is not in the text, and a text that is put in must not have it.</summary>
     public string? Label { get; init; }
 
@@ -70,6 +76,9 @@ public sealed record WordParagraph(int Number, string Text)
     /// <summary>What it said before the changes that are marked in it, by whomever, or nothing when there are none.</summary>
     public string? Before { get; init; }
 
+    /// <summary>The same as <see cref="Raised"/> for <see cref="Before"/>.</summary>
+    public string? RaisedBefore { get; init; }
+
     /// <summary>Whether something stands in it that is not in the text: a picture, a formula, a box to tick or the mark of a note.</summary>
     public bool HasMore { get; init; }
 
@@ -83,6 +92,25 @@ public sealed record WordParagraph(int Number, string Text)
 
     /// <summary>Why it cannot be changed, for people, or nothing when it can.</summary>
     public string? Lock { get; init; }
+}
+
+/// <summary>How <see cref="WordFile.ToText"/> writes what a Word file says.</summary>
+public sealed record WordTextOptions
+{
+    /// <summary>
+    /// Whether it is Markdown, which language models read best: headings with <c>#</c>, lists, and tables in which every cell stands in its column. Otherwise every paragraph is a
+    /// line, and so is every row of a table, with <c> | </c> between its cells.
+    /// </summary>
+    public bool Markdown { get; init; }
+
+    /// <summary>
+    /// Whether the changes that are marked in the file are seen, in the signs of CriticMarkup: <c>{++new++}</c> and <c>{--gone--}</c>, with the name of whoever made them behind, as
+    /// in <c>{&gt;&gt;Ada Example&lt;&lt;}</c>. Otherwise all of them count as made.
+    /// </summary>
+    public bool Changes { get; init; }
+
+    /// <summary>Whether the comments are there as well: <c>{==words==}{&gt;&gt;Ada Example: what is said of them&lt;&lt;}</c>.</summary>
+    public bool Comments { get; init; }
 }
 
 /// <summary>A cell of a table in a Word file. Every number is counted from 1.</summary>

@@ -119,6 +119,15 @@ internal sealed class Phrase
     /// <summary>What came and went in it.</summary>
     public List<(ChangeKind Kind, StringBuilder Text, string? Author, DateTime? Time)> Changes { get; } = [];
 
+    /// <summary>For each of them, where it stands in the text.</summary>
+    public List<int> Places { get; } = [];
+
+    /// <summary>What is marked as deleted, run by run, with the change that it belongs to.</summary>
+    public List<(int Change, XElement Run, string Text)> Gone { get; } = [];
+
+    /// <summary>The runs with digits in what it said before the changes, and where in <see cref="Before"/> they stand.</summary>
+    public List<(XElement Run, int From, int To)> Earlier { get; } = [];
+
     /// <summary>Where comments begin and end.</summary>
     public List<(string Id, int At, bool Begins)> Comments { get; } = [];
 
@@ -367,8 +376,16 @@ internal sealed class Phrase
             Pieces.Add(new(run, node, _text.Length, _text.Length + text.Length, Bit.Text, FieldNow, _lock));
             _text.Append(text);
         }
-        if (_came is null) _before.Append(text);
-        if (_went is { } went) Tell(ChangeKind.Deleted, text, went);
+        if (_came is null)
+        {
+            if (text.AsSpan().ContainsAnyInRange('0', '9')) Earlier.Add((run, _before.Length, _before.Length + text.Length));
+            _before.Append(text);
+        }
+        if (_went is { } went)
+        {
+            Tell(ChangeKind.Deleted, text, went);
+            Gone.Add((Changes.Count - 1, run, text));
+        }
         else if (_came is { } came) Tell(ChangeKind.Inserted, text, came);
     }
 
@@ -376,7 +393,11 @@ internal sealed class Phrase
     private void Tell(ChangeKind kind, string text, (string? Author, DateTime? Time) who)
     {
         var from = kind == ChangeKind.Inserted ? _text.Length - text.Length : _text.Length;
-        if (Changes.Count == 0 || from != _end || (Changes[^1].Kind, Changes[^1].Author, Changes[^1].Time) != (kind, who.Author, who.Time)) Changes.Add((kind, new(), who.Author, who.Time));
+        if (Changes.Count == 0 || from != _end || (Changes[^1].Kind, Changes[^1].Author, Changes[^1].Time) != (kind, who.Author, who.Time))
+        {
+            Changes.Add((kind, new(), who.Author, who.Time));
+            Places.Add(from);
+        }
         Changes[^1].Text.Append(text);
         _end = _text.Length;
     }
