@@ -176,7 +176,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
     private static string Says(WordParagraph[] part) => string.Join('\n', part.Select(one => one.Text)).Trim();
 
     /// <summary>Which header or footer is which of the other file. There are three ways to tell. The one is taken that loses the fewest of them, and of those the one by which every page gets the right one, or else the one that changes the least.</summary>
-    /// <returns>Those of this file that stand only on pages of which nobody knows what has become of them. They stay as they are.</returns>
+    /// <returns>Those of this file that stay as they are, because nobody knows what has become of their pages, or there would be too much to write.</returns>
     private HashSet<int> Over(List<WordParagraph[]> ones, List<WordParagraph[]> others, Dictionary<int, int> made, HashSet<int> taken)
     {
         if (ones.Count == 0) return [];
@@ -199,6 +199,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             }
         }
         var votes = Votes(over);
+        var voted = votes.Select(vote => vote.Old).ToHashSet();
 
         // Nobody has touched those that say the same. Or the place decides, first where one section can only be one of the other file.
         // Some stand on no page, such as that of a first page which is not to be another one. They only lie in the file.
@@ -209,7 +210,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             made.Add(one, other);
             taken.Add(other);
         }
-        return [.. shown.Except(On(over.Keys.Select(pair => here.Of[pair.Old]), own))];
+        return [.. shown.Except(On(over.Keys.Select(pair => here.Of[pair.Old]), own)).Concat(voted.Where(one => !made.ContainsKey(one)))];
 
         static IEnumerable<int> On(IEnumerable<string[]> sections, Dictionary<string, int> parts) => sections.SelectMany(section => section).Where(parts.ContainsKey).Select(path => parts[path]);
 
@@ -224,7 +225,9 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 foreach (var one in shown.Order()) if (!pairs.ContainsKey(one) && left.TryGetValue(says[one], out var same) && same.TryDequeue(out var other)) Add(one, other);
             }
             foreach (var (one, other) in votes) Add(one, other);
-            foreach (var (one, other) in votes) pairs.TryAdd(one, other); // where there is one section now, both of its headers say what the one there says
+            // Where there is one section now, both of its headers say what the one there says. That is no more than the files hold themselves, or they stay as they are.
+            (int Old, int New)[] again = [.. votes.Where(vote => !pairs.ContainsKey(vote.Old)).DistinctBy(vote => vote.Old)];
+            if (again.Sum(vote => (long)others[vote.New].Length) <= 200L + before.Paragraphs.Count + after.Paragraphs.Count) foreach (var (one, other) in again) pairs.Add(one, other);
             return pairs;
 
             void Add(int one, int other)
@@ -263,7 +266,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 for (var i = 0; i < 6; i++)
                 {
                     var (isOwn, isIts) = (own.TryGetValue(here.Of[both.Old][i], out var one), its.TryGetValue(there.Of[both.New][i], out var other));
-                    if ((isOwn && pairs.TryGetValue(one, out var now) ? said[now] : "") != (isIts ? said[other] : "")) wrong += count;
+                    if ((!isOwn ? "" : pairs.TryGetValue(one, out var now) ? said[now] : voted.Contains(one) ? says[one] : "") != (isIts ? said[other] : "")) wrong += count;
                 }
             return wrong;
         }
@@ -610,7 +613,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             Note("The other file says some of this in another place than it can be put in here. Compare the order of the paragraphs.");
 
         var was = _both.ToDictionary(pair => pair.New.Number, pair => pair.Old);
-        var (numbers, count, alone, plain) = (new List<string>(), 0, new List<string>(), new HashSet<WordPlace>());
+        var (numbers, count, alone, plain) = (new List<string>(), 0, new List<(string Said, string? Here, string? There)>(), new HashSet<WordPlace>());
         var (body, told) = ((List<(WordParagraph, WordParagraph)>?)null, new HashSet<(string, string)>()); // headers of both files that have been compared with one another
         foreach (var place in Enum.GetValues<WordPlace>())
         {
@@ -621,6 +624,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 continue;
             }
             var pairs = Same(its, theirs) ? [.. Enumerable.Range(0, its.Length).Select(at => (at, at))] : Pairs(result, its, theirs, place, []);
+            var isHead = place is WordPlace.Header or WordPlace.Footer;
             var behind = place switch { WordPlace.Body => "At its beginning", WordPlace.Header => "In a header", WordPlace.Footer => "In a footer", WordPlace.TextBox => "In a text box", _ => "In a note" };
             if (place == WordPlace.Body) body = [.. pairs.Where(pair => pair is { Item1: >= 0, Item2: >= 0 }).Select(pair => (its[pair.Item1], theirs[pair.Item2]))];
             foreach (var (one, other) in pairs)
@@ -628,7 +632,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 if (one >= 0 && other >= 0)
                 {
                     _comes[theirs[other].Number] = its[one];
-                    if (place is WordPlace.Header or WordPlace.Footer) told.Add((result.Spots[its[one].Number - 1].Part.Path, after.Spots[theirs[other].Number - 1].Part.Path));
+                    if (isHead) told.Add((result.Spots[its[one].Number - 1].Part.Path, after.Spots[theirs[other].Number - 1].Part.Path));
                     var isOld = was.TryGetValue(theirs[other].Number, out var old);
                     if (isOld) behind = $"Behind paragraph {old!.Number}";
                     if (its[one].Label != theirs[other].Label && count++ < 3)
@@ -636,21 +640,23 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 }
                 else if (one >= 0 && its[one].Text.Length == 0)
                 {
-                    if (its[one].HasMore && Seen(result, its[one], isOld: true).Things.Count > 0) alone.Add($"{behind} something stays that the other file has not and that is no text, such as a picture, a formula, a symbol or the mark of a note.");
-                    else if (its[one].Label is not null) alone.Add($"{behind} an empty paragraph stays that has the number {Said(its[one].Label)}, and the other file has not got it.");
+                    if (its[one].HasMore && Seen(result, its[one], isOld: true).Things.Count > 0) alone.Add(($"{behind} something stays that the other file has not and that is no text, such as a picture, a formula, a symbol or the mark of a note.", isHead ? result.Spots[its[one].Number - 1].Part.Path : null, null));
+                    else if (its[one].Label is not null) alone.Add(($"{behind} an empty paragraph stays that has the number {Said(its[one].Label)}, and the other file has not got it.", isHead ? result.Spots[its[one].Number - 1].Part.Path : null, null));
                 }
                 else if (other >= 0 && theirs[other].Text.Length == 0)
                 {
-                    if (theirs[other].HasMore && Seen(after, theirs[other], isOld: false).Things.Count > 0) alone.Add($"{behind} the other file has something new that is no text, such as a picture, a formula, a symbol or the mark of a note, and that cannot be put in as a change.");
-                    else if (theirs[other].Label is not null) alone.Add($"{behind} the other file has an empty paragraph with the number {Said(theirs[other].Label)} that is not here.");
+                    if (theirs[other].HasMore && Seen(after, theirs[other], isOld: false).Things.Count > 0) alone.Add(($"{behind} the other file has something new that is no text, such as a picture, a formula, a symbol or the mark of a note, and that cannot be put in as a change.", null, isHead ? after.Spots[theirs[other].Number - 1].Part.Path : null));
+                    else if (theirs[other].Label is not null) alone.Add(($"{behind} the other file has an empty paragraph with the number {Said(theirs[other].Label)} that is not here.", null, isHead ? after.Spots[theirs[other].Number - 1].Part.Path : null));
                 }
                 // That one with words is not there has been told.
                 else if (other >= 0 && theirs[other].Hidden is not null && Veiled(theirs[other].Text, Seen(after, theirs[other], isOld: false).Veils) is { Length: > 0 } hides)
-                    alone.Add($"In the other file, Word hides words in a paragraph that cannot be put in here: '{Short(hides)}'.");
+                    alone.Add(($"In the other file, Word hides words in a paragraph that cannot be put in here: '{Short(hides)}'.", null, isHead ? after.Spots[theirs[other].Number - 1].Part.Path : null));
             }
         }
         if (count > 0) Note($"Word writes other numbers before some paragraphs{(_edits.Count > 0 ? ", also when the changes are made" : "")}: {string.Join("; ", numbers)}{(count > 3 ? $"; and {count - 3} more" : "")}.");
-        foreach (var one in alone) Note(one);
+        // A header without a partner is compared as a whole, with the one that stands over the same pages.
+        var (toldHere, toldThere) = (told.Select(pair => pair.Item1).ToHashSet(), told.Select(pair => pair.Item2).ToHashSet());
+        foreach (var (said, here, there) in alone) if (here is null && there is null || here is not null && toldHere.Contains(here) || there is not null && toldThere.Contains(there)) Note(said);
         Heads(result, ones, others, body, told);
         Look(others.Where(one => !plain.Contains(one.Place)), was);
 
@@ -717,7 +723,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 return;
             }
 
-        static bool Has(List<WordParagraph> all) => all.Exists(one => one.Place is WordPlace.Header or WordPlace.Footer && (one.Text.Length > 0 || one.HasMore));
+        static bool Has(List<WordParagraph> all) => all.Exists(one => one.Place is WordPlace.Header or WordPlace.Footer && (one.Text.Length > 0 || one.HasMore || one.Label is not null));
 
         bool Follow(int one, int last, int other, int end)
         {
@@ -746,8 +752,16 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 var text = new StringBuilder();
                 foreach (var one in part)
                 {
+                    if (one.Label is not null) text.Append(one.Label).Append('\0');
                     text.Append(Spaces().Replace(Plain(one.Text), " "));
-                    if (one.HasMore) foreach (var (name, _) in Seen(file, one, isOld).Things) text.Append('\0').Append(name);
+                    if (one.HasMore || one.Hidden is not null || HasLink(file, one))
+                    {
+                        var (veils, things, links) = Seen(file, one, isOld);
+                        foreach (var (name, _) in things) text.Append('\0').Append(name);
+                        if (Array.IndexOf(veils, true) >= 0) text.Append("\0hidden ").Append(Veiled(one.Text, veils)).Append("\0seen ").Append(Bare(one.Text, veils));
+                        var letters = links.Count > 0 ? Letters(one.Text) : [];
+                        foreach (var link in links) if (link.Goal != WordFile.Goal.Own) text.Append(CultureInfo.InvariantCulture, $"\0link {letters[link.From]} {letters[link.To]} {link.Target}");
+                    }
                     text.Append('\n');
                 }
                 var whole = text.ToString().Trim('\n', ' ');
@@ -761,7 +775,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
     /// <summary>Looks at what is no word, in the paragraphs as they are when the changes are made: whoever hears that two files say the same relies on it.</summary>
     private void Look(IEnumerable<WordParagraph> others, Dictionary<int, WordParagraph> was)
     {
-        var cells = new List<(WordFile.Seat Old, WordFile.Seat New, WordParagraph One)>();
+        var cells = new List<(WordFile.Seat Old, WordFile.Seat New, WordParagraph One, Align Here, Align There)>();
         HashSet<int>? kept = null, left = null;
         foreach (var now in others)
         {
@@ -771,7 +785,8 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             if (!isMade && (!isOld || now.Text.Length == 0)) continue; // that an empty one is not there has been told
             // Where the changes could not be made, there is only what stood there before.
             var (file, its) = isMade ? (_made ?? before, come!) : (before, old!);
-            if ((now.Text.Length > 0 || now.HasMore) && file.Spots[its.Number - 1].Seat is { } mine && after.Spots[now.Number - 1].Seat is { } that) cells.Add((mine, that, now));
+            if ((now.Text.Length > 0 || now.HasMore) && file.Spots[its.Number - 1].Seat is { } mine && after.Spots[now.Number - 1].Seat is { } that)
+                cells.Add((mine, that, now, file.Counting.SideOf(file.Spots[its.Number - 1].Element), after.Counting.SideOf(after.Spots[now.Number - 1].Element)));
             if (!its.HasMore && !now.HasMore && its.Hidden is null && now.Hidden is null && !HasLink(file, its) && !HasLink(after, now)) continue;
             var name = isOld ? $"paragraph {old!.Number}" : $"the new paragraph '{Words.Short(now.Text, 60)}'";
             var (one, other) = (Seen(file, its, isOld: true), Seen(after, now, isOld: false));
@@ -844,14 +859,14 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
         }
 
         if (Aside(cells) is { } aside) Note($"Some cells stand under other columns in the other file, such as the one {(aside.Text.Length > 0 ? $"that says '{Short(aside.Text)}'" : $"of {(was.TryGetValue(aside.Number, out var at) ? $"paragraph {at.Number}" : "a new paragraph")} with something in it that is no text")}.");
+    }
 
-        // For every place, how many letters stand before it that people see.
-        static int[] Letters(string text)
-        {
-            var made = new int[text.Length + 1];
-            for (var i = 0; i < text.Length; i++) made[i + 1] = made[i] + (char.IsWhiteSpace(text[i]) && text[i] is not ('\t' or '\n') || text[i] == '\u00AD' ? 0 : 1);
-            return made;
-        }
+    // For every place, how many letters stand before it that people see.
+    private static int[] Letters(string text)
+    {
+        var made = new int[text.Length + 1];
+        for (var i = 0; i < text.Length; i++) made[i + 1] = made[i] + (char.IsWhiteSpace(text[i]) && text[i] is not ('\t' or '\n') || text[i] == '\u00AD' ? 0 : 1);
+        return made;
     }
 
     /// <summary>Takes the links away that Word has made itself, as in a list of contents, where only one of the files has some, or one of them does not say where it leads.</summary>
@@ -920,20 +935,22 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
         }
     }
 
-    /// <summary>The first cell with something in it that stands under another column. At the same place of the same grid none does. Of the others each has to be in the same order among all cells of its table, and in the same grid also on the same side of those that have not moved and, if it went far, over and under the same others as before.</summary>
-    private static WordParagraph? Aside(List<(WordFile.Seat Old, WordFile.Seat New, WordParagraph One)> cells)
+    /// <summary>The first cell with something in it that stands under another column. At the same place of the same grid none does. Of the others each has to be in the same order among all cells of its table, and in the same grid also on the same side of those that have not moved and, if it went far, over and under the same others as before. Of words that do not begin where their cell does, its other side counts as well.</summary>
+    private static WordParagraph? Aside(List<(WordFile.Seat Old, WordFile.Seat New, WordParagraph One, Align Here, Align There)> cells)
     {
         WordParagraph? first = null;
         foreach (var table in cells.GroupBy(cell => (cell.Old.Columns, cell.New.Columns)))
         {
             var (isSame, known) = (table.Key.Item1.HasGridOf(table.Key.Item2), new SortedDictionary<int, (int Least, int Most)>()); // for a column here, between which ones there its cells stand
             var (spans, done) = ((List<(long From, long To, long Start, long End)>?)null, new Dictionary<(long, long, long, long), bool>());
-            foreach (var (old, now, _) in table) if (IsStill(old, now)) Know(At(old), At(now));
-            foreach (var (old, now, one) in table)
+            foreach (var cell in table) if (IsStill(cell.Old, cell.New, IsAtStart(cell.Here, cell.There))) Know(At(cell.Old), At(cell.New));
+            foreach (var (old, now, one, side, other) in table)
             {
-                if (IsStill(old, now)) continue;
+                // What goes from the one side of a wide cell to the other stands over and under something else.
+                var (isAtStart, isTurned) = (IsAtStart(side, other), (side, other) is (Align.Left, Align.Right) or (Align.Right, Align.Left) && !HasSame(Edge(old, side), Edge(now, other)));
+                if (!isTurned && IsStill(old, now, isAtStart)) continue;
                 var (here, there) = (At(old), At(now));
-                if (here == there && (!isSame || (Math.Abs(old.Left - now.Left) <= 2 * WordFile.Columns.Hair || HasSame(old, now)) && known.All(other => other.Key == here ? other.Value == (there, there) : other.Key < here ? other.Value.Most < there : other.Value.Least > there))) Know(here, there);
+                if (!isTurned && here == there && (!isSame || (IsNear(old.Left, now.Left) && (isAtStart || IsNear(old.Right, now.Right)) || HasSame(old, now)) && known.All(its => its.Key == here ? its.Value == (there, there) : its.Key < here ? its.Value.Most < there : its.Value.Least > there))) Know(here, there);
                 else
                 {
                     if (first is null || one.Number < first.Number) first = one;
@@ -941,7 +958,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 }
             }
 
-            bool IsStill(WordFile.Seat old, WordFile.Seat now) => isSame && old.Grid == now.Grid;
+            bool IsStill(WordFile.Seat old, WordFile.Seat now, bool isAtStart) => isSame && old.Grid == now.Grid && (isAtStart || IsNear(old.Right, now.Right));
 
             bool HasSame(WordFile.Seat old, WordFile.Seat now)
             {
@@ -957,6 +974,12 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
         return first;
 
         static int At(WordFile.Seat seat) => seat.Columns.At(seat.Left);
+
+        static bool IsAtStart(Align here, Align there) => (here, there) is (Align.Left, Align.Left);
+
+        static WordFile.Seat Edge(WordFile.Seat seat, Align side) => side == Align.Left ? seat with { Right = Math.Min(seat.Right, seat.Left + 2 * WordFile.Columns.Hair) } : seat with { Left = Math.Max(seat.Left, seat.Right - 2 * WordFile.Columns.Hair) };
+
+        static bool IsNear(long one, long other) => Math.Abs(one - other) <= 2 * WordFile.Columns.Hair;
 
         static bool Meet(WordFile.Seat seat, long from, long to) => Math.Min(seat.Right, to) - Math.Max(seat.Left, from) > WordFile.Columns.Hair;
     }

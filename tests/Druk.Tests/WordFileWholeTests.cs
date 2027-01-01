@@ -97,6 +97,19 @@ public partial class WordFileTests
         var gone = Compared(Gone(true), Gone(false));
         Assert.DoesNotContain(gone.Edits, edit => edit is WordEdit.Replace or WordEdit.Insert);
         Assert.Contains(Other, Assert.Single(gone.Notices), StringComparison.Ordinal);
+        // Two headers with the same letters, and in one of them Word hides a word. Where that section goes, its page says something else.
+        static byte[] Veil(bool isApart) => Whole(EndsPage("One.", Head("a")) + P("Two.") + (isApart ? Last(Head("b")) : Last("")), null, ("a", "header", P("Payment not approved")), ("b", "header", $"<w:p>{R("Payment ")}{R("not ", "<w:vanish/>")}{R("approved")}</w:p>"));
+        foreach (var isApart in new[] { true, false }) Assert.Contains(Other, Assert.Single(Compared(Veil(isApart), Veil(!isApart)).Notices), StringComparison.Ordinal);
+        // A new section begins with the same header, in which Word hides a word and there is a sign that is no letter.
+        static byte[] Signed(bool isApart) => Whole((isApart ? EndsPage("One.", Head("a")) : P("One.")) + P("Two.") + Last(Head("b")), null, [.. new[] { "a", "b" }.Where(id => isApart || id == "b").Select(id => (id, "header", $"<w:p>{R("Payment ")}{R("not ", "<w:vanish/>")}{R("approved")}{Symbol}</w:p>"))]);
+        foreach (var isApart in new[] { true, false }) Assert.Empty(Compared(Signed(isApart), Signed(!isApart)).Notices);
+        // Every office has a footer of its own, and then all have one that lists them: no more is written than the files hold themselves.
+        static byte[] Offices(int count, bool isShared) => Whole(string.Concat(Enumerable.Range(0, count - 1).Select(i => EndsPage($"Office {i}.", Head($"f{(isShared ? 0 : i)}", kind: "footer")))) + P("End.") + Last(Head($"f{(isShared ? 0 : count - 1)}", kind: "footer")), null,
+            isShared ? [("f0", "footer", string.Concat(Enumerable.Range(0, count).Select(i => P($"Street {i}"))))] : [.. Enumerable.Range(0, count).Select(i => ($"f{i}", "footer", P($"Street {i}")))]);
+        Assert.Empty(Compared(Offices(4, false), Offices(4, true)).Notices);
+        var offices = Compared(Offices(64, false), Offices(64, true));
+        Assert.InRange(offices.Edits.Count, 0, 1000);
+        Assert.Contains(Other, Assert.Single(offices.Notices), StringComparison.Ordinal);
         // A table that waits for its words goes to the next section.
         static byte[] Form(bool isLater) => Whole((isLater ? EndsPage("One.", Head("a")) : P("One.")) + $"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr><w:tc>{P("")}</w:tc></w:tr></w:tbl>" + (isLater ? P("") : EndsPage("", Head("a"))) + P("Two.") + Last(Head("b")), null, ("a", "header", P("Lease")), ("b", "header", P("Schedule")));
         Assert.Contains(Other, Assert.Single(Compared(Form(false), Form(true)).Notices), StringComparison.Ordinal);
@@ -207,6 +220,22 @@ public partial class WordFileTests
         // In the same grid, and in the same order among the cells, an amount comes to stand under another word.
         static byte[] Under(int first) => Grid($"<w:tr>{Cell(P("Credit"), 2)}{Cell(P(""))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"), first)}{Cell(P("200"), 4 - first)}</w:tr>");
         Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Under(2), Under(1)).Notices), StringComparison.Ordinal);
+        // An amount at the right side of its cell goes to the next column when the cell is joined with the one behind it. One at the left side stays.
+        foreach (var side in new[] { "right", "center", "left" })
+        {
+            byte[] Joined(int span) => Grid($"<w:tr>{Cell(P("Item"), 2)}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"), 2)}{Cell(P("200", $"<w:jc w:val=\"{side}\"/>"), span)}{(span == 1 ? Cell(P("")) : "")}</w:tr>");
+            foreach (var (first, second) in new[] { (1, 2), (2, 1) })
+            {
+                var joined = Compared(Joined(first), Joined(second));
+                Assert.Empty(joined.Edits);
+                if (side == "left") Assert.Empty(joined.Notices);
+                else Assert.Contains("such as the one that says '200'", Assert.Single(joined.Notices), StringComparison.Ordinal);
+            }
+        }
+        // An amount at the right side comes into a cell that was empty and has its words at the left, over two columns.
+        static byte[] Filled(string side, string amount) => Grid($"<w:tr>{Cell(P("Item"), 2)}{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"), 2)}{Cell(P(amount, side), 2)}</w:tr>");
+        Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Filled("", ""), Filled("<w:jc w:val=\"right\"/>", "200")).Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(Filled("", ""), Filled("", "200")).Notices);
         // A cell without words begins a hair before the word over the amounts, and only in the older file.
         static byte[] Compact(bool isDebit, int gap) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { 2320, gap, 1700, 1700, 1300 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"), 2)}{Cell(P("Credit"))}{Cell(P("Debit"))}{Cell(P("Note"))}</w:tr><w:tr>{Cell(P("Transfer"))}{Cell(P(""), isDebit ? 2 : 1)}{Cell(P("2,500"))}{Cell(P(""), isDebit ? 1 : 2)}</w:tr></w:tbl>" + P("End."));
         foreach (var gap in new[] { 140, 160 })

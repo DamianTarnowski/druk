@@ -23,24 +23,25 @@ internal sealed class Counting
 
     private sealed record Number(Kind Kind, Level?[] Own, int?[] Starts);
 
-    private sealed record Style(string? Under, int? Number, int? Level, int? Outline, bool? Hides);
+    private sealed record Style(string? Under, int? Number, int? Level, int? Outline, bool? Hides, string? Side);
 
     private readonly Dictionary<string, Style> _styles = new(StringComparer.Ordinal);
     private readonly Dictionary<int, Number> _numbers = [];
     private readonly HashSet<(int Number, int Level)> _begun = [];
-    private readonly string? _usual;
+    private readonly string? _usual, _side;
 
     public Counting(XElement? styles, XElement? numbers)
     {
         if (styles is not null)
         {
             var w = styles.Name.Namespace;
+            _side = Side(styles.Element(w + "docDefaults")?.Element(w + "pPrDefault")?.Element(w + "pPr"));
             foreach (var style in styles.Elements(w + "style"))
             {
                 if ((string?)style.Attribute(w + "styleId") is not { } id) continue;
                 var look = style.Element(w + "pPr");
                 var number = look?.Element(w + "numPr");
-                _styles.TryAdd(id, new((string?)style.Element(w + "basedOn")?.Attribute(w + "val"), Whole(number?.Element(w + "numId")), Whole(number?.Element(w + "ilvl")), Whole(look?.Element(w + "outlineLvl")), Hides(style.Element(w + "rPr"))));
+                _styles.TryAdd(id, new((string?)style.Element(w + "basedOn")?.Attribute(w + "val"), Whole(number?.Element(w + "numId")), Whole(number?.Element(w + "ilvl")), Whole(look?.Element(w + "outlineLvl")), Hides(style.Element(w + "rPr")), Side(look)));
                 if ((string?)style.Attribute(w + "type") == "paragraph" && IsOn((string?)style.Attribute(w + "default"))) _usual ??= id;
             }
         }
@@ -97,6 +98,22 @@ internal sealed class Counting
         bool? In(string? id)
         {
             for (var depth = 0; id is not null && depth < 50 && _styles.TryGetValue(id, out var style); depth++, id = style.Under) if (style.Hides is { } hides) return hides;
+            return null;
+        }
+    }
+
+    private static string? Side(XElement? look) => (string?)look?.Element(look.Name.Namespace + "jc")?.Attribute(look.Name.Namespace + "val");
+
+    /// <summary>Where in its cell a paragraph stands, by what is said of it itself or by a style: at the side where the cell begins, in the middle, or where it ends.</summary>
+    public Align SideOf(XElement paragraph)
+    {
+        var w = paragraph.Name.Namespace;
+        var look = paragraph.Element(w + "pPr");
+        return (Side(look) ?? In((string?)look?.Element(w + "pStyle")?.Attribute(w + "val") ?? _usual) ?? _side) switch { "right" or "end" => Align.Right, "center" => Align.Centre, _ => Align.Left };
+
+        string? In(string? id)
+        {
+            for (var depth = 0; id is not null && depth < 50 && _styles.TryGetValue(id, out var style); depth++, id = style.Under) if (style.Side is { } side) return side;
             return null;
         }
     }
