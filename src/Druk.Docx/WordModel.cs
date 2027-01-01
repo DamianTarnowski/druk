@@ -134,7 +134,7 @@ public sealed record WordChange(int Paragraph, ChangeKind Kind, string Text)
 
 /// <summary>A part of a text, for a search by meaning or for a language model that cannot read all of it.</summary>
 /// <param name="Text">What it says, in itself a whole: the rows of a table have the first one over them, and the notes stand with the words that refer to them.</param>
-/// <param name="First">The <see cref="WordParagraph.Number"/> of its first paragraph.</param>
+/// <param name="First">The <see cref="WordParagraph.Number"/> of its first paragraph, or of the one in the middle of which it begins.</param>
 /// <param name="Last">The number of the last one. Parts of one long paragraph all have the same.</param>
 public sealed record WordPassage(string Text, int First, int Last)
 {

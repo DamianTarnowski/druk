@@ -36,6 +36,33 @@ public sealed partial class WordFileTests
         var file = Open(Made(P(Long("before", 150)) + Runs(R("Net of tax"), Note, R(".")) + P(Long("after", 150)), footnotes: $"<w:footnote w:id=\"1\">{P("At 23%.")}</w:footnote>"));
         var three = file.ToPassages(200);
         Assert.Equal("Net of tax[^1].\n[^1]: At 23%.", Assert.Single(three, one => one.Text.Contains("[^1]", StringComparison.Ordinal)).Text.Split("before.\n")[^1]);
+        // Also where the paragraph itself is cut: a sentence more or less, and the note is where its mark is.
+        var rent = Open(Made(Runs(R(Long("before", 100) + " Rent excludes utilities"), Note, R(". " + string.Join(' ', Enumerable.Range(1, 9).Select(one => $"Payment number {one} is due.")))), footnotes: $"<w:footnote w:id=\"1\">{P("Water is included in the rent, and heating is not.")}</w:footnote>"));
+        var cut = rent.ToPassages(200);
+        Assert.Contains("utilities[^1].", cut[0].Text, StringComparison.Ordinal);
+        Assert.EndsWith("\n[^1]: Water is included in the rent, and heating is not.", cut[0].Text, StringComparison.Ordinal);
+        Assert.All(cut, one => Assert.InRange(one.Text.Length, 20, 200));
+        Assert.DoesNotContain("[^1]", string.Concat(cut.Skip(1).Select(one => one.Text)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_long_row_keeps_its_columns()
+    {
+        static string Cell(string inner) => $"<w:tc>{inner}</w:tc>";
+        var scope = string.Join(' ', Enumerable.Range(1, 14).Select(one => $"Work number {one} | is done."));
+        var table = $"<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>{Cell(P("Service"))}{Cell(P("Scope"))}{Cell(P("Price"))}</w:tr><w:tr>{Cell(P("Cleaning"))}{Cell(P("Daily"))}{Cell(P("300"))}</w:tr><w:tr>{Cell(P("Maintenance"))}{Cell(P(scope))}{Cell(P("700"))}</w:tr></w:tbl>";
+        var file = Open(Made(table));
+        foreach (var isMarkdown in new[] { true, false })
+        {
+            var its = file.ToPassages(200, new() { Markdown = isMarkdown });
+            Assert.All(its, one => Assert.InRange(one.Text.Length, 20, 200));
+            Assert.All(its, one => Assert.StartsWith(isMarkdown ? "| Service | Scope | Price |\n|---|---|---|\n| " : "Service | Scope | Price\n", one.Text, StringComparison.Ordinal));
+            if (isMarkdown) Assert.All(its, one => Assert.All(one.Text.Split('\n'), row => Assert.Equal(4, row.Replace("\\|", "", StringComparison.Ordinal).Count(sign => sign == '|'))));
+            Assert.Contains("| 700", its[^1].Text, StringComparison.Ordinal);
+            Assert.Equal((7, 9), (its[^1].First, its[^1].Last));
+            if (isMarkdown) Assert.All(its.Skip(1), one => Assert.Contains("| Maintenance | ", one.Text, StringComparison.Ordinal)); // what the row is about
+            Assert.Equal(14, its.Sum(one => one.Text.Split("Work number").Length - 1));
+        }
     }
 
     [Fact]
@@ -45,11 +72,16 @@ public sealed partial class WordFileTests
         var its = Open(Made(P(sentences))).ToPassages(200);
         Assert.All(its, one => Assert.True(one.Text.Length <= 200 && one.Text.StartsWith("Sentence", StringComparison.Ordinal) && one.Text.EndsWith("thing.", StringComparison.Ordinal)));
         Assert.Equal(sentences, string.Join(' ', its.Select(one => one.Text)));
+        // A dot behind a short word is no end, and neither is one before a digit or a small letter.
+        var names = string.Join(' ', Enumerable.Repeat("The tenant is Nowak sp. z o.o. Kielce, ul. Lipowa 5, under art. 12 of the act and no. 7 of the list.", 8));
+        Assert.All(Open(Made(P(names))).ToPassages(260), one => Assert.EndsWith("the list.", one.Text, StringComparison.Ordinal));
         // A heading is never alone when there is a text under it.
         var under = Open(Made(P("§ 7") + P("Payment") + P(sentences) + P("§ 8") + P("Law") + P("English law."))).ToPassages(200);
         Assert.StartsWith("§ 7\nPayment\nSentence number 1 says", under[0].Text, StringComparison.Ordinal);
         Assert.Equal(("§ 8\nLaw\nEnglish law.", 4, 6), (under[^1].Text, under[^1].First, under[^1].Last));
         Assert.Equal(("Sentence", "§ 7 Payment"), (under[1].Text[..8], Assert.Single(under[1].Above)));
+        Assert.Equal((1, 3), (under[0].First, under[0].Last));
+        Assert.All(under.Skip(1).SkipLast(1), one => Assert.Equal((3, 3), (one.First, one.Last)));
         Assert.All(under, one => Assert.InRange(one.Text.Length, 20, 200));
         // A paragraph that is struck out counts for itself, so it does not tear the heading from the one before it.
         var gone = Open(Made(P("§ 7") + P(Long("rent", 90)) + $"<w:p><w:pPr><w:rPr><w:del w:id=\"8\" w:author=\"Ada\"/></w:rPr></w:pPr><w:del w:id=\"9\" w:author=\"Ada\"><w:r><w:delText>{Long("late", 90)}</w:delText></w:r></w:del></w:p>" + P(Long("fee", 90)))).ToPassages(200, new() { Changes = true });

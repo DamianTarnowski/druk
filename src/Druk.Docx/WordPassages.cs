@@ -24,6 +24,8 @@ internal sealed partial class WordText
         public bool IsOver => Rank < NumberRank || Rank == RowRank && Table < 0;
     }
 
+    private const int Least = 40; // characters for which it is worth beginning a cell
+
     private readonly List<int> _noteStarts = []; // and where the last one ends
     private readonly List<string> _heads = []; // the first row of every table
     private List<Mark>? _marks;
@@ -48,53 +50,131 @@ internal sealed partial class WordText
     {
         var all = Write();
         var (made, above, marks, line) = (new List<WordPassage>(), new List<Mark>(), _marks!, _isMarkdown ? "\n\n" : "\n");
+        var names = _notes.Index().ToDictionary(one => one.Item.Name, one => one.Index, StringComparer.Ordinal);
         for (int first = 0, next; first < marks.Count; first = next)
         {
             _ct.ThrowIfCancellationRequested();
             for (next = first + 1; next < marks.Count && !_cuts!.Contains(marks[next].Paragraph);) next++;
-            var (begun, end) = (marks[first], next < marks.Count ? marks[next].At : _bodyEnd);
-            if (begun.Rank < NumberRank) Leave(begun.Rank); // what its first block ends stands over it no longer
-            var over = Fixed<string>.Of(above.ConvertAll(one => one.Heading!));
-            var (from, note, notes) = (begun.At, begun.Notes, next < marks.Count ? marks[next].Notes : _notes.Count);
-            var last = Math.Max(begun.Paragraph, (next < marks.Count ? marks[next].Paragraph : _ends) - 1);
-            var text = new StringBuilder(begun.Rank == RowRank ? Head(_heads[begun.Table], most) : "");
+            var (begun, end, stop, seen) = (marks[first], next < marks.Count ? marks[next].At : _bodyEnd, next, first); // seen: of which marks it is known what stands over the words
+            var (from, to, over) = (begun.At, begun.At, Over(begun.At));
+            var due = Enumerable.Range(begun.Notes, (next < marks.Count ? marks[next].Notes : _notes.Count) - begun.Notes).ToHashSet();
+            var (words, head) = (all.AsMemory(from, end - from).TrimEnd(" \n"), begun.Rank == RowRank ? Head(_heads[begun.Table], most) : "");
+            var text = new StringBuilder(head);
+            var parts = begun.Rank == RowRank && next == first + 1 && words.Length > most - head.Length ? Rows(words, begun.Table, most - head.Length) : null;
             var isNext = false;
-            // What its own headings say stands over the second part as well.
-            for (var i = first; i < next; i++)
-                if (marks[i].Rank < NumberRank)
-                {
-                    Leave(marks[i].Rank);
-                    if (marks[i].Heading is not null) above.Add(marks[i]);
-                }
-            foreach (var part in Pieces(all.AsMemory(from, end - from).TrimEnd(" \n"), most, text.Length))
+            foreach (var (part, begin, behind) in parts ?? Pieces(words, most, text.Length, [.. Called(words.Span).Where(one => due.Contains(one.Note)).Select(one => (one.At, one.End, NoteOf(one.Note).Length + line.Length))]))
             {
                 if (isNext) Add();
+                if (isNext && parts is not null) text.Append(head);
+                (from, to, isNext) = (begun.At + begin, begun.At + behind, true);
+                over = Over(from);
                 text.Append(part);
-                isNext = true;
+                // The notes it refers to, and those for which there is no room behind it.
+                var late = new List<int>();
+                foreach (var (_, _, note) in Called(part))
+                    if (!due.Remove(note)) continue;
+                    else if (text.Length + line.Length + NoteOf(note).Length <= most) text.Append(line).Append(NoteOf(note));
+                    else late.Add(note);
+                foreach (var note in late) Say(note);
             }
-            // The notes it refers to, and if there is no room for them, they are passages of their own.
-            for (; note < notes; note++)
-                foreach (var part in Pieces(all.AsMemory(_noteStarts[note], _noteStarts[note + 1] - _noteStarts[note]).TrimEnd(" \n"), most, 0))
+            foreach (var note in due.Order()) Say(note);
+            Add();
+            Over(int.MaxValue);
+
+            void Say(int note)
+            {
+                foreach (var (part, _, _) in Pieces(NoteOf(note), most, 0))
                 {
                     if (text.Length + line.Length + part.Length > most) Add();
                     text.Append(text.Length > 0 ? line : "").Append(part);
                 }
-            Add();
+            }
 
             void Add()
             {
-                if (text.ToString() is var its && !string.IsNullOrWhiteSpace(its)) made.Add(new(its, begun.Paragraph + 1, last + 1) { Above = over });
-                if (text.Length > 0) over = Fixed<string>.Of(above.ConvertAll(one => one.Heading!));
+                if (text.ToString() is var its && !string.IsNullOrWhiteSpace(its)) made.Add(new(its, marks[At(from + 1)].Paragraph + 1, Math.Max(marks[At(to)].Paragraph + 1, At(to) + 1 < marks.Count ? marks[At(to) + 1].Paragraph : _ends)) { Above = over });
                 text.Clear();
+            }
+
+            // The last one of its marks before a place.
+            int At(int place)
+            {
+                var (low, high) = (first, stop - 1);
+                while (low < high) if (marks[(low + high + 1) / 2].At < place) low = (low + high + 1) / 2; else high = (low + high + 1) / 2 - 1;
+                return low;
+            }
+
+            // The headings over what begins at a place.
+            IReadOnlyList<string> Over(int place)
+            {
+                for (; seen < stop && marks[seen].At < place; seen++)
+                    if (marks[seen].Rank < NumberRank)
+                    {
+                        Leave(marks[seen].Rank);
+                        if (marks[seen].Heading is not null) above.Add(marks[seen]);
+                    }
+                if (seen < stop && marks[seen].Rank < NumberRank && marks[seen].At == place) Leave(marks[seen].Rank); // what it ends stands over it no longer
+                return Fixed<string>.Of(above.ConvertAll(one => one.Heading!));
             }
         }
         // Comments about nothing in the text come behind it.
-        foreach (var part in Pieces(all.AsMemory(_noteStarts[^1]).Trim(" \n"), most, 0)) made.Add(new(part, made is [.., var end] ? end.Last : 1, made is [.., var its] ? its.Last : 1));
+        foreach (var (part, _, _) in Pieces(all.AsMemory(_noteStarts[^1]).Trim(" \n"), most, 0)) made.Add(new(part, made is [.., var end] ? end.Last : 1, made is [.., var its] ? its.Last : 1));
         return made;
 
         void Leave(int rank)
         {
             while (above.Count > 0 && above[^1].Rank >= rank) above.RemoveAt(above.Count - 1);
+        }
+
+        ReadOnlyMemory<char> NoteOf(int note) => all.AsMemory(_noteStarts[note], _noteStarts[note + 1] - _noteStarts[note]).TrimEnd(" \n");
+
+        // The marks of notes in a text. One that somebody has typed has a backslash before it.
+        List<(int At, int End, int Note)> Called(ReadOnlySpan<char> text)
+        {
+            var found = new List<(int, int, int)>();
+            for (var at = 0; at + 3 < text.Length; at++)
+                if (text[at] == '\\') at++;
+                else if (text[at] == '[' && text[at + 1] == '^' && text[(at + 2)..Math.Min(at + 40, text.Length)].IndexOf(']') is > 0 and var length && names.TryGetValue(text.Slice(at + 2, length).ToString(), out var note)) found.Add((at, at + length + 3, note));
+            return found;
+        }
+    }
+
+    /// <summary>A row that is longer than a passage, as several that have the same columns: what there was no room for goes on in the next one, under its column. Short cells at the beginning say what the row is about, so they stand in each.</summary>
+    private IEnumerable<(string Text, int From, int To)>? Rows(ReadOnlyMemory<char> row, int table, int most)
+    {
+        var cells = Cells(row);
+        if (_isMarkdown && cells.Count > 2) cells = cells[1..^1]; // before the first line and behind the last one is nothing
+        var (room, same) = (most - 3 * cells.Count - 1, 0);
+        // Without Markdown a line in the words looks like one between two cells, and then nobody knows what the first ones are.
+        var isSure = _isMarkdown || Cells(_heads[table].Split('\n')[0].AsMemory()).Count == cells.Count;
+        for (var width = 0; isSure && same < cells.Count - 1 && (width += cells[same].Length) <= room / 4;) same++;
+        if (room - cells.Take(same).Sum(one => one.Length) < Least) same = 0;
+        room -= cells.Take(same).Sum(one => one.Length);
+        return cells.Count < 2 || room < Least ? null : Made();
+
+        IEnumerable<(string, int, int)> Made()
+        {
+            var (now, left) = (new string[cells.Count], room);
+            for (var column = same; column < now.Length; column++)
+            {
+                if (cells[column].Length > left && (cells[column].Length <= room || left < Math.Max(room / 4, Least))) yield return Whole();
+                foreach (var (part, _, _) in Pieces(cells[column], room, room - left))
+                {
+                    if (now[column] is not null) yield return Whole();
+                    now[column] = part;
+                    left -= part.Length;
+                }
+            }
+            yield return Whole();
+
+            (string, int, int) Whole()
+            {
+                for (var column = 0; column < same; column++) now[column] = cells[column].ToString();
+                var whole = _isMarkdown ? $"| {string.Join(" | ", now)} |" : string.Join(" | ", now).TrimEnd(' ');
+                Array.Clear(now);
+                left = room;
+                return (whole, 0, row.Length);
+            }
         }
     }
 
@@ -164,24 +244,65 @@ internal sealed partial class WordText
     private static partial Regex Alone();
 
     /// <summary>A text in parts of at most so many characters, which end where a sentence or a word does. What goes on being struck out or new in the next part is marked there as well.</summary>
-    private IEnumerable<string> Pieces(ReadOnlyMemory<char> text, int most, int used)
+    /// <param name="text">The text.</param>
+    /// <param name="most">How many characters a part may have.</param>
+    /// <param name="used">How many of them the first one has already.</param>
+    /// <param name="notes">Where the marks of notes stand in it, and how much room each note takes, which goes with the part that refers to it.</param>
+    private IEnumerable<(string Text, int From, int To)> Pieces(ReadOnlyMemory<char> text, int most, int used, List<(int At, int End, int Length)>? notes = null)
     {
+        var called = 0;
         var open = ""; // the marks that go on, the outermost first
         for (var from = 0; from < text.Length;)
         {
-            var room = most - used - open.Length;
+            var room = Room(from, most - used - open.Length);
             used = 0;
             if (text.Length - from <= room)
             {
-                yield return open + text[from..].ToString();
+                yield return (open + text[from..].ToString(), from, text.Length);
                 yield break;
             }
             var (end, next, mark) = Place(text.Span, from, room - 15, open);
             var part = new StringBuilder(open).Append(text.Span[from..end]);
             for (var i = mark.Length - 3; i >= 0; i -= 3) part.Append(Closer(mark[i + 1]), 2).Append('}');
-            yield return part.ToString();
+            yield return (part.ToString(), from, end);
             (from, open) = (next, mark);
         }
+
+        // What is left for the words when the notes they refer to stand behind them. A long note stands alone.
+        int Room(int from, int room)
+        {
+            if (notes is null) return room;
+            while (called < notes.Count && notes[called].At < from) called++;
+            var left = room;
+            for (var i = called; i < notes.Count && notes[i].At < from + left; i++)
+                if (notes[i].Length > room / 2) continue;
+                else if (notes[i].End - from <= left - notes[i].Length) left -= notes[i].Length;
+                else if (notes[i].At - from >= room / 4) return Math.Min(left, notes[i].At - from);
+            return left;
+        }
+    }
+
+    private static List<ReadOnlyMemory<char>> Cells(ReadOnlyMemory<char> row)
+    {
+        var (cells, from) = (new List<ReadOnlyMemory<char>>(), 0);
+        for (var at = 0; at <= row.Length; at++)
+            if (at < row.Length && row.Span[at] == '\\') at++;
+            else if (at == row.Length || row.Span[at] == '|')
+            {
+                cells.Add(row[from..at].Trim(' '));
+                from = at + 1;
+            }
+        return cells;
+    }
+
+    // Whether a sentence ends before a space. After "art.", "ul." and "Ltd. 5" it goes on.
+    private static bool IsEnd(ReadOnlySpan<char> text, int space, int next)
+    {
+        if (text[space - 1] is ';' or ':' or '?' or '!' or '|') return true;
+        if (text[space - 1] != '.' || next < text.Length && (char.IsLower(text[next]) || char.IsAsciiDigit(text[next]))) return false;
+        var at = space - 2;
+        while (at >= 0 && space - at < 5 && char.IsLetter(text[at])) at--;
+        return space - 2 - at is 0 or > 2;
     }
 
     private static char Closer(char opens) => Closes[Ends.IndexOf(opens, StringComparison.Ordinal)];
@@ -203,7 +324,7 @@ internal sealed partial class WordText
                 var (end, next) = (at > from + 1 && one == '\n' && text[at - 1] == '\\' ? at - 1 : at, at);
                 while (next < text.Length && text[next] is ' ' or '\n') next++;
                 word = (end, next, open);
-                if (one == '\n' || text[at - 1] is '.' or ';' or ':' or '?' or '!' or '|') sentence = word;
+                if (one == '\n' || IsEnd(text, at, next)) sentence = word;
                 step = next - at;
             }
             at += step;

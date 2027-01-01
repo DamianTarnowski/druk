@@ -651,7 +651,7 @@ public partial class RecipeTests
         var found = new List<(string Text, string Above, int Paragraph)>();
         var contract = new Document { Font = Liberation.Serif, HeadingNumbers = ["§ {1}"], Body = [new Heading(1, "Payment"), new Paragraph(string.Concat(Enumerable.Repeat("Payment is due in 30 days. ", 150))), new Heading(1, "Law"), new Paragraph("English law.")] };
         Assert.True(Index(((DocxResult.Done)contract.ToDocx()).Bytes, (text, above, paragraph) => found.Add((text, above, paragraph))));
-        Assert.Equal([1, 1, 3], found.Select(one => one.Paragraph));
+        Assert.Equal([1, 2, 3], found.Select(one => one.Paragraph));
         Assert.StartsWith("# § 1 Payment\n\nPayment is due", found[0].Text, StringComparison.Ordinal);
         Assert.StartsWith("Payment is due", found[1].Text, StringComparison.Ordinal);
         Assert.Equal(["", "§ 1 Payment", ""], found.Select(one => one.Above));
