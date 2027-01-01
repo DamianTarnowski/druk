@@ -29,6 +29,9 @@ internal sealed partial class WordText
         /// <summary>Of a row: where the text of each cell begins and ends.</summary>
         public List<(int From, int To)>? Cells { get; init; }
 
+        /// <summary>Of several paragraphs that are one: where the words of each begin and end.</summary>
+        public List<(int Paragraph, int From, int To)>? Joints { get; init; }
+
         /// <summary>Whether it stands over others: a heading, a clause, or the name of one in a line of its own.</summary>
         public bool IsOver => Rank < NumberRank || Rank == RowRank && Table < 0;
     }
@@ -122,7 +125,13 @@ internal sealed partial class WordText
             void Add()
             {
                 var (low, high) = (int.MaxValue, 0);
-                for (var i = At(from + 1); i <= At(to); i++) (low, high) = (Math.Min(low, marks[i].From.First), Math.Max(high, marks[i].From.Last));
+                for (var i = At(from + 1); i <= At(to); i++)
+                {
+                    // Of paragraphs that are one, only those of which a word stands in this passage: whoever changes something there must not find the same words in another one.
+                    var (least, last) = marks[i].From;
+                    if (marks[i].Joints is { } joints && joints.Find(one => one.From < to && one.To > from) is { To: > 0 } begins) (least, last) = (begins.Paragraph, joints.FindLast(one => one.From < to && one.To > from).Paragraph);
+                    (low, high) = (Math.Min(low, least), Math.Max(high, last));
+                }
                 if (text.ToString() is var its && !string.IsNullOrWhiteSpace(its)) made.Add(new(its, low + 1, high + 1) { Above = over });
                 text.Clear();
             }
@@ -283,15 +292,16 @@ internal sealed partial class WordText
         return length <= most / 3 ? length : 0;
     }
 
-    // The words of a paragraph without those that Word hides.
-    private string Seen(int number)
+    private bool _isOver; // while the words of a heading are read for the passages under it
+
+    /// <summary>What people read in paragraphs that are one, as in the text, but without marks of ours. Formulas and signs belong to it: a rate of 1½% is not one of 1%.</summary>
+    private string Seen(List<int> own)
     {
-        var (spot, one) = (_file.Spots[number], _file.Paragraphs[number]);
-        var all = one.Raised ?? one.Text;
-        if (all.Length == 0 || spot.IsCovered || spot.IsGone) return ""; // of one that is gone the file still has the words
-        if (one.Hidden is null) return all;
-        var says = spot.Element.Element(_w + "pPr");
-        return string.Concat(new Phrase(spot.Element, spot.Open).Pieces.Where(piece => piece.From < piece.To && !_file.Counting.IsHidden(piece.Run, says)).Select(piece => all[piece.From..piece.To]));
+        if (own.Count == 1 && _file.Paragraphs[own[0]] is { Hidden: null, HasMore: false } one && !(one.Raised ?? one.Text).AsSpan().ContainsAnyInRange('\uF020', '\uF0FF')) return _file.Spots[own[0]] is { IsCovered: false, IsGone: false } ? one.Raised ?? one.Text : "";
+        _isOver = true;
+        var text = Said(own, Start.Nothing, " ", false);
+        _isOver = false;
+        return text;
     }
 
     /// <summary>Remembers what the next block is.</summary>
@@ -303,7 +313,7 @@ internal sealed partial class WordText
             _last = Sort.Nothing;
         }
         var (one, wasTitle) = (_file.Paragraphs[own[^1]], _isTitle);
-        var says = Clean(string.Join("", own.Select(Seen))).Replace('\n', ' ').Trim();
+        var says = Clean(Seen(own)).Replace('\n', ' ').Trim();
         _isTitle = false;
         _mark = new(0, own[0], PlainRank, _notes.Count, -1); // as of one in which all has been struck out
         if (says.Length + label.Length == 0) return;
@@ -330,8 +340,27 @@ internal sealed partial class WordText
     {
         var number = NumberOf(whole, out var rest);
         if (isShort && (rest.Length == 0 || whole[^1] is not ('.' or ';' or ':' or ','))) return true;
-        if (rest.Length > 0 && char.IsLower(rest[0])) return false;
+        if (rest.Length > 0 && (char.IsLower(rest[0]) || IsOfAnother(rest))) return false;
         return number == 1 || number == _clause + 1 || isShort && rest.Count(' ') < (whole[^1] == ':' ? 6 : 3);
+    }
+
+    /// <summary>Whether a sentence goes on as one about a clause of something: § 1 Umowy nie ma zastosowania. But § 1 Umowy ramowe zawiera się na piśmie is about agreements, for the word is the same.</summary>
+    private static bool IsOfAnother(ReadOnlySpan<char> rest)
+    {
+        var word = rest[..Letters(rest)];
+        if (word is "Regulaminu" or "Kodeksu" or "Statutu" or "Załącznika" or "Aneksu" or "Konstytucji" or "Ordynacji" or "Niniejszej" or "Niniejszego" or "Abs" or "Satz" or "BGB" or "HGB" or "ZPO" or "StGB" or "UStG" or "EStG") return true;
+        if (word is not ("Umowy" or "Ustawy" or "Uchwały" or "Porozumienia" or "Rozporządzenia")) return false;
+        rest = rest[word.Length..].TrimStart(" \u00A0");
+        if (rest.StartsWith("nie ", StringComparison.Ordinal)) rest = rest[4..];
+        var next = rest[..Letters(rest)];
+        return !(next.EndsWith('ą') || next.EndsWith('e') && !next.EndsWith("je", StringComparison.Ordinal));
+
+        static int Letters(ReadOnlySpan<char> text)
+        {
+            var end = 0;
+            while (end < text.Length && char.IsLetter(text[end])) end++;
+            return end;
+        }
     }
 
     private static int NumberOf(string whole, out ReadOnlySpan<char> rest)

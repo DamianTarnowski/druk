@@ -76,6 +76,9 @@ public sealed partial class WordFileTests
         Assert.Equal(["§ 2 The tenant may leave at any time."], Above("§ 1 Rent", "§ 2 The tenant may leave at any time."));
         Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 of this agreement applies."));
         Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 Umowy nie ma tu zastosowania."));
+        // Also when it is the first one, or the one that would come next.
+        foreach (var refers in new[] { "§ 1 Umowy nie ma tu zastosowania.", "§ 6 Umowy otrzymuje następujące brzmienie.", "§ 6 Regulaminu stosuje się odpowiednio.", "§ 1 Abs. 2 gilt nicht." }) Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", refers));
+        foreach (var clause in new[] { "§ 6 Umowy ramowe zawiera się na piśmie.", "§ 6 Umowy nie mogą być zmieniane ustnie.", "§ 6 Umowy są jawne dla obu stron." }) Assert.Equal([clause], Above("§ 5 Rent", clause));
     }
 
     [Fact]
@@ -237,5 +240,51 @@ public sealed partial class WordFileTests
                 Assert.All(many, one => Assert.False(char.IsLowSurrogate(one.Text[0]) || char.IsHighSurrogate(one.Text[^1])));
                 Assert.Equal(text.Trim().Count(one => one != ' '), string.Concat(many.Select(one => one.Text)).Count(one => one is not (' ' or '\\')));
             }
+    }
+
+    private const string Joins = "<w:pPr><w:rPr><w:del w:id=\"7\" w:author=\"Ada\"/></w:rPr></w:pPr>";
+
+    [Fact]
+    public void A_passage_names_only_the_paragraphs_whose_words_it_has()
+    {
+        // Two deadlines in paragraphs that are one, since the end of the first is marked as deleted. Who changes the second must not find the first.
+        var (deposit, notice) = ("The deposit is paid back within 30 days. " + Long("deposit", 500).Trim(), " The notice period is 30 days. " + Long("notice", 500).Trim());
+        foreach (var isMarkdown in new[] { false, true })
+        foreach (var number in new[] { "", "7. " })
+        {
+            var file = Open(Made(P("Lease") + $"<w:p>{Joins}{R(number + deposit)}</w:p>{P(notice)}{P("End.")}"));
+            var its = file.ToPassages(300, new() { Markdown = isMarkdown });
+            Assert.All(its, one =>
+            {
+                var (first, last) = (one.Text.Contains("deposit", StringComparison.Ordinal), one.Text.Contains("notice", StringComparison.Ordinal));
+                if (first || last) Assert.Equal((one.Text.StartsWith("Lease", StringComparison.Ordinal) ? 1 : first ? 2 : 3, one.Text.EndsWith("End.", StringComparison.Ordinal) ? 4 : last ? 3 : 2), (one.First, one.Last));
+            });
+            Assert.Contains(its, one => (one.First, one.Last) == (3, 3));
+            Assert.Equal([(1, 4)], file.ToPassages(4000, new() { Markdown = isMarkdown }).Select(one => (one.First, one.Last)));
+            // And where a passage has the end of one and the beginning of the other.
+            Assert.Contains(Enumerable.Range(0, 20).SelectMany(step => file.ToPassages(300 + 20 * step, new() { Markdown = isMarkdown })), one => (one.First, one.Last) == (2, 3) && one.Text.Contains("deposit", StringComparison.Ordinal) && one.Text.Contains("notice", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void A_heading_over_a_passage_says_what_it_says_in_the_text()
+    {
+        var half = M($"<m:f><m:num>{T("1")}</m:num><m:den>{T("2")}</m:den></m:f>");
+        const string Above = "<w:r><w:sym w:font=\"Symbol\" w:char=\"F0B3\"/></w:r>", Note = "<w:r><w:footnoteReference w:id=\"1\"/></w:r>";
+        IReadOnlyList<WordPassage> Under(string heading) => Open(Made(heading + P(Long("rent", 900)), footnotes: $"<w:footnote w:id=\"1\">{P("A note.")}</w:footnote>")).ToPassages(400);
+        foreach (var (heading, says) in new[]
+        {
+            ($"<w:p>{Joins}{R("§ 4 Late interest of 1")}</w:p><w:p>{half}{R("% per month")}</w:p>", "§ 4 Late interest of 1 1/2% per month"),
+            ($"<w:p>{R("§ 4 Late interest of 1")}{half}{R("% per month")}</w:p>", "§ 4 Late interest of 1 1/2% per month"),
+            ($"<w:p>{R("§ 4 Invoices ")}{Above}{R(" EUR 10,000")}</w:p>", "§ 4 Invoices ≥ EUR 10,000"),
+            ($"<w:p>{R("§ 4 Invoices")}{Note}</w:p>", "§ 4 Invoices"),
+        })
+        {
+            var its = Under(heading);
+            Assert.StartsWith(says, its[0].Text, StringComparison.Ordinal);
+            Assert.All(its.Skip(1).Where(one => one.Text.Contains("rent", StringComparison.Ordinal)), one => Assert.Equal(says, Assert.Single(one.Above)));
+            // The note is said once, and not because a heading was read twice.
+            Assert.Equal(heading.Contains(Note, StringComparison.Ordinal) ? 1 : 0, its.Sum(one => one.Text.Split("[^1]: A note.").Length - 1));
+        }
     }
 }

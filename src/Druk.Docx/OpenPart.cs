@@ -128,9 +128,9 @@ internal sealed class OpenPart
 
     private XmlReader Reader() => XmlReader.Create(new StringReader(Text), new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = Longest });
 
-    private static bool IsPlace(string name) => name is "p" or "tr" or "trPr" or "tblPrEx" or "num" or "abstractNum";
+    private static bool IsPlace(string name) => name is "p" or "tr" or "trPr" or "tblPrEx" or "num" or "abstractNum" or "showingPlcHdr";
 
-    /// <summary>Where a paragraph, a row, what is said about a row, a list or a kind of lists stands in <see cref="Text"/>.</summary>
+    /// <summary>Where a paragraph, a row, what is said about a row, a list, a kind of lists or the sign of a hint stands in <see cref="Text"/>.</summary>
     public (int From, int To) Place(XElement element) => _places[element];
 
     /// <summary>Where what is in it begins.</summary>

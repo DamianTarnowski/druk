@@ -163,6 +163,7 @@ internal sealed partial class WordText
             {
                 Begin(Sort.Text);
                 _to.Append(Guarded(label, Start.Nothing)).Append(label.Length > 0 && words.Length > 0 ? " " : "").Append(words);
+                Joint();
             }
         }
         else if (one.Heading > 0)
@@ -173,6 +174,7 @@ internal sealed partial class WordText
                 _items.Clear();
                 Begin(Sort.Text);
                 _to.Append('#', Math.Min(one.Heading, 6)).Append(' ').Append(Guarded(label, Start.Nothing)).Append(label.Length > 0 && words.Length > 0 ? " " : "").Append(words);
+                Joint();
             }
         }
         else Item(own, label);
@@ -217,6 +219,7 @@ internal sealed partial class WordText
         _to.Append(' ', indent).Append(!isNumber ? isSign ? "-" : Guarded(label, Start.Paragraph) : isList ? label : label.Insert(label.Length - 1, "\\"));
         if (label.Length > 0 && text.Length > 0) _to.Append(' ');
         _to.Append(text);
+        Joint();
         _open = indent;
         if (label.Length > 0) _items.Add((place, inside, isNumber && isList ? label : null));
     }
@@ -365,10 +368,11 @@ internal sealed partial class WordText
     /// <param name="inCell">Whether they stand in a table.</param>
     private string Said(List<int> own, Start starts, string line, bool inCell)
     {
-        _source = (own[^1], own[^1]);
+        (_source, _joints) = ((own[^1], own[^1]), null);
         if (own.Count == 1) return Said(own[0], starts, line, inCell).Trim(' ', '\t');
         var made = new StringBuilder();
         _isJoined = true;
+        var joints = new List<(int Paragraph, int From, int To)>();
         var (first, wasNumber) = (-1, false);
         foreach (var one in own)
         {
@@ -377,11 +381,25 @@ internal sealed partial class WordText
             if (words.Length == 0) continue;
             (first, _source) = (first < 0 ? one : first, (first < 0 ? one : first, one));
             if ((wasNumber || _edges.First) && Things.IsOneNumber(made, words)) made.Append(' ');
+            var (from, text) = (made.Length + words.Length - words.AsSpan().TrimStart(" \t\n").Length, words.AsSpan().TrimEnd(" \t\n").Length);
+            if (made.Length + text > from) joints.Add((one, from, made.Length + text));
             made.Append(words);
             wasNumber = _edges.Last;
         }
         _isJoined = false;
-        return made.ToString().Trim(' ', '\t');
+        var all = made.ToString();
+        var end = all.AsSpan().TrimEnd(" \t").Length;
+        // Counted from the end, because something may still be taken away at the beginning, such as the number of a list.
+        _joints = joints.ConvertAll(one => (one.Paragraph, end - one.From, end - one.To));
+        return all.Trim(' ', '\t');
+    }
+
+    private List<(int Paragraph, int From, int To)>? _joints; // where the words of each of several paragraphs that are one stand, as the way to the end
+
+    /// <summary>Remembers which part of the block that has just been written comes from which paragraph.</summary>
+    private void Joint()
+    {
+        if (_isBody && _joints is { Count: > 1 } its) _marks![^1] = _marks[^1] with { Joints = its.ConvertAll(one => (one.Paragraph, _to.Length - one.From, _to.Length - one.To)) };
     }
 
     private bool _isJoined; // with another paragraph, so that something comes behind its end
@@ -390,12 +408,13 @@ internal sealed partial class WordText
     private string Said(int number, Start starts, string line, bool inCell)
     {
         var (spot, one) = (_file.Spots[number], _file.Paragraphs[number]);
-        if (one.Text.Length == 0 && !one.HasMore && !_hasChanges && !_hasComments && !spot.Element.Descendants().Any(its => its.Name.LocalName is "fldChar" or "fldSimple")) return "";
+        var (hasChanges, hasComments) = (_hasChanges && !_isOver, _hasComments && !_isOver);
+        if (one.Text.Length == 0 && !one.HasMore && !hasChanges && !hasComments && !spot.Element.Descendants().Any(its => its.Name.LocalName is "fldChar" or "fldSimple")) return "";
         if (spot.IsCovered) return ""; // by a merged cell, of which Word shows only the first
         var phrase = new Phrase(spot.Element, spot.Open);
         // With all that stands around it, such as a row, also when it has only a note or a box to tick. Where only its end is gone, what is in it stays.
         var isGone = spot.IsGone && !one.JoinsNext;
-        if (isGone && !_hasChanges && phrase.Sights.Any(its => its.Kind != ChangeKind.Deleted)) return "";
+        if (isGone && !hasChanges && phrase.Sights.Any(its => its.Kind != ChangeKind.Deleted)) return "";
         var says = spot.Element.Element(_w + "pPr");
 
         // Every sign stays where it is, so that all places in the text hold.
@@ -412,12 +431,12 @@ internal sealed partial class WordText
         var (parts, inserted) = (new List<Part>(), 0);
         foreach (var its in phrase.Sights)
         {
-            var step = isGone && its.Kind != ChangeKind.Deleted ? its with { Kind = ChangeKind.Deleted, Author = null } : _hasChanges ? its : its with { Kind = its.Kind == ChangeKind.Inserted ? null : its.Kind };
-            if (step.Kind == ChangeKind.Deleted && !_hasChanges) continue;
+            var step = isGone && its.Kind != ChangeKind.Deleted ? its with { Kind = ChangeKind.Deleted, Author = null } : hasChanges ? its : its with { Kind = its.Kind == ChangeKind.Inserted ? null : its.Kind };
+            if (step.Kind == ChangeKind.Deleted && !hasChanges) continue;
             if (step.Kind == ChangeKind.Inserted) inserted += step.To - step.From;
             if (new Part(step, null, false, false) is { IsRemark: true } remark)
             {
-                if (_hasComments) parts.Add(remark);
+                if (hasComments) parts.Add(remark);
             }
             else if (step.Run is { } run && _file.Counting.IsHidden(run, says)) continue;
             else if (step.Gone is { } gone)
@@ -434,7 +453,7 @@ internal sealed partial class WordText
         // One after the other, with what of it is not said by the file itself.
         var made = new StringBuilder(signs.Length + 16);
         var own = new List<(int From, int To)>();
-        var (waits, wasNumber, hand, about, next) = (0, false, default((ChangeKind Kind, string? Author)?), _hasComments ? About(parts) : [], 0); // and where the next one is that is no comment
+        var (waits, wasNumber, hand, about, next) = (0, false, default((ChangeKind Kind, string? Author)?), hasComments ? About(parts) : [], 0); // and where the next one is that is no comment
         for (var i = 0; i < parts.Count; i++)
         {
             var (step, text, isOwn, isNumber) = parts[i];
@@ -479,12 +498,12 @@ internal sealed partial class WordText
             _edges = (start == 0 ? isNumber : _edges.First, wasNumber = isNumber);
         }
         if (hand is { } last) End(last, true);
-        if (_hasChanges && !isGone && says?.Element(_w + "rPr") is { } end)
+        if (hasChanges && !isGone && says?.Element(_w + "rPr") is { } end)
         {
             if (one.JoinsNext && phrase.Text.Length > 0) Own("{--¶--}");
             if ((end.Element(_w + "ins") ?? end.Element(_w + "moveTo")) is not null && inserted < signs.Length) Own("{++¶++}");
         }
-        return Guarded(made.ToString(), starts, inCell, own);
+        return _isOver ? made.ToString() : Guarded(made.ToString(), starts, inCell, own);
 
         (ChangeKind Kind, string? Author)? HandOf(int part) => parts[part].Step is { Kind: { } kind, Author: var author } ? (kind, author) : null;
 
@@ -572,6 +591,8 @@ internal sealed partial class WordText
         var node = step.Node;
         switch (node.Name.LocalName)
         {
+            case "footnoteReference" or "endnoteReference" or "drawing" or "pict" or "object" or "AlternateContent" when _isOver:
+                return null;
             case "footnoteReference" or "endnoteReference" when (string?)node.Attribute(_w + "id") is { } id:
                 return Note(node.Name.LocalName == "footnoteReference" ? WordPlace.Footnote : WordPlace.Endnote, id, (string?)node.Attribute(_w + "customMarkFollows") is "1" or "true" or "on") is { } mark ? (mark, true, false) : null;
             case "drawing" or "pict" or "object" or "AlternateContent":

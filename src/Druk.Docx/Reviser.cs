@@ -88,15 +88,19 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         var comments = file.Related(file.MainPath, "comments").Select(path => file.Part(path)).FirstOrDefault();
         if (comments is not null) foreach (var one in comments.Root.Descendants()) Know(one);
 
-        var changed = new Dictionary<OpenPart, List<(int, int, string)>>();
+        var (changed, filled) = (new Dictionary<OpenPart, List<(int, int, string)>>(), new HashSet<XElement>());
         foreach (var (number, plan) in _plans)
         {
             ct.ThrowIfCancellationRequested();
             var spot = file.Spots[number - 1];
+            _isFilled = false;
             if (Write(number, plan, spot) is not { } text) continue;
             var (from, to) = spot.Part.Place(spot.Element);
             if (!changed.TryGetValue(spot.Part, out var places)) changed[spot.Part] = places = [];
             places.Add((from, to, text));
+            if (!_isFilled) continue;
+            foreach (var hint in spot.Element.Ancestors(_w + "sdt").SelectMany(Hints))
+                if (filled.Add(hint)) places.Add((spot.Part.Place(hint).From, spot.Part.Place(hint).To, ""));
         }
         Rows(changed);
         if (_problems.Count > 0) return Rejected();
@@ -114,6 +118,11 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
         WordReviseResult.Rejected Rejected() => new(Fixed<WordProblem>.Of([.. _problems.OrderBy(one => one.Edit)]));
     }
+
+    private bool _isFilled; // whether new words have come into the paragraph, or new ones beside it
+
+    /// <summary>What says of a control that it has only its hint in it, such as Enter amount, which Word takes away as a whole when somebody clicks on it. Who has put something in does not want that.</summary>
+    private IEnumerable<XElement> Hints(XElement control) => control.Elements().Where(one => one.Name != _w + "sdtContent").Descendants(_w + "showingPlcHdr");
 
     /// <summary>Whether all of a paragraph stands in a control that takes no second one and no mark of a comment.</summary>
     private bool IsInPlain(int number) => file.Spots[number - 1].Element.Ancestors(_w + "sdt").Any(Phrase.IsPlain);
@@ -501,6 +510,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             touched = true;
         }
         if (!touched && front.Count == 0 && back.Count == 0) return null;
+        _isFilled |= front.Count + back.Count > 0;
         var (at, end) = spot.Part.Place(spot.Element);
         var made = new StringBuilder();
         foreach (var one in front) made.Append(OpenPart.Write(one, around));
@@ -1144,8 +1154,6 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 if (IsMark(box)) at = Halve(at, ref behind);
                 else (at, behind) = (box, true);
             }
-            // What somebody has put into a control is not its hint any more.
-            foreach (var control in at.Ancestors(_w + "sdt")) control.Elements().Where(one => one.Name != _w + "sdtContent").Descendants(_w + "showingPlcHdr").Remove();
         }
         else if (side is { } known)
         {
@@ -1165,6 +1173,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 look = paragraph.Element(_w + "pPr")?.Element(_w + "rPr");
                 hunk.Made.Add(Inserted(hunk.Text, look, paragraph));
                 paragraph.Add(hunk.Made[0]);
+                _isFilled = true;
                 return;
             }
             behind = before is not null && (next is null || !Prefers(before.Value, next.Value));
@@ -1186,6 +1195,8 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         if (behind) at.AddAfterSelf(made);
         else at.AddBeforeSelf(made);
         hunk.Made.Add(made);
+        made.Ancestors(_w + "sdt").SelectMany(Hints).ToList().ForEach(hint => hint.Remove());
+        _isFilled = true;
 
         static bool IsSmall(string text) => text.All(one => char.IsAsciiDigit(one) || "+-\u2010\u2011\u2212\u2013,;()*".Contains(one, StringComparison.Ordinal));
 

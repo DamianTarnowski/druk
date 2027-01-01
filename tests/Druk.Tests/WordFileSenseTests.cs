@@ -560,4 +560,29 @@ public partial class WordFileTests
         var file = Open(Made($"<w:p><w:sdt><mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" {Newer}><mc:Choice Requires=\"w15\">{Says("<w15:dataBinding w:xpath=\"/a\" w:storeItemID=\"{0}\"/>")}</mc:Choice><mc:Fallback>{Says("<w:dataBinding w:xpath=\"/a\" w:storeItemID=\"{0}\"/>")}</mc:Fallback></mc:AlternateContent><w:sdtContent>{R("950")}</w:sdtContent></w:sdt></w:p>"));
         Assert.Contains("data of the file", Assert.Single(file.Check([new WordEdit.Replace(1, "975") { Old = "950" }])).Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void A_control_around_a_whole_paragraph_that_was_filled_in_has_no_hint_any_more()
+    {
+        const string Hint = "<w:showingPlcHdr/>", Mc = "xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\"";
+        static string Block(string says, string inside) => $"<w:sdt>{says}<w:sdtContent>{inside}</w:sdtContent></w:sdt>";
+        var (plain, twice) = ($"<w:sdtPr>{Hint}</w:sdtPr>", $"<mc:AlternateContent {Mc}><mc:Choice Requires=\"w15\"><w:sdtPr>{Hint}</w:sdtPr></mc:Choice><mc:Fallback><w:sdtPr>{Hint}</w:sdtPr></mc:Fallback></mc:AlternateContent>");
+        int Left(string body, params WordEdit[] edits)
+        {
+            var made = Assert.IsType<WordReviseResult.Done>(Open(Made(body + P("End."))).Revise(edits, new() { Author = "Ada" }));
+            using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(made.Bytes.ToArray()));
+            using var text = new StreamReader(zip.GetEntry("word/document.xml")!.Open());
+            return text.ReadToEnd().Split("showingPlcHdr").Length - 1;
+        }
+
+        var fill = new WordEdit.Replace(1, "EUR 975") { Old = "Enter amount" };
+        foreach (var says in new[] { plain, twice })
+        {
+            Assert.Equal(0, Left(Block(says, P("Enter amount")), fill));
+            Assert.Equal(0, Left(Block(says, Block(plain, P("Enter amount"))), fill));
+            Assert.Equal(0, Left(Block(says, P("Enter amount") + P("Enter date")), fill, new WordEdit.Replace(2, "2 May") { Old = "Enter date" }));
+            Assert.Equal(says == plain ? 1 : 2, Left(Block(says, P("Enter amount")), new WordEdit.Remark(1, "Which one?")));
+            Assert.Equal(says == plain ? 1 : 2, Left(Block(says, P("Enter amount")) + P("Rent"), new WordEdit.Replace(2, "Deposit") { Old = "Rent" }));
+        }
+    }
 }
