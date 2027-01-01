@@ -376,13 +376,13 @@ internal sealed partial class WordText
         var wasNumber = false;
         foreach (var one in own)
         {
-            (_edges, _follows) = (default, made.Length > 0);
-            var words = Said(one, made.Length == 0 ? starts : Start.Nothing, line, inCell);
+            // Nothing but blanks before it is as good as nothing.
+            (_edges, _follows) = (default, joints.Count > 0);
+            var words = Said(one, joints.Count == 0 ? starts : Start.Nothing, line, inCell);
             if (words.Length == 0) continue;
             if ((wasNumber || _edges.First) && Things.IsOneNumber(made, words)) made.Append(' ');
-            var (from, to) = (0, words.AsSpan().TrimEnd(" \t\n").Length);
-            while (words.AsSpan(from).StartsWith(line)) from += line.Length;
-            while (from < to && words[from] is ' ' or '\t') from++;
+            var (from, to) = (0, words.AsSpan().TrimEnd().Length);
+            while (from < to && (char.IsWhiteSpace(words[from]) || words.AsSpan(from).StartsWith(line))) from += char.IsWhiteSpace(words[from]) ? 1 : line.Length;
             if (from < to) joints.Add((one, made.Length + from, made.Length + to));
             made.Append(words);
             wasNumber = _edges.Last;
@@ -404,7 +404,7 @@ internal sealed partial class WordText
         if (_isBody && _joints is { Count: > 1 } its) _marks![^1] = _marks[^1] with { Joints = its.ConvertAll(one => (one.Paragraph, _to.Length - one.From, _to.Length - one.To)) };
     }
 
-    private bool _isJoined, _follows; // with another paragraph, so that something comes behind its end, and whether words stand before it
+    private bool _isJoined, _follows; // with another paragraph, so that something comes behind its end, and whether words that can be seen stand before it
     private int _waits; // how many ends of lines stand at the end of it, which count as soon as something comes in the next one
     private (bool First, bool Last) _edges; // whether a paragraph begins and ends with a number that is no text, such as a formula with a half
 
@@ -458,6 +458,7 @@ internal sealed partial class WordText
         var own = new List<(int From, int To)>();
         var (waits, wasNumber, hand, about, next) = (0, false, default((ChangeKind Kind, string? Author)?), hasComments ? About(parts) : [], 0); // and where the next one is that is no comment
         if (_isJoined) waits = _waits;
+        var (isSeen, blanks) = (_isJoined && _follows, new StringBuilder()); // whether there is anything to see yet, and the blanks behind the end of a line, which count as little as it does when nothing comes
         for (var i = 0; i < parts.Count; i++)
         {
             var (step, text, isOwn, isNumber) = parts[i];
@@ -491,12 +492,19 @@ internal sealed partial class WordText
                 if (text is null && (hidden is not null && hidden[step.From + at] || words[at] == '\u00AD')) continue;
                 if (words[at] == '\n')
                 {
-                    if (made.Length > 0 || _isJoined && _follows) waits++;
+                    if (isSeen) waits++;
+                    blanks.Clear();
+                    continue;
+                }
+                if (char.IsWhiteSpace(words[at]))
+                {
+                    (waits > 0 ? blanks : made).Append(inCell && words[at] == '\t' ? ' ' : words[at]);
                     continue;
                 }
                 Break();
+                isSeen = true;
                 if (made.Length == start && (isNumber || wasNumber) && Things.IsOneNumber(made, words.AsSpan(at))) Own(" "); // one, and a formula with a half
-                made.Append(inCell && words[at] == '\t' ? ' ' : words[at]);
+                made.Append(words[at]);
             }
             if (made.Length == start) continue;
             _edges = (start == 0 ? isNumber : _edges.First, wasNumber = isNumber);
@@ -524,7 +532,7 @@ internal sealed partial class WordText
             Break();
             own.Add((made.Length, made.Length + text.Length));
             made.Append(text);
-            wasNumber = false;
+            (wasNumber, isSeen) = (false, true);
         }
 
         // The end of a line counts only when something comes behind it.
@@ -535,6 +543,8 @@ internal sealed partial class WordText
                 own.Add((made.Length, made.Length + line.Length));
                 made.Append(line);
             }
+            made.Append(blanks);
+            blanks.Clear();
         }
     }
 

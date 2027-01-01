@@ -78,6 +78,9 @@ internal sealed partial class WordText
             // A row for which there is no room, perhaps with the heading over its table.
             List<(int At, int End, int Length)> Notes(ReadOnlyMemory<char> its) => [.. Called(its.Span).Where(one => due.Contains(one.Note)).Select(one => (one.At, one.End, NoteOf(one.Note).Length + line.Length))];
             var mine = Notes(words);
+            // Where the words stand that refer to a note: one that is a passage of its own has the numbers of their paragraph and of no other.
+            var calls = new Dictionary<int, (int From, int To)>();
+            foreach (var one in Called(words.Span)) calls.TryAdd(one.Note, (begun.At + one.At, begun.At + one.End));
             var parts = marks[next - 1].Table >= 0 && (next == first + 1 || begun.Rank != RowRank) && (begun.Rank == RowRank ? head.Length + HeadNotes(begun, most) : 0) + words.Length + mine.Sum(one => one.Length <= most / 2 ? one.Length : 0) > most ? Rows(marks[next - 1], all, from, end, most, Notes) : null;
             var text = new StringBuilder(parts is null && begun.Rank == RowRank ? head : "");
             var isNext = false;
@@ -115,9 +118,11 @@ internal sealed partial class WordText
 
             void Say(int note)
             {
+                var (at, behind) = calls.GetValueOrDefault(note, (from, to));
                 foreach (var (part, _, _) in Pieces(NoteOf(note), most, 0))
                 {
                     if (text.Length + line.Length + part.Length > most) Add();
+                    (from, to) = text.Length == 0 ? (at, behind) : (Math.Min(from, at), Math.Max(to, behind));
                     text.Append(text.Length > 0 ? line : "").Append(part);
                 }
             }
@@ -362,6 +367,7 @@ internal sealed partial class WordText
         if (word is not ("Umowy" or "Ustawy" or "Uchwały" or "Porozumienia" or "Rozporządzenia")) return false;
         rest = rest[word.Length..];
         // About several ones when a word in the plural comes next, or when the sentence says what several ones do: Umowy najmu wymagają formy pisemnej. In § 5 Umowy Strony zmieniają it is others who do it.
+        var wasNot = false;
         for (var at = 0; at < 10; at++)
         {
             rest = rest.TrimStart(" \u00A0");
@@ -369,6 +375,8 @@ internal sealed partial class WordText
             if (next.Length == 0 || next is "Strony" or "Strona") return true;
             if (next is "są" || Plural(next)) return false;
             if (at == 0 && next is not "nie" && (next.EndsWith('ą') || next.EndsWith('e') && !next.EndsWith("je", StringComparison.Ordinal))) return false;
+            if (wasNot && next.EndsWith('ą')) return false; // Umowy nie tracą ważności, but: § 5 Umowy nie może
+            wasNot = at == 0 && next is "nie";
             rest = rest[next.Length..];
             if (next is "zawiera" or "sporządza" or "zawrzeć" && rest.StartsWith(" się ", StringComparison.Ordinal)) return false;
         }

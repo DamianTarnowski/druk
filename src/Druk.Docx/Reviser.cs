@@ -124,10 +124,10 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     /// <summary>What says of a control that it has only its hint in it, such as Enter amount, which Word takes away as a whole when somebody clicks on it. Who has put something in does not want that.</summary>
     private IEnumerable<XElement> Hints(XElement control) => control.Elements().Where(one => one.Name != _w + "sdtContent").Descendants(_w + "showingPlcHdr");
 
-    /// <summary>Who replaces 14 / 30 days by 30 days has chosen, though nothing new comes into the control. What stays there is no hint any more.</summary>
+    /// <summary>Who replaces 14 / 30 days by 30 days has chosen, though nothing new comes into the control, and so has who takes away only 14 / . What stays there is no hint any more.</summary>
     private void Choose(XElement paragraph, WordFile.Spot spot, List<Hunk> hunks)
     {
-        var cuts = hunks.FindAll(hunk => hunk.From < hunk.To && hunk.Edits.Exists(edit => edits[edit] is WordEdit.Replace one && !string.IsNullOrWhiteSpace(one.Text)));
+        var cuts = hunks.FindAll(hunk => hunk.From < hunk.To && hunk.Edits.Exists(edit => edits[edit] is WordEdit.Replace));
         if (cuts.Count == 0) return;
         var (phrase, touched, left) = (new Phrase(paragraph, spot.Open), new HashSet<XElement>(), new HashSet<XElement>()); // the controls out of which something goes, and in which something stays
         var (cut, gone) = (0, 0);

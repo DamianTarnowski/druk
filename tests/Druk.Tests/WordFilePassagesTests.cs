@@ -77,9 +77,10 @@ public sealed partial class WordFileTests
         Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 of this agreement applies."));
         Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 Umowy nie ma tu zastosowania."));
         // Also when it is the first one, or the one that would come next.
-        foreach (var refers in new[] { "§ 1 Umowy nie ma tu zastosowania.", "§ 6 Umowy z wykonawcą nie ma tu zastosowania.", "§ 6 Umowy Strony zmieniają w ten sposób, że otrzymuje on nowe brzmienie.", "§ 6 Umowy otrzymuje następujące brzmienie.", "§ 6 Regulaminu stosuje się odpowiednio.", "§ 1 Abs. 2 gilt nicht." }) Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", refers));
+        foreach (var refers in new[] { "§ 1 Umowy nie ma tu zastosowania.", "§ 6 Umowy z wykonawcą nie ma tu zastosowania.", "§ 6 Umowy Strony zmieniają w ten sposób, że otrzymuje on nowe brzmienie.", "§ 6 Umowy otrzymuje następujące brzmienie.", "§ 6 Umowy nie może stanowić podstawy roszczeń.", "§ 6 Umowy nie stosuje się.", "§ 6 Regulaminu stosuje się odpowiednio.", "§ 1 Abs. 2 gilt nicht." }) Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", refers));
         foreach (var clause in new[] { "§ 6 Umowy ramowe zawiera się na piśmie.", "§ 6 Umowy nie mogą być zmieniane ustnie.", "§ 6 Umowy są jawne dla obu stron.",
-            "§ 6 Umowy z podwykonawcami wymagają uprzedniej pisemnej zgody zamawiającego.", "§ 6 Umowy o pracę zawiera się na piśmie.", "§ 6 Umowy najmu nie mogą być zmieniane ustnie." }) Assert.Equal([clause], Above("§ 5 Rent", clause));
+            "§ 6 Umowy z podwykonawcami wymagają uprzedniej pisemnej zgody zamawiającego.", "§ 6 Umowy o pracę zawiera się na piśmie.", "§ 6 Umowy najmu nie mogą być zmieniane ustnie.",
+            "§ 6 Umowy nie tracą ważności z chwilą zmiany właściciela.", "§ 6 Umowy nie wiążą następców.", "§ 6 Umowy nie stanowią podstawy roszczeń." }) Assert.Equal([clause], Above("§ 5 Rent", clause));
     }
 
     [Fact]
@@ -317,5 +318,45 @@ public sealed partial class WordFileTests
             // The note is said once, and not because a heading was read twice.
             Assert.Equal(heading.Contains(Note, StringComparison.Ordinal) ? 1 : 0, its.Sum(one => one.Text.Split("[^1]: A note.").Length - 1));
         }
+    }
+
+    [Fact]
+    public void Blanks_at_the_end_of_a_line_are_not_words()
+    {
+        const string Break = "<w:r><w:br/></w:r>", Unseen = "<w:r><w:rPr><w:vanish/></w:rPr><w:t>The deposit is paid back within 30 days.</w:t></w:r>";
+        foreach (var blank in new[] { R(" ") + Break, Break + R(" "), R(" ") + Break + R(" "), R(" ") + Break + Unseen + R(" "), R("\u00A0") + Break, $"{R(" ")}{Break}</w:p><w:p>{Joins}{R(" ")}{Break}" })
+        foreach (var isMarkdown in new[] { false, true })
+        {
+            var file = Open(Made($"<w:p>{Joins}{blank}</w:p>{P("1. The tenant must give notice within 30 days.")}{P("End.")}"));
+            Assert.StartsWith("1. The tenant", file.ToText(new() { Markdown = isMarkdown }), StringComparison.Ordinal);
+            var last = file.Paragraphs.Count;
+            Assert.Equal((last - 1, last), Assert.Single(file.ToPassages(4000, new() { Markdown = isMarkdown }).Select(one => (one.First, one.Last))));
+            // Between two words the line still ends there, but what is blank is no word of its paragraph.
+            file = Open(Made($"<w:p>{Joins}{R("The rent is EUR 500.")}</w:p><w:p>{Joins}{blank}</w:p>{P("1. The tenant must give notice within 30 days.")}"));
+            Assert.Matches(isMarkdown ? @"^The rent is EUR 500\.[ \u00A0]*(\\\n)+[ \u00A0]*1\\?\. The tenant" : @"^The rent is EUR 500\.[ \u00A0]*\n+[ \u00A0]*1\. The tenant", file.ToText(new() { Markdown = isMarkdown }));
+        }
+        Assert.Equal("The rent.\nEnd.", Open(Made($"<w:p>{R("The rent.")}{Break}{R("  ")}</w:p>{P("End.")}")).ToText().Trim());
+    }
+
+    [Fact]
+    public void A_note_that_is_a_passage_of_its_own_has_the_number_of_the_words_it_belongs_to()
+    {
+        const string Break = "<w:r><w:br/></w:r>", Call = "<w:r><w:footnoteReference w:id=\"1\"/></w:r>", Next = "<w:r><w:footnoteReference w:id=\"2\"/></w:r>";
+        var notes = $"<w:footnote w:id=\"1\">{P("Notice is given in writing. " + Long("writing", 158).Trim())}</w:footnote><w:footnote w:id=\"2\">{P("Short.")}</w:footnote>";
+        foreach (var isMarkdown in new[] { false, true })
+        foreach (var (first, second) in new[]
+        {
+            ($"<w:p>{Joins}{R("The deposit is paid back within 30 days.")}{Break}</w:p>", 2), // two that are one
+            (P("The deposit is paid back within 30 days."), 2),
+            ($"<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr>{R("Notice")}</w:p>", 2),
+        })
+        {
+            var its = Open(Made(first + $"<w:p>{R("The notice period is 30 days")}{Call}{R(".")}</w:p>" + P("End."), footnotes: notes)).ToPassages(200, new() { Markdown = isMarkdown });
+            var note = Assert.Single(its, one => one.Text.StartsWith("[^1]", StringComparison.Ordinal));
+            Assert.Equal((second, second), (note.First, note.Last));
+        }
+        // Two notes in one passage have the numbers of both.
+        var both = Open(Made(P("Rent.") + $"<w:p>{R("The notice period is 30 days")}{Call}{R(".")}</w:p><w:p>{R("The deposit")}{Next}{R(" " + Long("deposit", 100).Trim())}</w:p>", footnotes: notes)).ToPassages(200);
+        Assert.All(both.Where(one => one.Text.StartsWith("[^1]", StringComparison.Ordinal)), one => Assert.Equal(one.Text.Contains("[^2]:", StringComparison.Ordinal) ? (2, 3) : (2, 2), (one.First, one.Last)));
     }
 }
