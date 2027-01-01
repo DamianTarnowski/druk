@@ -62,6 +62,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     private readonly HashSet<int> _ids = [];
     private readonly List<XElement> _lists = [], _kinds = []; // that are new
     private readonly Dictionary<int, (int First, int Last)> _groups = [];
+    private readonly Dictionary<OpenPart, Dictionary<string, string>> _targets = []; // of links
     private OpenPart? _numbering;
     private int _next, _hints;
 
@@ -398,20 +399,32 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         var was = phrase.Before;
         if (hunks.Count > 0 || remarks.Count > 0 || touched)
         {
-            Change(element, spot, hunks, plan.Gone, remarks);
-            if (isWhole && !stays) Mark(element, "del");
-            var now = new Phrase(element, spot.Open);
-            if (now.Text != expected || now.Before != was)
+            var isGood = true;
+            try
+            {
+                Change(element, spot, hunks, plan.Gone, remarks);
+                if (isWhole && !stays) Mark(element, "del");
+                var now = new Phrase(element, spot.Open);
+                isGood = now.Text == expected && now.Before == was;
+            }
+            catch (UnreadableException) // a link more as a field, and there are too many fields in one another
+            {
+                isGood = false;
+            }
+            if (!isGood)
             {
                 Wrong(WordProblemKind.Locked, hunks.Count > 0 ? hunks[0].Edits[0] : remarks.Count > 0 ? remarks[0].Edit : plan.Gone, $"Paragraph {number} is written in a way that cannot be changed safely.");
                 return null;
             }
             if (hunks.Exists(hunk => hunk.Text.Length > 0))
             {
-                var lost = spot.Part.Lost(spot.Element, element).ToHashSet();
-                if (hunks.Find(hunk => hunk.Made.Exists(mark => mark.Name.LocalName == "ins" && lost.Contains(mark))) is { } gone)
+                // What is new must not stand where Word takes all away, whoever wrote it.
+                var (away, fields) = (spot.Part.Lost(spot.Element, element).ToHashSet(), Lost(element));
+                if (hunks.Find(hunk => hunk.Made.Exists(mark => mark.Name.LocalName == "ins" && (away.Contains(mark) || fields.Contains(mark)))) is { } gone)
                 {
-                    Wrong(WordProblemKind.Locked, gone.Edits[^1], $"What stood in this place of paragraph {number} has been moved to another one in this file, and Word takes away all that stands where it was. Change it where it stands now.");
+                    Wrong(WordProblemKind.Locked, gone.Edits[^1], gone.Made.Exists(away.Contains)
+                        ? $"What stood in this place of paragraph {number} has been moved to another one in this file, and Word takes away all that stands where it was. Change it where it stands now."
+                        : $"These words of paragraph {number} stand in a field that somebody has marked as deleted, and Word takes away all that stands in it.");
                     return null;
                 }
             }
@@ -585,24 +598,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         var isWhole = plan >= 0;
         var phrase = new Phrase(paragraph, spot.Open);
         // A field that is one element cannot be marked as deleted, but it can be written as several, which can.
-        var gone = phrase.Fields.ConvertAll(field => isWhole || hunks.Exists(hunk => Takes(hunk, field)));
-        var changed = false;
-        for (var i = 0; i < phrase.Fields.Count; i++)
-            if (gone[i] && phrase.Fields[i].Element is { } simple)
-            {
-                Unfold(simple);
-                changed = true;
-            }
-        foreach (var link in Links(phrase, hunks, gone, isWhole))
-        {
-            Unfold(link, spot.Part);
-            changed = true;
-        }
-        if (changed)
-        {
-            phrase = new(paragraph, spot.Open);
-            gone = phrase.Fields.ConvertAll(field => isWhole || hunks.Exists(hunk => Takes(hunk, field)));
-        }
+        var gone = Going(phrase, hunks, isWhole);
+        Open(phrase.Fields.Where((_, i) => gone[i]).Select(field => field.Element!).Where(simple => simple is not null));
+        Open(Links(phrase, hunks, gone, isWhole));
 
         var atoms = Split(phrase, hunks, gone, plan, remarks);
         var end = 0;
@@ -656,40 +654,82 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             var its = atoms.Where(atom => atom.From < to && atom.To > from || isWhole || fields.Contains(atom.Field)).Select(atom => atom.Run).Concat(hunks.Where(hunk => hunk.From >= from && hunk.To <= to).SelectMany(hunk => hunk.Made)).ToHashSet();
             Speak(paragraph, its, text);
         }
+
+        void Open(IEnumerable<XElement> elements)
+        {
+            if (!Unfold(elements, spot.Part)) return;
+            phrase = new(paragraph, spot.Open);
+            gone = Going(phrase, hunks, isWhole);
+        }
     }
 
     /// <summary>The links of which nothing stays. An empty one is not seen in Word, but when it renews its fields, its address is written there. So Word itself turns one that goes into a field.</summary>
     private List<XElement> Links(Phrase phrase, List<Hunk> hunks, List<bool> gone, bool isWhole)
     {
-        var all = new HashSet<XElement>();
-        var (links, kept, at) = (new List<XElement>(), new HashSet<XElement>(), 0);
         // Those in a field that goes, such as the lines of a table of contents, go with it.
         var around = phrase.Pieces.Where(piece => piece.Field >= 0 && gone[piece.Field] && !piece.Run.Ancestors(_w + "hyperlink").Any()).Select(piece => piece.Field).ToHashSet();
+        var (links, at) = (new List<XElement>(), 0);
+        XElement? link = null;
+        Hunk? its = null; // that takes the first words of the link, and has to take all of them
+        var (from, to, isLive, isKept, isInside) = (0, 0, false, false, false);
         foreach (var piece in phrase.Pieces)
         {
-            if (piece.Run.Ancestors(_w + "hyperlink").LastOrDefault() is not { } link) continue;
-            if (links.Count == 0 || links[^1] != link)
+            if (piece.Run.Ancestors(_w + "hyperlink").LastOrDefault() is var home && home != link)
             {
-                links.Add(link);
-                if (around.Contains(piece.Field)) all.Add(link);
-                if (!isWhole && piece.Field >= 0 && piece.Kind != Bit.Code && !gone[piece.Field]) kept.Add(link); // it stands in a field that stays
+                Close();
+                (link, its, isLive, isKept, isInside) = (home, null, false, false, home is not null && around.Contains(piece.Field));
             }
-            if (isWhole || piece.Kind is Bit.Mark or Bit.Code || piece.Kind == Bit.Text && piece.From == piece.To) continue;
+            if (link is null || isWhole || isKept) continue;
+            if (piece.Field >= 0 && !gone[piece.Field]) isKept = true;
+            if (isKept || piece.Kind is Bit.Mark or Bit.Code || piece.Kind == Bit.Text && piece.From == piece.To) continue;
             while (at < hunks.Count && hunks[at].To < piece.To) at++;
-            // Words that come in the place of only those in the link are in the link.
-            var isGone = at < hunks.Count && hunks[at] is var hunk && (piece.Kind == Bit.Thing ? hunk.From < piece.From && piece.To < hunk.To : hunk.From <= piece.From);
-            if (!isGone) kept.Add(link);
+            var hunk = at < hunks.Count ? hunks[at] : null;
+            if (hunk is null || its is not null && its != hunk || !(piece.Kind == Bit.Thing ? hunk.From < piece.From && piece.To < hunk.To : hunk.From <= piece.From)) isKept = true;
+            (from, to, isLive, its) = (isLive ? from : piece.From, piece.To, true, hunk);
         }
-        if (isWhole) return links;
-        var ends = new Dictionary<XElement, (int From, int To)>();
-        foreach (var piece in phrase.Pieces)
-            if (piece.From < piece.To && piece.Run.Ancestors(_w + "hyperlink").LastOrDefault() is { } link)
-                ends[link] = ends.TryGetValue(link, out var known) ? (known.From, piece.To) : (piece.From, piece.To);
-        return links.FindAll(link => all.Contains(link) || !kept.Contains(link) && ends.TryGetValue(link, out var its) && hunks.Exists(hunk => hunk.From <= its.From && hunk.To >= its.To && (hunk.Text.Length == 0 || hunk.From < its.From || hunk.To > its.To)));
+        Close();
+        return links;
+
+        // Words that come in the place of only those in the link are in the link. Where only the beginning or the end of a field stands in it, it cannot be one itself.
+        void Close()
+        {
+            if (link is null || isKept || !isWhole && !(isLive && (isInside || its!.Text.Length == 0 || its.From < from || its.To > to)) || !Phrase.IsEven(link)) return;
+            links.Add(link);
+        }
     }
+
+    private List<bool> Going(Phrase phrase, List<Hunk> hunks, bool isWhole) => phrase.Fields.ConvertAll(field =>
+    {
+        if (isWhole) return true;
+        var (low, high) = (0, hunks.Count); // the last one that begins before it or with it, or the one before that
+        while (low < high)
+            if (hunks[(low + high) / 2].From <= field.From) low = (low + high) / 2 + 1;
+            else high = (low + high) / 2;
+        return low > 0 && Takes(hunks[low - 1], field) || low > 1 && Takes(hunks[low - 2], field);
+    });
 
     private static bool Takes(Hunk hunk, Field field) => field.From == field.To ? hunk.From < field.From && field.To < hunk.To
         : hunk.From <= field.From && hunk.To >= field.To && (field.IsWhole || hunk.Text.Length == 0 || hunk.From < field.From || hunk.To > field.To);
+
+    /// <summary>The elements that stand in a field that goes when somebody accepts the changes, and go with it.</summary>
+    private HashSet<XElement> Lost(XElement paragraph)
+    {
+        var (open, pairs) = (new Stack<XElement>(), new Dictionary<XElement, int>());
+        foreach (var (mark, begins) in Signs())
+            if (begins) open.Push(mark);
+            else if (open.TryPop(out var first) && first.Ancestors().Any(one => one.Name == _w + "del" || one.Name == _w + "moveFrom")) (pairs[first], pairs[mark]) = (1, -1);
+        var (lost, depth) = (new HashSet<XElement>(), 0);
+        if (pairs.Count == 0) return lost;
+        foreach (var one in paragraph.Descendants())
+        {
+            depth += pairs.GetValueOrDefault(one);
+            if (depth > 0) lost.Add(one);
+        }
+        return lost;
+
+        IEnumerable<(XElement, bool)> Signs() => paragraph.Descendants(_w + "fldChar").Where(one => (string?)one.Attribute(_w + "fldCharType") is "begin" or "end" && !one.Ancestors().TakeWhile(up => up != paragraph).Any(up => up.Name.LocalName == "txbxContent"))
+            .Select(one => (one, (string?)one.Attribute(_w + "fldCharType") == "begin"));
+    }
 
     /// <summary>Cuts the runs so that every one of them either goes or stays, and begins or ends where something is put in.</summary>
     private List<Atom> Split(Phrase phrase, List<Hunk> hunks, List<bool> gone, int plan, List<(int Edit, int From, int To, string Text)> remarks)
@@ -788,7 +828,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             var (last, depth) = (hunk.Made.IndexOf(at), 0);
             for (var i = 0; i < hunk.Made.Count && (i <= last || depth > 0); i++)
             {
-                foreach (var sign in hunk.Made[i].Descendants(_w + "fldChar")) depth += (string?)sign.Attribute(_w + "fldCharType") switch { "begin" => 1, "end" => -1, _ => 0 };
+                foreach (var sign in hunk.Made[i].Elements(_w + "r").Elements(_w + "fldChar")) depth += (string?)sign.Attribute(_w + "fldCharType") switch { "begin" => 1, "end" => -1, _ => 0 };
                 if (i > last) at = hunk.Made[i];
             }
             while (at.Parent is { } parent && IsMark(parent)) at = Halve(at, ref behind);
@@ -860,34 +900,60 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         return parent;
     }
 
-    private void Unfold(XElement simple)
+    /// <summary>Writes fields that are one element, and links, as the several elements that can be marked as deleted. A link of which nobody knows where it leads stays as it is.</summary>
+    private bool Unfold(IEnumerable<XElement> elements, OpenPart part)
     {
-        var look = simple.Elements(_w + "r").FirstOrDefault()?.Element(_w + "rPr");
-        var begin = new XElement(_w + "fldChar", new XAttribute(_w + "fldCharType", "begin"));
-        foreach (var name in (string[])["fldLock", "dirty"]) if (simple.Attribute(_w + name) is { } said) begin.Add(new XAttribute(said));
-        if (simple.Element(_w + "fldData") is { } data) begin.Add(new XElement(data));
-        Unfold(simple, begin, (string?)simple.Attribute(_w + "instr") ?? "", look);
+        // All in one parent at once: to put one after another in its place would mean to look for it from the beginning each time. And those inside of others first.
+        var homes = elements.Distinct().GroupBy(one => one.Parent!).Select(group => (Home: group.Key, All: group.ToHashSet(), Depth: group.Key.Ancestors().Count())).OrderByDescending(one => one.Depth).ToList();
+        var changed = false;
+        foreach (var (home, all, _) in homes)
+        {
+            var (nodes, made) = (home.Nodes().ToList(), new List<XNode>());
+            home.RemoveNodes();
+            foreach (var node in nodes)
+                if (node is XElement element && all.Contains(element) && (element.Name.LocalName == "hyperlink" ? Address(element, part) : (string?)element.Attribute(_w + "instr") ?? "") is { } code)
+                {
+                    made.AddRange(AsField(element, code));
+                    changed = true;
+                }
+                else made.Add(node);
+            home.Add(made);
+        }
+        return changed;
     }
 
-    private void Unfold(XElement link, OpenPart part)
+    /// <summary>The code of the field that is the same as a link, or nothing if nobody knows where it leads.</summary>
+    private string? Address(XElement link, OpenPart part)
     {
         var code = new StringBuilder("HYPERLINK");
-        if (link.Attributes().FirstOrDefault(one => one.Name.LocalName == "id" && one.Name.Namespace != _w)?.Value is { } id
-            && (string?)file.Relations(part.Path)?.Root.Elements().FirstOrDefault(one => (string?)one.Attribute("Id") == id)?.Attribute("Target") is { } target) Say("", target);
+        if (link.Attributes().FirstOrDefault(one => one.Name.LocalName == "id" && one.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal))?.Value is { } id)
+        {
+            if (!_targets.TryGetValue(part, out var targets))
+            {
+                _targets[part] = targets = [];
+                foreach (var one in file.Relations(part.Path)?.Root.Elements() ?? [])
+                    if (((string?)one.Attribute("Type"))?.EndsWith("/hyperlink", StringComparison.Ordinal) == true && (string?)one.Attribute("Id") is { } its && (string?)one.Attribute("Target") is { } there) targets.TryAdd(its, there);
+            }
+            if (!targets.TryGetValue(id, out var target)) return null;
+            Say("", target);
+        }
         foreach (var (name, sign) in (ReadOnlySpan<(string, string)>)[("anchor", "\\l "), ("tooltip", "\\o "), ("tgtFrame", "\\t ")]) if ((string?)link.Attribute(_w + name) is { Length: > 0 } said) Say(sign, said);
-        Unfold(link, new XElement(_w + "fldChar", new XAttribute(_w + "fldCharType", "begin")), code.ToString(), link.Descendants(_w + "r").FirstOrDefault()?.Element(_w + "rPr"));
+        return code.ToString();
 
         void Say(string sign, string text) => code.Append(' ').Append(sign).Append('"').Append(text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)).Append('"');
     }
 
-    private void Unfold(XElement element, XElement begin, string code, XElement? look)
+    private List<XNode> AsField(XElement element, string code)
     {
-        element.AddBeforeSelf(Run(begin), Run(new XElement(_w + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), code)), Run(new XElement(_w + "fldChar", new XAttribute(_w + "fldCharType", "separate"))));
-        element.AddAfterSelf(Run(new XElement(_w + "fldChar", new XAttribute(_w + "fldCharType", "end"))));
+        var look = element.Descendants(_w + "r").FirstOrDefault()?.Element(_w + "rPr");
+        var begin = Sign("begin");
+        foreach (var name in (string[])["fldLock", "dirty"]) if (element.Attribute(_w + name) is { } said) begin.Add(new XAttribute(said));
+        if (element.Element(_w + "fldData") is { } data) begin.Add(new XElement(data));
         List<XNode> inside = [.. element.Nodes().Where(node => node is not XElement { Name.LocalName: "fldData" })];
         element.RemoveNodes();
-        element.ReplaceWith(inside);
+        return [Run(begin), Run(new XElement(_w + "instrText", new XAttribute(XNamespace.Xml + "space", "preserve"), code)), Run(Sign("separate")), .. inside, Run(Sign("end"))];
 
+        XElement Sign(string kind) => new(_w + "fldChar", new XAttribute(_w + "fldCharType", kind));
         XElement Run(XElement node) => new(_w + "r", look is null ? null : Plain(look), node);
     }
 

@@ -282,6 +282,69 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void A_link_that_goes_is_written_as_a_field_only_where_all_of_it_goes()
+    {
+        const string R9 = "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId9\"";
+        const string Links = "<Relationship Id=\"rId9\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://example.com/a?b=&quot;1&quot;\" TargetMode=\"External\"/><Relationship Id=\"rId8\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"https://example.com/a.png\" TargetMode=\"External\"/>";
+        static string Code(string text) => $"<w:r><w:instrText>{text}</w:instrText></w:r>";
+        XElement Of(string inside, params WordEdit[] edits) => XDocument.Parse(Entry(Bytes(Made($"<w:p>{inside}</w:p>" + P("x"), links: Links), edits), "word/document.xml")).Root!;
+        string[] Codes(XElement root) => [.. root.Descendants(W + "delInstrText").Select(one => one.Value)];
+
+        // Its address is written as Word writes it, and an attribute that only looks like the id of a relation leads nowhere.
+        Assert.Equal(["HYPERLINK \"https://example.com/a?b=\\\"1\\\"\" \\l \"b\""], Codes(Of($"<w:hyperlink xml:id=\"rId8\" {R9} w:anchor=\"b\">{R("site")}</w:hyperlink>", new WordEdit.Replace(1, "") { Old = "site" })));
+        Assert.Equal(["HYPERLINK \\l \"b\""], Codes(Of($"<w:hyperlink xml:id=\"rId8\" w:anchor=\"b\">{R("site")}</w:hyperlink>", new WordEdit.Replace(1, "") { Old = "site" })));
+        // Nobody knows where it leads, so it stays as it is.
+        var lost = Open(Made($"<w:p><w:hyperlink {R9.Replace("rId9", "rId7", StringComparison.Ordinal)}>{R("site")}</w:hyperlink></w:p>" + P("x"))).Revise([new WordEdit.Replace(1, "") { Old = "site" }], new() { Author = "Reviewer" });
+        Assert.Single(XDocument.Parse(Entry(Assert.IsType<WordReviseResult.Done>(lost).Bytes, "word/document.xml")).Descendants(W + "hyperlink"));
+        // A picture with a link, in a field of one element, and one that holds a field that stays, such as an entry of an index.
+        Assert.Empty(Of($"{R("a ")}<w:hyperlink {R9}><w:r><w:br w:type=\"page\"/></w:r></w:hyperlink>{R("b")}", new WordEdit.Replace(1, "c") { Old = Open(Made($"<w:p>{R("a ")}<w:r><w:br w:type=\"page\"/></w:r>{R("b")}</w:p>")).Paragraphs[0].Text }).Descendants(W + "hyperlink"));
+        Assert.Empty(Of($"<w:fldSimple w:instr=\"TOC\"><w:hyperlink w:anchor=\"b\">{R("Chapter 1")}</w:hyperlink></w:fldSimple>", new WordEdit.Replace(1, "Part 1") { Old = "Chapter 1" }).Descendants(W + "hyperlink"));
+        var kept = Of($"<w:hyperlink {R9}>{R("foo")}{Field("begin")}{Code(" XE \"entry\" ")}{Field("end")}</w:hyperlink>", new WordEdit.Replace(1, "") { Old = "foo" });
+        Assert.Single(kept.Descendants(W + "hyperlink"));
+        Assert.Empty(Codes(kept));
+        // Where a field begins or ends in the middle of it, it cannot be one itself.
+        Assert.Single(Of($"{Field("begin")}{Code(" REF a ")}{Field("separate")}<w:hyperlink {R9}>{R("Section 1")}{Field("end")}{R(" keep")}</w:hyperlink>", new WordEdit.Replace(1, "") { Old = "Section 1" }).Descendants(W + "hyperlink"));
+        foreach (var odd in new[] { R("click") + Field("end"), Field("begin") + R("click") })
+        {
+            var root = Of($"<w:hyperlink {R9}>{odd}</w:hyperlink>", new WordEdit.Replace(1, "") { Old = "click" });
+            Assert.Single(root.Descendants(W + "hyperlink"));
+            Assert.Single(root.Descendants(W + "fldChar"));
+        }
+        // One field more, and there would be too many in one another. That is a reason and no exception.
+        var deep = Enumerable.Range(0, 100).Aggregate(R("x"), (inside, _) => $"<w:fldSimple w:instr=\"DATE\">{inside}</w:fldSimple>");
+        Assert.Equal(WordProblemKind.Locked, Assert.Single(Problems(Made($"<w:p>{R("See ")}<w:hyperlink w:anchor=\"b\">{deep}</w:hyperlink></w:p>" + P("y")), new WordEdit.Delete(1))).Kind);
+    }
+
+    [Fact]
+    public void New_words_do_not_come_where_others_have_taken_all_away()
+    {
+        // Somebody has deleted a field in which somebody else had written.
+        static string Took(string kind, int id) => $"<w:del w:id=\"{id}\" w:author=\"Other\">{Field(kind)}</w:del>";
+        var file = Made($"<w:p>{Took("begin", 1)}{Took("separate", 2)}<w:ins w:id=\"3\" w:author=\"Other\">{R("Hello")}</w:ins>{Took("end", 4)}{R(" there")}</w:p>");
+        Assert.Equal(WordProblemKind.Locked, Assert.Single(Problems(file, new WordEdit.Replace(1, "World") { Old = "Hello" })).Kind);
+        Assert.Equal(["Hello you"], After(file, new WordEdit.Replace(1, "you") { Old = "there" }));
+
+        // Marks of ranges that have nothing to do with each other, though they have the same number.
+        static string Mark(string kind, int id) => $"<w:moveFromRange{kind} w:id=\"{id}\"{(kind == "Start" ? " w:author=\"Other\" w:name=\"m\"" : "")}/>";
+        var stray = Made($"<w:p>{Mark("Start", 1)}{R("a")}{Mark("End", 1)}</w:p><w:p>{Mark("End", 1)}{Mark("Start", 2)}{R("hello")}{Mark("End", 2)}</w:p>");
+        Assert.Equal(WordProblemKind.Locked, Assert.Single(Problems(stray, new WordEdit.Replace(2, "world"))).Kind);
+        var again = Made($"<w:p>{Mark("Start", 1)}{R("a")}{Mark("End", 1)}</w:p><w:p>{Mark("Start", 1)}{R("keep")}</w:p>" + P("last"));
+        Assert.IsType<WordReviseResult.Done>(Open(again).Revise([new WordEdit.Replace(2, "stay"), new WordEdit.Insert(3, "New.")], new() { Author = "Reviewer" }));
+    }
+
+    [Fact]
+    public void Thousands_of_links_go_quickly()
+    {
+        const int Count = 20_000;
+        var body = string.Concat(Enumerable.Range(0, Count).Select(i => $"<w:hyperlink xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"l{i}\">{R("a")}</w:hyperlink>{R(" b ")}"));
+        var links = string.Concat(Enumerable.Range(0, Count).Select(i => $"<Relationship Id=\"l{i}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"https://example.com/{i}\" TargetMode=\"External\"/>"));
+        var file = Open(Made($"<w:p>{body}</w:p>" + P("x"), links: links));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.IsType<WordReviseResult.Done>(file.Revise([new WordEdit.Delete(1)], new() { Author = "Reviewer" }));
+        Assert.True(clock.Elapsed < Printing.Patience(20), $"It took {clock.Elapsed}.");
+    }
+
+    [Fact]
     public void Whatever_is_edited_reads_as_asked_and_can_be_refused()
     {
         string[] words = ["the ", "tenant ", "pays ", "2,000 ", "żółć ", "in ", "cash, ", "14 ", "days "];

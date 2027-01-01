@@ -23,7 +23,7 @@ public partial class WordFileTests
         """;
 
     /// <summary>A Word file with this text and, if they are given, these other parts.</summary>
-    private static byte[] Made(string body, string? numbering = null, string? settings = null, string? comments = null, string? footnotes = null, string? extra = null)
+    private static byte[] Made(string body, string? numbering = null, string? settings = null, string? comments = null, string? footnotes = null, string? extra = null, string links = "")
     {
         (string Name, string? Inner)[] parts = [.. new (string Name, string? Inner)[] { ("numbering", numbering), ("settings", settings), ("comments", comments), ("footnotes", footnotes) }.Where(part => part.Inner is not null)];
         const string Kind = "application/vnd.openxmlformats-officedocument.wordprocessingml", Relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", Package = "http://schemas.openxmlformats.org/package/2006";
@@ -31,7 +31,7 @@ public partial class WordFileTests
         {
             ("[Content_Types].xml", $"""<Types xmlns="{Package}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{Kind}.document.main+xml"/>{string.Concat(parts.Select(part => $"""<Override PartName="/word/{part.Name}.xml" ContentType="{Kind}.{part.Name}+xml"/>"""))}</Types>"""),
             ("_rels/.rels", $"""<Relationships xmlns="{Package}/relationships"><Relationship Id="rId1" Type="{Relation}/officeDocument" Target="word/document.xml"/></Relationships>"""),
-            ("word/_rels/document.xml.rels", $"""<Relationships xmlns="{Package}/relationships">{string.Concat(parts.Select((part, i) => $"""<Relationship Id="rId{i + 1}" Type="{Relation}/{part.Name}" Target="{part.Name}.xml"/>"""))}</Relationships>"""),
+            ("word/_rels/document.xml.rels", $"""<Relationships xmlns="{Package}/relationships">{string.Concat(parts.Select((part, i) => $"""<Relationship Id="rId{i + 1}" Type="{Relation}/{part.Name}" Target="{part.Name}.xml"/>"""))}{links}</Relationships>"""),
             ("word/document.xml", $"""<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"""),
         };
         files.AddRange(parts.Select(part => ($"word/{part.Name}.xml", $"""<w:{part.Name} xmlns:w="{W}">{part.Inner}</w:{part.Name}>""")));

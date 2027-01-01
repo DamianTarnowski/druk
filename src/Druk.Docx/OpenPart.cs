@@ -51,7 +51,7 @@ internal sealed class OpenPart
     }
 
     private Dictionary<XElement, (int Before, int Behind)>? _moved; // the paragraphs and rows that have to do with words that were moved away
-    private readonly HashSet<string> _ranges = []; // from where words were moved
+    private readonly HashSet<XElement> _ranges = []; // the beginnings and ends of places from where words were moved
 
     public string Path { get; }
 
@@ -71,24 +71,25 @@ internal sealed class OpenPart
             _moved = [];
             if (Text.Contains("moveFromRangeEnd", StringComparison.Ordinal))
             {
-                var begun = new HashSet<string>();
-                foreach (var one in Root.Descendants())
-                    if (one.Name.LocalName == "moveFromRangeStart" && IdOf(one) is { } first) begun.Add(first);
-                    else if (one.Name.LocalName == "moveFromRangeEnd" && IdOf(one) is { } last && begun.Contains(last)) _ranges.Add(last);
-                var open = new HashSet<string>();
+                var begun = new Dictionary<string, XElement>();
+                foreach (var one in Root.Descendants().Where(IsRange))
+                    if ((string?)one.Attribute(one.Name.Namespace + "id") is not { } id) continue;
+                    else if (one.Name.LocalName == "moveFromRangeStart") begun.TryAdd(id, one);
+                    else if (begun.Remove(id, out var first)) _ranges.UnionWith([first, one]);
+                var open = 0;
                 for (var (at, isNew) = (Root, true); ;)
                 {
                     if (isNew)
                     {
-                        Pass(at, open);
-                        if (open.Count > 0 && at.Name.LocalName is "p" or "tr") _moved[at] = (open.Count, 0);
+                        open += Step(at);
+                        if (open > 0 && at.Name.LocalName is "p" or "tr") _moved[at] = (open, 0);
                         if (at.Elements().FirstOrDefault() is { } child)
                         {
                             at = child;
                             continue;
                         }
                     }
-                    if (at.Name.LocalName is "p" or "tr" && (open.Count > 0 || _moved.ContainsKey(at))) _moved[at] = (_moved.GetValueOrDefault(at).Before, open.Count);
+                    if (at.Name.LocalName is "p" or "tr" && (open > 0 || _moved.ContainsKey(at))) _moved[at] = (_moved.GetValueOrDefault(at).Before, open);
                     if (at == Root) break;
                     isNew = at.ElementsAfterSelf().FirstOrDefault() is not null;
                     at = isNew ? at.ElementsAfterSelf().First() : at.Parent!;
@@ -100,28 +101,22 @@ internal sealed class OpenPart
 
     /// <summary>The elements in a paragraph that are lost when somebody accepts the changes, because they stand where words have been moved away.</summary>
     /// <param name="paragraph">The paragraph as it stands in the file.</param>
-    /// <param name="now">The same one with something new in it.</param>
+    /// <param name="now">The same one with something new in it, but with the same marks of ranges in the same order.</param>
     public IEnumerable<XElement> Lost(XElement paragraph, XElement now)
     {
-        var (before, _) = Moved(paragraph);
+        var open = Moved(paragraph).Before;
         if (_ranges.Count == 0) yield break;
-        var (open, ended) = (new HashSet<string>(), 0);
+        var steps = new Queue<int>(paragraph.Descendants().Where(IsRange).Select(Step));
         foreach (var one in now.Descendants())
         {
-            if (one.Name.LocalName == "moveFromRangeEnd" && IdOf(one) is { } id && _ranges.Contains(id) && !open.Contains(id)) ended++;
-            Pass(one, open);
-            if (open.Count + before - ended > 0) yield return one;
+            if (IsRange(one) && steps.TryDequeue(out var step)) open += step;
+            if (open > 0) yield return one;
         }
     }
 
-    private void Pass(XElement one, HashSet<string> open)
-    {
-        if (one.Name.LocalName is not ("moveFromRangeStart" or "moveFromRangeEnd") || IdOf(one) is not { } id || !_ranges.Contains(id)) return;
-        if (one.Name.LocalName == "moveFromRangeStart") open.Add(id);
-        else open.Remove(id);
-    }
+    private static bool IsRange(XElement one) => one.Name.LocalName is "moveFromRangeStart" or "moveFromRangeEnd";
 
-    private static string? IdOf(XElement one) => (string?)one.Attribute(one.Name.Namespace + "id");
+    private int Step(XElement one) => !_ranges.Contains(one) ? 0 : one.Name.LocalName == "moveFromRangeStart" ? 1 : -1;
 
     /// <summary>How many elements it has.</summary>
     public int Elements { get; private set; }
