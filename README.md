@@ -129,6 +129,16 @@ var bundle = new Bundle { Font = Liberation.Sans, Title = "Enclosures", Enclosur
 if (bundle.ToPdf() is BundleResult.Done done) foreach (var part in done.Parts) Send(part.Bytes); // several files when one would be too large
 ```
 
+The contract that the other side has sent, back to them as the same Word file with changes that everybody can see (`Druk.Docx`):
+
+```csharp
+if (WordFile.Open(theirs) is WordOpenResult.Opened(var file))
+{
+    WordEdit[] edits = [new WordEdit.Replace(12, "14 days") { Old = "30 days", Comment = "As we agreed on the phone." }]; // or file.ChangesTo(newer).Edits for what differs in another version
+    if (file.Revise(edits, new() { Author = "A. Lawyer" }) is WordReviseResult.Done done) Send(done.Bytes);
+}
+```
+
 It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Variable fonts with PostScript outlines do not work.
 
 ## With language models
