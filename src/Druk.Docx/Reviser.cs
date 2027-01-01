@@ -611,8 +611,17 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         // What ToText says and is no text here, such as a formula, comes back in the new words of whoever has worked on that, and would stand there twice. So the words are cut where it is.
         List<(int From, int To, string Text, int? First, int? Last)> Around(int edit, string seen, int from, int to, string text)
         {
-            List<(int, int, string, int?, int?)> whole = [(from, to, text, null, null)];
             var things = Between(text.Contains("[^", StringComparison.Ordinal));
+            // For a backslash right before the mark of a note ToText writes two.
+            foreach (var one in things)
+            {
+                var count = 0;
+                while (one.At - count > from && one.At <= to && seen[one.At - count - 1] == '\\') count++;
+                if (count == 0 || !one.Words.StartsWith("[^", StringComparison.Ordinal)) continue;
+                var twice = text.IndexOf(new string('\\', 2 * count) + one.Words, StringComparison.Ordinal);
+                if (twice >= 0 && (twice == 0 || text[twice - 1] != '\\')) text = text.Remove(twice, count);
+            }
+            List<(int, int, string, int?, int?)> whole = [(from, to, text, null, null)];
             if (things.Count == 0) return whole;
             // Those at its ends count only when all of the paragraph is new.
             var isAll = edits[edit] is WordEdit.Replace { Old: null };

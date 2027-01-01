@@ -183,6 +183,33 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void Who_has_struck_a_price_is_still_named_when_somebody_else_takes_the_row_out()
+    {
+        var row = $"<w:tr><w:trPr><w:del w:id=\"8\" w:author=\"Bob\"/></w:trPr><w:tc><w:p><w:del w:id=\"9\" w:author=\"Alice\"><w:r><w:delText>700</w:delText></w:r></w:del><w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p></w:tc><w:tc>{P("a year")}</w:tc></w:tr>";
+        var file = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>{row}</w:tbl>{P("End.")}", footnotes: $"<w:footnote w:id=\"1\">{P("Net.")}</w:footnote>"));
+        Assert.Equal("End.", file.ToText());
+        Assert.Equal("{--700--}{>>Alice<<}{--[^1]--} | {--a year--}\nEnd.\n[^1]: Net.", file.ToText(new() { Changes = true }));
+    }
+
+    [Fact]
+    public void A_field_without_words_of_its_own_stays_when_only_the_end_of_its_paragraph_goes()
+    {
+        var field = "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText> EQ \\f(1,2) </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+        var file = Open(Made($"<w:p><w:pPr><w:rPr><w:del w:id=\"7\" w:author=\"Ada\"/></w:rPr></w:pPr>{field}</w:p>{P("% of unpaid rent.")}"));
+        Assert.Equal("1/2% of unpaid rent.", file.ToText());
+    }
+
+    [Fact]
+    public void A_backslash_before_a_note_comes_back_as_one()
+    {
+        var file = Open(Made($"<w:p>{R("Send it on Friday to C:\\old\\")}<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>", footnotes: $"<w:footnote w:id=\"1\">{P("Or by post.")}</w:footnote>"));
+        var line = file.ToText().Split('\n')[0];
+        Assert.Equal("Send it on Friday to C:\\old\\\\[^1]", line);
+        var made = Assert.IsType<WordReviseResult.Done>(file.Revise([new WordEdit.Replace(1, line.Replace("Friday", "Monday", StringComparison.Ordinal))], new WordReviseOptions { Author = "Ada", Time = new DateTimeOffset(2027, 1, 2, 9, 0, 0, TimeSpan.Zero) }));
+        Assert.Equal("Send it on Monday to C:\\old\\", Open(made.Bytes).Paragraphs[0].Text);
+    }
+
+    [Fact]
     public void Several_may_read_one_file_at_once()
     {
         var table = "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>" + string.Concat(Enumerable.Range(0, 20).Select(row => $"<w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"{1 + row % 2}\"/></w:tcPr>{P("Support")}</w:tc>{(row % 2 == 0 ? $"<w:tc>{P("1")}</w:tc>" : "")}<w:tc>{P("700")}</w:tc></w:tr>")) + "</w:tbl>";

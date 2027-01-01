@@ -384,9 +384,9 @@ internal sealed partial class WordText
         if (one.Text.Length == 0 && !one.HasMore && !_hasChanges && !_hasComments && !spot.Element.Descendants().Any(its => its.Name.LocalName is "fldChar" or "fldSimple")) return "";
         if (spot.IsCovered) return ""; // by a merged cell, of which Word shows only the first
         var phrase = new Phrase(spot.Element, spot.Open);
-        // With all that stands around it, such as a row, also when it has only a note or a box to tick. What is struck out by itself has the name of whoever did it.
-        var isGone = spot.IsGone && phrase.Sights.Any(its => its.Kind != ChangeKind.Deleted && !new Part(its, null, false, false).IsRemark);
-        if (isGone && !_hasChanges) return "";
+        // With all that stands around it, such as a row, also when it has only a note or a box to tick. Where only its end is gone, what is in it stays.
+        var isGone = spot.IsGone && !one.JoinsNext;
+        if (isGone && !_hasChanges && phrase.Sights.Any(its => its.Kind != ChangeKind.Deleted)) return "";
         var says = spot.Element.Element(_w + "pPr");
 
         // Every sign stays where it is, so that all places in the text hold.
@@ -403,7 +403,7 @@ internal sealed partial class WordText
         var (parts, inserted) = (new List<Part>(), 0);
         foreach (var its in phrase.Sights)
         {
-            var step = isGone ? its with { Kind = ChangeKind.Deleted, Author = null } : _hasChanges ? its : its with { Kind = its.Kind == ChangeKind.Inserted ? null : its.Kind };
+            var step = isGone && its.Kind != ChangeKind.Deleted ? its with { Kind = ChangeKind.Deleted, Author = null } : _hasChanges ? its : its with { Kind = its.Kind == ChangeKind.Inserted ? null : its.Kind };
             if (step.Kind == ChangeKind.Deleted && !_hasChanges) continue;
             if (step.Kind == ChangeKind.Inserted) inserted += step.To - step.From;
             if (new Part(step, null, false, false) is { IsRemark: true } remark)
