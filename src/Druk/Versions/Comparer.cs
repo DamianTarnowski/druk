@@ -528,8 +528,10 @@ internal sealed class Comparer
     {
         var runs = new List<(bool, int, int, int, int)>();
         int head = 0, iEnd = old.Count, jEnd = now.Count;
-        if (prefersSame) Trim(true);
-        if (!prefersSame || (long)(iEnd - head) * (jEnd - head) > MostPairs) Trim(false);
+        // What is the very same at both ends, in a long text also what looks so, and only then a tab for which there is a space now.
+        if (prefersSame) Trim((one, other) => one.Text == other.Text);
+        if (prefersSame && IsLong()) Trim((one, other) => one.Text == other.Text || IsNear(one, other));
+        if (!prefersSame || IsLong()) Trim((_, _) => true);
         if (head > 0) runs.Add((true, 0, head, 0, head));
         var (rows, columns) = (iEnd - head, jEnd - head);
         if (rows > 0 && columns > 0 && (long)rows * columns <= MostPairs && (_left -= (long)rows * columns) > 0)
@@ -571,9 +573,11 @@ internal sealed class Comparer
         if (iEnd < old.Count) runs.Add((true, iEnd, old.Count, jEnd, now.Count));
         return runs;
 
-        void Trim(bool isSame)
+        bool IsLong() => (long)(iEnd - head) * (jEnd - head) > MostPairs;
+
+        void Trim(Func<Atom, Atom, bool> isLike)
         {
-            bool Fit(Atom one, Atom other) => one.Key == other.Key && (!isSame || one.Text == other.Text);
+            bool Fit(Atom one, Atom other) => one.Key == other.Key && isLike(one, other);
             while (head < iEnd && head < jEnd && Fit(old[head], now[head])) head++;
             while (iEnd > head && jEnd > head && Fit(old[iEnd - 1], now[jEnd - 1])) (iEnd, jEnd) = (iEnd - 1, jEnd - 1);
         }

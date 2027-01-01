@@ -428,7 +428,7 @@ public partial class WordFileTests
             Assert.Empty(Compared(Refers("_Toc5", isOld), Refers("_Toc5", !isOld)).Notices);
         }
         // A sign that is a link stands beside an address with the same goal.
-        Assert.Equal(WordProblemKind.Link, Assert.Single(Notices(With(Out(Symbol) + Out(R("example.org/pay"))), new WordEdit.Replace(1, "elsewhere.org/pay"))).Kind);
+        Assert.Equal(WordProblemKind.Link, Assert.Single(Notices(With(Out(Symbol.Replace("F0FE", "F028", StringComparison.Ordinal)) + Out(R("example.org/pay"))), new WordEdit.Replace(1, "elsewhere.org/pay"))).Kind);
         // Words beside an address are no words of the link.
         foreach (var (before, after) in new[] { ("", " by Friday"), ("Here: ", "") })
             Assert.Empty(Notices(With(Out(R(There))), new WordEdit.Replace(1, before + There + after)));

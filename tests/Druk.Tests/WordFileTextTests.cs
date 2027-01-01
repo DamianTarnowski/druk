@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Xml.Linq;
 
 namespace Druk.Tests;
 
@@ -202,9 +203,10 @@ public partial class WordFileTests
         Assert.Equal(WordProblemKind.Same, Assert.Single(Notices(two, plain)).Kind);
         Assert.Equal("Buyer: art. 4171; Seller: art. 4171.", Revised(two, new WordEdit.Replace(1, "art. 4171") { Old = "art. 417¹" }).Paragraphs[0].Text);
         Assert.Null(Revised(two, new WordEdit.Replace(1, "art. 4171") { Old = "art. 417¹" }).Paragraphs[0].Raised);
-        // A digit that is small by itself and one that only looks so are the same to a reader, who sees one place with these words.
+        // A digit that is small by itself and one that only looks so are the same to a reader. Who works on what the file holds means the seller with these words, and who works on what people see the buyer.
         var mixed = Made(Runs(R("Buyer: art. 417"), R("1", Up), R(" and 4181. Seller: art. 417¹ and 418"), R("1", Up), R(".")));
-        Assert.Equal("Buyer: art. 999. Seller: art. 417¹ and 418¹.", Revised(mixed, new WordEdit.Replace(1, "art. 999") { Old = "art. 417¹ and 4181" }).Paragraphs[0].Raised);
+        Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Problems(mixed, new WordEdit.Replace(1, "art. 999") { Old = "art. 417¹ and 4181" })).Kind);
+        Assert.Equal("Buyer: art. 999. Seller: art. 417¹ and 418¹.", Revised(mixed, new WordEdit.Replace(1, "art. 999") { Old = "art. 417¹ and 4181", At = 7 }).Paragraphs[0].Raised);
         var other = Made(Runs(R("Buyer: art. 417"), R("1", Up), R(" and 418"), R("2", Up), R(".")));
         Assert.Equal(WordProblemKind.NotFound, Assert.Single(Problems(other, new WordEdit.Replace(1, "none") { Old = "Buyer: art. 417¹ and 4182" })).Kind);
     }
@@ -417,6 +419,41 @@ public partial class WordFileTests
         Assert.Equal(now, Revised(Made(Body(old)), new WordEdit.Replace(1, now)).Paragraphs[0].Text);
     }
 
+    // Whatever is put in beside a small digit stands on the line, and so do words in its place.
+    [Theory]
+    [InlineData("The fee, and a deposit of 500 \u00B9 EUR.", "fee, ", "fee, and a deposit of 500 ")]
+    [InlineData("The fee, \u00B9, and 20 more EUR.", null, "The fee, 1, and 20 more EUR.")]
+    [InlineData("The fee, \u00B9 and no more EUR.", null, "The fee, 1 and no more EUR.")]
+    [InlineData("The fee, bis EUR.", "\u00B9 EUR.", "bis EUR.")]
+    [InlineData("The fee, \u00B2 EUR.", "1 EUR", "2 EUR")]
+    public void New_words_beside_a_small_digit_are_no_small_ones(string now, string? old, string text)
+    {
+        var bytes = Bytes(Made(Runs(R("The fee, "), R("1", Up), R(" EUR."))), new WordEdit.Replace(1, text) { Old = old });
+        var file = Open(bytes).Paragraphs[0];
+        Assert.Equal(now, file.Raised ?? file.Text);
+        var made = Assert.Single(XDocument.Parse(Entry(bytes, "word/document.xml")).Descendants(W + "ins"));
+        Assert.Equal(text.StartsWith('2'), made.Descendants(W + "vertAlign").Any(one => (string?)one.Attribute(W + "val") == "superscript"));
+    }
+
+    // What somebody names ends before a box or begins behind one, and so do the new words.
+    [Theory]
+    [InlineData("Terms: ", "Terms of 2027: ", "Terms of 2027: \u2612 agreed")]
+    [InlineData("Terms: ", "Terms: all ", "Terms: all \u2612 agreed")]
+    [InlineData(" agreed", " not agreed", "Terms: \u2612 not agreed")]
+    public void New_words_stay_on_their_side_of_a_box(string old, string text, string now) =>
+        Assert.Equal(now, Revised(Made(Runs(R("Terms: "), "<w:r><w:sym w:font=\"Wingdings\" w:char=\"F0FD\"/></w:r>", R(" agreed"))), new WordEdit.Replace(1, text) { Old = old }).ToText());
+
+    [Fact]
+    public void A_tab_stays_one_in_a_long_paragraph_as_well()
+    {
+        // So long that not all of it can be compared with all, and with spaces that ToText has as ordinary ones, also in the last row.
+        var rows = string.Concat(Enumerable.Range(1, 400).Select(lot => $"<w:r><w:br/><w:t>Lot {lot}</w:t><w:tab/><w:t>500\u00A0EUR</w:t><w:tab/><w:t>100\u00A0EUR</w:t></w:r>"));
+        var file = Made($"<w:p><w:r><w:t>Lot</w:t><w:tab/><w:t>Rent</w:t><w:tab/><w:t>Deposit</w:t></w:r>{rows}</w:p>");
+        var after = Revised(file, new WordEdit.Replace(1, Open(file).ToText().Replace("Lot 1\t", "Lot 1 East\t", StringComparison.Ordinal)));
+        Assert.Equal("Lot 1 East\t500 EUR\t100 EUR", after.ToText().Split('\n')[1]);
+        Assert.Equal(["Inserted  East"], after.Changes.Select(one => $"{one.Kind} {one.Text}"));
+    }
+
     [Fact]
     public void Which_words_are_meant_is_never_guessed()
     {
@@ -436,6 +473,28 @@ public partial class WordFileTests
         // However often something stands there, two that are the same are two.
         var lots = Made(P(string.Join(", ", Enumerable.Range(1, 101).Select(lot => $"lot {lot}: 10{(lot is 4 or 101 ? '\u00A0' : ' ')}EUR"))));
         Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Assert.IsType<WordReviseResult.Rejected>(Open(lots).Revise([new WordEdit.Replace(1, "25\u00A0EUR") { Old = "10\u00A0EUR" }], new() { Author = "Ada" })).Problems).Kind);
+        // One that is typed above the line and one that only looks so: what the file holds is in the first place, and what people see in the second.
+        var areas = Made(Runs(R("Unit A: 100 m² plus 20 m"), R("2", Up), R(" storage. Unit B: 100 m"), R("2", Up), R(" plus 20 m2 storage.")));
+        var quote = new WordEdit.Replace(1, "120 m² plus 20 m2 storage") { Old = "100 m² plus 20 m2 storage" };
+        Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Problems(areas, quote)).Kind);
+        Assert.Equal("Unit A: 120 m² plus 20 m² storage. Unit B: 100 m² plus 20 m2 storage.", Revised(areas, quote with { At = 8 }).ToText());
+        // €500 as a field and €500 as text: with one of them gone, nobody knows which.
+        var paid = Made(P2("Deposit: €", "500", " plus €500 on delivery."));
+        Assert.Equal("Deposit: €500 plus €500 on delivery.", Open(paid).ToText());
+        Assert.Equal(WordProblemKind.FoundTwice, Assert.Single(Problems(paid, new WordEdit.Replace(1, "Deposit: €500 on delivery."))).Kind);
+        Assert.Equal("Deposit: €500 on delivery.", Revised(paid, new WordEdit.Replace(1, "") { Old = " plus €500" }).ToText());
+        Assert.Equal("Deposit: €500 plus €400 on delivery.", Revised(paid, new WordEdit.Replace(1, "Deposit: €500 plus €400 on delivery.")).ToText());
+        Assert.Equal("Deposit: €500 plus €400 on delivery.", Revised(paid, new WordEdit.Replace(1, "Deposit: € plus €400 on delivery.")).ToText());
+        // And that it stays beside new words is told.
+        Assert.Equal(WordProblemKind.Formula, Assert.Single(Assert.IsType<WordReviseResult.Done>(Open(paid).Revise([new WordEdit.Replace(1, "Deposit: €300 and €500 on delivery.")], new() { Author = "Ada" })).Notices).Kind);
+
+        // The same words as a field and as text: the text changes, and that there are others is told.
+        var fees = Made(P2("Deposit: ", "500", " EUR, fee: 500 EUR."));
+        Assert.Equal("Deposit: 500 EUR, fee: 600 EUR.", Revised(fees, new WordEdit.Replace(1, "600 EUR") { Old = "500 EUR" }).ToText());
+        Assert.Contains("People see '500 EUR' in paragraph 1 at another place as well", Assert.Single(Notices(fees, new WordEdit.Replace(1, "600 EUR") { Old = "500 EUR" })).Message, StringComparison.Ordinal);
+        Assert.Empty(Notices(fees, new WordEdit.Replace(1, "fee: 600 EUR") { Old = "fee: 500 EUR" }));
+
+        static string P2(string before, string field, string behind) => $"<w:p>{R(before)}<w:fldSimple w:instr=\"MACROBUTTON NoMacro {field}\"/>{R(behind)}</w:p>";
         // A digit that is typed as one above the line says nothing of the others: who works on the text leaves them alone.
         var rate = Made(Runs(R("Unit price: 20 EUR/m². Rate: 10"), R("\u22122", Up), R("% within 30 days.")));
         var after = Revised(rate, new WordEdit.Replace(1, Open(rate).Paragraphs[0].Text.Replace("30 days", "60 days", StringComparison.Ordinal)));

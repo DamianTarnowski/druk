@@ -8,6 +8,7 @@
 - `druk read contract.docx --markdown` and `--text`.
 - `Revise` takes what `ToText` says: the words of a formula, a field or the mark of a note that come back in the new text of a paragraph stay where they are and do not come in a second time. Whoever changes them is told that they are no text.
 - Fixed: a word put in before a tab brought the tab along, which stood there twice then.
+- Fixed: words put in beside a small digit, such as the mark of a remark, were small themselves.
 - Fixed: of two places that differ only in the kind of a space, dash or quotation mark, `Revise` took the one with the plain one without a word. Now it says that the words stand there twice.
 
 ## 1.0.0 (2027-01-01)
