@@ -536,7 +536,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         if (!old.HasLink) return;
         var (after, used, told) = (file.Links(part, now), new HashSet<int>(), new HashSet<(Hunk, string)>());
         var (at, first, shift) = (0, 0, 0); // shift says how much longer the text has become by the changes before this place
-        foreach (var (target, goal, from, to) in file.Links(part, old))
+        foreach (var (target, goal, from, to, _) in file.Links(part, old))
         {
             for (; at < hunks.Count && hunks[at].To < from; at++) shift += hunks[at].Text.Length - (hunks[at].To - hunks[at].From);
             if (at == hunks.Count) break;
@@ -546,7 +546,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             for (var i = at; i < hunks.Count && hunks[i].From <= to; i++) end = hunks[i].To <= to ? end + hunks[i].Text.Length - (hunks[i].To - hunks[i].From) : end - (to - hunks[i].From) + hunks[i].Text.Length;
             while (first < after.Count && after[first].To <= start) first++;
             for (var i = first; i < after.Count && after[i].From < end; i++)
-                if (after[i] is (var its, WordFile.Goal.Outside, var begins, var ends) && its == target && begins < ends && used.Add(i))
+                if (after[i] is (var its, WordFile.Goal.Outside, var begins, var ends, _) && its == target && begins < ends && used.Add(i))
                 {
                     if (Address(old.Text[from..to]) == Address(target) && Address(now.Text[begins..ends]) != Address(target) && told.Add((hunks[at], target)))
                         Note(WordProblemKind.Link, hunks[at].Edits[0], $"The link in paragraph {number} still leads to '{Short(target)}', although its words have changed.");

@@ -32,10 +32,48 @@ public sealed class WordFile
         Own,
     }
 
-    /// <summary>A place in the width of a table, in twentieths of a point: the left side of a cell.</summary>
-    /// <param name="Grid">How wide the columns are from which the cells of the table are made.</param>
-    /// <param name="Left">Where it is.</param>
-    internal sealed record Seat(long[] Grid, long Left);
+    /// <summary>A place in the width of a table: the left side of a cell.</summary>
+    /// <param name="Columns">Where all cells of the table begin.</param>
+    /// <param name="Left">How far it is from the left side of the table, in twentieths of a point.</param>
+    /// <param name="Grid">How many columns of the grid are before it.</param>
+    internal sealed record Seat(Columns Columns, long Left, int Grid)
+    {
+        /// <summary>Whether it is under the same column as a cell of another table: in the same order among all cells, or at the same place of the same grid.</summary>
+        public bool IsLike(Seat other) => Columns.At(Left) == other.Columns.At(other.Left) || Grid == other.Grid && Columns.HasGridOf(other.Columns);
+    }
+
+    /// <summary>Where the cells begin in the rows of a table that are not marked as deleted. What lies within a hair is one place, unless a row has a cell between.</summary>
+    /// <param name="grid">How wide the columns are of which the cells are made, in twentieths of a point.</param>
+    internal sealed class Columns(long[] grid)
+    {
+        private const int Hair = 150; // in twentieths of a point, by which rows and programs differ in where a cell begins
+        private readonly SortedDictionary<long, long> _all = []; // a place, and the nearest one before it in any row
+        private List<long>? _starts;
+
+        public long Wide(int column) => column < grid.Length && grid[column] > 0 ? grid[column] : 1000;
+
+        public void Add(long start, long before) => _all[start] = Math.Max(before, _all.GetValueOrDefault(start, -1));
+
+        public int At(long place)
+        {
+            if (_starts is null)
+            {
+                _starts = [];
+                foreach (var (one, before) in _all) if (_starts.Count == 0 || one > _starts[^1] + Hair || before >= _starts[^1]) _starts.Add(one);
+            }
+            return _starts.BinarySearch(place) is >= 0 and var at ? at : ~_starts.BinarySearch(place) - 1;
+        }
+
+        public bool HasGridOf(Columns other)
+        {
+            if (grid.Length != other.Length) return false;
+            var far = 0L;
+            for (var i = 0; i < grid.Length - 1; i++) if (Math.Abs(far += Wide(i) - other.Wide(i)) > Hair) return false; // nothing begins behind the last one
+            return true;
+        }
+
+        private int Length => grid.Length;
+    }
 
     /// <summary>Why nobody writes into a cell over which the one above it reaches. Its row may still come and go.</summary>
     internal const string Covered = "It stands in a part of a cell over which the cell above it reaches, so nobody would see it.";
@@ -264,22 +302,34 @@ public sealed class WordFile
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Said, string? Damage)> _spoken = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The links in a paragraph in their order: the address, or the words of the place in this file to which one leads. Word makes links of its own, as in a list of contents.</summary>
-    internal List<(string Target, Goal Goal, int From, int To)> Links(OpenPart part, Phrase phrase)
+    /// <summary>The links in a paragraph in their order: the address, or the words of the place in this file to which one leads and the paragraph in which it is. Word makes links of its own, as in a list of contents.</summary>
+    internal List<(string Target, Goal Goal, int From, int To, int Number)> Links(OpenPart part, Phrase phrase)
     {
         if (!phrase.HasLink) return [];
-        var made = new List<(string, Goal, int From, int)>();
+        var made = new List<(string, Goal, int From, int, int)>();
         foreach (var (id, place, from, to) in phrase.Links)
-            if (id is null) made.Add((At(place!), Of(place!), from, to));
-            else if (Targets(part.Path).Known.TryGetValue(id, out var target) && target.IsOutside) made.Add((target.Path + (place is null ? "" : "#" + place), Goal.Outside, from, to));
+            if (id is null) made.Add((At(place!), Of(place!), from, to, Places.GetValueOrDefault(place!)));
+            else if (Targets(part.Path).Known.TryGetValue(id, out var target) && target.IsOutside) made.Add((target.Path + (place is null ? "" : "#" + place), Goal.Outside, from, to, 0));
         foreach (var field in phrase.Fields)
-            if (field.Target is { } there) made.Add((there + (field.Place is { } its ? "#" + its : ""), Goal.Outside, field.From, field.To));
-            else if (field.Place is { } here) made.Add((At(here), Of(here), field.From, field.To));
+            if (field.Target is { } there) made.Add((there + (field.Place is { } its ? "#" + its : ""), Goal.Outside, field.From, field.To, 0));
+            else if (field.Place is { } here) made.Add((At(here), Of(here), field.From, field.To, Places.GetValueOrDefault(here)));
         return [.. made.OrderBy(one => one.From)];
 
         static Goal Of(string place) => place.StartsWith('_') ? Goal.Own : Goal.Place;
 
         string At(string place) => Places.TryGetValue(place, out var number) && _paragraphs[number - 1].Text is { Length: > 0 } text ? text[..Math.Min(text.Length, 200)] : Of(place) == Goal.Own ? "" : place;
+    }
+
+    /// <summary>For every paragraph the one with which it ends when what is marked as deleted is gone.</summary>
+    internal int[] Ends => _ends ??= Ending();
+
+    private int[]? _ends;
+
+    private int[] Ending()
+    {
+        var (made, next) = (new int[_paragraphs.Count], new Dictionary<XElement, int>(ReferenceEqualityComparer.Instance));
+        for (var i = made.Length - 1; i >= 0; i--) next[Spots[i].Story] = made[i] = Spots[i].IsGone || _paragraphs[i].JoinsNext ? next.GetValueOrDefault(Spots[i].Story, i + 1) : i + 1;
+        return made;
     }
 
     /// <summary>In which paragraph the places with a name are.</summary>
@@ -398,29 +448,30 @@ public sealed class WordFile
                         break;
                     case "tbl":
                         var (table, row) = (++_tables, 0);
-                        long[] widths = [.. one.Element(w + "tblGrid")?.Elements(w + "gridCol").Take(MostColumns).Select(its => (long)Whole(its.Attribute(w + "w"), 0, 100_000)) ?? []];
+                        var columns = new Columns([.. one.Element(w + "tblGrid")?.Elements(w + "gridCol").Take(MostColumns).Select(its => (long)Whole(its.Attribute(w + "w"), 0, 100_000)) ?? []]);
                         foreach (var (line, guard) in Inside(one, "tr", locked))
                         {
                             row++;
                             var (column, about) = (0, line.Element(w + "trPr"));
                             var went = gone || about?.Element(w + "del") is not null;
                             var next = Whole(about?.Element(w + "gridBefore")?.Attribute(w + "val"), 0, MostColumns);
-                            var left = 0L;
-                            for (var i = 0; i < next; i++) left += Wide(i);
+                            var (left, last) = (0L, -1L);
+                            for (var i = 0; i < next; i++) left += columns.Wide(i);
                             foreach (var (its, closed) in Inside(line, "tc", guard))
                             {
                                 // What stands in a cell that the one above it reaches over is not seen.
                                 var says = its.Element(w + "tcPr");
                                 var merged = says?.Element(w + "vMerge");
-                                var (around, right) = (seat, left);
-                                for (var end = next + Whole(says?.Element(w + "gridSpan")?.Attribute(w + "val"), 1, MostColumns); next < end; next++) right += Wide(next);
-                                seat = new(widths, left);
+                                var (around, right, from) = (seat, left, next);
+                                for (var end = next + Whole(says?.Element(w + "gridSpan")?.Attribute(w + "val"), 1, MostColumns); next < end; next++) right += columns.Wide(next);
+                                if (!went) columns.Add(left, last);
+                                last = left;
+                                seat = new(columns, left, from);
                                 Walk(its, new(table, row, ++column), closed, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
                                 (seat, left) = (around, right);
                             }
                         }
 
-                        long Wide(int column) => column < widths.Length && widths[column] > 0 ? widths[column] : 1000;
                         break;
                     case "sdt" when one.Element(w + "sdtContent") is { } content:
                         Walk(content, cell, locked ?? Phrase.LockOf(one), gone, covered, place);

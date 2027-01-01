@@ -60,6 +60,20 @@ public partial class WordFileTests
             Assert.Empty(pages.Notices);
             Assert.Equal(["Approved", "Rejected"], pages.Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
         }
+        // A section ends behind the only paragraph with words, and not before it. Nobody has touched the headers, whatever stands behind.
+        foreach (var rest in new[] { "", EndsPage("Three.", Head("c")) })
+        {
+            static byte[] Around(string body) => Whole(body + Last(Head("b")), null, ("a", "header", P("Approved")), ("b", "header", P("Rejected")), ("c", "header", P("Draft")));
+            var only = Compared(Around(EndsPage("", Head("a")) + P("One.") + EndsPage("", Head("b")) + rest), Around(P("") + EndsPage("One.", Head("a")) + EndsPage("", Head("b")) + rest));
+            Assert.Empty(only.Edits);
+            Assert.Contains(Other, Assert.Single(only.Notices), StringComparison.Ordinal);
+        }
+        // Another text over each, and the end of the section moves far: each header is still changed for itself.
+        static byte[] Long(int end, string first, string second) => Whole(string.Concat(Enumerable.Range(1, 9).Select(i => i == end ? EndsPage($"Clause {i}.", Head("a")) : P($"Clause {i}."))) + Last(Head("b")), null, ("a", "header", P(first)), ("b", "header", P(second)));
+        Assert.Equal(["Lease 2", "Annex 2"], Compared(Long(1, "Lease 1", "Annex 1"), Long(8, "Lease 2", "Annex 2")).Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
+        // A page comes before all others, with a header of its own.
+        static byte[] Covered(bool isCovered, string first) => Whole((isCovered ? EndsPage("Cover.", Head("c")) : "") + EndsPage("One.", Head("a")) + P("Two.") + Last(Head("b")), null, ("a", "header", P(first)), ("b", "header", P("Annex")), ("c", "header", P("Title")));
+        Assert.Equal("Lease 2", Assert.Single(Compared(Covered(false, "Lease 1"), Covered(true, "Lease 2")).Edits.OfType<WordEdit.Replace>()).Text);
         // A page without a word between two others.
         older = Pages(P("One.") + P("") + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")));
         Assert.Contains(Other, Assert.Single(Compared(older, Pages(EndsPage("One.", Head("a")) + EndsPage("", Head("b")) + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")))).Notices), StringComparison.Ordinal);
@@ -145,6 +159,10 @@ public partial class WordFileTests
         static byte[] Thin(int first, string amount) => Made($"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2400\"/><w:gridCol w:w=\"150\"/><w:gridCol w:w=\"400\"/><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("+"))}{Cell(P("-"))}{Cell(P("Notes"))}</w:tr><w:tr>{Cell(P("Fee"), first)}{Cell(P(amount))}{Cell(P(""), 3 - first)}</w:tr></w:tbl>" + P("End."));
         Assert.Contains("such as the one that says '2'", Assert.Single(Compared(Thin(1, "1"), Thin(2, "2")).Notices), StringComparison.Ordinal);
         Assert.Empty(Compared(Thin(1, "1"), Thin(1, "2")).Notices);
+        // Amounts that do not begin where the words over them do. That the last column is a little wider changes nothing.
+        static byte[] Ledger(bool isDebit, int last) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { 2400, 300, 2100, 300, 1800, last }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("Credit"), 2)}{Cell(P("Debit"), 3)}</w:tr><w:tr>{Cell(P("Transfer"), isDebit ? 4 : 2)}{Cell(P("2,500"))}{Cell(P(""), isDebit ? 1 : 3)}</w:tr></w:tbl>" + P("End."));
+        foreach (var last in new[] { 300, 301, 900 }) Assert.Contains("such as the one that says '2,500'", Assert.Single(Compared(Ledger(false, 300), Ledger(true, last)).Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(Ledger(false, 300), Ledger(false, 301)).Notices);
         // A row without a word moves nothing that somebody reads, also where it divides a column.
         static byte[] Spaced(params int[] spans) => Made($"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"100\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"100\"/></w:tblGrid><w:tr>{Cell(P("Item"), 2)}{Cell(P("Amount"), 2)}</w:tr><w:tr>{Cell(P("Fee"), 2)}{Cell(P("200"), 2)}</w:tr><w:tr>{string.Concat(spans.Select(span => Cell(P(""), span)))}</w:tr></w:tbl>" + P("End."));
         Assert.Empty(Compared(Spaced(1, 1, 2), Spaced(2, 1, 1)).Notices);
@@ -213,6 +231,10 @@ public partial class WordFileTests
         static string Jump(string words) => $"<w:hyperlink w:anchor=\"_Ref123\">{R(words)}</w:hyperlink>";
         static byte[] Meant(string inner) => Made($"<w:p>{inner}</w:p>" + Named("_Ref123", 1, "Terms"));
         Assert.Contains("something else in paragraph 1 is the link to the place 'Terms'", Only(Meant(Jump("Rent") + R(" or Deposit")), Meant(R("Rent or ") + Jump("Deposit"))), StringComparison.Ordinal);
+        // Two places say the same, and the link leads to the other one.
+        static byte[] Accounts(string place, string other = "_Ref222") => Made($"<w:p><w:hyperlink w:anchor=\"{place}\">{R("Pay here")}</w:hyperlink></w:p>" + P("Schedule A") + Named("First", 1, "Payment details") + P("Account 111") + P("Schedule B") + Named(other, 2, "Payment details") + P("Account 222"));
+        foreach (var other in new[] { "Second", "_Ref222" }) Assert.Contains("leads to another place in the other file, which says the same: 'Payment details'", Only(Accounts("First"), Accounts(other, other)), StringComparison.Ordinal);
+        Assert.Empty(Compared(Accounts("_Ref222"), Accounts("_Ref333", "_Ref333")).Notices);
         // A sign that is a link stands beside an address with the same goal.
         Assert.Equal(WordProblemKind.Link, Assert.Single(Notices(With(Out(Symbol) + Out(R("example.org/pay"))), new WordEdit.Replace(1, "elsewhere.org/pay"))).Kind);
         // Words beside an address are no words of the link.
