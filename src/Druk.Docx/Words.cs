@@ -30,6 +30,22 @@ internal static class Words
         return true;
     }
 
+    /// <summary>Whether all of a text can stand in an XML file, also what nobody would write by hand.</summary>
+    public static bool IsXml(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+            if (i + 1 < text.Length && XmlConvert.IsXmlSurrogatePair(text[i + 1], text[i])) i++;
+            else if (!XmlConvert.IsXmlChar(text[i])) return false;
+        return true;
+    }
+
+    /// <summary>The beginning of a text for a message, in one line.</summary>
+    public static string Short(string text, int most)
+    {
+        var cut = text.Length <= most ? text : text[..(char.IsHighSurrogate(text[most - 2]) ? most - 2 : most - 1)] + "…";
+        return cut.Any(one => char.IsControl(one) || one is '\u2028' or '\u2029') ? string.Concat(cut.Select(one => one == '\n' ? " / " : char.IsControl(one) || one is '\u2028' or '\u2029' ? " " : one.ToString())) : cut;
+    }
+
     /// <summary>A language as Word writes them (BCP 47), or null when it is not one. Word wants to know the country as well.</summary>
     public static string? Language(string language)
     {

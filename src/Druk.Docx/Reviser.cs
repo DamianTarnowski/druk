@@ -60,7 +60,8 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     private readonly List<WordProblem> _problems = [], _notices = [];
     private readonly List<(int Id, string Text)> _said = [];
     private readonly HashSet<int> _ids = [];
-    private readonly List<XElement> _lists = []; // that are new
+    private readonly List<XElement> _lists = [], _kinds = []; // that are new
+    private readonly Dictionary<int, (int First, int Last)> _groups = [];
     private OpenPart? _numbering;
     private int _next, _hints;
 
@@ -74,9 +75,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
         foreach (var part in file.Spots.Select(spot => spot.Part).Distinct())
             foreach (var one in part.Root.Descendants())
-                if (int.TryParse((string?)one.Attribute(_w + "id"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var id)) _ids.Add(id);
+                Know(one);
         var comments = file.Related(file.MainPath, "comments").Select(path => file.Part(path)).FirstOrDefault();
-        if (comments is not null) foreach (var one in comments.Root.Elements()) if (int.TryParse((string?)one.Attribute(_w + "id"), out var id)) _ids.Add(id);
+        if (comments is not null) foreach (var one in comments.Root.Descendants()) Know(one);
 
         var changed = new Dictionary<OpenPart, List<(int, int, string)>>();
         foreach (var (number, plan) in _plans)
@@ -93,9 +94,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         if (only) return new WordReviseResult.Done([], []);
         var made = changed.ToDictionary(one => one.Key.Path, one => one.Key.With(one.Value), StringComparer.OrdinalIgnoreCase);
         if (_said.Count > 0) Say(comments, made);
-        if (_lists.Count > 0) made[_numbering!.Path] = Count(_numbering);
+        if (_lists.Count > 0) made[_numbering!.Path] = With(_numbering);
         _notices.Sort((one, other) => one.Edit.CompareTo(other.Edit));
         return new WordReviseResult.Done(file.Zip.With(made, ct), Fixed<WordProblem>.Of(_notices));
+
+        void Know(XElement one)
+        {
+            if (int.TryParse((string?)one.Attribute(_w + "id"), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var id)) _ids.Add(id);
+        }
 
         WordReviseResult.Rejected Rejected() => new(Fixed<WordProblem>.Of([.. _problems.OrderBy(one => one.Edit)]));
     }
@@ -158,11 +164,11 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 }
                 if (one.Old is null)
                 {
-                    if (HasLabel(one.Text, paragraph.Label) && !HasLabel(paragraph.Text, paragraph.Label)) return;
+                    if (LabelIn(paragraph.Text, paragraph.Label) is null && HasLabel(one.Text, paragraph.Label)) return;
                     plan.Whole = i;
                     return;
                 }
-                if (Find(one.Old) is not { } place) return;
+                if (!IsText(one.Old) || Find(one.Old) is not { } place) return;
                 if (plan.Parts.Exists(part => part.From < place.To && place.From < part.To)) Wrong(WordProblemKind.Clash, i, $"Two edits change the same words of paragraph {number}.");
                 else plan.Parts.Add((i, place.From, place.To, one.Text));
                 return;
@@ -172,19 +178,41 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 return;
             case WordEdit.Insert one:
                 if (one.Like is { } like && !Known(like) || !IsText(one.Text) || HasLabel(one.Text, file.Paragraphs[(one.Like ?? number) - 1].Label)) return;
-                if (one.Before && file.Spots[number - 1].Element.Descendants().Any(its => its.Name == _w + "footnoteRef" || its.Name == _w + "endnoteRef"))
+                // Where the end of a paragraph is marked as deleted, it and the next one are one, and nothing can stand between them.
+                var (first, last) = Group(number);
+                var (isFront, side) = (one.Before, number);
+                if (first != last)
+                {
+                    var (front, back) = one.Before ? (first..number, number..(last + 1)) : (first..(number + 1), (number + 1)..(last + 1));
+                    isFront = !Says(front) || one.Before && Says(back);
+                    side = isFront ? first : last;
+                    if (file.Paragraphs[side - 1].Lock is { } closed)
+                    {
+                        Wrong(WordProblemKind.Locked, i, $"Paragraph {number} is one with paragraph {side}, because the end between them is marked as deleted, and that one cannot be changed. {closed}");
+                        return;
+                    }
+                    if (Says(front) && Says(back)) Note(WordProblemKind.Joined, i, $"Paragraph {number} is one with the next to it, because the end between them is marked as deleted, so the new one stands {(isFront ? "before" : "behind")} both.");
+                    if (!_plans.TryGetValue(side, out plan)) _plans[side] = plan = new();
+                }
+                if (isFront && file.Spots[side - 1].Element.Descendants().Any(its => its.Name == _w + "footnoteRef" || its.Name == _w + "endnoteRef"))
                     Wrong(WordProblemKind.Locked, i, $"Paragraph {number} begins with the number of a note, so nothing can stand before it. Put the text in behind it.");
-                else if (file.Spots[number - 1].Element.Ancestors(_w + "sdt").Any(control => control.Element(_w + "sdtPr")?.Element(_w + "text") is not null))
+                else if (file.Spots[side - 1].Element.Ancestors(_w + "sdt").Any(control => control.Element(_w + "sdtPr")?.Element(_w + "text") is not null))
                     Wrong(WordProblemKind.Locked, i, $"Paragraph {number} stands in a control that takes only one paragraph.");
                 else if (one.Restarts && file.Counting.ListOf(file.Spots[(one.Like ?? number) - 1].Element) is null)
                     Wrong(WordProblemKind.List, i, $"Paragraph {one.Like ?? number} has no number, so no list can begin with one that is like it.");
                 else if (plan.IsRow) Wrong(WordProblemKind.Clash, i, $"Another edit takes out the row in which paragraph {number} stands.");
-                else (one.Before ? plan.Before : plan.After).Add(i);
+                else (isFront ? plan.Before : plan.After).Add(i);
                 return;
             case WordEdit.Remark one:
                 if (one.Quote is null) plan.Remarks.Add((i, 0, paragraph.Text.Length));
-                else if (Find(one.Quote) is { } quoted) plan.Remarks.Add((i, quoted.From, quoted.To));
+                else if (IsText(one.Quote) && Find(one.Quote) is { } quoted) plan.Remarks.Add((i, quoted.From, quoted.To));
                 return;
+        }
+
+        bool Says(Range numbers)
+        {
+            for (var at = numbers.Start.Value; at < numbers.End.Value; at++) if (file.Paragraphs[at - 1] is { Place: not WordPlace.TextBox } one && (one.Text.Length > 0 || one.HasMore)) return true;
+            return false;
         }
 
         bool Known(int number)
@@ -197,7 +225,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         bool IsText(string text)
         {
             if (text.Length > LongestText) Wrong(WordProblemKind.Text, i, $"The text is longer than {LongestText:N0} characters.");
-            else if (!Words.IsPlain(text)) Wrong(WordProblemKind.Text, i, "The text holds characters that no file can have, such as those that steer old printers.");
+            else if (!(edit.IsExact ? Words.IsXml(text) : Words.IsPlain(text))) Wrong(WordProblemKind.Text, i, "The text holds characters that no file can have, such as those that steer old printers.");
             else return true;
             return false;
         }
@@ -205,13 +233,17 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         // Whoever sees "§ 3" before a paragraph likes to write it there once more.
         bool HasLabel(string text, string? label)
         {
-            if (edit.IsExact || label is null || !label.Any(char.IsLetterOrDigit)) return false;
+            if (edit.IsExact || LabelIn(text, label) is not { } its) return false;
+            Wrong(WordProblemKind.Text, i, $"Word writes '{label}' or the next number before this paragraph by itself, so the text must not begin with '{its}'.");
+            return true;
+        }
+
+        static string? LabelIn(string text, string? label)
+        {
+            if (label is null || !label.Any(char.IsLetterOrDigit)) return null;
             var (start, shape) = (text.TrimStart(), Shape(label));
             var end = start.IndexOfAny([' ', '\t', '\u00A0'], Math.Min(label.TrimEnd().Count(one => one is ' ' or '\u00A0') is var spaces and > 0 ? Skip(start, spaces) : 0, start.Length));
-            if (end <= 0 || Shape(start[..end]) != shape) return false;
-            if (ReferenceEquals(text, paragraph.Text)) return true;
-            Wrong(WordProblemKind.Text, i, $"Word writes '{label}' or the next number before this paragraph by itself, so the text must not begin with '{start[..end]}'.");
-            return true;
+            return end > 0 && Shape(start[..end]) == shape ? start[..end] : null;
         }
 
         static int Skip(string text, int spaces)
@@ -275,7 +307,37 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         });
     }
 
-    private static string Short(string text) => text.Length <= 300 ? text : text[..(char.IsHighSurrogate(text[298]) ? 298 : 299)] + "…";
+    private static string Short(string text) => Words.Short(text, 300);
+
+    /// <summary>The first and the last one of the paragraphs that are one as soon as what is marked as deleted is gone.</summary>
+    private (int First, int Last) Group(int number)
+    {
+        if (_groups.TryGetValue(number, out var known)) return known;
+        var (first, last) = (number, number);
+        while (Beside(first, -1) is { } before && file.Paragraphs[before - 1].JoinsNext) first = before;
+        while (file.Paragraphs[last - 1].JoinsNext && Beside(last, 1) is { } next) last = next;
+        for (var at = first; at <= last; at++) _groups[at] = (first, last);
+        return (first, last);
+
+        // The boxes in a paragraph stand between it and the next one.
+        int? Beside(int at, int step)
+        {
+            var place = file.Paragraphs[at - 1].Place;
+            for (at += step; at >= 1 && at <= file.Paragraphs.Count; at += step)
+                if (file.Paragraphs[at - 1].Place == place) return at;
+                else if (file.Paragraphs[at - 1].Place != WordPlace.TextBox) return null;
+            return null;
+        }
+    }
+
+    /// <summary>Whether a paragraph before it, which is one with it, still says something, so that it cannot lose its end.</summary>
+    private bool Keeps(int number)
+    {
+        if (Group(number) is var (first, last) && last != number) return false; // its end is gone already
+        for (var at = first; at < number; at++)
+            if (file.Paragraphs[at - 1] is { Place: not WordPlace.TextBox } one && (one.Text.Length > 0 || one.HasMore) && !(_plans.TryGetValue(at, out var plan) && plan.Gone >= 0)) return true;
+        return false;
+    }
 
     // One paragraph with all that comes before and behind it.
 
@@ -283,8 +345,8 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     {
         var (element, around) = (new XElement(spot.Element), spot.Element.Parent!);
         var follows = plan.IsRow || IsFollowed(spot.Element);
-        var (isWhole, stays, touched) = (plan.Gone >= 0, false, false);
-        List<int> before = [.. plan.Before], after = [.. plan.After];
+        var (isWhole, stays, touched, into) = (plan.Gone >= 0, false, false, -1);
+        List<int> before = [.. plan.Before.OrderBy(Beside)], after = [.. plan.After.OrderBy(Beside)];
         var phrase = new Phrase(element, spot.Open);
         var hunks = new List<Hunk>();
         if (isWhole)
@@ -294,28 +356,37 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 Wrong(WordProblemKind.Locked, plan.Gone, $"There is a formula in paragraph {number}, and that cannot be taken out as a change.");
                 return null;
             }
+            var keeps = !plan.IsRow && Keeps(number);
+            if (keeps) Note(WordProblemKind.Joined, plan.Gone, $"The end between paragraph {number} and the one before it is marked as deleted, which makes them one, so only the words of paragraph {number} go, and its end stays.");
             // Where a paragraph has to stay, the last one that comes behind it takes its place.
-            var last = !follows && after.Count > 0 ? (WordEdit.Insert)edits[after[^1]] : null;
+            var last = !follows && !keeps && after.Count > 0 ? (WordEdit.Insert)edits[after[^1]] : null;
             if (last is not null)
             {
-                if (last.Like is { } like && like != number) last = null;
-                else after.RemoveAt(after.Count - 1);
+                if ((last.Like ?? last.Paragraph) != number || after.Exists(edit => ((WordEdit.Insert)edits[edit]).Restarts)) last = null;
+                else
+                {
+                    into = after[^1];
+                    after.RemoveAt(after.Count - 1);
+                }
                 before.AddRange(after);
                 if (last is null) Note(WordProblemKind.Empty, plan.Gone, $"An empty paragraph stays in the place of paragraph {number}.");
                 after.Clear();
             }
-            stays = !follows || spot.Element.Element(_w + "pPr")?.Element(_w + "sectPr") is not null;
-            if (phrase.Text.Length > 0 || last is not null) hunks.Add(new(0, phrase.Text.Length, last is null ? "" : Clean(last.Text), last is null ? [plan.Gone] : [plan.Gone, plan.After[^1]]));
-            if (stays && plan.After.Count == 0) Note(WordProblemKind.Empty, plan.Gone, $"An empty paragraph stays in the place of paragraph {number}, because " + (follows ? "a new section begins behind it." : "it is the last one there."));
+            stays = keeps || !follows || spot.Element.Element(_w + "pPr")?.Element(_w + "sectPr") is not null;
+            if (phrase.Text.Length > 0 || last is not null) hunks.Add(new(0, phrase.Text.Length, last is null ? "" : Clean(last.Text), last is null ? [plan.Gone] : [plan.Gone, into]));
+            if (stays && !keeps && plan.After.Count == 0) Note(WordProblemKind.Empty, plan.Gone, $"An empty paragraph stays in the place of paragraph {number}, because " + (follows ? "a new section begins behind it." : "it is the last one there."));
             touched = !stays || hunks.Count > 0 || phrase.Pieces.Exists(piece => piece.Kind is Bit.Thing or Bit.Code);
         }
         else
         {
             if (plan.Whole >= 0) Differ(plan.Whole, 0, phrase.Text.Length, ((WordEdit.Replace)edits[plan.Whole]).Text);
-            foreach (var (edit, from, to, text) in plan.Parts) Differ(edit, from, to, text);
+            foreach (var (edit, from, to, text) in plan.Parts.OrderBy(part => part.From)) Differ(edit, from, to, text);
             hunks = Joined(hunks, phrase, number);
         }
-        if (IsLocked(phrase, hunks, isWhole, number)) return null;
+        if (IsLocked(phrase, hunks, plan.Gone, number)) return null;
+        if (phrase.HasFormula)
+            foreach (var hunk in hunks)
+                if (hunk.From < hunk.To && phrase.Pieces.Exists(piece => piece.Run == piece.Node && hunk.From <= piece.From && piece.From <= hunk.To)) Note(WordProblemKind.Thing, hunk.Edits[0], $"A formula in paragraph {number} stays where it was, beside the words that changed.");
         var remarks = plan.Remarks.ConvertAll(one => (one.Edit, one.From, one.To, ((WordEdit.Remark)edits[one.Edit]).Text));
         foreach (var edit in hunks.SelectMany(hunk => hunk.Edits).Concat(plan.Whole >= 0 ? [plan.Whole] : plan.Parts.Select(part => part.Edit)).Append(plan.Gone).Distinct())
             if (edit >= 0 && !(plan.IsQuiet && edit == plan.Gone) && edits[edit].Comment is { } comment)
@@ -327,7 +398,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         var was = phrase.Before;
         if (hunks.Count > 0 || remarks.Count > 0 || touched)
         {
-            Change(element, spot, hunks, isWhole, remarks);
+            Change(element, spot, hunks, plan.Gone, remarks);
             if (isWhole && !stays) Mark(element, "del");
             var now = new Phrase(element, spot.Open);
             if (now.Text != expected || now.Before != was)
@@ -338,14 +409,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             touched = true;
         }
         (int Like, int Number, int Level)? list = null; // that has begun with one of the new paragraphs
-        var front = before.Select(edit => New(edit, number, "ins", null, ref list)).ToList();
+        var front = before.Select(edit => New(edit, "ins", null, ref list)).ToList();
         list = null;
         var back = new List<XElement>();
         for (var i = 0; i < after.Count; i++)
         {
             // Where no paragraph follows, the end that comes is that of the one before, or refusing it would leave an empty one behind.
             var isLast = !follows && i == after.Count - 1;
-            back.Add(New(after[i], number, isLast ? null : "ins", isLast ? spot.Element : null, ref list));
+            back.Add(New(after[i], isLast ? null : "ins", isLast ? spot.Element : null, ref list));
         }
         if (!follows && back.Count > 0)
         {
@@ -380,12 +451,40 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             if (runs.TrueForAll(run => run.Same)) runs = _comparer.Texts(old, text, verbatim: true); // only the spaces differ, so they are what it is about
             for (var i = 0; i < runs.Count; i++)
             {
-                if (runs[i].Same) continue;
+                if (runs[i].Same)
+                {
+                    Spaces(edit, from + runs[i].Old, from + runs[i].OldEnd, text.AsSpan(runs[i].New..runs[i].NewEnd));
+                    continue;
+                }
                 var first = i;
                 while (i + 1 < runs.Count && !runs[i + 1].Same) i++;
                 hunks.Add(new(from + runs[first].Old, from + runs[i].OldEnd, text[runs[first].New..runs[i].NewEnd], [edit]));
             }
         }
+
+        // Tabs, ends of lines and spaces of another kind between words that are the same. A plain space for one that holds words together is no wish of anybody: models write only those.
+        void Spaces(int edit, int at, int end, ReadOnlySpan<char> text)
+        {
+            var old = phrase.Text.AsSpan();
+            for (var its = 0; at < end && its < text.Length;)
+                if (char.IsWhiteSpace(old[at]) || char.IsWhiteSpace(text[its]))
+                {
+                    var (last, next) = (at, its);
+                    while (last < end && char.IsWhiteSpace(old[last])) last++;
+                    while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
+                    var went = old[at..last];
+                    var came = text[its..next];
+                    if (!came.SequenceEqual(went) && came.Length > 0 && (came is not " " || went.Contains('\n')) && !(edits[edit].IsExact && Tokens.Plain(came.ToString()) == Tokens.Plain(went.ToString()) && !came.ContainsAny('\n', '\t') && !went.ContainsAny('\n', '\t')))
+                        hunks.Add(new(at, last, came.ToString(), [edit]));
+                    (at, its) = (last, next);
+                }
+                else if (old[at] == text[its]) (at, its) = (at + 1, its + 1);
+                else if (old[at] == '\u00AD') at++;
+                else if (text[its] == '\u00AD') its++;
+                else return;
+        }
+
+        (int, bool) Beside(int edit) => edits[edit] is WordEdit.Insert one ? (one.Paragraph, !one.Before) : default;
     }
 
     private static string Clean(string text) => text.ReplaceLineEndings("\n");
@@ -404,7 +503,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     /// <summary>In their order. What touches a field takes all of it, since Word would write its text anew, and what stands side by side is one.</summary>
     private List<Hunk> Joined(List<Hunk> hunks, Phrase phrase, int number)
     {
-        hunks.Sort((one, other) => (one.From, one.To).CompareTo((other.From, other.To)));
+        hunks = [.. hunks.OrderBy(hunk => hunk.From).ThenBy(hunk => hunk.To)]; // what comes to one place stays in its order
         foreach (var field in phrase.Fields)
         {
             if (!field.IsWhole || field.From == field.To) continue;
@@ -432,45 +531,42 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         return hunks;
     }
 
-    private bool IsLocked(Phrase phrase, List<Hunk> hunks, bool isWhole, int number)
+    // Gone is the edit that takes all of it out, or -1.
+    private bool IsLocked(Phrase phrase, List<Hunk> hunks, int gone, int number)
     {
-        if (hunks.Count == 0) return false;
+        if (hunks.Count == 0 && gone < 0) return false;
         Piece? last = null; // the text before
         foreach (var piece in phrase.Pieces)
         {
             var isText = piece.Kind == Bit.Text && piece.From < piece.To;
             var before = last;
             if (isText) last = piece;
-            if (piece.Lock is not { } reason) continue;
-            var hunk = isWhole ? hunks[0] : null;
-            if (!isWhole)
+            if (piece.Lock is not { } reason || piece.Kind == Bit.Mark) continue;
+            var edit = gone;
+            if (gone < 0)
             {
                 // The first one that does not end before it.
                 var (low, high) = (0, hunks.Count);
                 while (low < high) if (hunks[(low + high) / 2] is var middle && (middle.From == middle.To ? middle.To < piece.From : middle.To <= piece.From)) low = (low + high) / 2 + 1; else high = (low + high) / 2;
-                if (low < hunks.Count && hunks[low] is var its && (its.From < its.To ? its.From < piece.To && its.To > piece.From
-                    : isText && its.From < piece.To && (its.From > piece.From || before is { Lock: not null } one && one.To == piece.From))) hunk = its;
+                for (; edit < 0 && low < hunks.Count && hunks[low] is var its && its.From < piece.To; low++)
+                    if (its.From < its.To ? its.To > piece.From : isText && (its.From > piece.From || before is { Lock: not null } one && one.To == piece.From)) edit = its.Edits[0];
             }
-            if (hunk is null) continue;
-            Wrong(WordProblemKind.Locked, hunk.Edits[0], $"'{Short(phrase.Text[piece.From..piece.To])}' in paragraph {number} cannot be changed. {reason}");
+            if (edit < 0) continue;
+            Wrong(WordProblemKind.Locked, edit, (piece.From < piece.To ? $"'{Short(phrase.Text[piece.From..piece.To])}' in paragraph {number}" : $"Something in paragraph {number} that is no text") + $" cannot be changed. {reason}");
             return true;
         }
         return false;
     }
 
     /// <summary>Whether another paragraph stands directly behind it, with which it becomes one when its end goes.</summary>
-    private bool IsFollowed(XElement paragraph)
-    {
-        foreach (var next in paragraph.ElementsAfterSelf())
-            if (next.Name == _w + "p") return true;
-            else if (next.Name.Namespace != _w || next.Name.LocalName is "tbl" or "sdt" or "sectPr" or "customXml" or "altChunk") return false;
-        return false;
-    }
+    private static bool IsFollowed(XElement paragraph) => WordFile.Follows(paragraph) is not null;
 
     // The marks in one paragraph.
 
-    private void Change(XElement paragraph, WordFile.Spot spot, List<Hunk> hunks, bool isWhole, List<(int Edit, int From, int To, string Text)> remarks)
+    // Plan is the edit that takes all of it out, or -1.
+    private void Change(XElement paragraph, WordFile.Spot spot, List<Hunk> hunks, int plan, List<(int Edit, int From, int To, string Text)> remarks)
     {
+        var isWhole = plan >= 0;
         var phrase = new Phrase(paragraph, spot.Open);
         // A field that is one element cannot be marked as deleted, but it can be written as several, which can.
         var gone = phrase.Fields.ConvertAll(field => isWhole || hunks.Exists(hunk => Takes(hunk, field)));
@@ -483,24 +579,40 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             }
         if (changed) phrase = new(paragraph, spot.Open);
 
-        var atoms = Split(phrase, hunks, gone, isWhole, remarks);
+        var atoms = Split(phrase, hunks, gone, plan, remarks);
         var end = 0;
+        var marks = new Dictionary<XElement, XElement>(); // for every run that goes
         for (var i = 0; i < atoms.Count; i = end)
         {
             end = i + 1;
             if (atoms[i].Hunk < 0) continue;
             while (end < atoms.Count && atoms[end].Hunk == atoms[i].Hunk && atoms[end - 1].Run.NextNode == atoms[end].Run) end++;
             var mark = Signed("del");
-            atoms[i].Run.AddBeforeSelf(mark);
             for (var at = i; at < end; at++)
             {
                 var run = atoms[at].Run;
-                run.Remove();
                 foreach (var text in run.Elements(_w + "t")) text.Name = _w + "delText";
                 foreach (var text in run.Elements(_w + "instrText")) text.Name = _w + "delInstrText";
-                mark.Add(run);
+                marks.Add(run, mark);
             }
             if (atoms[i].Hunk < hunks.Count) hunks[atoms[i].Hunk].Made.Add(mark);
+        }
+        // To take thousands of runs out one after another would mean to look for each of them from the beginning.
+        foreach (var home in marks.Keys.Select(run => run.Parent!).Distinct().ToList())
+        {
+            var (nodes, left) = (home.Nodes().ToList(), new List<XNode>());
+            home.RemoveNodes();
+            foreach (var node in nodes)
+            {
+                if (node is not XElement run || !marks.TryGetValue(run, out var mark))
+                {
+                    left.Add(node);
+                    continue;
+                }
+                if (!mark.HasElements) left.Add(mark);
+                mark.Add(run);
+            }
+            home.Add(left);
         }
         var texts = atoms.FindAll(atom => atom.Kind == Bit.Text);
         var firsts = new Dictionary<int, XElement>(); // the first words that go
@@ -512,7 +624,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         }
         foreach (var (edit, from, to, text) in remarks)
         {
-            var its = atoms.Where(atom => atom.From < to && atom.To > from || isWhole).Select(atom => atom.Run).Concat(hunks.Where(hunk => hunk.From >= from && hunk.To <= to).SelectMany(hunk => hunk.Made)).ToHashSet();
+            // Word writes the result of a field anew, and what stands inside goes with the old one. So a comment is about all of it.
+            var fields = atoms.Where(atom => atom.Field >= 0 && atom.From < to && atom.To > from).Select(atom => atom.Field).ToHashSet();
+            var its = atoms.Where(atom => atom.From < to && atom.To > from || isWhole || fields.Contains(atom.Field)).Select(atom => atom.Run).Concat(hunks.Where(hunk => hunk.From >= from && hunk.To <= to).SelectMany(hunk => hunk.Made)).ToHashSet();
             Speak(paragraph, its, text);
         }
     }
@@ -521,8 +635,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         : hunk.From <= field.From && hunk.To >= field.To && (field.IsWhole || hunk.Text.Length == 0 || hunk.From < field.From || hunk.To > field.To);
 
     /// <summary>Cuts the runs so that every one of them either goes or stays, and begins or ends where something is put in.</summary>
-    private List<Atom> Split(Phrase phrase, List<Hunk> hunks, List<bool> gone, bool isWhole, List<(int Edit, int From, int To, string Text)> remarks)
+    private List<Atom> Split(Phrase phrase, List<Hunk> hunks, List<bool> gone, int plan, List<(int Edit, int From, int To, string Text)> remarks)
     {
+        var isWhole = plan >= 0;
         var cuts = new SortedSet<int>(hunks.SelectMany(hunk => (int[])[hunk.From, hunk.To]).Concat(remarks.SelectMany(remark => (int[])[remark.From, remark.To])));
         var atoms = new List<Atom>();
         var (pieces, end, hunk) = (phrase.Pieces, 0, 0);
@@ -574,6 +689,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         int Fate(Piece piece, int from, int to)
         {
             if (piece.Kind == Bit.Mark) return -1;
+            if (isWhole && piece.Kind == Bit.Thing) Took(piece, plan);
             while (hunk < hunks.Count - 1 && hunks[hunk].To < from) hunk++;
             for (var at = hunk; at < hunks.Count && hunks[at].From <= to; at++)
             {
@@ -582,12 +698,15 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 if (piece.Kind == Bit.Code || its.From == its.To) continue;
                 if (from < to ? its.From <= from && to <= its.To : piece.Kind == Bit.Thing && its.From < from && to < its.To)
                 {
-                    if (piece.Kind == Bit.Thing) Note(WordProblemKind.Thing, its.Edits[0], piece.Node.Name.LocalName is "footnoteReference" or "endnoteReference" ? "The mark of a note went with the words around it, and the note with it." : "A picture or something else that is no text went with the words around it.");
+                    if (piece.Kind == Bit.Thing) Took(piece, its.Edits[0]);
                     return at;
                 }
             }
             return isWhole ? hunks.Count : -1; // a paragraph without text may still hold a picture
         }
+
+        void Took(Piece piece, int edit) =>
+            Note(WordProblemKind.Thing, edit, piece.Node.Name.LocalName is "footnoteReference" or "endnoteReference" ? "The mark of a note went with the words around it, and the note with it." : "A picture or something else that is no text went with the words around it.");
     }
 
     /// <summary>Puts new words in.</summary>
@@ -609,6 +728,13 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             var home = first.Parent!.Parent;
             at = hunk.Made.FindLast(mark => mark.Parent == home)!;
             while (at.Parent is { } parent && IsMark(parent)) at = Halve(at, ref behind);
+            // Words in a link or a control that go together with some beside it make room for new ones outside.
+            while (at.Parent is { } box && box != paragraph && hunk.Made.Find(mark => !mark.Ancestors().Contains(box)) is { } beside)
+            {
+                look = beside.Elements().First().Element(_w + "rPr");
+                if (IsMark(box)) at = Halve(at, ref behind);
+                else (at, behind) = (box, true);
+            }
             // What somebody has put into a control is not its hint any more.
             foreach (var control in at.Ancestors(_w + "sdt")) control.Element(_w + "sdtPr")?.Element(_w + "showingPlcHdr")?.Remove();
         }
@@ -617,7 +743,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             if (before is null && next is null)
             {
                 look = paragraph.Element(_w + "pPr")?.Element(_w + "rPr");
-                hunk.Made.Add(Inserted(hunk.Text, look));
+                hunk.Made.Add(Inserted(hunk.Text, look, paragraph));
                 paragraph.Add(hunk.Made[0]);
                 return;
             }
@@ -633,7 +759,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 else if (other is { } its && its.Run.Ancestors().Contains(parent)) break;
                 else at = parent;
         }
-        var made = Inserted(hunk.Text, look);
+        var made = Inserted(hunk.Text, look, paragraph);
         if (behind) at.AddAfterSelf(made);
         else at.AddBeforeSelf(made);
         hunk.Made.Add(made);
@@ -657,10 +783,12 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     private XElement Halve(XElement at, ref bool behind)
     {
         var parent = at.Parent!;
-        List<XNode> rest = behind ? [.. at.NodesAfterSelf()] : [at, .. at.NodesAfterSelf()];
-        if (rest.Count == 0) return parent;
-        if (!behind && !at.NodesBeforeSelf().Any()) return parent;
-        foreach (var one in rest) one.Remove();
+        List<XNode> all = [.. parent.Nodes()];
+        var cut = all.IndexOf(at) + (behind ? 1 : 0);
+        if (cut == 0 || cut == all.Count) return parent;
+        var rest = all[cut..];
+        parent.RemoveNodes();
+        parent.Add(all[..cut]);
         var other = new XElement(parent.Name, parent.Attributes(), rest);
         other.SetAttributeValue(_w + "id", Next());
         parent.AddAfterSelf(other);
@@ -698,10 +826,20 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         return mark;
     }
 
-    private XElement Inserted(string text, XElement? look)
+    /// <param name="text">The words.</param>
+    /// <param name="look">How they look.</param>
+    /// <param name="paragraph">Where they come.</param>
+    private XElement Inserted(string text, XElement? look, XElement paragraph)
     {
         var mark = Signed("ins");
-        mark.Add(Spoken(text, look));
+        var run = Spoken(text, look);
+        mark.Add(run);
+        // Nobody would learn of new words that are hidden like those beside them.
+        if (!file.Counting.IsHidden(run, paragraph.Element(_w + "pPr"))) return mark;
+        if (run.Element(_w + "rPr") is not { } its) run.AddFirst(its = new(_w + "rPr"));
+        var seen = Value("vanish", 0);
+        if (its.Elements().LastOrDefault(one => one.Name.Namespace == _w && one.Name.LocalName is "rStyle" or "rFonts" or "b" or "bCs" or "i" or "iCs" or "caps" or "smallCaps" or "strike" or "dstrike" or "outline" or "shadow" or "emboss" or "imprint" or "noProof" or "snapToGrid") is { } last) last.AddAfterSelf(seen);
+        else its.AddFirst(seen);
         return mark;
     }
 
@@ -719,11 +857,11 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         return run;
     }
 
-    /// <summary>A look without what says that it has changed.</summary>
+    /// <summary>A look without what says that it has changed, and without what hides it.</summary>
     private XElement Plain(XElement look)
     {
         look = new(look);
-        look.Elements().Where(one => one.Name.Namespace == _w && one.Name.LocalName is "rPrChange" or "ins" or "del" or "moveFrom" or "moveTo").Remove();
+        look.Elements().Where(one => one.Name.Namespace == _w && one.Name.LocalName is "rPrChange" or "ins" or "del" or "moveFrom" or "moveTo" or "vanish" or "specVanish" or "webHidden").Remove();
         return look;
     }
 
@@ -746,7 +884,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             if (look.Elements().FirstOrDefault(one => one.Name == _w + "sectPr" || one.Name == _w + "pPrChange") is { } last) last.AddBeforeSelf(end);
             else look.Add(end);
         }
-        if (end.Element(_w + name) is not null) return;
+        if (end.Element(_w + name) is not null || name == "del" && end.Element(_w + "moveFrom") is not null) return;
         // That it came stands before that it went.
         if (name == "del" && end.Element(_w + "ins") is { } came) came.AddAfterSelf(Signed(name));
         else end.AddFirst(Signed(name));
@@ -754,18 +892,17 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
     /// <summary>A new paragraph.</summary>
     /// <param name="index">The edit that asks for it.</param>
-    /// <param name="number">The paragraph it stands next to.</param>
     /// <param name="mark">The mark on its end, if there is one.</param>
     /// <param name="instead">The paragraph whose look comes back when the changes are refused, if that is not its own.</param>
     /// <param name="list">The list that has begun with one of those before it.</param>
-    private XElement New(int index, int number, string? mark, XElement? instead, ref (int Like, int Number, int Level)? list)
+    private XElement New(int index, string? mark, XElement? instead, ref (int Like, int Number, int Level)? list)
     {
         var edit = (WordEdit.Insert)edits[index];
-        var like = edit.Like ?? number;
+        var like = edit.Like ?? edit.Paragraph;
         var model = file.Spots[like - 1].Element;
         var made = new XElement(_w + "p");
         var look = LookOf(model);
-        if (edit.Restarts) list = (like, Begin(model, out var level), level);
+        if (edit.Restarts) list = (like, Begin(model, index, out var level), level);
         if (list is { } one && one.Like == like)
         {
             look ??= new(_w + "pPr");
@@ -784,7 +921,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             var isSame = XNode.DeepEquals(Bare(look), Bare(old));
             if (look is null) made.AddFirst(look = new(_w + "pPr"));
             look.Elements(_w + "rPr").Remove();
-            if (old?.Element(_w + "rPr") is { } end) look.Add(new XElement(end));
+            if (old?.Element(_w + "rPr") is { } end) look.Add(Fresh(new(end)));
             if (!isSame)
             {
                 var change = Signed("pPrChange");
@@ -792,7 +929,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 look.Add(change);
             }
         }
-        var said = Inserted(Clean(edit.Text), Usual(model));
+        var said = Inserted(Clean(edit.Text), Usual(model), made);
         if (edit.Text.Length > 0) made.Add(said);
         if (edit.Comment is { } comment) Speak(made, edit.Text.Length > 0 ? [said] : [], comment);
         return made;
@@ -811,6 +948,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         if (paragraph.Element(_w + "pPr") is not { } its) return null;
         its = new(its);
         its.Elements().Where(one => one.Name.Namespace == _w && (one.Name.LocalName is "sectPr" or "pPrChange" or "pageBreakBefore" || one.Name.LocalName == "framePr" && one.Attribute(_w + "dropCap") is not null)).Remove();
+        its.Elements(_w + "numPr").Elements().Where(one => one.Name.LocalName is "ins" or "numberingChange").Remove();
         if (its.Element(_w + "rPr") is { } end) end.ReplaceWith(Plain(end));
         return its;
     }
@@ -818,9 +956,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     private XElement Value(string name, int value) => new(_w + name, new XAttribute(_w + "val", value));
 
     /// <summary>A list like that of a paragraph, which counts from the beginning.</summary>
-    private int Begin(XElement model, out int level)
+    private int Begin(XElement model, int edit, out int level)
     {
-        (var number, level, var start) = file.Counting.ListOf(model)!.Value;
+        (var number, level, var start, var isAlone) = file.Counting.ListOf(model)!.Value;
         _numbering ??= file.Numbering()!;
         var all = _numbering.Root.Elements(_w + "num").Concat(_lists).ToList();
         int Id(XElement one) => int.TryParse((string?)one.Attribute(_w + "numId"), out var id) ? id : 0;
@@ -829,24 +967,38 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         for (var taken = all.Select(Id).ToHashSet(); taken.Contains(next); next++) { }
         made.Attributes().Where(one => one.Name != _w + "numId" && !one.IsNamespaceDeclaration).Remove();
         made.SetAttributeValue(_w + "numId", next);
+        // All lists of one kind count together, so with only a number of its own it would take the ones behind it along. Where the number says those of the levels above, as in 2.1, it has to stay with them.
+        var kinds = _numbering.Root.Elements(_w + "abstractNum").Concat(_kinds).ToList();
+        int Which(XElement one) => int.TryParse((string?)one.Attribute(_w + "abstractNumId"), out var id) ? id : -1;
+        if (isAlone && int.TryParse((string?)made.Element(_w + "abstractNumId")?.Attribute(_w + "val"), out var its) && kinds.Find(one => Which(one) == its) is { } kind)
+        {
+            var other = 0;
+            for (var taken = kinds.Select(Which).ToHashSet(); taken.Contains(other); other++) { }
+            kind = new(kind);
+            kind.SetAttributeValue(_w + "abstractNumId", other);
+            kind.Elements().Where(one => one.Name.Namespace == _w && one.Name.LocalName is "nsid" or "name" or "styleLink").Remove();
+            kind.Descendants(_w + "pStyle").Remove();
+            made.Element(_w + "abstractNumId")!.SetAttributeValue(_w + "val", other);
+            _kinds.Add(kind);
+        }
+        else Note(WordProblemKind.List, edit, "The paragraphs behind it that are numbered in the same way go on counting from the new list, so look whether other parts of the file speak of their numbers.");
         var at = $"{level}";
-        var other = made.Elements(_w + "lvlOverride").FirstOrDefault(one => (string?)one.Attribute(_w + "ilvl") == at);
-        if (other is null) made.Add(other = new(_w + "lvlOverride", new XAttribute(_w + "ilvl", at)));
-        other.Elements(_w + "startOverride").Remove();
-        other.AddFirst(Value("startOverride", start));
+        var says = made.Elements(_w + "lvlOverride").FirstOrDefault(one => (string?)one.Attribute(_w + "ilvl") == at);
+        if (says is null) made.Add(says = new(_w + "lvlOverride", new XAttribute(_w + "ilvl", at)));
+        says.Elements(_w + "startOverride").Remove();
+        says.AddFirst(Value("startOverride", start));
         _lists.Add(made);
         return next;
     }
 
     /// <summary>The part with the lists and the new ones behind the others, where Word looks for them.</summary>
-    private byte[] Count(OpenPart part)
+    private byte[] With(OpenPart part)
     {
-        var last = part.Root.Elements(_w + "num").Last();
-        var name = $"</{(last.GetPrefixOfNamespace(_w) is { Length: > 0 } prefix ? prefix + ":" : "")}num>";
-        var at = part.Text.LastIndexOf(name, StringComparison.Ordinal);
-        if (at >= 0 && part.Text.IndexOf("<!--", at, StringComparison.Ordinal) < 0) return part.With([(at + name.Length, at + name.Length, string.Concat(_lists.Select(one => OpenPart.Write(one, part.Root))))]);
-        last.AddAfterSelf(_lists);
-        return Whole(part.Root);
+        return part.With([.. new[] { ("abstractNum", _kinds), ("num", _lists) }.Where(one => one.Item2.Count > 0).Select(one =>
+        {
+            var at = part.Place(part.Root.Elements(_w + one.Item1).Last()).To;
+            return (at, at, string.Concat(one.Item2.Select(made => OpenPart.Write(made, part.Root))));
+        })]);
     }
 
     /// <summary>How most of a paragraph looks, so that a new one is not bold all over because the other begins with a bold word.</summary>
@@ -887,7 +1039,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
         XElement Outside(XElement one)
         {
-            while (one.Parent is { } parent && IsMark(parent)) one = parent;
+            while (one.Parent is { } parent && (IsMark(parent) || parent.Name == _w + "fldSimple")) one = parent;
             return one;
         }
     }
@@ -920,7 +1072,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         foreach (var one in all) root.Add(one);
         var folder = file.MainPath[..(file.MainPath.LastIndexOf('/') + 1)];
         var name = "comments.xml";
-        for (var i = 1; file.Zip.Find(folder + name) is not null; i++) name = $"comments{i}.xml";
+        var types = file.Types;
+        var told = types.Root.Elements().Select(one => (string?)one.Attribute("PartName")).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase); // also of files that are not there
+        for (var i = 1; file.Zip.Find(folder + name) is not null || told.Contains("/" + folder + name); i++) name = $"comments{i}.xml";
         made[folder + name] = Whole(root);
 
         // Whoever opens the file finds it through the list of what the text refers to, and hears of what kind it is.
@@ -931,7 +1085,6 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         while (known.Contains($"rId{number}")) number++;
         var link = new XElement(XName.Get("Relationship", Links), new XAttribute("Id", $"rId{number}"), new XAttribute("Type", file.Kinds + "comments"), new XAttribute("Target", name));
         made[WordFile.RelationsOf(file.MainPath)] = links is null ? Whole(new(XName.Get("Relationships", Links), link)) : Add(links, [link]);
-        var types = file.Types;
         made[types.Path] = Add(types, [new(types.Root.Name.Namespace + "Override", new XAttribute("PartName", "/" + folder + name), new XAttribute("ContentType", Type))]);
     }
 

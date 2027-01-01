@@ -19,7 +19,7 @@ internal sealed class UnreadableException(WordRejection reason, string message) 
 internal sealed class OpenZip
 {
     private const uint LocalHeader = 0x04034B50, Listed = 0x02014B50, Ending = 0x06054B50, Ending64 = 0x06064B50, Locator64 = 0x07064B50;
-    private const int Unicode = 0x0800, SizesBehind = 0x0008, MostFiles = 20_000;
+    private const int Unicode = 0x0800, SizesBehind = 0x0008, MostFiles = 20_000, MostUnpacked = 200_000_000;
 
     /// <summary>One file in it.</summary>
     /// <param name="Name">Its name, without a slash in front.</param>
@@ -36,6 +36,9 @@ internal sealed class OpenZip
     private readonly ReadOnlyMemory<byte> _bytes;
     private readonly Dictionary<string, File> _named = new(StringComparer.OrdinalIgnoreCase); // names of parts are the same whatever the case of their letters
 
+    private readonly HashSet<File> _read = new(ReferenceEqualityComparer.Instance);
+    private long _unpacked;
+
     public OpenZip(ReadOnlyMemory<byte> bytes)
     {
         _bytes = bytes;
@@ -48,12 +51,12 @@ internal sealed class OpenZip
             if (At32(at) == Ending && at + 22 + At16(at + 20) <= span.Length) end = at;
         if (end < 0) throw Damaged("There is no list of files in it.");
         long count = At16(end + 10), from = At32(end + 16);
-        if ((count == 0xFFFF || from == uint.MaxValue) && end >= 20 && At32(end - 20) == Locator64 && At64(end - 12) is var other && other >= 0 && other + 56 <= span.Length && At32((int)other) == Ending64)
+        if ((count == 0xFFFF || from == uint.MaxValue) && end >= 20 && At32(end - 20) == Locator64 && At64(end - 12) is var other && other >= 0 && other <= span.Length - 56 && At32((int)other) == Ending64)
             (count, from) = (At64((int)other + 32), At64((int)other + 48));
         if (count is < 0 or > MostFiles) throw new UnreadableException(WordRejection.TooLarge, $"There are more than {MostFiles:N0} files in it.");
         for (var (i, at) = (0L, from); i < count; i++)
         {
-            if (at < 0 || at + 46 > span.Length || At32((int)at) != Listed) throw Damaged("The list of files in it ends too early.");
+            if (at < 0 || at > span.Length - 46 || At32((int)at) != Listed) throw Damaged("The list of files in it ends too early.");
             var here = (int)at;
             var (name, extra, remark) = (At16(here + 28), At16(here + 30), At16(here + 32));
             if (at + 46 + name + extra + remark > span.Length) throw Damaged("The list of files in it ends too early.");
@@ -69,9 +72,10 @@ internal sealed class OpenZip
                 if (packed == uint.MaxValue && field + 8 <= last) (packed, field) = (At64(field), field + 8);
                 if (start == uint.MaxValue && field + 8 <= last) start = At64(field);
             }
-            if (start < 0 || packed < 0 || size < 0 || start + 30 > span.Length || At32((int)start) != LocalHeader) throw Damaged("A file in it is not where the list says.");
+            if (start < 0 || packed < 0 || size < 0 || start > span.Length - 30 || At32((int)start) != LocalHeader) throw Damaged("A file in it is not where the list says.");
             var data = start + 30 + At16((int)start + 26) + At16((int)start + 28);
-            if (data + packed > span.Length) throw Damaged("A file in it goes on behind the end.");
+            if (packed > span.Length - data) throw Damaged("A file in it goes on behind the end.");
+            if (size > uint.MaxValue) throw new UnreadableException(WordRejection.TooLarge, "A file in it is longer than 4 GB.");
             var written = bytes.Slice(here + 46, name);
             var file = new File(Encoding.UTF8.GetString(written.Span).Replace('\\', '/').TrimStart('/'), written, At16(here + 8), At16(here + 10), At32(here + 12), At32(here + 16), size, (int)data, (int)packed);
             // Of two with one name nobody knows which one Word would take.
@@ -92,6 +96,10 @@ internal sealed class OpenZip
     {
         if ((file.Flags & 1) != 0) throw new UnreadableException(WordRejection.LockedOrOld, "The file is locked with a password.");
         if (file.Size > most) throw TooLarge();
+        // Many small files may say that they are long, and many names may lead to one place.
+        lock (_read) if (_read.Add(file) && (_unpacked += file.Size) > MostUnpacked) throw new UnreadableException(WordRejection.TooLarge, $"There are more than {MostUnpacked / 1_000_000} MB of text in it.");
+        if (file.Method is not (0 or 8)) throw Damaged($"'{file.Name}' in it is packed in a way that Word does not know.");
+        if (file.Size > file.Packed * 1032L + 1032) throw Damaged($"'{file.Name}' in it is not as long as it says."); // Deflate can do no more
         var packed = _bytes.Slice(file.From, file.Packed);
         var made = new byte[(int)file.Size];
         if (file.Method == 0 && file.Packed == file.Size) packed.Span.CopyTo(made);
@@ -105,7 +113,7 @@ internal sealed class OpenZip
             {
                 throw Damaged($"'{file.Name}' in it cannot be unpacked.");
             }
-        else throw Damaged($"'{file.Name}' in it is packed in a way that Word does not know.");
+        else throw Damaged($"'{file.Name}' in it is not as long as it says.");
         return PngFile.Check(made) == file.Check ? made : throw Damaged($"'{file.Name}' in it is damaged.");
 
         UnreadableException TooLarge() => new(WordRejection.TooLarge, $"'{file.Name}' in it is longer than {most / 1_000_000} MB.");

@@ -88,6 +88,9 @@ internal sealed class Files(string folder, bool confined)
     /// <summary>The same for all names of one file.</summary>
     public string Key(string name) => Place(name, out _) ?? name;
 
+    /// <summary>Whether two names mean one file. Where large and small letters are mostly the same, they are here as well.</summary>
+    public bool AreOne(string name, string other) => string.Equals(Key(name), Key(other), OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     /// <summary>The files that are there, with their sizes, by names that can be used here. Links and hidden files are passed over.</summary>
     public Outcome List(string? under)
     {

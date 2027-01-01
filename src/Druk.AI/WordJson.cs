@@ -47,10 +47,11 @@ public static partial class WordJson
         var comments = file.Comments.ToLookup(one => one.Paragraph);
         var changes = file.Changes.ToLookup(one => one.Paragraph);
         var (place, table, row) = (WordPlace.Body, 0, 0);
+        if (first <= 1 && file.Unread is { } more) made.Append("=== ").Append(more).Append(" ===\n");
         for (var i = Math.Max(1, first); i <= Math.Min(last ?? int.MaxValue, file.Paragraphs.Count); i++)
         {
             var one = file.Paragraphs[i - 1];
-            if (one.Text.Length == 0 && one.Cell is null && string.IsNullOrEmpty(one.Before) && !one.HasMore && !comments.Contains(i)) continue;
+            if (one.Text.Length == 0 && one.Cell is null && string.IsNullOrEmpty(one.Before) && one.Hidden is null && !one.HasMore && !one.JoinsNext && !comments.Contains(i)) continue;
             if (one.Place != place)
             {
                 (place, table, row) = (one.Place, 0, 0);
@@ -67,26 +68,29 @@ public static partial class WordJson
                 (table, row) = (0, 0);
             }
             made.Append(CultureInfo.InvariantCulture, $"[{i}] ");
-            if (one.Heading > 0) made.Append(CultureInfo.InvariantCulture, $"{{heading {one.Heading}{(one.Label is null ? "" : ", ")}{one.Label}}} ");
-            else if (one.Label is not null) made.Append('{').Append(one.Label).Append("} ");
+            if (one.Heading > 0) Say(made.Append(CultureInfo.InvariantCulture, $"{{heading {one.Heading}{(one.Label is null ? "" : ", ")}"), one.Label ?? "").Append("} ");
+            else if (one.Label is not null) Say(made.Append('{'), one.Label).Append("} ");
             Say(made, one.Text).Append('\n');
             if (one.Before is { } before)
             {
-                var who = changes[i].Select(change => change.Author).OfType<string>().Distinct().Take(5).ToArray();
-                Say(made.Append("~ before the changes").Append(who.Length > 0 ? " of " : "").AppendJoin(" and ", who).Append(": "), before.Length == 0 ? "(nothing)" : before).Append('\n');
+                var who = changes[i].Select(change => change.Author).OfType<string>().Distinct().Take(5).Select(Name).ToArray();
+                Say(Say(made.Append("~ before the changes").Append(who.Length > 0 ? " of " : ""), string.Join(" and ", who)).Append(": "), before.Length == 0 ? "(nothing)" : before).Append('\n');
             }
             foreach (var comment in comments[i])
-                Say(Say(made.Append("~ comment").Append(comment.Author is { } author ? $" of {author}" : ""), comment.Quote.Length > 0 && comment.Quote.Length < one.Text.Length ? $" on \"{comment.Quote}\"" : "").Append(": "), comment.Text).Append('\n');
+                Say(Say(Say(made.Append("~ comment"), comment.Author is { } author ? $" of {Name(author)}" : ""), comment.Quote.Length > 0 && comment.Quote.Length < one.Text.Length ? $" on \"{(comment.Quote.Length > 300 ? comment.Quote[..300] + "…" : comment.Quote)}\"" : "").Append(": "), comment.Text).Append('\n');
             if (one.Hidden is { } hidden) Say(made.Append("~ Word hides these words from people: "), hidden).Append('\n');
-            if (one.HasMore) made.Append("~ a picture, a formula or the mark of a note stands in it too\n");
+            if (one.HasMore) made.Append("~ a picture, a formula, a box to tick or the mark of a note stands in it too\n");
+            if (one.JoinsNext) made.Append("~ its end is marked as deleted, so it and the next paragraph are one\n");
             if (one.Lock is { } reason) made.Append("~ cannot be changed: ").Append(reason).Append('\n');
         }
         return made.ToString();
 
+        static string Name(string name) => name.Length > 100 ? name[..100] + "…" : name;
+
         // One paragraph is one line, or somebody could write a paragraph that looks like several.
         static StringBuilder Say(StringBuilder to, string text)
         {
-            foreach (var one in text) _ = one switch { '\n' => to.Append("\\n"), '\t' => to.Append("\\t"), '\u2028' or '\u2029' or '\u0085' => to.Append(' '), _ => to.Append(one) };
+            foreach (var one in text) _ = one switch { '\n' => to.Append("\\n"), '\t' => to.Append("\\t"), '\u2028' or '\u2029' => to.Append(' '), _ => to.Append(char.IsControl(one) ? ' ' : one) };
             return to;
         }
     }
@@ -136,13 +140,24 @@ public static partial class WordJson
                     findings.Wrong(path + ".paragraph", "Say the number of the paragraph.");
                     continue;
                 }
-                var number = one.Whole("paragraph", 0, 1, Math.Max(1, file.Paragraphs.Count));
                 var wrong = findings.Problems.Count;
+                var number = one.Whole("paragraph", 0, 1, file.Paragraphs.Count);
+                if (number == 0)
+                {
+                    if (findings.Problems.Count == wrong) findings.Wrong(path + ".paragraph", "Say the number of the paragraph.");
+                    continue;
+                }
                 WordEdit? made = null;
-                switch (one.Choice("type", "", "words", "text", "delete", "insert", "insert_row", "delete_row", "comment"))
+                var type = one.Choice("type", "", "words", "text", "delete", "insert", "insert_row", "delete_row", "comment");
+                // A model that takes one kind for another would take out more than it wants, and nobody would hear of it.
+                foreach (var field in (ReadOnlySpan<string>)["old", "new", "text", "cells", "quote"])
+                    if (type.Length > 0 && one.Says(field) && (type, field) is not (("words", "old" or "new") or ("text" or "insert" or "comment", "text") or ("insert_row", "cells") or ("comment", "quote")))
+                        findings.Wrong($"{path}.{field}", $"A change of the type {type} has no field '{field}', so what it says would be lost. Take another type, or leave it out.");
+                switch (type)
                 {
                     case "words":
                         if (one.Text("old").Length == 0) findings.Wrong(path + ".old", "Say which words are to be replaced, or give the paragraph a new text with the type text.");
+                        if (!one.Has("new")) findings.Wrong(path + ".new", "Say what comes in their place. Leave it empty to take the words out.");
                         made = new WordEdit.Replace(number, one.Text("new")) { Old = one.Text("old") };
                         break;
                     case "text":
@@ -152,13 +167,13 @@ public static partial class WordJson
                         made = new WordEdit.Delete(number);
                         break;
                     case "insert":
-                        var restarts = one.Is("restart");
-                        if (restarts && file.Paragraphs[(one.Has("like") && one.Whole("like", 0, 0, file.Paragraphs.Count) is > 0 and var model ? model : number) - 1].Label is null)
+                        var (restarts, like) = (one.Is("restart"), one.Whole("like", 0, 0, file.Paragraphs.Count));
+                        if (restarts && file.Paragraphs[(like > 0 ? like : number) - 1].Label is null)
                         {
                             restarts = false;
                             findings.Notice(path + ".restart", "The paragraph that the new one is like has no number, so there is nothing to count anew.");
                         }
-                        made = new WordEdit.Insert(number, one.Needed("text")) { Before = one.Choice("place", "after", "after", "before") == "before", Like = one.Has("like") && one.Whole("like", 0, 0, file.Paragraphs.Count) is > 0 and var like ? like : null, Restarts = restarts };
+                        made = new WordEdit.Insert(number, one.Needed("text")) { Before = one.Choice("place", "after", "after", "before") == "before", Like = like > 0 ? like : null, Restarts = restarts };
                         break;
                     case "insert_row":
                         if (!one.Has("cells")) findings.Wrong(path + ".cells", "Say what stands in the cells.");

@@ -70,7 +70,8 @@ internal sealed class Counting
         Kind? Of(XElement number, int depth)
         {
             if (Whole(number.Element(n + "abstractNumId")) is not { } id || !kinds.TryGetValue(id, out var found)) return null;
-            return found.Link is { } link && depth < 5 && _styles.GetValueOrDefault(link)?.Number is { } other && made.TryGetValue(other, out var its) ? Of(its, depth + 1) ?? found.Kind : found.Kind;
+            // It has their look, and counts for itself.
+            return found.Link is { } link && depth < 5 && _styles.GetValueOrDefault(link)?.Number is { } other && made.TryGetValue(other, out var its) && Of(its, depth + 1) is { } kind ? kind with { Counts = found.Kind.Counts } : found.Kind;
         }
 
         Level?[] Read(XElement kind)
@@ -109,10 +110,18 @@ internal sealed class Counting
     /// <summary>What a paragraph is, by what it says itself and by its style: the level of a heading or 0, and what stands before it. Every paragraph is asked for once and in its order.</summary>
     /// <param name="paragraph">The paragraph.</param>
     /// <param name="isSeen">Whether Word shows it. One that it does not show has no number, and the next one does not feel it.</param>
-    public (int Heading, string? Label) Next(XElement paragraph, bool isSeen)
+    /// <param name="joins">Whether its end is marked as deleted. Word then shows its number, and gives the same one to the next.</param>
+    public (int Heading, string? Label) Next(XElement paragraph, bool isSeen, bool joins)
     {
         var (heading, number, level) = Of(paragraph);
-        return (heading, isSeen && number is { } its ? Count(its, _numbers[its], level) : null);
+        if (!isSeen || number is not { } its) return (heading, null);
+        var list = _numbers[its];
+        if (!joins) return (heading, Count(its, list, level));
+        var (before, begun) = ((int?[])[.. list.Kind.Counts.Now], Enumerable.Range(0, level + 1).Where(at => !_begun.Contains((its, at))).ToArray());
+        var label = Count(its, list, level);
+        before.CopyTo(list.Kind.Counts.Now, 0);
+        foreach (var at in begun) _begun.Remove((its, at));
+        return (heading, label);
     }
 
     private (int Heading, int? Number, int Level) Of(XElement paragraph)
@@ -136,8 +145,8 @@ internal sealed class Counting
         return (heading, its, Math.Clamp(level ?? 0, 0, Levels - 1));
     }
 
-    /// <summary>The list a paragraph belongs to, if it does, with its level there and the number with which that begins.</summary>
-    public (int Number, int Level, int Start)? ListOf(XElement paragraph) => Of(paragraph) is (_, { } number, var level) && _numbers[number] is var list && (list.Own[level] ?? list.Kind.Levels[level]) is { } its && its.Format != "bullet" ? (number, level, its.Start) : null;
+    /// <summary>The list a paragraph belongs to, if it does, with its level there, the number with which that begins, and whether that says nothing of the levels above.</summary>
+    public (int Number, int Level, int Start, bool IsAlone)? ListOf(XElement paragraph) => Of(paragraph) is (_, { } number, var level) && _numbers[number] is var list && (list.Own[level] ?? list.Kind.Levels[level]) is { } its && its.Format != "bullet" ? (number, level, its.Start, !Enumerable.Range(1, level).Any(other => its.Text.Contains($"%{other}", StringComparison.Ordinal))) : null;
 
     private string? Count(int number, Number list, int level)
     {
@@ -148,7 +157,7 @@ internal sealed class Counting
         now[level] = now[level] is { } last ? last == int.MaxValue ? last : last + 1 : its.Start;
         for (var i = 0; i < level; i++) now[i] ??= Of(i)?.Start ?? 1;
         for (var i = level + 1; i < Levels; i++) if (Of(i) is not { Restart: { } after } || after != 0 && level < after) now[i] = null;
-        if (its.Format == "bullet") return its.Text.Length == 0 ? null : its.Text.EnumerateRunes().All(rune => rune.Value is >= 0xE000 and <= 0xF8FF) ? "•" : its.Text;
+        if (its.Format == "bullet") return its.Text.Length == 0 ? null : its.Text.EnumerateRunes().All(rune => rune.Value is >= 0xE000 and <= 0xF8FF) ? "•" : its.Text.Length > Longest ? its.Text[..Longest] : its.Text;
         var text = new StringBuilder();
         for (var i = 0; i < its.Text.Length && text.Length < Longest; i++)
             if (its.Text[i] == '%' && i + 1 < its.Text.Length && its.Text[i + 1] is >= '1' and <= '9' and var digit)

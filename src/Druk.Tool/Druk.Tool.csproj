@@ -6,7 +6,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>druk</ToolCommandName>
     <PackageType>McpServer</PackageType>
-    <Description>Makes PDF and Word files and PNG pictures of pages from Markdown on the command line, joins and splits PDF files, and does the same for language models as an MCP server. Notes, contents, formulas, charts, QR codes, PDF/A. No browser, no LaTeX, no network.</Description>
+    <Description>Makes PDF and Word files and PNG pictures of pages from Markdown on the command line, reads, revises and compares Word files with tracked changes, joins and splits PDF files, and does the same for language models as an MCP server. Notes, contents, formulas, charts, QR codes, PDF/A. No browser, no LaTeX, no network.</Description>
     <PackageTags>mcp;markdown;pdf;docx;png;latex;cli;dotnet-tool;report;ai;llm;pdfa;merge;split</PackageTags>
     <InvariantGlobalization>true</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

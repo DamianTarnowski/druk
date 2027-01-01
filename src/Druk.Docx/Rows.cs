@@ -139,10 +139,11 @@ internal sealed partial class Reviser
         for (var i = 0; i < cells.Count; i++)
         {
             var cell = new XElement(_w + "tc");
-            if (cells[i].Element(_w + "tcPr") is { } old)
+            var goes = behind.Count == cells.Count && GoesOn(behind[i]);
+            if (cells[i].Element(_w + "tcPr") is var old && (old is not null || goes))
             {
-                var frame = Without(old, "vMerge", "cellIns", "cellDel", "cellMerge", "tcPrChange");
-                if (behind.Count == cells.Count && GoesOn(behind[i]))
+                var frame = old is null ? new(_w + "tcPr") : Without(old, "vMerge", "cellIns", "cellDel", "cellMerge", "tcPrChange");
+                if (goes)
                     if (frame.Elements().LastOrDefault(one => one.Name.Namespace == _w && one.Name.LocalName is "cnfStyle" or "tcW" or "gridSpan" or "hMerge") is { } last) last.AddAfterSelf(new XElement(_w + "vMerge"));
                     else frame.AddFirst(new XElement(_w + "vMerge"));
                 cell.Add(frame);
@@ -153,9 +154,9 @@ internal sealed partial class Reviser
             if (cells[i].Descendants(_w + "p").FirstOrDefault() is { } model)
             {
                 if (LookOf(model) is { } shape) paragraph.Add(shape);
-                if (text.Length > 0) said = Inserted(text, Usual(model));
+                if (text.Length > 0) said = Inserted(text, Usual(model), paragraph);
             }
-            else if (text.Length > 0) said = Inserted(text, null);
+            else if (text.Length > 0) said = Inserted(text, null, paragraph);
             Mark(paragraph, "ins");
             if (said is not null) paragraph.Add(said);
             if (i == 0 && edit.Comment is { } comment) Speak(paragraph, said is null ? [] : [said], comment);

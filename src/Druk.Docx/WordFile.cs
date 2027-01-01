@@ -11,14 +11,16 @@ namespace Druk;
 /// </summary>
 public sealed class WordFile
 {
-    private const int MostParagraphs = 1_000_000, LongestPart = 100_000_000;
+    private const int MostParagraphs = 1_000_000, LongestPart = 100_000_000, MostElements = 5_000_000, MostQuotes = 10_000_000;
     private const string Main = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
 
     /// <summary>Where a paragraph stands.</summary>
     /// <param name="Part">The part of the file.</param>
     /// <param name="Element">The paragraph.</param>
     /// <param name="Open">For the fields that began before it, whether their result has begun.</param>
-    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open);
+    /// <param name="Story">What it is a part of from its beginning to its end: the text, one note, or one header.</param>
+    /// <param name="IsGone">Whether nothing is left of it, not even its end, when what is marked as deleted goes.</param>
+    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone);
 
     private CancellationToken _ct;
     private readonly Counting _counting;
@@ -58,6 +60,7 @@ public sealed class WordFile
         Changes = Fixed<WordChange>.Of(_changes);
         Comments = Fixed<WordComment>.Of([.. _comments.OrderBy(one => one.Paragraph == 0 ? int.MaxValue : one.Paragraph)]);
         _starts.Clear();
+        _isOpen = true;
         _ct = default; // whoever opened it may stop only that
     }
 
@@ -132,7 +135,7 @@ public sealed class WordFile
     /// <summary>
     /// What has to be done to this file so that it says what another version of it says, for example the one that came back from the other side without any marks. Give the edits
     /// to <see cref="Revise"/>, and Word shows what is new and what is gone. Only words are compared, not how they look, and changes that are marked in one of the files count
-    /// as made.
+    /// as made. What is no word and differs, such as a picture, hidden words or the kind of numbers, is told in the notices as far as it is found.
     /// </summary>
     /// <param name="newer">The other version.</param>
     /// <param name="ct">Stops the work.</param>
@@ -150,6 +153,9 @@ public sealed class WordFile
         _ => "The file is protected: whoever made it allows no changes.",
     };
 
+    /// <summary>What of the file is not in <see cref="Paragraphs"/> although Word shows it, for people, or nothing when all of it is.</summary>
+    public string? Unread { get; private set; }
+
     internal OpenZip Zip { get; }
 
     internal OpenPart Types { get; }
@@ -162,7 +168,7 @@ public sealed class WordFile
     internal Counting Counting => _counting;
 
     /// <summary>The part with the lists.</summary>
-    internal OpenPart? Numbering() => _numbering is { } path ? Part(path) : null;
+    internal OpenPart? Numbering() => _numbering is { } path ? Part(path, paragraphs: true) : null;
 
     internal OpenPart Document { get; }
 
@@ -186,8 +192,14 @@ public sealed class WordFile
     internal OpenPart? Part(string path, bool paragraphs = false)
     {
         _ct.ThrowIfCancellationRequested();
-        return Zip.Find(path) is { } file ? new(file.Name, Zip.Read(file, LongestPart), paragraphs) : null;
+        if (Zip.Find(path) is not { } file) return null;
+        var part = new OpenPart(file.Name, Zip.Read(file, LongestPart), paragraphs, _isOpen ? MostElements : MostElements - _elements);
+        if (!_isOpen) _elements += part.Elements;
+        return part;
     }
+
+    private int _elements;
+    private bool _isOpen; // what is read later has been read before
 
     private static string Resolve(string from, string target)
     {
@@ -203,32 +215,39 @@ public sealed class WordFile
     /// <summary>Reads the paragraphs in a part of the file, one after another.</summary>
     private void Read(OpenPart part, XElement parent, WordPlace place, List<WordParagraph> made)
     {
-        IReadOnlyList<bool> open = [];
+        var open = Phrase.IsEven(parent) ? [] : Phrase.Loose;
+        var (story, w) = (parent, parent.Name.Namespace);
         Walk(parent, null, null, false, false, place);
 
         void Walk(XElement parent, WordCell? cell, string? locked, bool gone, bool covered, WordPlace place)
         {
-            var w = parent.Name.Namespace;
             foreach (var one in parent.Elements())
             {
-                if (one.Name.Namespace != w) continue;
+                if (one.Name.Namespace != w)
+                {
+                    if (one.Name.LocalName == "AlternateContent" && Phrase.Shown(one) is { } shown) Walk(shown, cell, locked ?? Phrase.Twice, gone, covered, place);
+                    continue;
+                }
                 switch (one.Name.LocalName)
                 {
+                    case "altChunk":
+                        Unread = "Another whole file stands in this one, and Word takes over its text when it opens it. That text is not read here.";
+                        break;
                     case "p":
                         Paragraph(one, cell, locked, gone, covered, place);
                         break;
                     case "tbl":
                         var (table, row) = (++_tables, 0);
-                        foreach (var line in Inside(one, "tr"))
+                        foreach (var (line, guard) in Inside(one, "tr", locked))
                         {
                             row++;
                             var column = 0;
                             var went = gone || line.Element(w + "trPr")?.Element(w + "del") is not null;
-                            foreach (var its in Inside(line, "tc"))
+                            foreach (var (its, closed) in Inside(line, "tc", guard))
                             {
                                 // What stands in a cell that the one above it reaches over is not seen.
                                 var merged = its.Element(w + "tcPr")?.Element(w + "vMerge");
-                                Walk(its, new(table, row, ++column), locked, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
+                                Walk(its, new(table, row, ++column), closed, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
                             }
                         }
                         break;
@@ -236,18 +255,18 @@ public sealed class WordFile
                         Walk(content, cell, locked ?? Phrase.LockOf(one), gone, covered, place);
                         break;
                     case "customXml" or "ins" or "del" or "moveFrom" or "moveTo":
-                        Walk(one, cell, locked, gone, covered, place);
+                        Walk(one, cell, locked, gone || one.Name.LocalName is "del" or "moveFrom", covered, place);
                         break;
                 }
             }
 
             // Rows and cells may stand in content controls as well.
-            IEnumerable<XElement> Inside(XElement parent, string name)
+            IEnumerable<(XElement, string?)> Inside(XElement parent, string name, string? locked)
             {
                 foreach (var one in parent.Elements())
                     if (one.Name.Namespace != w) continue;
-                    else if (one.Name.LocalName == name) yield return one;
-                    else if (one.Name.LocalName is "sdt" or "sdtContent" or "customXml") foreach (var its in Inside(one, name)) yield return its;
+                    else if (one.Name.LocalName == name) yield return (one, locked);
+                    else if (one.Name.LocalName is "sdt" or "sdtContent" or "customXml") foreach (var its in Inside(one, name, locked ?? (one.Name.LocalName == "sdt" ? Phrase.LockOf(one) : null))) yield return its;
             }
         }
 
@@ -255,23 +274,24 @@ public sealed class WordFile
         {
             _ct.ThrowIfCancellationRequested();
             if (made.Count >= MostParagraphs) throw new UnreadableException(WordRejection.TooLarge, $"There are more than {MostParagraphs:N0} paragraphs in it.");
-            var w = element.Name.Namespace;
             var line = new Phrase(element, open);
             var number = made.Count + 1;
             // Neither the end of a section with nothing before it nor a paragraph that is gone has a number.
             var says = element.Element(w + "pPr");
+            var ends = (says?.Element(w + "rPr") is { } its ? its.Element(w + "del") ?? its.Element(w + "moveFrom") : null) is not null;
             var isEmpty = line.Text.Length == 0 && !line.Pieces.Exists(piece => piece.Kind == Bit.Thing);
-            var (heading, label) = _counting.Next(element, !gone && !covered && !(isEmpty && (says?.Element(w + "sectPr") is not null || says?.Element(w + "rPr") is { } its && (its.Element(w + "del") ?? its.Element(w + "moveFrom")) is not null)));
-            Spots.Add(new(part, element, open));
+            var joins = ends && !gone && Follows(element) is not null;
+            var (heading, label) = _counting.Next(element, !gone && !covered && !(isEmpty && (ends || says?.Element(w + "sectPr") is not null)), joins);
+            Spots.Add(new(part, element, open, story, gone || isEmpty && joins));
             open = line.Open;
             var end = says?.Element(w + "rPr");
             var marks = new[] { ("ins", ChangeKind.Inserted), ("moveTo", ChangeKind.Inserted), ("del", ChangeKind.Deleted), ("moveFrom", ChangeKind.Deleted) }.Where(one => end?.Element(w + one.Item1) is not null).ToArray();
             made.Add(new(number, gone ? "" : line.Text)
             {
-                Label = label, Heading = heading, HasMore = line.HasFormula || line.Pieces.Exists(piece => piece.Kind == Bit.Thing),
-                Hidden = string.Concat(line.Pieces.Where(piece => piece.From < piece.To && _counting.IsHidden(piece.Run, says)).Select(piece => line.Text[piece.From..piece.To])) is { Length: > 0 } hidden ? hidden : null,
+                Label = label, Heading = heading, HasMore = line.HasBox || line.Pieces.Exists(piece => piece.Kind == Bit.Thing), JoinsNext = joins,
+                Hidden = covered ? (gone || line.Text.Length == 0 ? null : line.Text) : string.Concat(line.Pieces.Where(piece => piece.From < piece.To && _counting.IsHidden(piece.Run, says)).Select(piece => line.Text[piece.From..piece.To])) is { Length: > 0 } hidden ? hidden : null,
                 Place = place, Cell = cell, Before = gone || line.Changes.Count > 0 || marks.Length > 0 ? line.Before : null,
-                Lock = place == WordPlace.TextBox ? "It stands in a text box." : gone ? "The row of the table that it stands in is marked as deleted."
+                Lock = place == WordPlace.TextBox ? "It stands in a text box." : gone ? "It is marked as deleted with all that stands around it."
                     : line.IsInField ? "It belongs to a field that goes over several paragraphs, such as a table of contents, and Word would write it anew." : locked,
             });
             if (gone && line.Text.Length > 0) _changes.Add(new(number, ChangeKind.Deleted, line.Text));
@@ -282,12 +302,21 @@ public sealed class WordFile
             // Boxes stand twice in the file, once for older programs.
             foreach (var box in element.Descendants(w + "txbxContent").Where(box => !box.Ancestors().TakeWhile(one => one != element).Any(one => one.Name.LocalName is "Fallback" or "txbxContent")))
             {
-                var before = open;
-                open = [];
+                var before = (open, story);
+                (open, story) = (Phrase.IsEven(box) ? [] : Phrase.Loose, box);
                 Walk(box, null, null, gone, covered, WordPlace.TextBox);
-                open = before;
+                (open, story) = before;
             }
         }
+    }
+
+    /// <summary>The paragraph that stands directly behind another one, with which that becomes one when its end goes.</summary>
+    internal static XElement? Follows(XElement paragraph)
+    {
+        foreach (var next in paragraph.ElementsAfterSelf())
+            if (next.Name == paragraph.Name) return next;
+            else if (next.Name.Namespace != paragraph.Name.Namespace || next.Name.LocalName is "tbl" or "sdt" or "sectPr" or "customXml" or "altChunk") return null;
+        return null;
     }
 
     private readonly Dictionary<string, (int Paragraph, int From, int To)> _starts = new(StringComparer.Ordinal); // of comments
@@ -295,11 +324,14 @@ public sealed class WordFile
     private void Said(XElement comments)
     {
         var w = comments.Name.Namespace;
+        var left = MostQuotes; // since all of them may be about the same words
         foreach (var one in comments.Elements(w + "comment"))
         {
             var text = string.Join('\n', one.Descendants(w + "p").Select(paragraph => new Phrase(paragraph, []).Text));
             var (paragraph, from, to) = (string?)one.Attribute(w + "id") is { } id ? _starts.GetValueOrDefault(id) : default;
-            _comments.Add(new(paragraph, paragraph == 0 ? "" : _paragraphs[paragraph - 1].Text is var all && to <= all.Length ? all[from..to] : "", text) { Author = (string?)one.Attribute(w + "author"), Time = Time((string?)one.Attribute(w + "date")) });
+            var quote = paragraph > 0 && _paragraphs[paragraph - 1].Text is var all && to <= all.Length ? all[from..Math.Min(to, from + left)] : "";
+            left -= quote.Length;
+            _comments.Add(new(paragraph, quote, text) { Author = (string?)one.Attribute(w + "author"), Time = Time((string?)one.Attribute(w + "date")) });
         }
     }
 }

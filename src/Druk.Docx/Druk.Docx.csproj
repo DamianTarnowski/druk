@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Writes a Druk document as a Word file (.docx) to go on editing: real styles, numbering, tables, headers, footers and page numbers. Plain C#, no dependencies but Druk, the same bytes on every machine.</Description>
+    <Description>Writes a Druk document as a Word file (.docx) to go on editing: real styles, numbering, tables, headers, footers and page numbers. Opens Word files of others as well, puts edits and comments in as tracked changes and compares two versions. Plain C#, no dependencies but Druk, the same bytes on every machine.</Description>
     <PackageTags>docx;word;ooxml;letter;contract;report;nativeaot</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>

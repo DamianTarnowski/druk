@@ -50,7 +50,15 @@ internal sealed class Phrase
 {
     private readonly StringBuilder _text = new(), _before = new();
     private readonly XNamespace _w;
-    private readonly List<(Field Field, bool Result)> _open = [];
+    private const int MostOpen = 100;
+
+    /// <summary>Instead of the fields that began before a paragraph, where there are some that never end or never began. Word passes over those, and so no field goes on in another paragraph.</summary>
+    public static readonly IReadOnlyList<bool> Loose = new bool[1];
+
+    private static readonly Field Elsewhere = new(null); // stands for all that began in other paragraphs
+
+    private readonly List<(Field Field, bool Result)> _open = [], _gone = []; // the second ones are marked as deleted
+    private readonly HashSet<XElement>? _lone;
     private int _within;
     private string? _lock;
     private (string? Author, DateTime? Time)? _came, _went;
@@ -60,12 +68,13 @@ internal sealed class Phrase
     public Phrase(XElement paragraph, IReadOnlyList<bool> open)
     {
         _w = paragraph.Name.Namespace;
-        foreach (var result in open) _open.Add((new(null), result));
-        _within = open.Count;
-        IsInField = open.Count > 0;
+        if (ReferenceEquals(open, Loose)) _lone = Lone(paragraph);
+        else foreach (var result in open) _open.Add((Elsewhere, result));
+        _within = _open.Count;
+        IsInField = _open.Count > 0;
         Read(paragraph, 0);
-        for (var i = 0; i < Fields.Count; i++) if (_open.Exists(one => one.Field == Fields[i])) IsInField = true;
-        Open = _open.Count == 0 ? [] : [.. _open.Select(one => one.Result)];
+        if (Fields.Count > 0 && _open.Exists(one => one.Field != Elsewhere)) IsInField = true;
+        Open = _lone is not null ? Loose : _open.Count == 0 ? [] : _open.Count == open.Count && _open.Select(one => one.Result).SequenceEqual(open) ? open : [.. _open.Select(one => one.Result)];
         (Text, Before) = (_text.ToString(), _before.ToString());
     }
 
@@ -92,7 +101,47 @@ internal sealed class Phrase
     /// <summary>Whether it has a formula that is no text of Word.</summary>
     public bool HasFormula { get; private set; }
 
-    private bool IsSeen => _open.TrueForAll(one => one.Result);
+    /// <summary>Whether it has a box to tick of the old kind, which is no text either.</summary>
+    public bool HasBox { get; private set; }
+
+    private static UnreadableException TooDeep() => new(WordRejection.Damaged, $"In the text over {MostOpen} fields stand in one another.");
+
+    private bool IsSeen => _open.TrueForAll(one => one.Result) && (_went is null || _gone.TrueForAll(one => one.Result));
+
+    /// <summary>Whether every field in a text that has begun also ends there.</summary>
+    public static bool IsEven(XElement story)
+    {
+        var open = 0;
+        foreach (var one in Marks(story)) if ((open += one.Begins ? 1 : -1) < 0) return false;
+        return open == 0;
+    }
+
+    /// <summary>The marks of fields in a paragraph that belong to no field.</summary>
+    private static HashSet<XElement> Lone(XElement paragraph)
+    {
+        var (lone, open) = (new HashSet<XElement>(), new Stack<XElement>());
+        foreach (var (mark, begins) in Marks(paragraph))
+            if (begins) open.Push(mark);
+            else if (!open.TryPop(out _)) lone.Add(mark);
+        lone.UnionWith(open);
+        return lone;
+    }
+
+    // Boxes are texts of their own, and what is marked as deleted has fields of its own.
+    private static IEnumerable<(XElement Mark, bool Begins)> Marks(XElement around)
+    {
+        var w = around.Name.Namespace;
+        foreach (var one in around.Descendants(w + "fldChar"))
+            if ((string?)one.Attribute(w + "fldCharType") is ("begin" or "end") and var kind && !one.Ancestors().TakeWhile(up => up != around).Any(up => up.Name.LocalName is "txbxContent" or "del" or "moveFrom")) yield return (one, kind == "begin");
+    }
+
+    /// <summary>What Word shows of a thing that stands there once for newer and once for older programs.</summary>
+    public static XElement? Shown(XElement alternatives) => alternatives.Elements().FirstOrDefault(one => one.Name.LocalName == "Choice"
+        && ((string?)one.Attribute("Requires") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).All(name => one.GetNamespaceOfPrefix(name)?.NamespaceName is { } its && (its.StartsWith("http://schemas.microsoft.com/office/", StringComparison.Ordinal) || its.StartsWith("http://schemas.openxmlformats.org/", StringComparison.Ordinal))))
+        ?? alternatives.Elements().FirstOrDefault(one => one.Name.LocalName == "Fallback");
+
+    /// <summary>Why nobody changes what stands there in that way.</summary>
+    public const string Twice = "It stands there twice, for newer and for older programs.";
 
     private void Read(XElement parent, int depth)
     {
@@ -100,7 +149,18 @@ internal sealed class Phrase
         {
             if (one.Name.Namespace != _w)
             {
-                if (one.Name.LocalName is "oMath" or "oMathPara") HasFormula = true;
+                if (one.Name.LocalName is "oMath" or "oMathPara" && _went is null)
+                {
+                    HasFormula = true;
+                    Pieces.Add(new(one, one, _text.Length, _text.Length, Bit.Thing, FieldNow, _lock ?? "A formula stands there, and it cannot be taken out as a change."));
+                }
+                else if (one.Name.LocalName == "AlternateContent" && Shown(one) is { } shown)
+                {
+                    var kept = _lock;
+                    _lock ??= Twice;
+                    Read(shown, depth + 1);
+                    _lock = kept;
+                }
                 continue;
             }
             switch (one.Name.LocalName)
@@ -121,6 +181,7 @@ internal sealed class Phrase
                     _went = went;
                     break;
                 case "fldSimple":
+                    if (_open.Count >= MostOpen) throw TooDeep();
                     var simple = new Field(one) { From = _text.Length };
                     simple.Code.Append((string?)one.Attribute(_w + "instr"));
                     if (_open.Count == 0) Fields.Add(simple);
@@ -186,10 +247,31 @@ internal sealed class Phrase
                 case "softHyphen":
                     Say(run, node, "\u00AD");
                     break;
-                case "fldChar":
+                case "fldChar" when _lone?.Contains(node) == true:
+                    Add(run, node, Bit.Mark);
+                    break;
+                case "fldChar" when _went is not null:
+                    // A field that is gone has begun and ended for itself, and the text that stays does not feel it.
                     switch ((string?)node.Attribute(_w + "fldCharType"))
                     {
                         case "begin":
+                            if (_gone.Count >= MostOpen) throw TooDeep();
+                            _gone.Add((Elsewhere, false));
+                            break;
+                        case "separate":
+                            if (_gone.Count > 0) _gone[^1] = (Elsewhere, true);
+                            break;
+                        default:
+                            if (_gone.Count > 0) _gone.RemoveAt(_gone.Count - 1);
+                            break;
+                    }
+                    break;
+                case "fldChar":
+                    if (node.Element(_w + "ffData")?.Element(_w + "checkBox") is not null) HasBox = true;
+                    switch ((string?)node.Attribute(_w + "fldCharType"))
+                    {
+                        case "begin":
+                            if (_open.Count >= MostOpen) throw TooDeep();
                             var field = new Field(null) { From = _text.Length };
                             if (_open.Count == 0) Fields.Add(field);
                             _open.Add((field, false));
@@ -202,13 +284,13 @@ internal sealed class Phrase
                         default:
                             Add(run, node, Bit.Code);
                             if (_open.Count == 0) break;
-                            _open[^1].Field.To = _text.Length;
+                            if (_open.Count > _within) _open[^1].Field.To = _text.Length;
                             _open.RemoveAt(_open.Count - 1);
                             break;
                     }
                     break;
                 case "instrText" or "delInstrText":
-                    if (_open.Count > 0) _open[^1].Field.Code.Append(node.Value);
+                    if (_open.Count > _within && _went is null) _open[^1].Field.Code.Append(node.Value);
                     Add(run, node, Bit.Code);
                     break;
                 case "lastRenderedPageBreak" or "commentReference" or "annotationRef" or "footnoteRef" or "endnoteRef" or "separator" or "continuationSeparator":

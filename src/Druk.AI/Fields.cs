@@ -76,6 +76,9 @@ internal sealed class Fields
 
     public bool Has(string name) => _values.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null;
 
+    /// <summary>Whether something is said there that would be lost: more than an empty text or an empty list.</summary>
+    public bool Says(string name) => Has(name) && _values[name] is var value && value.ValueKind switch { JsonValueKind.String => Text(name).Length > 0, JsonValueKind.Array => value.GetArrayLength() > 0, _ => true };
+
     /// <summary>A text, or an empty one when there is none. A number is taken as it was written.</summary>
     public string Text(string name) => _values.TryGetValue(name, out var value) ? Said(value, $"{Path}.{name}", _findings) : "";
 

@@ -478,7 +478,7 @@ public sealed class ToolTests : IDisposable
         Assert.Contains("~ comment of A. Tenant on \"1,800\": Too much.", Wording.Read(Confined, "back.docx", 1, null, all: false).Text, StringComparison.Ordinal);
 
         Assert.StartsWith("marked.docx: 1 change and 0 comments", Wording.Compare(Confined, "sent.docx", "back.docx", "marked.docx", null, false).Text, StringComparison.Ordinal);
-        Assert.StartsWith("Both files say the same", Wording.Compare(Confined, "sent.docx", "sent.docx", "same.docx", null, false).Text, StringComparison.Ordinal);
+        Assert.StartsWith("The words of both files are the same", Wording.Compare(Confined, "sent.docx", "sent.docx", "same.docx", null, false).Text, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(_folder, "same.docx")));
         Assert.False(Wording.Read(Confined, "../else.docx", 1, null, all: false).Done);
 
@@ -494,5 +494,31 @@ public sealed class ToolTests : IDisposable
             from = int.Parse(part[end..].Split(' ')[^2].TrimEnd('.'), System.Globalization.CultureInfo.InvariantCulture);
         }
         Assert.Equal(Wording.Read(Confined, "long.docx", 1, null, all: true).Text, parts.ToString());
+    }
+
+    [Fact]
+    public void A_file_of_others_keeps_its_kind_and_is_not_written_over()
+    {
+        Assert.True(Report.Make(Confined, Confined, "# Contract\n\n" + string.Concat(Enumerable.Range(1, 400).Select(i => $"Paragraph {i} of them. {new string('x', 300)}\n\n")), "sent.docx", Said(), false).Done);
+        File.Copy(Path.Combine(_folder, "sent.docx"), Path.Combine(_folder, "macro.docm"));
+        const string Edits = """{"edits":[{"type":"words","paragraph":2,"old":"Paragraph 1 ","new":"The first "}]}""";
+        Assert.Contains(".docm", Wording.Revise(Confined, "macro.docm", "out.docx", Edits, null, false).Text, StringComparison.Ordinal);
+        Assert.True(Wording.Revise(Confined, "macro.docm", "out.docm", Edits, null, false).Done);
+        Assert.Contains("is the file that is read", Wording.Revise(Confined, "sent.docx", "sent.docx", Edits, null, true).Text, StringComparison.Ordinal);
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) Assert.Contains("is the file that is read", Wording.Revise(Confined, "sent.docx", "SENT.docx", Edits, null, true).Text, StringComparison.Ordinal);
+
+        // All parts of a long file together are the file, and the last one does not ask to go on.
+        var (first, seen) = (1, new List<string>());
+        for (var round = 0; round < 50; round++)
+        {
+            var read = Wording.Read(Confined, "sent.docx", first, null, all: false);
+            Assert.True(read.Done, read.Text);
+            var lines = read.Text.Split('\n');
+            seen.AddRange(lines.Where(line => line.StartsWith('[')));
+            if (!lines[^1].StartsWith("=== The file goes on", StringComparison.Ordinal)) break;
+            first = int.Parse(lines[^1].Split(' ')[^2].TrimEnd('.'), System.Globalization.CultureInfo.InvariantCulture);
+        }
+        Assert.True(first > 1);
+        Assert.Equal(Wording.Read(Confined, "sent.docx", 1, null, all: true).Text.Split('\n').Where(line => line.StartsWith('[')), seen);
     }
 }

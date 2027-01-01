@@ -1138,6 +1138,7 @@ sealed class Druk.WordFile
   WordReviseResult Revise(IReadOnlyList<WordEdit> edits, WordReviseOptions options, CancellationToken ct = default)
   static WordOpenResult Open(ReadOnlyMemory<byte> file, CancellationToken ct = default)
   string? Lock { get; }
+  string? Unread { get; }
 
 abstract class Druk.WordOpenResult
 
@@ -1154,6 +1155,7 @@ sealed class Druk.WordParagraph
   WordCell? Cell { get; init; }
   WordPlace Place { get; init; }
   bool HasMore { get; init; }
+  bool JoinsNext { get; init; }
   int Heading { get; init; }
   int Number { get; init; }
   new(int Number, string Text)
@@ -1191,6 +1193,7 @@ enum Druk.WordProblemKind
   Field = 10
   Thing = 11
   Empty = 12
+  Joined = 13
 
 enum Druk.WordRejection
   Damaged = 0

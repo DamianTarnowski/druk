@@ -143,9 +143,12 @@ public enum WordProblemKind
     /// <summary>A notice: a field, such as a reference or a date, has become plain text, and Word will not bring it up to date any more.</summary>
     Field,
 
-    /// <summary>A notice: a picture or the mark of a note went with the words around it.</summary>
+    /// <summary>A notice: a picture or the mark of a note went with the words around it, or a formula stayed between words that changed.</summary>
     Thing,
 
     /// <summary>A notice: an empty paragraph stays where one was taken out, because something has to stand there.</summary>
     Empty,
+
+    /// <summary>A notice: the end of a paragraph was marked as deleted before, so that it and the next one are one, and the edit was made with regard to that.</summary>
+    Joined,
 }

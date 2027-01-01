@@ -15,13 +15,15 @@ internal sealed class OpenPart
     private readonly byte[] _mark; // of the byte order, if there is one
     private readonly Encoding _encoding;
     private readonly Dictionary<XElement, (int From, int To)> _places = [];
+    private readonly int _most;
 
     /// <param name="path">Its name in the archive.</param>
     /// <param name="bytes">What is in it.</param>
     /// <param name="paragraphs">Whether anybody asks for <see cref="Place"/>.</param>
-    public OpenPart(string path, byte[] bytes, bool paragraphs = false)
+    /// <param name="most">How many elements there may be.</param>
+    public OpenPart(string path, byte[] bytes, bool paragraphs, int most)
     {
-        Path = path;
+        (Path, _most) = (path, most);
         // Word files are in UTF-8 or UTF-16 and in nothing else (ISO/IEC 29500-2).
         (_encoding, _mark) = bytes switch
         {
@@ -40,7 +42,7 @@ internal sealed class OpenPart
             Root = XElement.Load(reader, LoadOptions.PreserveWhitespace);
             if (places is null) return;
             var at = 0;
-            foreach (var paragraph in Root.Descendants().Where(one => IsPlace(one.Name.LocalName))) _places[paragraph] = places[at++];
+            foreach (var paragraph in Root.DescendantsAndSelf().Where(one => IsPlace(one.Name.LocalName))) _places[paragraph] = places[at++];
         }
         catch (Exception problem) when (problem is XmlException or DecoderFallbackException)
         {
@@ -55,23 +57,26 @@ internal sealed class OpenPart
 
     public XElement Root { get; }
 
+    /// <summary>How many elements it has.</summary>
+    public int Elements { get; private set; }
+
     private XmlReader Reader() => XmlReader.Create(new StringReader(Text), new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = Longest });
 
-    private static bool IsPlace(string name) => name is "p" or "tr" or "trPr" or "tblPrEx";
+    private static bool IsPlace(string name) => name is "p" or "tr" or "trPr" or "tblPrEx" or "num" or "abstractNum";
 
-    /// <summary>Where a paragraph, a row or what is said about a row stands in <see cref="Text"/>.</summary>
+    /// <summary>Where a paragraph, a row, what is said about a row, a list or a kind of lists stands in <see cref="Text"/>.</summary>
     public (int From, int To) Place(XElement element) => _places[element];
 
     /// <summary>Where what is in it begins.</summary>
-    public int Inside(XElement element) => End(_places[element].From + 1);
+    public int Inside(XElement element) => End(Text, _places[element].From + 1);
 
     // Behind the bracket that ends a tag. In the value of an attribute there may be others.
-    private int End(int at)
+    private static int End(string text, int at)
     {
         for (var quote = '\0'; ; at++)
-            if (quote != 0) quote = Text[at] == quote ? '\0' : quote;
-            else if (Text[at] is '"' or '\'') quote = Text[at];
-            else if (Text[at] == '>') return at + 1;
+            if (quote != 0) quote = text[at] == quote ? '\0' : quote;
+            else if (text[at] is '"' or '\'') quote = text[at];
+            else if (text[at] == '>') return at + 1;
     }
 
     /// <summary>Goes through it once before anything is made of it, because what stands in one another very deeply would be too much for whoever walks through it.</summary>
@@ -82,6 +87,7 @@ internal sealed class OpenPart
         var (starts, places, open) = (paragraphs ? Lines() : null, paragraphs ? new List<(int From, int To)>() : null, new Stack<int>());
         while (reader.Read())
         {
+            if (reader.NodeType == XmlNodeType.Element && ++Elements > _most) throw new UnreadableException(WordRejection.TooLarge, "There are more elements in it than in any file that people write.");
             if (reader.Depth > Deepest) throw new UnreadableException(WordRejection.Damaged, $"In '{Path}' over {Deepest} elements stand in one another.");
             if (places is null || reader.NodeType is not (XmlNodeType.Element or XmlNodeType.EndElement) || !IsPlace(reader.LocalName)) continue;
             var name = starts![lines.LineNumber - 1] + lines.LinePosition - 1;
@@ -89,13 +95,13 @@ internal sealed class OpenPart
             {
                 if (name < 1 || Text[name - 1] != '<') throw Lost();
                 if (!reader.IsEmptyElement) open.Push(places.Count);
-                places.Add((name - 1, reader.IsEmptyElement ? End(name) : 0));
+                places.Add((name - 1, reader.IsEmptyElement ? End(Text, name) : 0));
             }
             else
             {
                 if (name < 2 || Text[name - 1] != '/' || Text[name - 2] != '<') throw Lost();
                 var place = open.Pop();
-                places[place] = (places[place].From, End(name));
+                places[place] = (places[place].From, End(Text, name));
             }
         }
         return places;
@@ -138,6 +144,6 @@ internal sealed class OpenPart
         using (var writer = XmlWriter.Create(made, new() { OmitXmlDeclaration = true, NewLineHandling = NewLineHandling.Entitize, NewLineChars = "\n", NamespaceHandling = NamespaceHandling.OmitDuplicates, CheckCharacters = true }))
             frame.WriteTo(writer);
         var text = made.ToString();
-        return text[(text.IndexOf('>') + 1)..text.LastIndexOf("</", StringComparison.Ordinal)];
+        return text[End(text, 0)..text.LastIndexOf("</", StringComparison.Ordinal)];
     }
 }

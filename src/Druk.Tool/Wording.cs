@@ -22,17 +22,19 @@ internal static class Wording
         if (first < 1 || first > Math.Max(1, count) || last < first) return new(false, $"The file has {count} paragraphs, counted from 1.");
         var made = new StringBuilder();
         if (first == 1 && file.Lock is { } reason) made.Append("Nothing in this file can be changed. ").Append(reason).Append('\n');
-        var text = WordJson.Numbered(file, first, last);
-        if (all || text.Length <= Most) return new(true, made.Append(text.Length == 0 ? "There is no text in it." : text.TrimEnd('\n')).ToString());
         // As many whole paragraphs as there is room for. One alone may be longer.
-        var (from, to) = (first, Math.Min(last ?? count, count));
+        var (from, end) = (first, Math.Max(first, Math.Min(last ?? count, count)));
+        var to = all ? end : Math.Min(end, first + 99);
+        while (to < end && WordJson.Numbered(file, first, to).Length <= Most) (from, to) = (to, (int)Math.Min(end, 2L * to - first + 1));
+        var text = WordJson.Numbered(file, first, to);
+        if (to == end && (all || first == end || text.Length <= Most)) return new(true, made.Append(text.Length == 0 ? "There is no text in it." : text.TrimEnd('\n')).ToString());
         while (from < to)
         {
             var middle = (from + to + 1) / 2;
             if (WordJson.Numbered(file, first, middle).Length <= Most) from = middle;
             else to = middle - 1;
         }
-        return new(true, made.Append(WordJson.Numbered(file, first, from)).Append(CultureInfo.InvariantCulture, $"=== The file goes on to paragraph {Math.Min(last ?? count, count)}. Ask for it from {from + 1}. ===").ToString());
+        return new(true, made.Append(WordJson.Numbered(file, first, from)).Append(CultureInfo.InvariantCulture, $"=== The file goes on to paragraph {end}. Ask for it from {from + 1}. ===").ToString());
     }
 
     /// <summary>Puts changes into a file, so that Word shows them.</summary>
@@ -67,7 +69,7 @@ internal static class Wording
         if (Refuses(files, output, replace, older, newer) is { } refused) return new(false, refused);
         if (Open(files, older, out var problem) is not { } one || Open(files, newer, out problem) is not { } other) return new(false, problem);
         var (edits, notices) = one.ChangesTo(other);
-        if (edits.Count == 0) return new(true, string.Join('\n', [notices.Count == 0 ? "Both files say the same, so no file was written." : "Nothing can be shown as a change, so no file was written.", .. notices.Select(notice => "- " + notice)]));
+        if (edits.Count == 0) return new(true, string.Join('\n', [notices.Count == 0 ? "The words of both files are the same, so no file was written." : "Nothing can be shown as a change, so no file was written.", .. notices.Select(notice => "- " + notice)]));
         return Write(files, one, edits, notices, output, author, replace);
     }
 
@@ -86,8 +88,10 @@ internal static class Wording
 
     private static string? Refuses(Files files, string output, bool replace, params ReadOnlySpan<string> sources)
     {
-        if (!output.EndsWith(".docx", StringComparison.OrdinalIgnoreCase)) return "The name of the new file has to end with .docx.";
-        foreach (var source in sources) if (files.Key(source) == files.Key(output)) return $"'{output}' is the file that is read. Choose another name for the new one.";
+        // A file with macros and a template stay what they are, and Word opens neither under another ending.
+        var ending = Path.GetExtension(sources[0]).ToLowerInvariant() is ".docm" or ".dotx" or ".dotm" ? Path.GetExtension(sources[0]).ToLowerInvariant() : ".docx";
+        if (!output.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) return $"The name of the new file has to end with {ending}{(ending == ".docx" ? "" : $", as that of '{sources[0]}' does")}.";
+        foreach (var source in sources) if (files.AreOne(source, output)) return $"'{output}' is the file that is read. Choose another name for the new one.";
         return files.Refuses(output, replace);
     }
 

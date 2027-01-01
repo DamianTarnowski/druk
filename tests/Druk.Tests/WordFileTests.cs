@@ -8,7 +8,7 @@ using Druk.Fonts;
 namespace Druk.Tests;
 
 /// <summary>Word files that somebody else has made: what is read from them, and changes that Word shows as such.</summary>
-public class WordFileTests
+public partial class WordFileTests
 {
     private static readonly XNamespace W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     private static readonly WordReviseOptions By = new() { Author = "Reviewer", Time = new(2026, 12, 31, 12, 0, 0, TimeSpan.Zero) };

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Documents for programs with language models: a JSON schema for the answer of any model, a reader that turns the answer into a Druk document or says in sentences with JSON paths what the model has to mend, and any document back as Markdown for a model to read or a search to index. Calls no model and needs no SDK. Plain C#, no dependencies but Druk.</Description>
+    <Description>Documents for programs with language models: a JSON schema for the answer of any model, a reader that turns the answer into a Druk document or says in sentences with JSON paths what the model has to mend, and any document back as Markdown for a model to read or a search to index. Lets a model revise Word files of others with tracked changes. Calls no model and needs no SDK. Plain C#, no dependencies but Druk.</Description>
     <PackageTags>ai;llm;structured-outputs;json-schema;pdf;report;markdown;rag;nativeaot</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>

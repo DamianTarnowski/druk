@@ -70,8 +70,13 @@ public sealed record WordParagraph(int Number, string Text)
     /// <summary>What it said before the changes that are marked in it, by whomever, or nothing when there are none.</summary>
     public string? Before { get; init; }
 
-    /// <summary>Whether something stands in it that is not in the text: a picture, a formula or the mark of a note.</summary>
+    /// <summary>Whether something stands in it that is not in the text: a picture, a formula, a box to tick or the mark of a note.</summary>
     public bool HasMore { get; init; }
+
+    /// <summary>
+    /// Whether its end is marked as deleted, so that it and the paragraph behind it are one as soon as that is accepted. Whatever is put in behind it comes behind both.
+    /// </summary>
+    public bool JoinsNext { get; init; }
 
     /// <summary>The words in it that Word hides, or nothing when all can be seen. They are in the text as well, and whoever reads the file on paper or on the screen does not know of them.</summary>
     public string? Hidden { get; init; }

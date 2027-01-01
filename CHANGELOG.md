@@ -9,6 +9,7 @@
 - `WordJson` in `Druk.AI`: a model reads such a file with a number before every paragraph and answers with changes by a schema. What cannot be done comes back as a message for the model.
 - `Druk.Tool`: `druk read`, `druk revise` and `druk compare`, and the tools `read_docx`, `revise_docx` and `compare_docx` for language models.
 - In Word files, no line ends between "§" and the number of a heading or a point any more.
+- Fixed: in a Word file with the changes between two versions, a number that is plain text there, such as that of a heading, counted what is gone as well. Whoever accepted all the changes read "§ 4" where the new version says "§ 3". Now such numbers are those of the new version.
 
 ## 0.2.0-preview.4 (2026-12-31)
 
