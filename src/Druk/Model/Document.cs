@@ -130,11 +130,14 @@ public sealed record Document
     /// Fills in the <see cref="Blank"/> places of the document. So a template, or a letter that an AI wrote, never needs to see a name or an amount: it says where they
     /// belong, and they are put there at the end.
     /// </summary>
-    /// <param name="values">What to put into the blanks of each name. Those it does not have are left. An empty text counts as filled in, also for <see cref="PdfOptions.Final"/>.</param>
+    /// <param name="values">What to put into the blanks of each name. Those it does not have are left. An empty text counts as filled in, also for <see cref="PdfOptions.Final"/>.
+    /// Names are compared as the dictionary compares them, and what becomes of it later does not matter. Only a kind that is not one of .NET's usual ones, such as a wrapper around another, has
+    /// to stay as it is: it is asked again when a footer brings up a name on some page that is written otherwise.</param>
     public Document Fill(IReadOnlyDictionary<string, string> values)
     {
         ArgumentNullException.ThrowIfNull(values);
-        // Footers of tables ask later, when somebody may have changed them. Each kind has its own way to compare names, and of those that are not known here only the names asked for now count.
+        // Footers of tables ask later, when somebody may have changed the values, and each kind has its own way to compare names.
+        var isKnown = true;
         IReadOnlyDictionary<string, string> all = values switch
         {
             Dictionary<string, string> own => new Dictionary<string, string>(own, own.Comparer),
@@ -144,11 +147,12 @@ public sealed record Document
             System.Collections.Frozen.FrozenDictionary<string, string> or System.Collections.Immutable.ImmutableDictionary<string, string> or System.Collections.Immutable.ImmutableSortedDictionary<string, string> => values,
             _ => Copied(),
         };
-        return Fill(name => all.TryGetValue(name, out var value) ? new Text(value) : null);
+        return Fill(name => all.TryGetValue(name, out var value) || !isKnown && values.TryGetValue(name, out value) ? new Text(value) : null);
 
         Dictionary<string, string> Copied()
         {
             var made = new Dictionary<string, string>(StringComparer.Ordinal);
+            isKnown = false;
             foreach (var (name, value) in values) made.TryAdd(name, value);
             foreach (var name in Blanks()) if (values.TryGetValue(name, out var value)) made[name] = value;
             return made;

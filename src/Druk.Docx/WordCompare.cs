@@ -173,13 +173,22 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
     private void Over(List<WordParagraph[]> ones, List<WordParagraph[]> others, Dictionary<int, int> made, HashSet<int> taken)
     {
         if (ones.Count == 0 || others.Count == 0) return;
+        // Those that say the same and come in the same order in both files stay what they are, wherever a section ends.
+        (string, string)[] olds = [.. ones.Select(Says)], news = [.. others.Select(Says)];
+        var common = olds.Intersect(news).Where(one => !string.IsNullOrWhiteSpace(one.Item1)).ToHashSet();
+        List<(int Old, int New)> same = [.. _comparer.Texts(olds, news).Where(pair => pair is { Old: >= 0, New: >= 0 } && common.Contains(olds[pair.Old]))];
+        if (same.Count == Math.Min(olds.Count(common.Contains), news.Count(common.Contains))) foreach (var (one, other) in same) if (taken.Add(other)) made.Add(one, other);
+
+        // The others are the ones over the same text.
         var (here, there) = (Sections(before), Sections(after));
         var (own, its) = (Parts(before, ones), Parts(after, others));
         var votes = new Dictionary<(int, int), int>();
         foreach (var both in _both.Where(pair => pair.Old.Place == WordPlace.Body && (pair.Old.Text.Length > 0 || pair.Old.HasMore)).CountBy(pair => (Old: here.At[pair.Old.Number - 1], New: there.At[pair.New.Number - 1])))
             for (var i = 0; i < 6; i++)
                 if (own.TryGetValue(here.Of[both.Key.Old][i], out var one) && its.TryGetValue(there.Of[both.Key.New][i], out var other)) votes[(one, other)] = votes.GetValueOrDefault((one, other)) + both.Value;
-        foreach (var ((one, other), _) in votes.OrderByDescending(vote => vote.Value).ThenBy(vote => !ones[vote.Key.Item1].Select(line => line.Text).SequenceEqual(others[vote.Key.Item2].Select(line => line.Text))).ThenBy(vote => vote.Key)) if (!made.ContainsKey(one) && taken.Add(other)) made.Add(one, other);
+        foreach (var ((one, other), _) in votes.OrderByDescending(vote => vote.Value).ThenBy(vote => vote.Key)) if (!made.ContainsKey(one) && taken.Add(other)) made.Add(one, other);
+
+        static (string, string) Says(WordParagraph[] part) => string.Join('\n', part.Select(one => one.Text)) is var text ? (text, text) : default; // so only those go together that say the same
 
         static Dictionary<string, int> Parts(WordFile file, List<WordParagraph[]> all) => all.Select((part, at) => (file.Spots[part[0].Number - 1].Part.Path, at)).ToDictionary(StringComparer.OrdinalIgnoreCase);
     }
@@ -599,38 +608,42 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
         if (!Has(ones) && !Has(others)) return;
         var known = new Dictionary<string, int>(StringComparer.Ordinal) { [""] = 0 };
         var (here, there, mine, theirs) = (Sections(result), Sections(after), Says(result, ones, isOld: true), Says(after, others, isOld: false));
-        if (here.Of.Count == 1 && there.Of.Count == 1)
-        {
-            Check(here.Of[0], there.Of[0]);
-            return;
-        }
         if (body is null)
         {
             WordParagraph[] its = [.. ones.Where(one => one.Place == WordPlace.Body)], those = [.. others.Where(one => one.Place == WordPlace.Body)];
             body = [.. (Same(its, those) ? Enumerable.Range(0, its.Length).Select(at => (Old: at, New: at)) : Pairs(its, those, WordPlace.Body, []).Where(pair => pair is { Old: >= 0, New: >= 0 })).Select(pair => (its[pair.Old], those[pair.New]))];
         }
-        var (seen, left, right) = (new HashSet<(int, int)>(), new bool[here.Of.Count], new bool[there.Of.Count]);
-        foreach (var (one, other) in body)
+        // From one paragraph that both files have to the next, the same headers have to follow one another, also over pages without a word.
+        var (from, start, isFirst) = (0, 0, true);
+        foreach (var (to, end) in body.Where(pair => pair.Item1.Text.Length > 0 || pair.Item1.HasMore).Select(pair => (here.At[pair.Item1.Number - 1], there.At[pair.Item2.Number - 1])).Append((here.Of.Count - 1, there.Of.Count - 1)))
         {
-            if (one.Text.Length == 0 && !one.HasMore) continue; // one empty paragraph is like another
-            var pair = (here.At[one.Number - 1], there.At[other.Number - 1]);
-            (left[pair.Item1], right[pair.Item2]) = (true, true);
-            if (seen.Add(pair) && !Check(here.Of[pair.Item1], there.Of[pair.Item2])) return;
+            if (to < from || end < start || !isFirst && to == from && end == start) continue;
+            if (!Follow(from, to, start, end))
+            {
+                Note("Some pages have another header or footer in the other file, and that cannot be put in as a change.");
+                return;
+            }
+            (from, start, isFirst) = (to, end, false);
         }
-        // Pages without anything in them have headers, too.
-        for (var i = 0; left.Length == right.Length && i < left.Length; i++) if (!left[i] && !right[i] && !Check(here.Of[i], there.Of[i])) return;
 
         static bool Has(List<WordParagraph> all) => all.Exists(one => one.Place is WordPlace.Header or WordPlace.Footer && (one.Text.Length > 0 || one.HasMore));
 
-        bool Check(string[] one, string[] other)
+        bool Follow(int one, int last, int other, int end)
         {
-            for (var i = 0; i < one.Length; i++)
-                if (mine.GetValueOrDefault(one[i]) != theirs.GetValueOrDefault(other[i]) && !told.Contains((one[i], other[i])))
-                {
-                    Note("Some pages have another header or footer in the other file, and that cannot be put in as a change.");
-                    return false;
-                }
-            return true;
+            while (true)
+            {
+                for (var i = 0; i < here.Of[one].Length; i++)
+                    if (mine.GetValueOrDefault(here.Of[one][i]) != theirs.GetValueOrDefault(there.Of[other][i]) && !told.Contains((here.Of[one][i], there.Of[other][i]))) return false;
+                (one, other) = (Next(here.Of, mine, one, last), Next(there.Of, theirs, other, end));
+                if (one < 0 || other < 0) return one == other;
+            }
+        }
+
+        // The next section that has something else over or under it.
+        static int Next(List<string[]> all, Dictionary<string, int> says, int at, int last)
+        {
+            for (var next = at + 1; next <= last; next++) if (!all[next].Select(one => says.GetValueOrDefault(one)).SequenceEqual(all[at].Select(one => says.GetValueOrDefault(one)))) return next;
+            return -1;
         }
 
         // What every one of them says, as a number that stands for it.
@@ -690,42 +703,37 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             // Those that Word makes itself, as in a list of contents, count where both files have them and both say where they lead.
             if (one.Links.Count != other.Links.Count)
             {
-                one.Links.RemoveAll(link => link.IsOwn);
-                other.Links.RemoveAll(link => link.IsOwn);
+                one.Links.RemoveAll(link => link.Goal == WordFile.Goal.Own);
+                other.Links.RemoveAll(link => link.Goal == WordFile.Goal.Own);
             }
             else
-                for (var i = one.Links.Count - 1; i >= 0; i--)
-                    if ((one.Links[i], other.Links[i]) is ({ IsOwn: true } mine, { IsOwn: true } link) && (mine.Target.Length == 0 || link.Target.Length == 0))
-                    {
-                        one.Links.RemoveAt(i);
-                        other.Links.RemoveAt(i);
-                    }
-            var (ours, those) = (one.Links.Select(link => link.Target), other.Links.Select(link => link.Target));
+            {
+                var silent = one.Links.Zip(other.Links, (mine, link) => mine.Goal == WordFile.Goal.Own && link.Goal == WordFile.Goal.Own && (mine.Target.Length == 0 || link.Target.Length == 0)).ToArray();
+                var (i, j) = (0, 0);
+                one.Links.RemoveAll(_ => silent[i++]);
+                other.Links.RemoveAll(_ => silent[j++]);
+            }
+            var (ours, those) = (one.Links.Select(Where), other.Links.Select(Where));
             switch (ours.Except(those).FirstOrDefault(), those.Except(ours).FirstOrDefault())
             {
                 case ({ } here, { } there):
-                    Note($"A link in {name} leads to '{Short(here)}', and in the other file to '{Short(there)}'.");
+                    Note($"A link in {name} leads to {here}, and in the other file to {there}.");
                     break;
                 case ({ } here, null):
-                    Note($"A link in {name} leads to '{Short(here)}', and the other file has none there.");
+                    Note($"A link in {name} leads to {here}, and the other file has none there.");
                     break;
                 case (null, { } there):
-                    Note($"In the other file, a link in {name} leads to '{Short(there)}', and here there is none.");
+                    Note($"In the other file, a link in {name} leads to {there}, and here there is none.");
                     break;
                 default:
-                    var moved = isSame ? other.Links.FindIndex(link => !one.Links.Exists(mine => Meets(mine, link))) : -1;
-                    if (moved < 0 && (isSame ? one.Links.Exists(mine => !other.Links.Exists(link => Meets(mine, link))) : !ours.SequenceEqual(those, StringComparer.Ordinal))) moved = 0;
-                    if (moved >= 0) Note($"In the other file, something else in {name} is the link to '{Short(other.Links[moved].Target)}'.");
+                    // Where the words are the same, the same ones have to be the link.
+                    var (ranges, others2) = (one.Links.Where(link => link.Goal != WordFile.Goal.Own).Select(link => (Where(link), letters[link.From], letters[link.To])), other.Links.Where(link => link.Goal != WordFile.Goal.Own).Select(link => (Where(link), theirs[link.From], theirs[link.To])));
+                    var moved = !isSame ? ours.SequenceEqual(those, StringComparer.Ordinal) ? null : those.First() : others2.Except(ranges).FirstOrDefault().Item1 ?? ranges.Except(others2).FirstOrDefault().Item1;
+                    if (moved is not null) Note($"In the other file, something else in {name} is the link to {moved}.");
                     break;
             }
 
-            // Whether two links with one goal have words in common, or stand at one place where there are none.
-            bool Meets((string Target, bool IsOwn, int From, int To) mine, (string Target, bool IsOwn, int From, int To) link)
-            {
-                if (mine.Target != link.Target) return false;
-                var (from, to, start, end) = (letters[mine.From], letters[mine.To], theirs[link.From], theirs[link.To]);
-                return from == to || start == end ? from <= end && start <= to : from < end && start < to;
-            }
+            static string Where((string Target, WordFile.Goal Goal, int From, int To) link) => link.Goal == WordFile.Goal.Outside ? $"'{Short(link.Target)}'" : $"the place '{Short(link.Target)}'";
 
             // Whether the letters that stay are hidden in both or in none.
             bool AreAlike()
@@ -758,13 +766,12 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             for (var i = 0; i < text.Length; i++) made[i + 1] = made[i] + (char.IsWhiteSpace(text[i]) && text[i] is not ('\t' or '\n') || text[i] == '\u00AD' ? 0 : 1);
             return made;
         }
-
     }
 
     private static string Veiled(string text, bool[] veils) => Plain(string.Concat(text.Where((_, at) => veils[at])));
 
     /// <summary>Some programs write the address of a server alone with a stroke at its end, and others without.</summary>
-    private static string Even(string address) => address.EndsWith('/') && address.IndexOf("://", StringComparison.Ordinal) is > 0 and var at && address.IndexOf('/', at + 3) == address.Length - 1 ? address[..^1] : address;
+    private static string Even(string address) => address.EndsWith('/') && address.IndexOf("://", StringComparison.Ordinal) is > 0 and var at && address.AsSpan(at + 3).IndexOfAny('/', '?', '#') == address.Length - at - 4 ? address[..^1] : address;
 
     private static bool HasLink(WordFile file, WordParagraph one) => (one.Text.Length > 0 || one.HasMore) && Parts(file, one).Exists(part => file.Spots[part.Number - 1].HasLink);
 
@@ -832,9 +839,9 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
     }
 
     /// <summary>What of a paragraph is hidden, what stands in it besides words, with its place, and where its links lead.</summary>
-    private (bool[] Veils, List<(string Name, int At)> Things, List<(string Target, bool IsOwn, int From, int To)> Links) Seen(WordFile file, WordParagraph all, bool isOld)
+    private (bool[] Veils, List<(string Name, int At)> Things, List<(string Target, WordFile.Goal Goal, int From, int To)> Links) Seen(WordFile file, WordParagraph all, bool isOld)
     {
-        var (veils, things, links, start) = (new bool[all.Text.Length], new List<(string, int)>(), new List<(string Target, bool IsOwn, int From, int To)>(), 0);
+        var (veils, things, links, start) = (new bool[all.Text.Length], new List<(string, int)>(), new List<(string Target, WordFile.Goal Goal, int From, int To)>(), 0);
         foreach (var one in Parts(file, all))
         {
             var spot = file.Spots[one.Number - 1];
@@ -844,8 +851,8 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             foreach (var (target, goal, from, to) in file.Links(spot.Part, phrase))
             {
                 var its = goal == WordFile.Goal.Outside ? Even(target) : Spaces().Replace(Plain(target), " ");
-                if (links.Count > 0 && links[^1] is var last && last.Target == its && (start + from <= last.To || string.IsNullOrWhiteSpace(all.Text[last.To..(start + from)]))) links[^1] = last with { To = Math.Max(last.To, start + to) };
-                else links.Add((its, goal == WordFile.Goal.Own, start + from, start + to));
+                if (links.Count > 0 && links[^1] is var last && last.Target == its && last.Goal == goal && (start + from <= last.To || string.IsNullOrWhiteSpace(all.Text[last.To..(start + from)]))) links[^1] = last with { To = Math.Max(last.To, start + to) };
+                else links.Add((its, goal, start + from, start + to));
             }
             foreach (var piece in phrase.Pieces)
             {

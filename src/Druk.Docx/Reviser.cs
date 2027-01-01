@@ -534,14 +534,25 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     private void Misled(int number, OpenPart part, Phrase old, Phrase now, List<Hunk> hunks)
     {
         if (!old.HasLink) return;
-        var (before, after) = (file.Links(part, old).FindAll(link => link.Goal == WordFile.Goal.Outside), file.Links(part, now).FindAll(link => link.Goal == WordFile.Goal.Outside && link.From < link.To));
-        foreach (var (target, _, from, to) in before)
-            if (Says(old, from, to, target) && Others(after, now, target) > Others(before, old, target))
-                Note(WordProblemKind.Link, (hunks.Find(hunk => hunk.From <= to && hunk.To >= from) ?? hunks[0]).Edits[0], $"The link in paragraph {number} still leads to '{Short(target)}', although its words have changed.");
-
-        static bool Says(Phrase phrase, int from, int to, string target) => Address(phrase.Text[from..to]) == Address(target);
-
-        static int Others(List<(string Target, WordFile.Goal Goal, int From, int To)> links, Phrase phrase, string target) => links.Count(link => link.Target == target && link.From < link.To && !Says(phrase, link.From, link.To, target));
+        var (after, used, told) = (file.Links(part, now), new HashSet<int>(), new HashSet<(Hunk, string)>());
+        var (at, first, shift) = (0, 0, 0); // shift says how much longer the text has become by the changes before this place
+        foreach (var (target, goal, from, to) in file.Links(part, old))
+        {
+            for (; at < hunks.Count && hunks[at].To < from; at++) shift += hunks[at].Text.Length - (hunks[at].To - hunks[at].From);
+            if (at == hunks.Count) break;
+            if (goal != WordFile.Goal.Outside || hunks[at].From > to) continue;
+            // Where it is now: new words at its beginning or its end may be in it or beside it.
+            var (start, end) = (Math.Min(from, hunks[at].From) + shift, to + shift);
+            for (var i = at; i < hunks.Count && hunks[i].From <= to; i++) end = hunks[i].To <= to ? end + hunks[i].Text.Length - (hunks[i].To - hunks[i].From) : end - (to - hunks[i].From) + hunks[i].Text.Length;
+            while (first < after.Count && after[first].To <= start) first++;
+            for (var i = first; i < after.Count && after[i].From < end; i++)
+                if (after[i] is (var its, WordFile.Goal.Outside, var begins, var ends) && its == target && begins < ends && used.Add(i))
+                {
+                    if (Address(old.Text[from..to]) == Address(target) && Address(now.Text[begins..ends]) != Address(target) && told.Add((hunks[at], target)))
+                        Note(WordProblemKind.Link, hunks[at].Edits[0], $"The link in paragraph {number} still leads to '{Short(target)}', although its words have changed.");
+                    break;
+                }
+        }
     }
 
     /// <summary>An address as people write it.</summary>

@@ -49,7 +49,7 @@ Mended:
 - `Druk`: `Blanks()` also names what is empty only in the footer of a table that goes on on another page. It asks the footer about a few parts of the table, and only `PdfOptions.Final` looks at every page.
 - `Druk`: the description of a link, which screen readers say, has the number of a reference in it.
 - `Druk`: bookmarks leave out headings and every kind of text that are marked as gone, and a space at the beginning of a link in a heading stays.
-- `Druk`: what `Document.Fill` has put in stays, whatever becomes of the dictionary, and names are compared as the dictionary compares them.
+- `Druk`: what `Document.Fill` has put in stays, whatever becomes of the dictionary, and names are compared as the dictionary compares them. Only a wrapper of your own around one has to stay as it is, because it is asked again for names that a single page brings up.
 - `Druk`: SVG drawings that use the same element many times are read faster, and long values used too many times are refused.
 - `Druk`: fonts with very many ligatures or composite glyphs no longer take minutes. A font may have up to 500 lists of substitutions for the features in use.
 - `Druk`: of several ICC profiles in a PNG file only the first is read.

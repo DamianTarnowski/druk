@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
 using Druk;
@@ -45,7 +46,17 @@ public partial class WordFileTests
         Assert.DoesNotContain(Compared(plain, Pages(P("One.") + Last(Head("a") + Head("b", "first") + Head("b", "even")))).Notices, one => one.Contains(Other, StringComparison.Ordinal));
         Assert.Contains(Compared(plain, Pages(P("One.") + Last(Head("a") + Head("b", "first") + "<w:titlePg/>"))).Notices, one => one.Contains(Other, StringComparison.Ordinal));
         Assert.Contains(Compared(plain, Pages(P("One.") + Last(Head("a") + Head("b", "even")), "<w:evenAndOddHeaders/>")).Notices, one => one.Contains(Other, StringComparison.Ordinal));
+        // Where a section ends, and not what is over it: both headers stay as they are, whoever has more text under it.
+        older = Pages(EndsPage("One.", Head("a")) + P("Two.") + P("Three.") + P("Four.") + Last(Head("b")));
+        var moved = Compared(older, Pages(P("One.") + P("Two.") + EndsPage("Three.", Head("a")) + P("Four.") + Last(Head("b"))));
+        Assert.Empty(moved.Edits);
+        Assert.Contains(Other, Assert.Single(moved.Notices), StringComparison.Ordinal);
+        // A page without a word between two others.
+        older = Pages(P("One.") + P("") + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")));
+        Assert.Contains(Other, Assert.Single(Compared(older, Pages(EndsPage("One.", Head("a")) + EndsPage("", Head("b")) + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")))).Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(older, Pages(EndsPage("One.", Head("a")) + EndsPage("", Head("a")) + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")))).Notices);
         // Something that cannot be put in says nothing about the headers.
+        older = Pages(EndsPage("One.", Head("a")) + P("Two.") + P("Three.") + Last(Head("b")));
         var table = Cells(P("Fee"), P("40"));
         Assert.Contains(Compared(older, Pages(P("One.") + table + EndsPage("Two.", Head("a")) + P("Three.") + Last(Head("b")))).Notices, one => one.Contains(Other, StringComparison.Ordinal));
         // Empty pages have headers as well.
@@ -121,6 +132,10 @@ public partial class WordFileTests
         Assert.Empty(Compared(Statement(1, P("100")), Statement(1, P("200"))).Notices);
         // A picture, a code or a ticked box may stand under another one as well.
         Assert.Contains("with something in it that is no text", Assert.Single(Compared(Statement(1, $"<w:p>{Symbol}</w:p>"), Statement(2, $"<w:p>{Symbol}</w:p>")).Notices), StringComparison.Ordinal);
+        // A column may be as thin as the hair by which rows differ.
+        static byte[] Thin(int first, string amount) => Made($"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2400\"/><w:gridCol w:w=\"150\"/><w:gridCol w:w=\"400\"/><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("+"))}{Cell(P("-"))}{Cell(P("Notes"))}</w:tr><w:tr>{Cell(P("Fee"), first)}{Cell(P(amount))}{Cell(P(""), 3 - first)}</w:tr></w:tbl>" + P("End."));
+        Assert.Contains("such as the one that says '2'", Assert.Single(Compared(Thin(1, "1"), Thin(2, "2")).Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(Thin(1, "1"), Thin(1, "2")).Notices);
         // A row that is gone divides nothing.
         var live = $"<w:tr>{Cell(P("Item"), 3)}{Cell(P("Charge"))}</w:tr><w:tr>{Cell(P("Rent"), 3)}{Cell(P("200"))}</w:tr>";
         var gone = "<w:tr><w:trPr><w:del w:id=\"1\" w:author=\"Other\"/></w:trPr>" + string.Concat(Enumerable.Repeat(Cell("<w:p/>"), 4)) + "</w:tr>";
@@ -158,12 +173,18 @@ public partial class WordFileTests
         // Another word is the link, with the same address.
         Assert.Contains("something else in paragraph 1 is the link", Only(With(Out(R("Rent")) + R(" or Deposit")), With(R("Rent or ") + Out(R("Deposit")))), StringComparison.Ordinal);
         Assert.Empty(Compared(With(Out(R("Rent")) + R(" or Deposit")), With(Out(R("Re")) + Out(R("nt")) + R(" or Deposit"))).Notices);
+        Assert.Contains("something else in paragraph 1 is the link", Only(With(Out(R("Rent or Deposit"))), With(R("Rent or ") + Out(R("Deposit")))), StringComparison.Ordinal);
+        Assert.Empty(Compared(With(Out(R("Rent ")) + R("or Deposit")), With(Out(R("Rent")) + R(" or Deposit"))).Notices); // a space more or less
+        // A place in the file whose words are an address is still a place.
+        static byte[] Terms(string link) => Made($"<w:p>{link}</w:p>" + Named("Terms", 1, There), links: $"<Relationship Id=\"x\" Type=\"{Relations}/hyperlink\" Target=\"{There}\" TargetMode=\"External\"/>");
+        Assert.Contains($"leads to '{There}', and in the other file to the place '{There}'", Only(Terms(Out(R("the schedule"))), Terms(Within("Terms"))), StringComparison.Ordinal);
         // An address says something else with a stroke at its end, unless it is that of a server alone.
         Assert.Contains("leads to", Only(With(Out(R("Pay")), There + "?account=A"), With(Out(R("Pay")), There + "?account=A/")), StringComparison.Ordinal);
+        Assert.Contains("leads to", Only(With(Out(R("Pay")), "https://example.org?account=A"), With(Out(R("Pay")), "https://example.org?account=A/")), StringComparison.Ordinal);
         Assert.Empty(Compared(With(Out(R("Pay")), "https://example.org"), With(Out(R("Pay")), "https://example.org/")).Notices);
         // A sign may be a link, and a place in the file the goal of one.
         Assert.Contains("leads to", Only(With(Out(Symbol)), With(Out(Symbol), There + "2")), StringComparison.Ordinal);
-        Assert.Contains("leads to 'Rent', and in the other file to 'Deposit'", Only(With(Within("Rent")), With(Within("Deposit"))), StringComparison.Ordinal);
+        Assert.Contains("leads to the place 'Rent', and in the other file to the place 'Deposit'", Only(With(Within("Rent")), With(Within("Deposit"))), StringComparison.Ordinal);
         Assert.Contains("leads to", Only(With(Field($"\"{There}\" \\l \"rent\"")), With(Field($"\"{There}\" \\l \"deposit\""))), StringComparison.Ordinal);
         Assert.Empty(Compared(With(Within("Rent")), With(Field("\\l \"Rent\""))).Notices);
         // Word names such places anew whenever it makes a list of contents.
@@ -175,6 +196,25 @@ public partial class WordFileTests
         foreach (var (before, after) in new[] { ("", " by Friday"), ("Here: ", "") })
             Assert.Empty(Notices(With(Out(R(There))), new WordEdit.Replace(1, before + There + after)));
         Assert.Equal(WordProblemKind.Link, Assert.Single(Notices(With(Out(R(There))), new WordEdit.Replace(1, There + "2"))).Kind);
+        // Of two links with one goal, each is asked for itself: the first one says another address now.
+        var two = With(Out(R(There)) + R(" and ") + Out(R("Details")));
+        Assert.Equal(0, Assert.Single(Notices(two, new WordEdit.Replace(1, There + "2") { Old = There }, new WordEdit.Replace(1, There) { Old = "Details" })).Edit);
+        Assert.Empty(Notices(two, new WordEdit.Replace(1, "More") { Old = "Details" }));
+    }
+
+    [Fact]
+    public void Many_links_in_one_paragraph_take_little_time()
+    {
+        static byte[] With(int count, string last) => Made($"<w:p>{string.Concat(Enumerable.Range(0, count).Select(i => $"<w:hyperlink r:id=\"x\" xmlns:r=\"{Relations}\">{R("https://example.org")}</w:hyperlink>{R(", ")}"))}{R(last)}</w:p>", links: $"<Relationship Id=\"x\" Type=\"{Relations}/hyperlink\" Target=\"https://example.org\" TargetMode=\"External\"/>");
+        var (older, newer) = (With(6_000, "One."), With(6_000, "Two."));
+        var watch = Stopwatch.StartNew();
+        var comparison = Compared(older, newer);
+        Assert.Empty(comparison.Notices);
+        Assert.Empty(Assert.IsType<WordReviseResult.Done>(Open(older).Revise(comparison.Edits, By)).Notices);
+        Assert.Empty(Compared(older, older).Notices);
+        // One of them that has other words now is told of once.
+        Assert.Single(Notices(older, new WordEdit.Replace(1, "https://example.com") { Old = "https://example.org", At = 6_300 }));
+        Assert.True(watch.Elapsed < Printing.Patience(10), $"It took {watch.Elapsed}.");
     }
 
     [Fact]

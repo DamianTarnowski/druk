@@ -36,30 +36,29 @@ public sealed class WordFile
         Own,
     }
 
-    /// <summary>A place in the width of a table, near the left side of a cell.</summary>
+    /// <summary>A place in the width of a table: the left side of a cell.</summary>
     internal sealed record Seat(Columns Columns, long At);
 
-    /// <summary>Where the cells begin in the rows of a table that are not marked as deleted.</summary>
+    /// <summary>Where the cells begin in the rows of a table that are not marked as deleted. What lies within a hair is one place, unless a row has a cell between.</summary>
     internal sealed class Columns
     {
-        private readonly SortedSet<long> _all = [];
-        private long[]? _starts;
+        private readonly SortedDictionary<long, long> _all = []; // a place, and the nearest one before it in any row
+        private List<long>? _starts;
 
-        public void Add(long start) => _all.Add(start);
+        public void Add(long start, long before) => _all[start] = Math.Max(before, _all.GetValueOrDefault(start, -1));
 
         public int At(long place)
         {
             if (_starts is null)
             {
-                var made = new List<long>();
-                foreach (var one in _all) if (made.Count == 0 || one > made[^1] + Hair) made.Add(one);
-                _starts = [.. made];
+                _starts = [];
+                foreach (var (one, before) in _all) if (_starts.Count == 0 || one > _starts[^1] + Hair || before >= _starts[^1]) _starts.Add(one);
             }
-            return Array.BinarySearch(_starts, place) is >= 0 and var at ? at : ~Array.BinarySearch(_starts, place) - 1;
+            return _starts.BinarySearch(place) is >= 0 and var at ? at : ~_starts.BinarySearch(place) - 1;
         }
     }
 
-    private const int Hair = 150; // in twentieths of a point, by which programs differ in where a cell begins
+    private const int Hair = 150; // in twentieths of a point, by which rows differ in where a cell begins
 
     /// <summary>Why nobody writes into a cell over which the one above it reaches. Its row may still come and go.</summary>
     internal const string Covered = "It stands in a part of a cell over which the cell above it reaches, so nobody would see it.";
@@ -236,7 +235,7 @@ public sealed class WordFile
 
     /// <summary>
     /// What a drawing shows: the sums of its pictures, which stay the same when Word writes the file anew, or where they are when they are not in the file, the words that are bent
-    /// into a shape, such as those of a watermark, and the words and numbers of charts.
+    /// into a shape, such as those of a watermark, and a sum of the words and numbers of a chart.
     /// </summary>
     /// <param name="part">Where it stands.</param>
     /// <param name="drawing">The drawing.</param>
@@ -265,15 +264,15 @@ public sealed class WordFile
             .OrderBy(its => its.Name.LocalName == "link" ? 1 : 0).FirstOrDefault()?.Value;
     }
 
-    /// <summary>The words and numbers of a chart or something like that. Programs write one number with more digits than others.</summary>
+    /// <summary>A sum of the words and numbers of a chart or something like that. Programs write one number with more digits than others.</summary>
     private string Spoken(string path, ref string? damage)
     {
         var (said, trouble) = _spoken.GetOrAdd(path, path =>
         {
             try
             {
-                return (string.Join('|', Part(path)?.Root.Descendants().Where(one => one.Name.LocalName is "v" or "t" or "pt" && !one.HasElements)
-                    .Select(one => double.TryParse(one.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number.ToString("G10", CultureInfo.InvariantCulture) : one.Value) ?? ["?"]), null);
+                return (Sum(string.Join('|', Part(path)?.Root.Descendants().Where(one => one.Name.LocalName is "v" or "t" or "pt" && !one.HasElements)
+                    .Select(one => double.TryParse(one.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number.ToString("G10", CultureInfo.InvariantCulture) : one.Value) ?? ["?"])), null);
             }
             catch (UnreadableException problem)
             {
@@ -282,6 +281,8 @@ public sealed class WordFile
         });
         damage ??= trouble;
         return said;
+
+        static string Sum(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.Unicode.GetBytes(text)));
     }
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Said, string? Damage)> _spoken = new(StringComparer.OrdinalIgnoreCase);
@@ -427,7 +428,7 @@ public sealed class WordFile
                             var (column, about) = (0, line.Element(w + "trPr"));
                             var went = gone || about?.Element(w + "del") is not null;
                             var next = Whole(about?.Element(w + "gridBefore")?.Attribute(w + "val"), 0, MostColumns);
-                            long left = 0;
+                            var (left, last) = (0L, -1L);
                             for (var i = 0; i < next; i++) left += Wide(i);
                             foreach (var (its, closed) in Inside(line, "tc", guard))
                             {
@@ -436,8 +437,9 @@ public sealed class WordFile
                                 var merged = says?.Element(w + "vMerge");
                                 var (around, right) = (seat, left);
                                 for (var end = next + Whole(says?.Element(w + "gridSpan")?.Attribute(w + "val"), 1, MostColumns); next < end; next++) right += Wide(next);
-                                if (!went) columns.Add(left);
-                                seat = new(columns, left + Math.Min((right - left) / 2, Hair));
+                                if (!went) columns.Add(left, last);
+                                last = left;
+                                seat = new(columns, left);
                                 Walk(its, new(table, row, ++column), closed, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
                                 (seat, left) = (around, right);
                             }

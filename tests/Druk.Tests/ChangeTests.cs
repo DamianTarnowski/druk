@@ -349,6 +349,9 @@ public class ChangeTests
             System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(values, turkish), System.Collections.Immutable.ImmutableDictionary.ToImmutableDictionary(values, turkish),
             System.Collections.Immutable.ImmutableSortedDictionary.ToImmutableSortedDictionary(values, turkish), new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(values),
         ];
+        // A name that only the last page brings up, and a wrapper that does not say how it compares names.
+        var late = Document(new Table(Width.Share()) { Rows = [.. Enumerable.Repeat(new TableRow("Item"), 80)], Footer = part => [new(new Cell(new Paragraph(new Blank(part.IsLast && part.First > 45 ? "Amount" : "opening"))))] });
+        late.Fill(new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["opening"] = "A", ["amount"] = "200" })).Print(new() { Final = true });
         foreach (var one in all) Assert.Equal(["200", "300"], template.Fill(one).Body.Cast<Paragraph>().Select(line => ((Text)line.Content[0]).Value));
         values.Remove("ID");
         foreach (var one in (IReadOnlyDictionary<string, string>[])[values, new SortedDictionary<string, string>(values, turkish), new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(values)]) Assert.Equal(["ID"], template.Fill(one).Blanks());

@@ -343,7 +343,7 @@ public partial class RecipeTests
         };
         var template = Contract("14 days");
         var values = new Dictionary<string, string> { ["date"] = "4 May 2026", ["buyer"] = "Robin Example" };
-        var first = template.Fill(values); // first.Blanks() lists what is still missing, and an empty text counts as filled in; blanks stand in brackets until then, and in Word they are fields to type into
+        var first = template.Fill(values); // first.Blanks() lists what is still missing, and only PdfOptions.Final looks at the footers of tables page by page; an empty text counts as filled in; blanks stand in brackets until then, and in Word they are fields to type into
 
         var second = Contract("30 days", new Heading(1, "Delivery"), "The seller brings the signs to the buyer.").Fill(values);
         var compared = second.ChangesSince(first, author: "Robin Example", time: new DateTimeOffset(2026, 5, 6, 12, 0, 0, TimeSpan.Zero));
