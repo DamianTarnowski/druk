@@ -343,6 +343,17 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void A_change_may_have_two_reasons_against_it()
+    {
+        static string Bound(string text) => $"<w:p><w:sdt><w:sdtPr><w:dataBinding w:xpath=\"/a\" w:storeItemID=\"{{0}}\"/></w:sdtPr><w:sdtContent>{R(text)}</w:sdtContent></w:sdt></w:p>";
+        var older = Made(Table("a|b|c").Replace("</w:tbl>", $"<w:tr><w:tc><w:tcPr/>{Bound("One")}</w:tc><w:tc><w:tcPr/>{Bound("Two")}</w:tc><w:tc><w:tcPr/>{P("x")}</w:tc></w:tr></w:tbl>", StringComparison.Ordinal) + P("End."));
+        Assert.Equal(2, Open(older).Check([new WordEdit.DeleteRow(4)]).Count);
+        var comparison = Compared(older, Made(Table("a|b|c") + P("End.")));
+        Assert.Empty(comparison.Edits);
+        Assert.Contains("cannot be taken out as a change", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_damaged_list_of_pictures_is_a_notice()
     {
         var drawing = "<w:p><w:r><w:drawing><a:blip xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:embed=\"x\"/></w:drawing></w:r></w:p>";

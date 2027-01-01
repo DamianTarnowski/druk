@@ -42,8 +42,9 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 _edits.Clear();
                 break;
             }
-            // Of many new paragraphs at a closed place only the first is told of.
-            var shut = problems.ToDictionary(one => one.Edit, one => one.Message);
+            // With one new paragraph at a closed place go all the others there, or there would be a round for each of them.
+            var shut = new Dictionary<int, string>();
+            foreach (var problem in problems) shut.TryAdd(problem.Edit, problem.Message); // there may be more than one reason
             foreach (var (edit, message) in shut.ToArray())
                 if (_edits[edit] is WordEdit.Insert first)
                     for (var i = 0; i < _edits.Count; i++)

@@ -120,6 +120,8 @@ var word = compared.Document.ToDocx(new() { TrackChanges = true }); // tracked c
 foreach (var change in compared.Changes) Console.WriteLine($"{change.Section}: {change.Before} -> {change.After}");
 ```
 
+![A Polish settlement in two versions: amounts and days that are struck out with the new ones beside them, a clause that is gone, the clauses behind it with their new numbers, and a reference that has followed](https://raw.githubusercontent.com/DamianTarnowski/druk/main/docs/comparison.png)
+
 Documents are data, so nothing has to be guessed from pages: tables are compared row by row, numbers and dates stay whole, and headings, points and totals keep the numbers of the version they belong to.
 
 The enclosures to a letter as one file, with a list of contents, "Enclosure 2, page 3 of 7" on every page and a bookmark for each (`Druk.Pages`):
