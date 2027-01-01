@@ -146,7 +146,7 @@ What such a file says, for people, a search or a language model, with the number
 ```csharp
 string words = file.ToText();
 string all = file.ToText(new() { Markdown = true, Changes = true, Comments = true }); // The rent is {--5,000--}{++5,500++}{>>Ada Lovelace<<} a month.
-var passages = file.ToPassages(3000); // for a search by meaning (RAG): cut at clauses, each with the headings it stands under
+var passages = file.ToPassages(3000); // for a search by meaning (RAG): cut at headings and clauses, each with the numbers of its paragraphs
 ```
 
 It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Variable fonts with PostScript outlines do not work.

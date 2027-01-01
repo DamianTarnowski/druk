@@ -138,7 +138,7 @@ public sealed record WordChange(int Paragraph, ChangeKind Kind, string Text)
 /// <param name="Last">The number of the last one. Parts of one long paragraph all have the same.</param>
 public sealed record WordPassage(string Text, int First, int Last)
 {
-    /// <summary>The headings and clauses it stands under, the highest first, such as "II. Rent" and "§ 5 Late payment". Put them before the text when you look for its meaning.</summary>
+    /// <summary>The headings and clauses it stands under, the highest first, such as "II. Rent" and "§ 5 Late payment". They tell whoever reads the passage where it comes from. What is looked for by its meaning is better the text alone.</summary>
     public IReadOnlyList<string> Above { get; init; } = [];
 }
 

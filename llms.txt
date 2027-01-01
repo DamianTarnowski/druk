@@ -459,7 +459,7 @@ return words; // headers, footers and words that Word hides are only in file.Par
 ```csharp
 if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return false; // package Druk.Docx
 foreach (var one in file.ToPassages(3000, new() { Markdown = true })) // at most 3,000 characters; each begins at a heading or a clause where it can, and tables and notes stay whole to read
-    add($"{string.Join(" > ", one.Above)}\n{one.Text}", one.First); // Above says under which headings it stands, First is the number of its first paragraph in file.Paragraphs, to lead back to it
+    add(one.Text, string.Join(" > ", one.Above), one.First); // look for the text alone, and show the headings it stands under to whoever reads it; First is the number of its first paragraph in file.Paragraphs, to lead back to it
 return true;
 ```
 

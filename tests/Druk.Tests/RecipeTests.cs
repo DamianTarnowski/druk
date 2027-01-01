@@ -648,21 +648,22 @@ public partial class RecipeTests
     [Fact]
     public void A_file_of_somebody_else_in_passages()
     {
-        var found = new List<(string Text, int Paragraph)>();
+        var found = new List<(string Text, string Above, int Paragraph)>();
         var contract = new Document { Font = Liberation.Serif, HeadingNumbers = ["§ {1}"], Body = [new Heading(1, "Payment"), new Paragraph(string.Concat(Enumerable.Repeat("Payment is due in 30 days. ", 150))), new Heading(1, "Law"), new Paragraph("English law.")] };
-        Assert.True(Index(((DocxResult.Done)contract.ToDocx()).Bytes, (text, paragraph) => found.Add((text, paragraph))));
+        Assert.True(Index(((DocxResult.Done)contract.ToDocx()).Bytes, (text, above, paragraph) => found.Add((text, above, paragraph))));
         Assert.Equal([1, 1, 3], found.Select(one => one.Paragraph));
-        Assert.StartsWith("\n# § 1 Payment\n\nPayment is due", found[0].Text, StringComparison.Ordinal);
-        Assert.StartsWith("§ 1 Payment\nPayment is due", found[1].Text, StringComparison.Ordinal);
-        Assert.Equal("\n# § 2 Law\n\nEnglish law.", found[2].Text);
-        Assert.False(Index([1, 2, 3], (_, _) => { }));
+        Assert.StartsWith("# § 1 Payment\n\nPayment is due", found[0].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Payment is due", found[1].Text, StringComparison.Ordinal);
+        Assert.Equal(["", "§ 1 Payment", ""], found.Select(one => one.Above));
+        Assert.Equal("# § 2 Law\n\nEnglish law.", found[2].Text);
+        Assert.False(Index([1, 2, 3], (_, _, _) => { }));
 
-        static bool Index(byte[] theirs, Action<string, int> add)
+        static bool Index(byte[] theirs, Action<string, string, int> add)
         {
             // guide: a long Word file in passages, for a search by meaning
             if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return false; // package Druk.Docx
             foreach (var one in file.ToPassages(3000, new() { Markdown = true })) // at most 3,000 characters; each begins at a heading or a clause where it can, and tables and notes stay whole to read
-                add($"{string.Join(" > ", one.Above)}\n{one.Text}", one.First); // Above says under which headings it stands, First is the number of its first paragraph in file.Paragraphs, to lead back to it
+                add(one.Text, string.Join(" > ", one.Above), one.First); // look for the text alone, and show the headings it stands under to whoever reads it; First is the number of its first paragraph in file.Paragraphs, to lead back to it
             return true;
             // end
         }
