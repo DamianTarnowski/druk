@@ -38,6 +38,18 @@ public class ChapterTests
     public void A_number_written_in_no_known_way_is_refused(string format) => Assert.Equal(DocumentRejection.WrongNumber, (Document(new Heading(1, "x")) with { HeadingNumbers = [format] }).Refuse());
 
     [Fact]
+    public void A_heading_that_goes_has_no_bookmark()
+    {
+        var gone = new TextStyle { Change = new(ChangeKind.Deleted) };
+        var document = Document(new Heading(1, "Rate 5%"), new Heading(1, "Rate 90%") { Style = gone }, new Column(new Heading(1, "Rate 95%")) { Style = gone }, new Heading(1, "Payment"));
+        foreach (var one in new[] { document, document.AcceptChanges() })
+        {
+            var file = one.Read();
+            Assert.Equal(["Rate 5%", "Payment"], file.Numbers.Select(number => Regex.Match(file.Object(number), @"/Title \(([^)]*)\).*/Dest").Groups[1].Value).Where(title => title.Length > 0));
+        }
+    }
+
+    [Fact]
     public void A_bookmark_says_only_what_stays()
     {
         static TextStyle Style(ChangeKind kind) => new() { Change = new(kind) };

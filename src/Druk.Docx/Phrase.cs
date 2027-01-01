@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 namespace Druk.Docx;
@@ -31,7 +32,7 @@ internal readonly record struct Piece(XElement Run, XElement Node, int From, int
 
 /// <summary>A field, such as a reference or a date: Word writes its text anew whenever it likes.</summary>
 /// <param name="Simple">The element, for a field that is one.</param>
-internal sealed class Field(XElement? Simple)
+internal sealed partial class Field(XElement? Simple)
 {
     public XElement? Element { get; } = Simple;
 
@@ -40,6 +41,12 @@ internal sealed class Field(XElement? Simple)
     public int From { get; set; }
 
     public int To { get; set; }
+
+    /// <summary>Where it leads, if it is a link out of the file.</summary>
+    public string? Target => Leading().Match(Code.ToString()) is { Success: true } said ? Regex.Replace(said.Groups[1].Value + said.Groups[2].Value, @"\\(.)", "$1", RegexOptions.CultureInvariant) : null;
+
+    [GeneratedRegex("""^\s*HYPERLINK\s+(?:"((?:[^"\\]|\\.)+)"|([^\s"\\]\S*))""", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex Leading();
 
     /// <summary>Whether its text is changed only together with it. What a link shows and what somebody has typed into a form stays as it is written.</summary>
     public bool IsWhole => Code.ToString().AsSpan().Trim() is var code && !code.StartsWith("HYPERLINK", StringComparison.OrdinalIgnoreCase) && !code.StartsWith("FORMTEXT", StringComparison.OrdinalIgnoreCase);
@@ -85,6 +92,12 @@ internal sealed class Phrase
     public List<Piece> Pieces { get; } = [];
 
     public List<Field> Fields { get; } = [];
+
+    /// <summary>The links to places outside of the file that are no fields: the name under which the part knows the place, and the words.</summary>
+    public List<(string Id, int From, int To)> Links { get; } = [];
+
+    /// <summary>Whether words in it lead out of the file.</summary>
+    public bool HasLink => Links.Count > 0 || Fields.Exists(one => one.Target is not null);
 
     /// <summary>Whether it is a part of a field that goes over several paragraphs, such as a table of contents.</summary>
     public bool IsInField { get; }
@@ -206,7 +219,9 @@ internal sealed class Phrase
                     _lock = before;
                     break;
                 case "hyperlink" or "smartTag" or "customXml" or "dir" or "bdo":
+                    var start = _text.Length;
                     Read(one, depth + 1);
+                    if (_text.Length > start && one.Name.LocalName == "hyperlink" && one.Attributes().FirstOrDefault(its => its.Name.LocalName == "id" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal)) is { } place) Links.Add((place.Value, start, _text.Length));
                     break;
                 case "commentRangeStart" or "commentRangeEnd" when (string?)one.Attribute(_w + "id") is { } id:
                     Comments.Add((id, _text.Length, one.Name.LocalName == "commentRangeStart"));

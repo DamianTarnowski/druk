@@ -215,7 +215,7 @@ internal sealed partial class Binder
     /// <summary>What to draw before the drawing of a page and after it.</summary>
     private (string Before, string After) Around(Part part, Leaf leaf, List<Stamp> under, List<Stamp> over, Flow flow, List<(string, int)> names)
     {
-        var taken = Dictionary(part, ResourcesOf(part, leaf)?["XObject"] ?? default);
+        var taken = Known(part, ResourcesOf(part, leaf)?["XObject"] ?? default);
         var next = 0;
         var text = new StringBuilder();
         Add(under);
@@ -330,7 +330,7 @@ internal sealed partial class Binder
         {
             var (key, value) = all[i];
             if (key == "XObject") continue;
-            if (called is not null && Dictionary(part, value) is { } some)
+            if (called is not null && Known(part, value) is { } some)
             {
                 Name(to, key);
                 to.Text("<<");
@@ -343,7 +343,11 @@ internal sealed partial class Binder
         if (names.Count > 0 || all.Has("XObject"))
         {
             to.Text("/XObject <<");
-            if (Dictionary(part, all["XObject"]) is { } drawn) for (var i = 0; i < drawn.Count; i++) if (called?.Contains(drawn[i].Key) ?? true) Entry(to, part, drawn[i]);
+            if (Known(part, all["XObject"]) is { } drawn)
+            {
+                _work.Add(drawn.Count);
+                for (var i = 0; i < drawn.Count; i++) if (called?.Contains(drawn[i].Key) ?? true) Entry(to, part, drawn[i]);
+            }
             foreach (var (name, form) in names) to.Text($"/{name} {form} 0 R");
             to.Text(">>");
         }
@@ -368,17 +372,23 @@ internal sealed partial class Binder
         if (flow.Mended || !drawing.IsWhole) return null; // it may call for more than could be read
         // Drawing within the drawing that names nothing of its own calls for what the page has.
         foreach (var kind in (ReadOnlySpan<string>)["XObject", "Font"])
-            if (Dictionary(part, resources[kind]) is { } some)
+            if (Known(part, resources[kind]) is { } some)
+            {
+                _work.Add(some.Count);
                 for (var i = 0; i < some.Count; i++)
                     if (flow.Names.Contains(some[i].Key) && Dictionary(part, some[i].Value) is { } one && (one["Subtype"].Is("Form") || one["Subtype"].Is("Type3")) && !one.Has("Resources")) return null;
+            }
         return flow.Names;
     }
 
-    /// <summary>What a page draws with. Each of a thousand pages may refer to the same long list, so that is read once.</summary>
-    private Entries? ResourcesOf(Part part, Leaf leaf)
+    /// <summary>What a page draws with.</summary>
+    private Entries? ResourcesOf(Part part, Leaf leaf) => Known(part, leaf.Resources);
+
+    /// <summary>A list of things to draw with, or of one kind of them. Each of a thousand pages may refer to the same long one, so that is read once.</summary>
+    private Entries? Known(Part part, Value value)
     {
-        if (leaf.Resources.Kind != Kind.Reference) return Dictionary(part, leaf.Resources);
-        if (!part.Resources.TryGetValue(leaf.Resources.Target, out var known)) part.Resources[leaf.Resources.Target] = known = Dictionary(part, leaf.Resources);
+        if (value.Kind != Kind.Reference) return Dictionary(part, value);
+        if (!part.Resources.TryGetValue(value.Target, out var known)) part.Resources[value.Target] = known = Dictionary(part, value);
         return known;
     }
 

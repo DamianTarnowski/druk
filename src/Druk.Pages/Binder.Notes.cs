@@ -163,8 +163,15 @@ internal sealed partial class Binder
                 var (other, own) = (_partOf[layer.Page.Source], Way(holder, layer).Then(way));
                 foreach (var note in Notes(other, layer.Page.Leaf))
                 {
-                    if (note.Kind != "Link" || other.Source.Rectangle(note.About["Rect"], _work) is not { } area || Follow(other, note.About, position, layer.Page.Index) is not { } action) continue;
+                    if (note.Kind != "Link" || other.Source.Rectangle(note.About["Rect"], _work) is not { } area) continue;
                     if (note.About.Has("AA")) other.Lost.Add(PagesLoss.Actions);
+                    if (Follow(other, note.About, position, layer.Page.Index) is not { } action) continue;
+                    if (action.EndsWith(OnMap, StringComparison.Ordinal) && own is not { A: 1, B: 0, C: 0, D: 1 })
+                    {
+                        // Turned or in another size, every place on it would be told wrongly.
+                        other.Lost.Add(PagesLoss.Actions);
+                        action = action[..^OnMap.Length] + ">>";
+                    }
                     var body = new ByteWriter(64).Text(action);
                     foreach (var key in (ReadOnlySpan<string>)["Border", "BS", "C", "H"]) if (note.About.Has(key)) Entry(body, other, (key, note.About[key]));
                     links.Add((own.Around(area), Latin(body)));
@@ -183,6 +190,9 @@ internal sealed partial class Binder
         return Encoding.Latin1.GetBytes(WebAddress.Whole(part.Address, Encoding.Latin1.GetString(address)));
     }
 
+    /// <summary>The end of a link that also tells the other side where on it somebody clicked.</summary>
+    private const string OnMap = " /IsMap true>>";
+
     /// <summary>What a link does, written for this file, or null when it does nothing here. Only what leads somewhere stays: no scripts, no programs to start.</summary>
     private string? Follow(Part part, Entries link, int position, int index)
     {
@@ -199,7 +209,7 @@ internal sealed partial class Binder
                 var whole = Whole(part, address);
                 var to = new ByteWriter(whole.Length + 40).Text(" /A <</S /URI /URI ");
                 Text(to, whole);
-                return Latin(to.Text(">>"));
+                return Latin(to.Text(part.Source.Resolve(action["IsMap"], _work).AsBool ? OnMap : ">>"));
             case "Named" or "GoToR":
                 var body = new ByteWriter(64).Text(" /A <<");
                 for (var i = 0; i < action.Count; i++) if (action[i].Key != "Next") Entry(body, part, action[i]);

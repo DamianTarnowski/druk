@@ -20,7 +20,22 @@ public sealed class WordFile
     /// <param name="Open">For the fields that began before it, whether their result has begun.</param>
     /// <param name="Story">What it is a part of from its beginning to its end: the text, one note, or one header.</param>
     /// <param name="IsGone">Whether nothing is left of it, not even its end, when what is marked as deleted goes.</param>
-    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone);
+    /// <param name="HasLink">Whether words in it lead out of the file.</param>
+    /// <param name="Seat">Where its cell stands in the table.</param>
+    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone, bool HasLink, Seat? Seat)
+    {
+        /// <summary>Under which cell of the row with the most of them it stands, which mostly is the one with the names of the columns.</summary>
+        public int Column => Seat is null ? -1 : Seat.Columns.Starts.BinarySearch(Seat.At) is >= 0 and var at ? at : ~Seat.Columns.Starts.BinarySearch(Seat.At) - 1;
+    }
+
+    /// <summary>A place in the width of a table, near the left side of a cell.</summary>
+    internal sealed record Seat(Columns Columns, long At);
+
+    /// <summary>Where the cells begin in the first row of a table that has the most of them.</summary>
+    internal sealed class Columns
+    {
+        public List<long> Starts { get; set; } = [];
+    }
 
     /// <summary>Why nobody writes into a cell over which the one above it reaches. Its row may still come and go.</summary>
     internal const string Covered = "It stands in a part of a cell over which the cell above it reaches, so nobody would see it.";
@@ -187,22 +202,56 @@ public sealed class WordFile
         .Where(one => ((string?)one.Attribute("Type"))?.EndsWith("/" + kind, StringComparison.Ordinal) == true && (string?)one.Attribute("TargetMode") != "External")
         .Select(one => Resolve(path, (string?)one.Attribute("Target") ?? "")).Where(target => Zip.Find(target) is not null);
 
-    /// <summary>Which pictures a drawing shows: their sums, which stay the same when Word writes the file anew.</summary>
-    internal string Pictures(OpenPart part, XElement drawing)
+    /// <summary>Which pictures a drawing shows: their sums, which stay the same when Word writes the file anew, or where they are when they are not in the file.</summary>
+    /// <param name="part">Where it stands.</param>
+    /// <param name="drawing">The drawing.</param>
+    /// <param name="damage">Why nobody can tell, if that is so.</param>
+    internal string Pictures(OpenPart part, XElement drawing, out string? damage)
     {
+        damage = null;
         var shown = drawing.Name.LocalName == "AlternateContent" ? Phrase.Shown(drawing) : drawing;
-        var names = shown?.Descendants().Where(one => one.Name.LocalName is "blip" or "imagedata").Select(one => (string?)one.Attributes().FirstOrDefault(its => its.Name.LocalName is "embed" or "id" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal))).OfType<string>().ToArray();
-        if (names is not { Length: > 0 } || Relations(part.Path) is not { } relations) return "";
-        var targets = _targets.GetOrAdd(part.Path, _ =>
-        {
-            var made = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var one in relations.Root.Elements()) if ((string?)one.Attribute("Id") is { } id) made.TryAdd(id, Resolve(part.Path, (string?)one.Attribute("Target") ?? ""));
-            return made;
-        });
-        return string.Join(' ', names.Select(name => targets.TryGetValue(name, out var target) && Zip.Find(target) is { } file ? $"{file.Check:x8}-{file.Size}" : "?"));
+        var names = shown?.Descendants().Where(one => one.Name.LocalName is "blip" or "svgBlip" or "imagedata").Select(Name).OfType<string>().ToArray();
+        if (names is not { Length: > 0 }) return "";
+        (var targets, damage) = Targets(part.Path);
+        return string.Join(' ', names.Select(name => !targets.TryGetValue(name, out var target) ? "?" : target.IsOutside ? "at " + target.Path : Zip.Find(target.Path) is { } file ? $"{file.Check:x8}-{file.Size}" : "?"));
+
+        // A picture that is in the file comes before the place from which it was taken.
+        static string? Name(XElement one) => one.Attributes().Where(its => its.Name.LocalName is "embed" or "id" or "link" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal) && its.Value.Length > 0)
+            .OrderBy(its => its.Name.LocalName == "link" ? 1 : 0).FirstOrDefault()?.Value;
     }
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Dictionary<string, string>> _targets = [];
+    /// <summary>The links in a paragraph that lead out of the file, in their order.</summary>
+    internal List<(string Target, int From, int To)> Links(OpenPart part, Phrase phrase)
+    {
+        if (!phrase.HasLink) return [];
+        var made = new List<(string Target, int From, int To)>();
+        foreach (var (id, from, to) in phrase.Links) if (Targets(part.Path).Known.TryGetValue(id, out var target) && target.IsOutside) made.Add((target.Path, from, to));
+        foreach (var field in phrase.Fields) if (field.From < field.To && field.Target is { } there) made.Add((there, field.From, field.To));
+        return [.. made.OrderBy(one => one.From)];
+    }
+
+    /// <summary>The file in this one to which an element of the text refers, such as a header.</summary>
+    internal string? Leads(XElement one) => one.Attributes().FirstOrDefault(its => its.Name.LocalName == "id" && its.Name.NamespaceName.EndsWith("/relationships", StringComparison.Ordinal)) is { } id
+        && Targets(MainPath).Known.TryGetValue(id.Value, out var target) && !target.IsOutside ? Zip.Find(target.Path)?.Name : null;
+
+    // Read once for each part, also when it is damaged: there may be thousands of pictures in one.
+    private (Dictionary<string, (string Path, bool IsOutside)> Known, string? Damage) Targets(string path) => _targets.GetOrAdd(path, path =>
+    {
+        var made = new Dictionary<string, (string, bool)>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var one in Relations(path)?.Root.Elements() ?? [])
+                if ((string?)one.Attribute("Id") is { } id && (string?)one.Attribute("Target") is { } target)
+                    made.TryAdd(id, (string?)one.Attribute("TargetMode") == "External" ? (target, true) : (Resolve(path, target), false));
+        }
+        catch (UnreadableException problem)
+        {
+            return (made, problem.Message);
+        }
+        return (made, null);
+    });
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Dictionary<string, (string Path, bool IsOutside)> Known, string? Damage)> _targets = [];
 
     internal static string RelationsOf(string path) => path[..(path.LastIndexOf('/') + 1)] + "_rels/" + path[(path.LastIndexOf('/') + 1)..] + ".rels";
 
@@ -238,6 +287,7 @@ public sealed class WordFile
     {
         var open = Phrase.IsEven(parent) ? [] : Phrase.Loose;
         var (story, w) = (parent, parent.Name.Namespace);
+        Seat? seat = null;
         Walk(parent, null, null, false, false, place);
 
         void Walk(XElement parent, WordCell? cell, string? locked, bool gone, bool covered, WordPlace place)
@@ -258,19 +308,32 @@ public sealed class WordFile
                         Paragraph(one, cell, locked, gone, covered, place);
                         break;
                     case "tbl":
-                        var (table, row) = (++_tables, 0);
+                        var (table, row, columns) = (++_tables, 0, new Columns());
+                        long[] widths = [.. one.Element(w + "tblGrid")?.Elements(w + "gridCol").Take(MostColumns).Select(its => (long)Whole(its.Attribute(w + "w"), 0, 100_000)) ?? []];
                         foreach (var (line, guard) in Inside(one, "tr", locked))
                         {
                             row++;
-                            var column = 0;
-                            var went = gone || line.Element(w + "trPr")?.Element(w + "del") is not null;
+                            var (column, about, starts) = (0, line.Element(w + "trPr"), new List<long>());
+                            var went = gone || about?.Element(w + "del") is not null;
+                            var next = Whole(about?.Element(w + "gridBefore")?.Attribute(w + "val"), 0, MostColumns);
+                            long left = 0;
+                            for (var i = 0; i < next; i++) left += Wide(i);
                             foreach (var (its, closed) in Inside(line, "tc", guard))
                             {
                                 // What stands in a cell that the one above it reaches over is not seen.
-                                var merged = its.Element(w + "tcPr")?.Element(w + "vMerge");
+                                var says = its.Element(w + "tcPr");
+                                var merged = says?.Element(w + "vMerge");
+                                var (around, right) = (seat, left);
+                                for (var end = next + Whole(says?.Element(w + "gridSpan")?.Attribute(w + "val"), 1, MostColumns); next < end; next++) right += Wide(next);
+                                starts.Add(left);
+                                seat = new(columns, left + Math.Min((right - left) / 2, 150)); // files differ by a hair in where a cell begins
                                 Walk(its, new(table, row, ++column), closed, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
+                                (seat, left) = (around, right);
                             }
+                            if (starts.Count > columns.Starts.Count) columns.Starts = starts;
                         }
+
+                        long Wide(int column) => column < widths.Length && widths[column] > 0 ? widths[column] : 1000;
                         break;
                     case "sdt" when one.Element(w + "sdtContent") is { } content:
                         Walk(content, cell, locked ?? Phrase.LockOf(one), gone, covered, place);
@@ -303,7 +366,7 @@ public sealed class WordFile
             var isEmpty = line.Text.Length == 0 && !line.Pieces.Exists(piece => piece.Kind == Bit.Thing);
             var joins = ends && !gone && Follows(element) is not null;
             var (heading, label) = _counting.Next(element, !gone && !covered && !(isEmpty && (ends || says?.Element(w + "sectPr") is not null)), joins);
-            Spots.Add(new(part, element, open, story, gone || isEmpty && joins));
+            Spots.Add(new(part, element, open, story, gone || isEmpty && joins, !gone && line.HasLink, cell is null ? null : seat));
             open = line.Open;
             var end = says?.Element(w + "rPr");
             var marks = new[] { ("ins", ChangeKind.Inserted), ("moveTo", ChangeKind.Inserted), ("del", ChangeKind.Deleted), ("moveFrom", ChangeKind.Deleted) }.Where(one => end?.Element(w + one.Item1) is not null).ToArray();
@@ -330,6 +393,10 @@ public sealed class WordFile
             }
         }
     }
+
+    private const int MostColumns = 1000; // Word itself stops at 63
+
+    private static int Whole(XAttribute? value, int least, int most) => int.TryParse(value?.Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ? Math.Clamp(number, least, most) : least;
 
     /// <summary>The paragraph that stands directly behind another one, with which that becomes one when its end goes.</summary>
     internal static XElement? Follows(XElement paragraph)

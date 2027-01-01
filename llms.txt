@@ -671,7 +671,7 @@ One list for every package. What can be set stands as `type name`. `?` means tha
 - `WordParagraph`: WordParagraph(int Number, string Text); WordCell? Cell; WordPlace Place; bool HasMore; bool JoinsNext; int Heading; int Number; string Text; string? Before; string? Hidden; string? Label; string? Lock
 - `WordPlace`: Body; Footnote; Endnote; Header; Footer; TextBox
 - `WordProblem`: WordProblem(WordProblemKind Kind, int Edit, string Message); WordProblemKind Kind; int Edit; string Message
-- `WordProblemKind`: NoParagraph; NotFound; FoundTwice; Clash; Text; List; Table; Locked; Protected; Damaged; Same; Field; Thing; Note; Formula; Empty; Joined
+- `WordProblemKind`: NoParagraph; NotFound; FoundTwice; Clash; Text; List; Table; Locked; Protected; Damaged; Same; Field; Thing; Note; Formula; Empty; Joined; Link
 - `WordRejection`: Damaged; LockedOrOld; TooLarge
 - `WordReviseOptions`: DateTimeOffset? Time; required string Author; string? Initials
 - `WordReviseResult`: 

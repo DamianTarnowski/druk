@@ -399,6 +399,9 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
         if (phrase.HasFormula)
             foreach (var hunk in hunks)
                 if (hunk.From < hunk.To && phrase.Pieces.Exists(piece => piece.Run == piece.Node && hunk.From <= piece.From && piece.From <= hunk.To)) Note(WordProblemKind.Formula, hunk.Edits[0], $"A formula in paragraph {number} stays where it was, beside the words that changed.");
+        foreach (var (target, from, to) in file.Links(spot.Part, phrase))
+            if (hunks.Find(hunk => hunk.From >= from && hunk.To <= to && (hunk.Text.Length > 0 || hunk.From > from || hunk.To < to)) is { } hunk && Address(phrase.Text[from..to]) == Address(target))
+                Note(WordProblemKind.Link, hunk.Edits[0], $"The link in paragraph {number} still leads to '{Short(target)}', although its words have changed.");
         var remarks = plan.Remarks.ConvertAll(one => (one.Edit, one.From, one.To, ((WordEdit.Remark)edits[one.Edit]).Text));
         foreach (var edit in hunks.SelectMany(hunk => hunk.Edits).Concat(plan.Whole >= 0 ? [plan.Whole] : plan.Parts.Select(part => part.Edit)).Append(plan.Gone).Distinct())
             if (edit >= 0 && !(plan.IsQuiet && edit == plan.Gone) && edits[edit].Comment is { } comment)
@@ -528,6 +531,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     }
 
     private static string Clean(string text) => text.ReplaceLineEndings("\n");
+
+    /// <summary>An address as people write it.</summary>
+    private static string Address(string text)
+    {
+        text = text.Trim().TrimEnd('/');
+        foreach (var start in (ReadOnlySpan<string>)["https://", "http://", "mailto:", "tel:", "www."]) if (text.StartsWith(start, StringComparison.OrdinalIgnoreCase)) text = text[start.Length..];
+        return text;
+    }
 
     private static string Result(string text, List<Hunk> hunks)
     {

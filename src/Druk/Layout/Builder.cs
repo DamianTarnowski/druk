@@ -151,7 +151,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
                 var number = shaper.Chapters.Number(Headings);
                 var shape = Shape(heading, Numbered(heading, number, level.Style), level.Style, keep: false, number);
                 var box = Lines(shape, width, level.Align, 0, 1, shape.HasInk ? UnderHeadings(heading.Level) : Under("P")); // nobody hears an empty heading, so the ones under it may not count on it
-                box.Marks = new(null, width, heading.Bookmark ? (heading.Level, shaper.Chapters.Title(heading, number)) : null, Math.Max(0, Headings));
+                box.Marks = new(null, width, heading.Bookmark && level.Style.Change?.Kind != ChangeKind.Deleted ? (heading.Level, shaper.Chapters.Title(heading, number)) : null, Math.Max(0, Headings));
                 return box;
             case Contents contents:
                 return MakeContents(contents, width, around);

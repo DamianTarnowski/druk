@@ -172,4 +172,7 @@ public enum WordProblemKind
 
     /// <summary>A notice: the end of a paragraph was marked as deleted before, so that it and the next one are one, and the edit was made with regard to that.</summary>
     Joined,
+
+    /// <summary>A notice: the words of a link were the address itself. They have changed, and the link still leads to where it led.</summary>
+    Link,
 }

@@ -9,7 +9,7 @@ internal static class WebAddress
 
     private sealed record Pieces(string? Scheme, string? Server, string Path, string? Query, string? Fragment);
 
-    /// <summary>The whole address. One that is whole already stays as it is, and so does everything when the other one is not.</summary>
+    /// <summary>The whole address. One that is whole already stays as it is, also with steps in it that go back, and so does everything when the other one is not.</summary>
     /// <param name="at">The address that it is seen from.</param>
     /// <param name="address">The address.</param>
     public static string Whole(string at, string address)
@@ -52,7 +52,15 @@ internal static class WebAddress
                 steps.Add(all[i]);
                 continue;
             }
-            if (all[i] == ".." && steps.Count > first) steps.RemoveAt(steps.Count - 1);
+            if (all[i] == ".." && steps.Count > first)
+            {
+                steps.RemoveAt(steps.Count - 1);
+                if (steps.Count == 0)
+                {
+                    steps.Add(""); // the stroke behind the step stays
+                    first = 1;
+                }
+            }
             if (i == all.Length - 1) steps.Add("");
         }
         return string.Join('/', steps);

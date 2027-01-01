@@ -579,6 +579,8 @@ public class PagesTests
         Assert.Equal([PagesLoss.Actions], Made("", "/Outlines 5 0 R", $"5 0 obj <</First 6 0 R>> endobj 6 0 obj <</Title (a) /A <</S /GoTo /D [3 0 R /Fit] /Next {Script}>>>> endobj ").Lost);
         var link = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /Annots [<</Subtype /Link /Rect [0 0 9 9] /A <</S /URI /URI (https://example.com)>> /AA <</E {Script}>>>>]>> endobj ").Pages;
         Assert.Equal([PagesLoss.Actions], Write(Open(Document("a").Print().Bytes).Pages.With(over: link)).Lost);
+        link = Open(Plain("/Kids [3 0 R]") + $"3 0 obj <</Type /Page /Annots [<</Subtype /Link /Rect [0 0 9 9] /AA <</E {Script}>>>>]>> endobj ").Pages;
+        Assert.Equal([PagesLoss.Actions], Write(Open(Document("a").Print().Bytes).Pages.With(over: link)).Lost); // also when it leads nowhere
 
         // So deep that nobody can have meant it.
         static string Deep(int levels) => "5 0 obj <</First 100 0 R>> endobj " + string.Concat(Enumerable.Range(100, levels).Select(i => $"{i} 0 obj <</Title (a) /Dest [3 0 R /Fit] {(i + 1 < 100 + levels ? $"/First {i + 1} 0 R" : "")}>> endobj "));
@@ -596,6 +598,25 @@ public class PagesTests
         Assert.Contains("(https://example.org/reports/january.pdf)", text, StringComparison.Ordinal);
         Assert.Contains("(mailto:me@example.com)", Made(Root, "mailto:me@example.com"), StringComparison.Ordinal);
         Assert.Contains("(other.pdf)", Made("", "other.pdf"), StringComparison.Ordinal);
+    }
+
+    /// <summary>A link may tell the other side where on it somebody clicked (ISO 32000-1, table 206).</summary>
+    [Fact]
+    public void A_map_is_still_one()
+    {
+        var map = Open(Plain("/Kids [3 0 R]", "/URI <</Base (https://example.org/maps/)>>") + "3 0 obj <</Type /Page /Annots [<</Subtype /Link /Rect [0 0 9 9] /A <</S /URI /URI (floor) /IsMap true>>>>]>> endobj ").Pages;
+        const string Link = "/URI (https://example.org/maps/floor)";
+        var alone = Write(map);
+        Assert.Empty(alone.Lost);
+        Assert.Contains(Link + " /IsMap true>>", string.Concat(Everything(alone.Bytes)), StringComparison.Ordinal);
+        var page = Open(Document("a").Print().Bytes).Pages;
+        var same = Write(page.With(over: map));
+        Assert.Empty(same.Lost);
+        Assert.Contains(Link + " /IsMap true>>", string.Concat(Everything(same.Bytes)), StringComparison.Ordinal);
+        // Turned or in another size, every place on it would be told wrongly.
+        var turned = Write([page[0].With(over: map[0].Turned(90))]);
+        Assert.Equal([PagesLoss.Actions], turned.Lost);
+        Assert.Contains(Link + ">>", string.Concat(Everything(turned.Bytes)), StringComparison.Ordinal);
     }
 
     /// <summary>The examples of RFC 3986, 5.4.</summary>
@@ -633,15 +654,27 @@ public class PagesTests
         Assert.Equal(whole, WebAddress.Whole("http://a/b/c/d;p?q", address));
     }
 
-    [Fact]
-    public void A_thousand_pages_may_share_one_long_list()
+    [Theory]
+    [InlineData("custom:a/b", "../c", "custom:/c")]
+    [InlineData("custom:a/b", "c", "custom:a/c")]
+    [InlineData("custom:a/b", "..", "custom:/")]
+    [InlineData("custom:a", "../c", "custom:c")]
+    [InlineData("http://a/b", "https://a/b/../c", "https://a/b/../c")] // whole already, and every program goes to the same place
+    public void An_address_may_have_no_server(string at, string address, string whole) => Assert.Equal(whole, WebAddress.Whole(at, address));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_thousand_pages_may_share_one_long_list(bool isApart)
     {
         const int Count = 1000;
+        var list = $"<<{string.Concat(Enumerable.Range(0, Count).Select(i => $"\n% The drawing for sheet number {i:D4} in the printed collection of diagrams.\n/Sheet{i:D4} 4 0 R"))}>>";
         var file = Open($"%PDF-1.7\n1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj 2 0 obj <</Type /Pages /Count {Count} /Kids [{string.Join(' ', Enumerable.Range(10, Count).Select(i => $"{i} 0 R"))}]>> endobj "
-            + $"3 0 obj <</XObject <<{string.Concat(Enumerable.Range(0, Count).Select(i => $"\n% The drawing for sheet number {i:D4} in the printed collection of diagrams.\n/Sheet{i:D4} 4 0 R"))}>>>> endobj 4 0 obj <</Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 3>> stream\n1 g\nendstream endobj "
+            + $"3 0 obj <</XObject {(isApart ? "5 0 R" : list)}>> endobj 5 0 obj {list} endobj 4 0 obj <</Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 3>> stream\n1 g\nendstream endobj "
             + string.Concat(Enumerable.Range(0, Count).Select(i => $"{10 + i} 0 obj <</Type /Page /Parent 2 0 R /Resources 3 0 R /Contents {10 + Count + i} 0 R>> endobj {10 + Count + i} 0 obj <</Length 12>> stream\n/Sheet{i:D4} Do\nendstream endobj "))).Pages;
         Assert.Equal(Count, Write(file).Pages);
         Assert.Equal(Count / 2, Write(file[..(Count / 2)]).Pages);
+        Assert.Equal(Count - 1, Write(file[..^1]).Pages);
         Assert.Equal(Count, Write(file.With(over: file[..1])).Pages);
     }
 

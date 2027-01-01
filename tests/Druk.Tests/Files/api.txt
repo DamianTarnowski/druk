@@ -1254,6 +1254,7 @@ enum Druk.WordProblemKind
   Formula = 14
   Empty = 15
   Joined = 16
+  Link = 17
 
 enum Druk.WordRejection
   Damaged = 0

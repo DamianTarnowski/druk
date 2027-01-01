@@ -370,4 +370,165 @@ public partial class WordFileTests
         Assert.Empty(comparison.Edits);
         Assert.Contains("Some pictures could not be compared", Assert.Single(comparison.Notices), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void What_differs_without_a_word_is_told_of()
+    {
+        const string M = "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"";
+        static string Formula(string inner) => $"<w:p>{R("Rate: ")}<m:oMath {M}>{inner}</m:oMath></w:p>";
+        static string Said(string text) => $"<m:r><m:t>{text}</m:t></m:r>";
+        var half = Formula($"<m:f><m:num>{Said("1")}</m:num><m:den>{Said("2")}</m:den></m:f>");
+        Assert.Contains("no text differs in paragraph 1", Only(Formula(Said("12")), half), StringComparison.Ordinal);
+        Assert.Empty(Compared(Made(Formula(Said("12"))), Made(Formula(Said("1") + Said("2")))).Notices); // the same, in two pieces
+        Assert.Empty(Compared(Made(half), Made(half)).Notices);
+        // A sign that is hidden, one written the other way round, and a space that is hidden at another place.
+        Assert.Contains("no text differs", Only($"<w:p>{R("Approved ")}{Symbol}</w:p>", $"<w:p>{R("Approved ")}{Symbol.Replace("<w:r>", "<w:r><w:rPr><w:vanish/></w:rPr>", StringComparison.Ordinal)}</w:p>"), StringComparison.Ordinal);
+        Assert.Empty(Compared(Made($"<w:p>{Symbol}</w:p>"), Made("<w:p><w:r><w:sym w:char=\"F0FE\" w:font=\"Wingdings\"/></w:r></w:p>")).Notices);
+        Assert.Contains("at another place", Only($"<w:p>{R("Pay AC")}{R(" ", "<w:vanish/>")}{R("12 34")}</w:p>", $"<w:p>{R("Pay AC 12")}{R(" ", "<w:vanish/>")}{R("34")}</w:p>"), StringComparison.Ordinal);
+        // The mark of a note on the other side of a tab.
+        const string Mark = "<w:r><w:footnoteReference w:id=\"1\"/></w:r>", Tab = "<w:r><w:tab/></w:r>", Note = "<w:footnote w:id=\"1\"><w:p><w:r><w:t>Excludes tax.</w:t></w:r></w:p></w:footnote>";
+        Assert.Contains("another place", Assert.Single(Compared(Made($"<w:p>{R("Rent")}{Mark}{Tab}{R("Tax")}</w:p>", footnotes: Note), Made($"<w:p>{R("Rent")}{Tab}{Mark}{R("Tax")}</w:p>", footnotes: Note)).Notices), StringComparison.Ordinal);
+
+        static string Only(string older, string newer)
+        {
+            var comparison = Compared(Made(older), Made(newer));
+            Assert.Empty(comparison.Edits);
+            return Assert.Single(comparison.Notices);
+        }
+    }
+
+    [Fact]
+    public void A_number_without_words_is_told_of()
+    {
+        var (empty, seven) = (Item("").Replace("<w:r><w:t xml:space=\"preserve\"></w:t></w:r>", "", StringComparison.Ordinal), Numbering.Replace("<w:start w:val=\"1\"/>", "<w:start w:val=\"7\"/>", StringComparison.Ordinal));
+        Assert.Contains("has '§ 1' here and '§ 7' there", Assert.Single(Compared(Made(empty + P("Payment"), Numbering), Made(empty + P("Payment"), seven)).Notices), StringComparison.Ordinal);
+        // The last clause leaves its number behind when it goes, and not when another one comes in its place.
+        var older = Made(P("Payment") + Item("Exception"), Numbering);
+        Assert.Contains("an empty paragraph stays that has the number '§ 1'", Assert.Single(Compared(older, Made(P("Payment"))).Notices), StringComparison.Ordinal);
+        Assert.Equal(new WordEdit.Replace(2, "Something else") { IsExact = true }, Assert.Single(Agree(older, Made(P("Payment") + Item("Something else"), Numbering)).Edits));
+    }
+
+    [Fact]
+    public void The_end_of_a_page_stays_when_an_empty_paragraph_before_it_goes()
+    {
+        const string Break = "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>";
+        var older = Made(P("One.") + "<w:p/>" + Break + P("Two."));
+        Assert.Equal(new WordEdit.Delete(2), Assert.Single(Agree(older, Made(P("One.") + Break + P("Two."))).Edits));
+        Assert.Equal(new WordEdit.Delete(3), Assert.Single(Agree(older, Made(P("One.") + "<w:p/>" + P("Two."))).Edits));
+    }
+
+    [Fact]
+    public void A_cell_is_compared_with_the_one_in_its_place()
+    {
+        static string Cell(string inner, int span = 1) => $"<w:tc><w:tcPr><w:gridSpan w:val=\"{span}\"/></w:tcPr>{inner}</w:tc>";
+        static string Grid(string rows) => "<w:tbl><w:tblPr/><w:tblGrid>" + string.Concat(Enumerable.Repeat("<w:gridCol w:w=\"2000\"/>", 4)) + $"</w:tblGrid>{rows}</w:tbl>" + P("End.");
+        static byte[] Account(int span, string amount, int hair = 0) => Made(Grid($"<w:tr>{Cell(P("Item"))}{Cell(P("Credit"))}{Cell(P("Debit"))}{Cell(P("Notes"))}</w:tr><w:tr>{Cell(P("Rent"), span)}{Cell(P(amount))}{Cell(P(""), 3 - span)}</w:tr>").Replace("2000", $"{2000 + hair}", StringComparison.Ordinal));
+        var comparison = Compared(Account(1, "100"), Account(2, "200"));
+        Assert.Equal("200", Assert.IsType<WordEdit.Replace>(Assert.Single(comparison.Edits)).Text);
+        Assert.Contains("under other columns in the other file, such as the one that says '200'", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(Account(1, "100"), Account(1, "200", 30)).Notices);
+        // Columns that a row leaves out count as well.
+        static byte[] Aside(int before) => Made(Grid($"<w:tr>{Cell(P("Credit"))}{Cell(P("Debit"))}</w:tr><w:tr><w:trPr><w:gridBefore w:val=\"{before}\"/></w:trPr>{Cell(P("100"))}</w:tr>"));
+        Assert.Single(Compared(Aside(0), Aside(1)).Notices);
+        // Two signs without words, one in each cell: it is the left one that has gone.
+        static byte[] Signs(string left, string right) => Made(Grid($"<w:tr>{Cell(P("Rent"))}{Cell(P("Deposit"))}</w:tr><w:tr>{Cell(P("100") + $"<w:p>{left}</w:p>")}{Cell($"<w:p>{right}</w:p>")}</w:tr>"));
+        var other = Symbol.Replace("F0FE", "F0A8", StringComparison.Ordinal);
+        Assert.Contains("no text differs in paragraph 4,", Assert.Single(Compared(Signs(Symbol, other), Signs("", other)).Notices), StringComparison.Ordinal);
+        Assert.Equal(2, Compared(Signs(Symbol, other), Signs("", Symbol)).Notices.Count);
+    }
+
+    [Fact]
+    public void A_header_belongs_to_its_pages()
+    {
+        const string Relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        static byte[] With(string first, string second, string text, string rest = "")
+        {
+            static string Section(string id, string rest) => $"<w:sectPr><w:headerReference w:type=\"default\" r:id=\"{id}\" xmlns:r=\"{Relation}\"/>{rest}</w:sectPr>";
+            using var made = new MemoryStream();
+            made.Write(Made($"<w:p><w:pPr>{Section(first, "")}</w:pPr>{R("Original")}</w:p>" + P(text) + Section(second, rest), links: string.Concat(new[] { "a", "b" }.Select(id => $"<Relationship Id=\"{id}\" Type=\"{Relation}/header\" Target=\"{id}.xml\"/>"))));
+            using (var zip = new ZipArchive(made, ZipArchiveMode.Update, true))
+                foreach (var (name, says) in new[] { ("a", "Approved"), ("b", "Draft") })
+                {
+                    using var stream = zip.CreateEntry($"word/{name}.xml").Open();
+                    stream.Write(Encoding.UTF8.GetBytes($"<w:hdr xmlns:w=\"{W}\">{P(says)}</w:hdr>"));
+                }
+            return made.ToArray();
+        }
+        var comparison = Compared(With("a", "b", "Copy A"), With("b", "a", "Copy B"));
+        Assert.Single(comparison.Edits);
+        Assert.Contains("another header or footer", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+        Assert.Empty(Compared(With("a", "b", "Copy A"), With("a", "b", "Copy B", "<w:pgNumType w:start=\"1\"/>")).Notices);
+    }
+
+    [Fact]
+    public void A_link_that_leads_elsewhere_is_told_of()
+    {
+        static byte[] With(string target, string words) => Made($"<w:p>{R("Pay at ")}<w:hyperlink r:id=\"x\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">{R(words)}</w:hyperlink></w:p>", links: $"<Relationship Id=\"x\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{target}\" TargetMode=\"External\"/>");
+        static byte[] Field(string target, string words) => Made($"<w:p>{R("Pay at ")}<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\"> HYPERLINK \"{target}\" </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>{R(words)}<w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p>");
+        const string Old = "https://example.org/old", New = "https://example.org/new";
+        foreach (var older in new[] { With(Old, Old), Field(Old, Old) })
+        {
+            var comparison = Compared(older, With(New, New));
+            Assert.Contains($"leads to '{Old}', and in the other file to '{New}'", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+            // The words were the address, so whoever reads them would think that the link leads there.
+            var problem = Assert.Single(Notices(older, [.. comparison.Edits]));
+            Assert.Equal(WordProblemKind.Link, problem.Kind);
+            Assert.Contains(Old, problem.Message, StringComparison.Ordinal);
+            // One program writes a link as an element, another as a field.
+            Assert.Empty(Compared(older, With(Old, Old)).Notices);
+            Assert.Empty(Compared(older, Field(Old + "/", Old)).Notices);
+            Assert.Contains("the other file has none there", Assert.Single(Compared(older, Made(P("Pay at " + Old))).Notices), StringComparison.Ordinal);
+            Assert.Contains("here there is none", Assert.Single(Compared(Made(P("Pay at " + Old)), older).Notices), StringComparison.Ordinal);
+        }
+        Assert.Contains("leads to", Assert.Single(Compared(With(Old, "our page"), With(New, "our page")).Notices), StringComparison.Ordinal);
+        Assert.Empty(Notices(With(Old, "our page"), new WordEdit.Replace(1, "our site") { Old = "our page" }));
+    }
+
+    [Fact]
+    public void Another_drawing_behind_the_same_picture_is_told_of()
+    {
+        static byte[] With(string drawing)
+        {
+            var file = Assert.IsType<DocxResult.Done>(new Document { Font = Fonts.Liberation.Sans, Body = [new Barcode("100")] }.ToDocx()).Bytes;
+            using var made = new MemoryStream();
+            made.Write(file);
+            using (var zip = new ZipArchive(made, ZipArchiveMode.Update, true))
+            {
+                using var stream = zip.Entries.Single(one => one.Name.EndsWith(".svg", StringComparison.Ordinal)).Open();
+                stream.SetLength(0);
+                stream.Write(Encoding.UTF8.GetBytes(drawing));
+            }
+            return made.ToArray();
+        }
+        Assert.Contains("no text differs", Assert.Single(Compared(With("<svg/>"), With("<svg></svg>")).Notices), StringComparison.Ordinal);
+        // One that is not in the file is known by its place.
+        static byte[] Outside(string address) => Made("<w:p><w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\"><v:imagedata r:id=\"x\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"/></v:shape></w:pict></w:r></w:p>", links: $"<Relationship Id=\"x\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{address}\" TargetMode=\"External\"/>");
+        Assert.Single(Compared(Outside("https://example.org/draft.png"), Outside("https://example.org/signed.png")).Notices);
+        Assert.Empty(Compared(Outside("https://example.org/draft.png"), Outside("https://example.org/draft.png")).Notices);
+    }
+
+    [Fact]
+    public void Paragraphs_in_a_box_are_one_where_their_end_is_gone()
+    {
+        static byte[] With(string inner) => Made($"<w:p>{R("Rate")}<w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\"><v:textbox><w:txbxContent>{inner}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>" + P("End."));
+        Assert.NotEmpty(Compared(With(P("10", Ends) + P("0")), With(P("10") + P("0"))).Notices);
+        Assert.Empty(Compared(With(P("10", Ends) + P("0")), With(P("100"))).Notices);
+    }
+
+    [Fact]
+    public void A_paragraph_that_is_too_long_takes_no_other_along()
+    {
+        var comparison = Compared(Made(P("Contract") + P("Payment")), Made(P("Contract") + P(new string('x', 1_000_001)) + P("Due in 14 days.") + P("Payment")));
+        Assert.Equal("Due in 14 days.", Assert.IsType<WordEdit.Insert>(Assert.Single(comparison.Edits)).Text);
+        Assert.Contains("longer than", Assert.Single(comparison.Notices), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Of_hidden_words_that_do_not_come_nobody_says_that_all_would_see_them()
+    {
+        var notices = Compared(Made(P("Payment", "<w:rPr><w:ins w:id=\"7\" w:author=\"X\"/></w:rPr>")), Made(P("Payment") + $"<w:p>{R("Not ", "<w:vanish/>")}{R("due.")}</w:p>")).Notices;
+        Assert.Equal(2, notices.Count);
+        Assert.DoesNotContain(notices, one => one.Contains("would see them", StringComparison.Ordinal));
+        Assert.Contains(notices, one => one.Contains("Word hides words in a paragraph that cannot be put in here: 'Not '", StringComparison.Ordinal));
+    }
 }

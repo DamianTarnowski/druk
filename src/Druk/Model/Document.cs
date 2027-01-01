@@ -131,11 +131,20 @@ public sealed record Document
     {
         ArgumentNullException.ThrowIfNull(values);
         // Footers of tables ask later, when somebody may have changed them.
-        var all = new Dictionary<string, string>(values is Dictionary<string, string> own ? own.Comparer : StringComparer.Ordinal);
+        var all = new Dictionary<string, string>(values is Dictionary<string, string> own ? own.Comparer : TellsCase(values) ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         foreach (var (name, value) in values) all.TryAdd(name, value);
         // Another kind of dictionary may find names that are written otherwise, and only it knows which.
         if (values is not Dictionary<string, string>) foreach (var name in Blanks()) if (values.TryGetValue(name, out var value)) all[name] = value;
         return Fill(name => all.TryGetValue(name, out var value) ? new Text(value) : null);
+    }
+
+    // Not every kind of dictionary can be asked how it compares names, but any can be asked for one in other letters.
+    private static bool TellsCase(IReadOnlyDictionary<string, string> values)
+    {
+        foreach (var name in values.Keys)
+            foreach (var other in (ReadOnlySpan<string>)[name.ToUpperInvariant(), name.ToLowerInvariant()])
+                if (other != name) return !values.ContainsKey(other) || values.Keys.Contains(other, StringComparer.Ordinal);
+        return true;
     }
 
     /// <summary>The same, with whatever may stand in a paragraph: a link, bold text or a drawing.</summary>

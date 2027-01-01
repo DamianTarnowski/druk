@@ -322,6 +322,11 @@ public class ChangeTests
         var (still, before) = (template.Fill(sorted), full.Print().Bytes);
         sorted["SUM"] = "6";
         Assert.Equal(before, still.Print().Bytes);
+        // Also those for which only some pages ask.
+        var sheet = Document(new Table(Width.Share()) { Rows = [.. Enumerable.Repeat(new TableRow("Item"), 80)], Footer = part => [new(new Cell(new Paragraph(new Blank(part.IsLast ? "last" : "AMOUNT"))))] });
+        sheet.Fill(new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["last"] = "Total", ["amount"] = "100" }).Print(new() { Final = true });
+        Assert.Equal(DocumentRejection.NotFinal, sheet.Fill(new SortedDictionary<string, string>(StringComparer.Ordinal) { ["last"] = "Total", ["amount"] = "100" }).Refuse(new() { Final = true }));
+        Assert.Equal(DocumentRejection.NotFinal, sheet.Fill(new SortedDictionary<string, string>(StringComparer.Ordinal) { ["last"] = "Total", ["amount"] = "100", ["Amount"] = "1" }).Refuse(new() { Final = true }));
         full.Print(new() { Final = true });
         var body = DocxTests.Part(DocxTests.Word(template), "word/document.xml");
         Assert.Equal(["name", "amount", "date", "sum"], body.Descendants(W + "sdt").Select(one => one.Descendants(W + "alias").Single().Attribute(W + "val")!.Value));
