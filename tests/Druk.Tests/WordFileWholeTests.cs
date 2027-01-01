@@ -97,6 +97,9 @@ public partial class WordFileTests
         var gone = Compared(Gone(true), Gone(false));
         Assert.DoesNotContain(gone.Edits, edit => edit is WordEdit.Replace or WordEdit.Insert);
         Assert.Contains(Other, Assert.Single(gone.Notices), StringComparison.Ordinal);
+        // A table that waits for its words goes to the next section.
+        static byte[] Form(bool isLater) => Whole((isLater ? EndsPage("One.", Head("a")) : P("One.")) + $"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr><w:tc>{P("")}</w:tc></w:tr></w:tbl>" + (isLater ? P("") : EndsPage("", Head("a"))) + P("Two.") + Last(Head("b")), null, ("a", "header", P("Lease")), ("b", "header", P("Schedule")));
+        Assert.Contains(Other, Assert.Single(Compared(Form(false), Form(true)).Notices), StringComparison.Ordinal);
         // The header of a first page lies in the file, but no section has such a page. It goes when the newer file has none.
         static byte[] Unseen(bool has) => Whole(P("One.") + Last(Head("a") + (has ? Head("b", "first") : "")), null, has ? [("a", "header", P("Lease")), ("b", "header", P("Title"))] : [("a", "header", P("Lease"))]);
         Assert.IsType<WordEdit.Delete>(Assert.Single(Compared(Unseen(true), Unseen(false)).Edits));

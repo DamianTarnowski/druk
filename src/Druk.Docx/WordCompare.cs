@@ -275,7 +275,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
     private static IEnumerable<(int From, int To, int Start, int End, bool IsText)> Stretches(IEnumerable<(WordParagraph Old, WordParagraph New)> body, (int[] At, List<string[]> Of) here, (int[] At, List<string[]> Of) there)
     {
         var (from, start, isFirst) = (0, 0, true);
-        foreach (var (to, end, isText) in body.Where(pair => pair.Old.Text.Length > 0 || pair.Old.HasMore).Select(pair => (here.At[pair.Old.Number - 1], there.At[pair.New.Number - 1], true)).Append((here.Of.Count - 1, there.Of.Count - 1, false)))
+        foreach (var (to, end, isText) in body.Where(pair => pair.Old.Text.Length > 0 || pair.Old.HasMore || pair is { Old.Cell: not null, New.Cell: not null }).Select(pair => (here.At[pair.Old.Number - 1], there.At[pair.New.Number - 1], true)).Append((here.Of.Count - 1, there.Of.Count - 1, false)))
         {
             if (to < from || end < start || !isFirst && to == from && end == start) continue;
             yield return (from, to, start, end, isText);
