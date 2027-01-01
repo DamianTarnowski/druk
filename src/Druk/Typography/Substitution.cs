@@ -11,7 +11,7 @@ internal sealed class Substitution
 
     private readonly SortedSet<int>[] _lookups = [.. Tags.Select(_ => new SortedSet<int>())]; // of every feature
     private readonly Dictionary<int, Dictionary<ushort, ushort>> _singles = []; // of every lookup
-    private readonly List<Dictionary<ushort, List<(ushort[] After, ushort Glyph)>>> _ligatures = []; // of every lookup in their order, by the first letter
+    private readonly List<Joined> _ligatures = []; // of every lookup in their order
     private readonly int _longest = 8; // the most letters in a ligature
     private int _steps;
 
@@ -48,7 +48,10 @@ internal sealed class Substitution
                 }
             }
         }
-        foreach (var index in _lookups.SelectMany(lookups => lookups).Distinct().Order()) Read(gsub, index);
+        // All of them are gone through for every letter that is set. Of two hundred fonts of Windows and LibreOffice the one with the most has 60.
+        var all = _lookups.SelectMany(lookups => lookups).Distinct().Order().ToList();
+        if (all.Count > 500) throw new DamagedFontException("The font has over 500 lists of other shapes of letters.");
+        foreach (var index in all) Read(gsub, index);
     }
 
     /// <summary>
@@ -90,6 +93,7 @@ internal sealed class Substitution
     /// <summary>The glyph that stands for another.</summary>
     public ushort Single(ushort glyph, FontFeatures features)
     {
+        if ((features & ~FontFeatures.Ligatures) == 0) return glyph;
         var used = new SortedSet<int>(); // the order is that of the lookups, whatever feature asks for them
         for (var i = 1; i < Tags.Length; i++) if (((int)features & 1 << i) != 0) used.UnionWith(_lookups[i]);
         foreach (var lookup in used) if (_singles.TryGetValue(lookup, out var found) && found.TryGetValue(glyph, out var other)) glyph = other;
@@ -112,15 +116,10 @@ internal sealed class Substitution
             for (var i = 0; i < glyphs.Length; end++)
             {
                 var (glyph, count, next) = (glyphs[i], counts[i], i + 1);
-                if (lookup.TryGetValue(glyph, out var known))
+                if (lookup.Find(glyphs[i..]) is var (joined, taken))
                 {
-                    foreach (var (after, joined) in known)
-                    {
-                        if (!glyphs[next..].StartsWith(after)) continue;
-                        glyph = joined;
-                        for (var left = after.Length; left > 0; left--) count += counts[next++];
-                        break;
-                    }
+                    glyph = joined;
+                    while (next < i + taken) count += counts[next++];
                 }
                 (glyphs[end], counts[end], i) = (glyph, count, next);
             }
@@ -130,7 +129,7 @@ internal sealed class Substitution
     }
 
     /// <summary>Whether some ligature begins with this glyph.</summary>
-    public bool Begins(ushort glyph) => _ligatures.Exists(lookup => lookup.ContainsKey(glyph));
+    public bool Begins(ushort glyph) => _ligatures.Exists(lookup => lookup.Begins(glyph));
 
     // Any number of entries may point to one place, so a small table can ask for a great deal of work.
     private void Step()
@@ -144,7 +143,7 @@ internal sealed class Substitution
         if (index >= lookups.U16(0)) return;
         var lookup = lookups.From(lookups.U16(2 + 2 * index));
         var kind = lookup.U16(0);
-        var joined = new Dictionary<ushort, List<(ushort[] After, ushort Glyph)>>();
+        var joined = new Joined();
         for (var i = 0; i < lookup.U16(4); i++)
         {
             Step();
@@ -158,7 +157,7 @@ internal sealed class Substitution
             if (own == 4 && _lookups[0].Contains(index)) Ligatures(table, joined);
             else if (own is 1 or 2 or 3) Singles(table, own, index);
         }
-        if (joined.Count > 0) _ligatures.Add(joined);
+        if (!joined.IsEmpty) _ligatures.Add(joined);
     }
 
     private void Singles(FontTable table, int kind, int index)
@@ -175,8 +174,9 @@ internal sealed class Substitution
         }
     }
 
-    private void Ligatures(FontTable table, Dictionary<ushort, List<(ushort[] After, ushort Glyph)>> joined)
+    private void Ligatures(FontTable table, Joined joined)
     {
+        Span<ushort> letters = stackalloc ushort[Longest];
         foreach (var (place, glyph) in Covered(table.From(table.U16(2))))
         {
             if (place >= table.U16(4)) break;
@@ -186,10 +186,9 @@ internal sealed class Substitution
                 Step();
                 var ligature = set.From(set.U16(2 + 2 * i));
                 if (ligature.U16(2) is not (> 1 and var count) || count > _longest) continue;
-                var rest = new ushort[count - 1];
-                for (var j = 0; j < rest.Length; j++) rest[j] = ligature.U16(4 + 2 * j);
-                if (!joined.TryGetValue(glyph, out var known)) joined[glyph] = known = [];
-                known.Add((rest, ligature.U16(0)));
+                letters[0] = glyph;
+                for (var j = 1; j < count; j++) letters[j] = ligature.U16(2 + 2 * j);
+                joined.Add(letters[..count], ligature.U16(0));
             }
         }
     }
@@ -212,6 +211,43 @@ internal sealed class Substitution
                 Step();
                 yield return (place + glyph - first, (ushort)glyph);
             }
+        }
+    }
+
+    /// <summary>The ligatures of one lookup as a tree of letters. So it does not matter how many begin alike, and a font may have half a million of those.</summary>
+    private sealed class Joined
+    {
+        private readonly Dictionary<ulong, int> _next = []; // from a node and a letter to the node behind it
+        private readonly List<(int Order, ushort Glyph)> _ends = [(int.MaxValue, 0)]; // which ligature ends at each node; 0 is where all begin
+        private int _count;
+
+        public bool IsEmpty => _count == 0;
+
+        public bool Begins(ushort letter) => _next.ContainsKey(letter);
+
+        public void Add(ReadOnlySpan<ushort> letters, ushort glyph)
+        {
+            var node = 0;
+            foreach (var letter in letters)
+            {
+                var way = (ulong)node << 16 | letter;
+                if (!_next.TryGetValue(way, out node))
+                {
+                    _next[way] = node = _ends.Count;
+                    _ends.Add((int.MaxValue, 0));
+                }
+            }
+            if (_ends[node].Order == int.MaxValue) _ends[node] = (_count, glyph);
+            _count++;
+        }
+
+        /// <summary>What the glyphs begin with, and how many of them it takes. Of several the one counts that the font names first, not the longest.</summary>
+        public (ushort Glyph, int Count)? Find(ReadOnlySpan<ushort> glyphs)
+        {
+            var (node, best, count) = (0, (Order: int.MaxValue, Glyph: (ushort)0), 0);
+            for (var i = 0; i < glyphs.Length && _next.TryGetValue((ulong)node << 16 | glyphs[i], out node); i++)
+                if (_ends[node].Order < best.Order) (best, count) = (_ends[node], i + 1);
+            return count > 0 ? (best.Glyph, count) : null;
         }
     }
 }

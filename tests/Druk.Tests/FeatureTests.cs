@@ -133,6 +133,45 @@ public class FeatureTests
         Assert.Equal(Wide(glyphs), Assert.Single(Text(font, text, FontFeatures.Ligatures).Read().Text(1)).Width, 0.01);
     }
 
+    /// <summary>Of several that fit, the font has put first the one it wants.</summary>
+    [Fact]
+    public void The_ligature_that_comes_first_is_taken_and_not_the_longest()
+    {
+        double Across(string text, params (string, char)[] ligatures) => Assert.Single(Text(Font.Load(Make(Shapes([Lookup(4, Joined(ligatures))], ("liga", 0)))), text, FontFeatures.Ligatures).Read().Text(1)).Width;
+        Assert.Equal(Wide("\uE003i"), Across("ffi", ("ff", '\uE003'), ("ffi", '\uE004')), 0.01);
+        Assert.Equal(Wide("\uE004"), Across("ffi", ("ffi", '\uE004'), ("ff", '\uE003')), 0.01);
+        Assert.Equal(Wide("\uE003i"), Across("ffi", ("ffib", '\uE004'), ("ff", '\uE003'), ("ff", '\uE005')), 0.01);
+    }
+
+    [Fact]
+    public void Many_ligatures_take_no_time()
+    {
+        // One of eight letters, named half a million times.
+        var one = Table(table => table.U16(Place('\uE004')).U16(8).Bytes(Table(rest => { foreach (var letter in "aaaaaab") rest.U16(Place(letter)); })));
+        var set = Table(table =>
+        {
+            table.U16(30_000);
+            for (var i = 0; i < 30_000; i++) table.U16(60_002);
+            table.Bytes(one);
+        });
+        var subtable = Table(table => table.U16(1).U16(8).U16(1).U16(14).Bytes(Coverage("a")).Bytes(set));
+        var shapes = Shapes([Table(table =>
+        {
+            table.U16(4).U16(0).U16(9);
+            for (var i = 0; i < 9; i++) table.U16(6 + 2 * 9);
+            table.Bytes(subtable);
+        })], ("liga", 0));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var text = Document(new Paragraph(string.Concat(Enumerable.Repeat("aaaaaaaaab ", 1000))) { Style = new() { Features = FontFeatures.Ligatures, Font = new(Font.Load(Make(shapes))) } });
+        Assert.IsType<PdfResult.Done>(text.ToPdf());
+        Assert.True(clock.Elapsed < Patience(8), clock.Elapsed.ToString());
+
+        // And lists of them that are all the same one.
+        var lists = Enumerable.Range(0, 501).Select(i => ("liga", i)).ToArray();
+        var font = Font.Load(Make(Shapes([.. lists.Select(_ => Lookup(4, Joined(("fi", '\uE005'))))], lists)));
+        Assert.Contains("over 500 lists", Assert.IsType<PdfResult.Rejected>(Text(font, "fi", FontFeatures.Ligatures).ToPdf()).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void No_ligature_where_a_word_may_be_divided_or_letters_stand_apart()
     {

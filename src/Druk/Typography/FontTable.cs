@@ -33,5 +33,7 @@ internal readonly struct FontTable(byte[] file, int start, int length)
 
     public FontTable From(int at) => at >= 0 && at <= length ? new(file, start + at, length - at) : throw Damaged();
 
+    public FontTable Part(int at, int count) => at >= 0 && count >= 0 && at <= length - count ? new(file, start + at, count) : throw Damaged();
+
     private static DamagedFontException Damaged() => new("The font points outside its own tables.");
 }

@@ -26,8 +26,8 @@ internal sealed class SvgNode(string name, SvgNode? parent)
     /// <summary>Some of what is written in an element with words, as a child without a name of its own.</summary>
     public string? Words { get; init; }
 
-    /// <summary>The outline of a path, read once however many times the path is used.</summary>
-    public IReadOnlyList<Shape.Step>? Steps { get; set; }
+    /// <summary>The outline of a path or of a row of points, read once however many times it is used.</summary>
+    public Shape.Figure? Figure { get; set; }
 
     /// <summary>What the style sheets say about it, worked out once.</summary>
     public Dictionary<string, string>? Looks { get; set; }

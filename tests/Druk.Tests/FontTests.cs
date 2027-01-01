@@ -287,6 +287,32 @@ public class FontTests
         table.Bytes(subtable);
     });
 
+    /// <summary>One letter of eight megabytes, nearly all of them for nothing, and others that are each made of it 255 times.</summary>
+    [Fact]
+    public void Letters_are_put_together_without_copying_their_parts()
+    {
+        var font = Liberation("LiberationSans-Regular");
+        var count = Font.Load(font).GlyphCount;
+        var (outlines, places) = (new Druk.Pdf.ByteWriter(9_000_000), new Druk.Pdf.ByteWriter());
+        outlines.U16(1).U16(0).U16(0).U16(9).U16(9).U16(2).U16(0).Bytes([0x37, 0x37, 0x37, 1, 2, 3, 1, 2, 3]);
+        outlines.Take(8_000_000 - outlines.Length).Clear();
+        places.U32(0);
+        for (var glyph = 1; glyph <= count; glyph++)
+        {
+            places.U32((uint)outlines.Length);
+            if (glyph == count) break;
+            outlines.U16(-1).U16(0).U16(0).U16(9).U16(9);
+            for (var i = 0; i < 255; i++) outlines.U16(i < 254 ? 0x22 : 2).U16(0).U16(0);
+        }
+        font = With(With(font, "glyf", outlines.ToArray()), "loca", places.ToArray());
+        for (var i = 0; i < font[5]; i++)
+            if (font.AsSpan(12 + 16 * i, 4).SequenceEqual("head"u8)) font[BinaryPrimitives.ReadInt32BigEndian(font.AsSpan(12 + 16 * i + 8)) + 51] = 1; // places of four bytes
+        var reader = new Typography.GlyphReader(Font.Load(font));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (ushort glyph = 1; glyph <= 60; glyph++) Assert.Equal(255, reader.Outline(glyph).Count(step => step.Kind == StepKind.Move));
+        Assert.True(clock.Elapsed < Printing.Patience(3), clock.Elapsed.ToString());
+    }
+
     [Fact]
     public void Small_fonts_that_ask_for_endless_work_are_refused_quickly()
     {

@@ -34,6 +34,7 @@ internal static class PngFile
         var data = new ByteWriter(file.Length);
         var at = 8;
         var done = false; // with the pixels, which lie in neighbouring chunks
+        var profiled = false; // there may be one profile, and opening a thousand of them takes long
         for (var first = true; ; first = false)
         {
             if (at + 12 > file.Length) throw new DamagedPictureException("The PNG file is cut short.");
@@ -63,7 +64,11 @@ internal static class PngFile
                 palette = body.ToArray();
             }
             else if (kind.SequenceEqual("tRNS"u8)) transparency = body.ToArray();
-            else if (kind.SequenceEqual("iCCP"u8)) profile = ReadProfile(body, header.Kind is 0 or 4 ? 1 : 3);
+            else if (kind.SequenceEqual("iCCP"u8))
+            {
+                if (!profiled) profile = ReadProfile(body, header.Kind is 0 or 4 ? 1 : 3);
+                profiled = true;
+            }
             else if (kind.SequenceEqual("IEND"u8)) break;
             else if ((kind[0] & 0x20) == 0) throw new DamagedPictureException("The PNG file has a part that Druk does not know and that matters for the picture.");
         }
