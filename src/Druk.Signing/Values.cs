@@ -128,12 +128,11 @@ internal static class Values
         }
     }
 
-    /// <summary>A list with one more value at its end.</summary>
+    /// <summary>A list with one more value at its end. It was read before, so it ends where its bytes do.</summary>
     public static byte[] Longer(ReadOnlyMemory<byte> list, string item)
     {
-        var end = End(list.Span, 0);
-        if (list.Span[0] != '[') throw NotSignedException.Damaged("there is something else where a list should be");
-        return [.. list.Span[..(end - 1)], (byte)' ', .. Encoding.Latin1.GetBytes(item), (byte)']'];
+        if (list.Span is not [(byte)'[', .., (byte)']']) throw NotSignedException.Damaged("there is something else where a list should be");
+        return [.. list.Span[..^1], (byte)' ', .. Encoding.Latin1.GetBytes(item), (byte)']'];
     }
 
     public static double Number(ReadOnlyMemory<byte> value) =>
