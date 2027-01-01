@@ -5,6 +5,7 @@
 - **A long Word file in passages** (`Druk.Docx`), for a search by meaning (RAG) or a model that cannot read all of it. `WordFile.ToPassages()` cuts the text of `ToText` at headings and clauses, says under which of them each passage stands and which paragraphs it has, repeats the first row of a table that goes on, keeps the columns of a row that is longer than a passage, and puts notes behind the words that refer to them.
 - `Revise` refuses to change a field that Word fills from data in the file also where the newer element of Word 2013 binds it (`w15:dataBinding`). Until now such an edit was made, and Word wrote the old words again when it opened the file, with no trace of the change.
 - `ToText` without `Markdown` leaves a column empty where a cell goes over two: `Maintenance |  | 700` and not `Maintenance | 700`, which put the price under the wrong name. A backslash that somebody has typed right before a mark of a change, a comment or a note, as at the end of the name of a folder, gets another one, so nobody takes the mark for typed words.
+- Fixed in `ToText`: two readers of one `WordFile` at the same time could put cells under wrong columns, and a note or a ticked box that was all a deleted row had in a cell stayed when the row went.
 
 ## 1.1.0 (2027-01-01)
 

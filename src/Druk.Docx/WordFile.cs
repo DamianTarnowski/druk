@@ -55,12 +55,14 @@ public sealed class WordFile
 
         public int At(long place)
         {
-            if (_starts is null)
+            if (_starts is not { } starts)
             {
-                _starts = [];
-                foreach (var (one, before) in _all) if (_starts.Count == 0 || one > _starts[^1] + Hair || before >= _starts[^1]) _starts.Add(one);
+                // Only the whole list is put where others see it, since the file may be read by several at once.
+                starts = [];
+                foreach (var (one, before) in _all) if (starts.Count == 0 || one > starts[^1] + Hair || before >= starts[^1]) starts.Add(one);
+                Volatile.Write(ref _starts, starts);
             }
-            return _starts.BinarySearch(place) is >= 0 and var at ? at : ~_starts.BinarySearch(place) - 1;
+            return starts.BinarySearch(place) is >= 0 and var at ? at : ~starts.BinarySearch(place) - 1;
         }
 
         public bool HasGridOf(Columns other)

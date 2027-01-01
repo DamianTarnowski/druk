@@ -384,7 +384,8 @@ internal sealed partial class WordText
         if (one.Text.Length == 0 && !one.HasMore && !_hasChanges && !_hasComments && !spot.Element.Descendants().Any(its => its.Name.LocalName is "fldChar" or "fldSimple")) return "";
         if (spot.IsCovered) return ""; // by a merged cell, of which Word shows only the first
         var phrase = new Phrase(spot.Element, spot.Open);
-        var isGone = spot.IsGone && phrase.Text.Length > 0; // with all that stands around it
+        // With all that stands around it, such as a row, also when it has only a note or a box to tick. What is struck out by itself has the name of whoever did it.
+        var isGone = spot.IsGone && phrase.Sights.Any(its => its.Kind != ChangeKind.Deleted && !new Part(its, null, false, false).IsRemark);
         if (isGone && !_hasChanges) return "";
         var says = spot.Element.Element(_w + "pPr");
 

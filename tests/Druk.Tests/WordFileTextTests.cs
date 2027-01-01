@@ -163,6 +163,34 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void A_note_in_a_row_that_is_gone_goes_with_it()
+    {
+        static string Row(string second, string look = "") => $"<w:tr>{look}<w:tc>{P("Support")}</w:tc><w:tc><w:p>{second}</w:p></w:tc></w:tr>";
+        var file = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>{Row(R("700"))}{Row("<w:r><w:footnoteReference w:id=\"1\"/></w:r>", "<w:trPr><w:del w:id=\"7\" w:author=\"Ada\"/></w:trPr>")}</w:tbl>{P("End.")}",
+            footnotes: $"<w:footnote w:id=\"1\">{P("An extra EUR 700 applies.")}</w:footnote>"));
+        Assert.Equal("Support | 700\nEnd.", file.ToText());
+        Assert.Equal("Support | 700\n{--Support--} | {--[^1]--}\nEnd.\n[^1]: An extra EUR 700 applies.", file.ToText(new() { Changes = true }));
+    }
+
+    [Fact]
+    public void Several_may_read_one_file_at_once()
+    {
+        var table = "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>" + string.Concat(Enumerable.Range(0, 20).Select(row => $"<w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"{1 + row % 2}\"/></w:tcPr>{P("Support")}</w:tc>{(row % 2 == 0 ? $"<w:tc>{P("1")}</w:tc>" : "")}<w:tc>{P("700")}</w:tc></w:tr>")) + "</w:tbl>";
+        var bytes = Made(table);
+        var (plain, marked) = (Open(bytes).ToText(), Open(bytes).ToText(new() { Markdown = true }));
+        for (var i = 0; i < 300; i++)
+        {
+            var file = Open(bytes);
+            using var ready = new Barrier(4);
+            Parallel.For(0, 4, new() { MaxDegreeOfParallelism = 4 }, one =>
+            {
+                ready.SignalAndWait(50);
+                Assert.Equal(one % 2 == 0 ? plain : marked, file.ToText(new() { Markdown = one % 2 == 1 }));
+            });
+        }
+    }
+
+    [Fact]
     public void Cells_stand_in_their_columns_however_wide_they_are()
     {
         static string Cell(string inner, string look = "") => $"<w:tc><w:tcPr>{look}</w:tcPr>{inner}</w:tc>";

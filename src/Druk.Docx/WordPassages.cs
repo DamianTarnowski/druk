@@ -195,7 +195,7 @@ internal sealed partial class WordText
             for (var column = same; column < now.Length; column++)
             {
                 var its = notes(cells[column]);
-                if (cells[column].Length + its.Sum(one => one.Length <= room / 2 ? one.Length : 0) > left && (cells[column].Length <= room && begin > 0 || left < Math.Max(room / 4, Least))) yield return Whole();
+                if (cells[column].Length + its.Sum(one => one.Length <= room / 2 ? one.Length : 0) > left && (cells[column].Length <= room && column > same || left < Math.Max(room / 4, Least))) yield return Whole();
                 foreach (var (part, begins, ends) in Pieces(cells[column], room, room - left, its))
                 {
                     if (now[column] is not null) yield return Whole();
