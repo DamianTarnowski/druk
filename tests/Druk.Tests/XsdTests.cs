@@ -424,6 +424,20 @@ public class XsdTests
         Assert.True(clock.Elapsed < Patience(60), clock.Elapsed.ToString()); // Three seconds on a free machine.
     }
 
+    /// <summary>A name may be as long as the file, and every element below it stands in it.</summary>
+    [Fact]
+    public void Of_a_long_way_to_an_element_there_is_the_end()
+    {
+        var clock = Stopwatch.StartNew();
+        var name = new string('n', 200_000);
+        string Inside(string inside) => $"<Deklaracja xmlns=\"https://example.com/schemas/opak-1/\"><PozycjeSzczegolowe>{inside}</PozycjeSzczegolowe></Deklaracja>";
+        var where = Assert.Single(Fine(Inside($"<{name}>{string.Concat(Enumerable.Repeat("<b/>", 100_000))}<c>1</c></{name}>")).Unknown).Where;
+        Assert.Equal("…" + name[..1000], where);
+        Assert.Equal("PozycjeSzczegolowe/" + name[..900], Assert.Single(Fine(Inside($"<{name[..900]}>1</{name[..900]}>")).Unknown).Where);
+        Assert.Equal(["PozycjeSzczegolowe/Nowe[1]", "PozycjeSzczegolowe/Nowe[2]"], Fine(Inside("<Nowe>1</Nowe><Nowe>3</Nowe>")).Unknown.Select(one => one.Where));
+        Assert.True(clock.Elapsed < Patience(8), clock.Elapsed.ToString());
+    }
+
     [Fact]
     public void One_set_of_schemas_serves_many_threads()
     {

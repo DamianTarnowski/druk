@@ -109,7 +109,7 @@ public enum XsdRejection
 }
 
 /// <summary>Something in the file that the schema does not know or that is not on the pages.</summary>
-/// <param name="Where">The element, such as <c>PozycjeSzczegolowe/Grupa1[3]/P_Da</c>, counted from 1. An attribute is <c>@name</c>.</param>
+/// <param name="Where">The element, such as <c>PozycjeSzczegolowe/Grupa1[3]/P_Da</c>, counted from 1. An attribute is <c>@name</c>. Of a way of over a thousand characters it is the end.</param>
 /// <param name="Value">What it says, with all that is in it, up to a thousand characters.</param>
 public sealed record XsdUnshown(string Where, string Value)
 {
