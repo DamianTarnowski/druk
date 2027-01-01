@@ -34,6 +34,20 @@ internal ref struct Scanner(ReadOnlySpan<char> text)
         return true;
     }
 
+    /// <summary>The first words of a text. Splitting it would note the place of every space, and there may be a million.</summary>
+    public static List<string> Words(ReadOnlySpan<char> text, int most, string between = " \t\n\r")
+    {
+        var words = new List<string>();
+        while (words.Count < most && text.IndexOfAnyExcept(between) is >= 0 and var start)
+        {
+            text = text[start..];
+            var end = text.IndexOfAny(between);
+            words.Add((end < 0 ? text : text[..end]).ToString());
+            text = end < 0 ? [] : text[end..];
+        }
+        return words;
+    }
+
     /// <summary>Letters, digits and hyphens: a name.</summary>
     public ReadOnlySpan<char> Name()
     {

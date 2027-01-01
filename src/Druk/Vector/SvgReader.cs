@@ -629,9 +629,9 @@ internal sealed class SvgReader
                     look = look with { DashStart = Length(node, name, value, port, Way.Both) ?? 0 };
                     break;
                 case "paint-order": // what is not named comes last, in the usual order
-                    var order = value.ToLowerInvariant().Split((char[])[' ', '\t', '\n', '\r'], 5, StringSplitOptions.RemoveEmptyEntries);
+                    var order = Scanner.Words(value.ToLowerInvariant(), 5);
                     if (order is [] or ["normal"]) look = look with { StrokeUnder = false };
-                    else if (order.All(one => one is "fill" or "stroke" or "markers") && order.Distinct().Count() == order.Length) look = look with { StrokeUnder = order.First(one => one != "markers" || order.Length == 1) == "stroke" };
+                    else if (order.All(one => one is "fill" or "stroke" or "markers") && order.Distinct().Count() == order.Count) look = look with { StrokeUnder = order.First(one => one != "markers" || order.Count == 1) == "stroke" };
                     else Wrong(name, value);
                     break;
                 case "visibility" when value is "visible" or "hidden" or "collapse":
@@ -719,7 +719,7 @@ internal sealed class SvgReader
             if (value is "none" or "") return null;
             var dashes = new List<double>();
             double sum = 0;
-            foreach (var part in value.Split((char[])[' ', ',', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries))
+            foreach (var part in Scanner.Words(value, 1001, " ,\t\n\r"))
             {
                 if (Length(node, "stroke-dasharray", part, port, Way.Both) is not { } dash) return null;
                 if (dash < 0 || dashes.Count == 1000)
@@ -727,6 +727,7 @@ internal sealed class SvgReader
                     Wrong("stroke-dasharray", value);
                     return null;
                 }
+                _letters += 50; // each of them is read as a length and kept, which takes as long
                 dashes.Add(dash);
                 sum += dash;
             }
@@ -1097,16 +1098,16 @@ internal sealed class SvgReader
     {
         if (box.Width <= 0 || box.Height <= 0) return Transform.None;
         double x = width / box.Width, y = height / box.Height;
-        var words = Counted(how ?? "").Split((char[])[' ', '\t', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries);
-        if (words is ["defer", ..]) words = words[1..];
-        var place = words.Length > 0 ? words[0] : "xMidYMid";
+        var words = Scanner.Words(Counted(how ?? ""), 3);
+        if (words is ["defer", ..]) words.RemoveAt(0);
+        var place = words.Count > 0 ? words[0] : "xMidYMid";
         if (place == "none") return new(x, 0, 0, y, -box.Left * x, -box.Top * y);
-        if (place is not ['x', 'M', _, _, 'Y', 'M', _, _] || Part(place.AsSpan(2, 2)) is not { } across || Part(place.AsSpan(6, 2)) is not { } down || words.Length > 1 && words[1] is not ("meet" or "slice"))
+        if (place is not ['x', 'M', _, _, 'Y', 'M', _, _] || Part(place.AsSpan(2, 2)) is not { } across || Part(place.AsSpan(6, 2)) is not { } down || words.Count > 1 && words[1] is not ("meet" or "slice"))
         {
             _gaps.Wrong($"a preserveAspectRatio of '{SvgStyles.Short(how!)}'");
             (across, down) = (0.5, 0.5);
         }
-        var scale = words.Length > 1 && words[1] == "slice" ? Math.Max(x, y) : Math.Min(x, y);
+        var scale = words.Count > 1 && words[1] == "slice" ? Math.Max(x, y) : Math.Min(x, y);
         return new(scale, 0, 0, scale, (width - box.Width * scale) * across - box.Left * scale, (height - box.Height * scale) * down - box.Top * scale);
 
         static double? Part(ReadOnlySpan<char> name) => name switch { "in" => 0, "id" => 0.5, "ax" => 1, _ => null };
