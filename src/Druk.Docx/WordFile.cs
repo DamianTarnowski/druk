@@ -22,7 +22,8 @@ public sealed class WordFile
     /// <param name="IsGone">Whether nothing is left of it, not even its end, when what is marked as deleted goes.</param>
     /// <param name="HasLink">Whether words in it lead out of the file.</param>
     /// <param name="Seat">Where its cell stands in the table.</param>
-    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone, bool HasLink, Seat? Seat);
+    /// <param name="IsCovered">Whether it stands in a cell that a merged one covers, so that Word never shows it.</param>
+    internal sealed record Spot(OpenPart Part, XElement Element, IReadOnlyList<bool> Open, XElement Story, bool IsGone, bool HasLink, Seat? Seat, bool IsCovered);
 
     /// <summary>Where a link leads: out of the file, to a place that somebody has named, or to one that has its name from Word, which gives it another whenever it likes.</summary>
     internal enum Goal
@@ -514,7 +515,7 @@ public sealed class WordFile
             var isEmpty = line.Text.Length == 0 && !line.Pieces.Exists(piece => piece.Kind == Bit.Thing);
             var joins = ends && !gone && Follows(element) is not null;
             var (heading, label) = _counting.Next(element, !gone && !covered && !(isEmpty && (ends || says?.Element(w + "sectPr") is not null)), joins);
-            Spots.Add(new(part, element, open, story, gone || isEmpty && joins, !gone && line.HasLink, cell is null ? null : seat));
+            Spots.Add(new(part, element, open, story, gone || isEmpty && joins, !gone && line.HasLink, cell is null ? null : seat, covered));
             open = line.Open;
             var end = says?.Element(w + "rPr");
             var marks = new[] { ("ins", ChangeKind.Inserted), ("moveTo", ChangeKind.Inserted), ("del", ChangeKind.Deleted), ("moveFrom", ChangeKind.Deleted) }.Where(one => end?.Element(w + one.Item1) is not null).ToArray();
@@ -567,7 +568,7 @@ public sealed class WordFile
         var left = MostQuotes; // since all of them may be about the same words
         foreach (var one in comments.Elements(w + "comment"))
         {
-            var text = string.Join('\n', one.Descendants(w + "p").Select(paragraph => new Phrase(paragraph, []).Text));
+            var text = string.Join('\n', one.Descendants(w + "p").Select(Seen));
             var id = (string?)one.Attribute(w + "id");
             var (paragraph, from, to) = id is null ? default : _starts.GetValueOrDefault(id);
             var quote = paragraph > 0 && _paragraphs[paragraph - 1].Text is var all && to <= all.Length ? all[from..Math.Min(to, from + left)] : "";
@@ -575,6 +576,14 @@ public sealed class WordFile
             var made = new WordComment(paragraph, quote, text) { Author = (string?)one.Attribute(w + "author"), Time = Time((string?)one.Attribute(w + "date")) };
             _comments.Add(made);
             if (id is not null) Remarks.TryAdd(id, made);
+        }
+
+        // As people see it: with raised digits as such, and without hidden words.
+        string Seen(XElement paragraph)
+        {
+            var (phrase, says) = (new Phrase(paragraph, []), paragraph.Element(w + "pPr"));
+            var text = _counting.Raise(phrase, says) ?? phrase.Text;
+            return phrase.Pieces.Exists(piece => piece.From < piece.To && _counting.IsHidden(piece.Run, says)) ? string.Concat(phrase.Pieces.Where(piece => piece.From < piece.To && !_counting.IsHidden(piece.Run, says)).Select(piece => text[piece.From..piece.To])) : text;
         }
     }
 }

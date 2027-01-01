@@ -9,6 +9,14 @@ internal sealed class WordText
 {
     private const string Ends = "+-=>~", Closes = "+-=<~";
 
+    /// <summary>What a text may begin.</summary>
+    private enum Start
+    {
+        Nothing,
+        Item, // of a list, whose sign or number stands there already
+        Paragraph,
+    }
+
     /// <summary>What stood there last, which tells whether a line has to be left empty.</summary>
     private enum Sort
     {
@@ -133,21 +141,21 @@ internal sealed class WordText
         var label = Clean(one.Label ?? "").Trim();
         if (!_isMarkdown)
         {
-            var words = Said(own, false, "\n", false);
+            var words = Said(own, Start.Nothing, "\n", false);
             if (label.Length > 0 || words.Length > 0)
             {
                 Begin(Sort.Text);
-                _to.Append(Guarded(label, false)).Append(label.Length > 0 && words.Length > 0 ? " " : "").Append(words);
+                _to.Append(Guarded(label, Start.Nothing)).Append(label.Length > 0 && words.Length > 0 ? " " : "").Append(words);
             }
         }
         else if (one.Heading > 0)
         {
-            var words = Said(own, false, " ", false);
+            var words = Said(own, Start.Nothing, " ", false);
             if (label.Length > 0 || words.Length > 0)
             {
                 _items.Clear();
                 Begin(Sort.Text);
-                _to.Append('#', Math.Min(one.Heading, 6)).Append(' ').Append(Guarded(label, false)).Append(label.Length > 0 && words.Length > 0 ? " " : "").Append(words);
+                _to.Append('#', Math.Min(one.Heading, 6)).Append(' ').Append(Guarded(label, Start.Nothing)).Append(label.Length > 0 && words.Length > 0 ? " " : "").Append(words);
             }
         }
         else Item(own, label);
@@ -159,7 +167,7 @@ internal sealed class WordText
     private void Item(List<int> own, string label)
     {
         var (place, isSign) = label.Length > 0 ? _file.Counting.KindOf(_file.Spots[own[^1]].Element) : default;
-        var isNumber = !isSign && Numbered(label) == label.Length && label.Length > 0;
+        var isNumber = !isSign && Counted(label) == label.Length && label.Length > 0;
         var (indent, before) = (0, default(string));
         if (label.Length > 0)
             while (_items.Count > 0 && _items[^1].Level >= place)
@@ -169,8 +177,8 @@ internal sealed class WordText
             }
         if (label.Length > 0 && _items.Count > 0) indent = _items[^1].Indent;
         var inside = indent + (isSign ? 2 : isNumber ? label.Length + 1 : 0);
-        var text = Said(own, label.Length == 0 || isSign || isNumber, "\\\n" + _margin + new string(' ', inside), false);
-        if (label.Length == 0 && Numbered(text) is > 0 and var typed && typed < text.Length)
+        var text = Said(own, label.Length == 0 ? Start.Paragraph : isSign || isNumber ? Start.Item : Start.Nothing, "\\\n" + _margin + new string(' ', inside), false);
+        if (label.Length == 0 && Counted(text) is > 0 and var typed && typed < text.Length)
         {
             (label, text, isNumber) = (text[..typed], text[(typed + 1)..], true); // somebody has typed it
             before = _last == Sort.Item && _items.Count > 0 ? _items[0].Mark : null;
@@ -184,7 +192,7 @@ internal sealed class WordText
         if (!isList) inside = indent;
         // A list in another one that begins with another number than one would be read as text, were there no empty line.
         Begin(isList ? Sort.Item : Sort.Text, isList && _last == Sort.Item && (indent <= _open || isSign || label is "1." or "1)"));
-        _to.Append(' ', indent).Append(!isNumber ? isSign ? "-" : Guarded(label, true) : isList ? label : label.Insert(label.Length - 1, "\\"));
+        _to.Append(' ', indent).Append(!isNumber ? isSign ? "-" : Guarded(label, Start.Paragraph) : isList ? label : label.Insert(label.Length - 1, "\\"));
         if (label.Length > 0 && text.Length > 0) _to.Append(' ');
         _to.Append(text);
         _open = indent;
@@ -197,8 +205,11 @@ internal sealed class WordText
     private static int Numbered(ReadOnlySpan<char> text)
     {
         var digits = text.IndexOfAnyExceptInRange('0', '9') is >= 0 and var found ? found : text.Length;
-        return digits is > 0 and <= 9 && digits < text.Length && text[digits] is '.' or ')' && (digits + 1 == text.Length || text[digits + 1] is ' ' or '\t') && (text[0] != '0' || digits == 1) ? digits + 1 : 0;
+        return digits is > 0 and <= 9 && digits < text.Length && text[digits] is '.' or ')' && (digits + 1 == text.Length || text[digits + 1] is ' ' or '\t') ? digits + 1 : 0;
     }
+
+    /// <summary>The same for a number that Markdown would write in the same way. It makes 5 of 05.</summary>
+    private static int Counted(ReadOnlySpan<char> text) => Numbered(text) is var length && length > 2 && text[0] == '0' ? 0 : length;
 
     private void Table(int from, int to, int level)
     {
@@ -282,10 +293,10 @@ internal sealed class WordText
                 _ct.ThrowIfCancellationRequested();
                 var (own, boxes, next) = Together(at, to);
                 var label = Clean(_file.Paragraphs[own[^1]].Label ?? "").Trim();
-                var text = Said(own, false, apart, true);
+                var text = Said(own, Start.Nothing, apart, true);
                 if (label.Length > 0 || text.Length > 0)
                 {
-                    _to.Append(_gap).Append(Guarded(label, false, true)).Append(label.Length > 0 && text.Length > 0 ? " " : "").Append(text);
+                    _to.Append(_gap).Append(Guarded(label, Start.Nothing, true)).Append(label.Length > 0 && text.Length > 0 ? " " : "").Append(text);
                     _gap = apart;
                 }
                 foreach (var (start, end) in boxes) Flat(start, end, level);
@@ -312,19 +323,23 @@ internal sealed class WordText
     /// <param name="starts">Whether they begin a line.</param>
     /// <param name="line">What the end of a line in them becomes.</param>
     /// <param name="inCell">Whether they stand in a table.</param>
-    private string Said(List<int> own, bool starts, string line, bool inCell)
+    private string Said(List<int> own, Start starts, string line, bool inCell)
     {
         if (own.Count == 1) return Said(own[0], starts, line, inCell).Trim(' ', '\t');
         var made = new StringBuilder();
-        foreach (var one in own) made.Append(Said(one, starts && made.Length == 0, line, inCell));
+        _isJoined = true;
+        foreach (var one in own) made.Append(Said(one, made.Length == 0 ? starts : Start.Nothing, line, inCell));
+        _isJoined = false;
         return made.ToString().Trim(' ', '\t');
     }
 
-    private string Said(int number, bool starts, string line, bool inCell)
+    private bool _isJoined; // with another paragraph, so that something comes behind its end
+
+    private string Said(int number, Start starts, string line, bool inCell)
     {
         var (spot, one) = (_file.Spots[number], _file.Paragraphs[number]);
         if (one.Text.Length == 0 && !one.HasMore && !_hasChanges && !_hasComments) return "";
-        if (one.Hidden is { } words && words.Length == one.Text.Length) return "";
+        if (spot.IsCovered) return ""; // by a merged cell, of which Word shows only the first
         var phrase = new Phrase(spot.Element, spot.Open);
         var isGone = spot.IsGone && phrase.Text.Length > 0; // with all that stands around it
         if (isGone && !_hasChanges) return "";
@@ -345,16 +360,17 @@ internal sealed class WordText
         else
         {
             if (_hasChanges) Changed();
-            foreach (var piece in phrase.Pieces)
-                if (piece.Kind != Bit.Text && Thing(piece, inCell) is { Length: > 0 } thing) points.Add((piece.From, thing));
+            for (var i = 0; i < phrase.Pieces.Count; i++)
+                if (phrase.Pieces[i] is { Kind: not Bit.Text } piece && !_file.Counting.IsHidden(piece.Run, says) && Thing(piece.Node, inCell) is { Length: > 0 } thing)
+                    points.Add((piece.From, _hasChanges && phrase.NewThings.TryGetValue(i, out var author) && !spans.Exists(span => span.From < piece.From && span.To > piece.From) ? $"{{++{thing}++}}{Whose(author)}" : thing));
             if (_hasComments) Commented();
         }
 
+        // All that will stand there, with what of it is not said by the file itself.
         var made = new StringBuilder(signs.Length + 16);
-        var (waits, hasMarks) = (0, spans.Count + points.Count > 0);
-        var guard = Guard(signs, starts, inCell, hasMarks);
-        var at = 0;
-        if (hasMarks)
+        var own = new List<(int From, int To)>();
+        var (at, waits) = (0, 0);
+        if (spans.Count + points.Count > 0)
         {
             var marks = new List<(int At, int Rank, int Inner, int Order, string Text)>();
             for (var i = 0; i < spans.Count; i++)
@@ -368,11 +384,18 @@ internal sealed class WordText
             {
                 Words(mark.At);
                 Break();
-                made.Append(mark.Text);
+                if (made.Length > 0 && char.IsAsciiDigit(made[^1]) && char.IsAsciiDigit(mark.Text[0])) Own(" "); // one, and a formula with a half
+                Own(mark.Text);
             }
         }
         Words(signs.Length);
-        return made.ToString();
+        return Guarded(made.ToString(), starts, inCell, own);
+
+        void Own(string text)
+        {
+            own.Add((made.Length, made.Length + text.Length));
+            made.Append(text);
+        }
 
         void Words(int to)
         {
@@ -385,7 +408,7 @@ internal sealed class WordText
                     continue;
                 }
                 Break();
-                if (guard is not null && guard[at]) made.Append('\\');
+                if (char.IsAsciiDigit(signs[at]) && own.Count > 0 && own[^1].To == made.Length && char.IsAsciiDigit(made[^1])) Own(" ");
                 made.Append(inCell && signs[at] == '\t' ? ' ' : signs[at]);
             }
         }
@@ -393,25 +416,25 @@ internal sealed class WordText
         // The end of a line counts only when something comes behind it.
         void Break()
         {
-            if (waits > 0) made.Insert(made.Length, line, Math.Min(waits, 50));
-            waits = 0;
+            for (waits = Math.Min(waits, 50); waits > 0; waits--) Own(line);
         }
 
         void Changed()
         {
-            var (inserted, runs) = (0, 0);
+            var (inserted, runs, isSaid) = (0, 0, false); // whether one of those that touch says something
             for (var i = 0; i < phrase.Changes.Count; i++)
             {
                 var (kind, text, author, _) = phrase.Changes[i];
                 var from = phrase.Places[i];
                 var to = kind == ChangeKind.Inserted ? from + text.Length : from;
                 // Whose it is stands behind a change, and behind the last one of several that touch.
-                var isLast = i + 1 == phrase.Changes.Count || phrase.Changes[i + 1].Author != author || phrase.Places[i + 1] != to;
+                var isLast = i + 1 == phrase.Changes.Count || phrase.Changes[i + 1].Author != author || phrase.Changes[i + 1].Kind == kind || phrase.Places[i + 1] != to;
                 var who = "";
-                if (isLast && Clean(author ?? "").Trim() is { Length: > 0 } name) who = $"{{>>{Guarded(name, false)}<<}}";
+                if (isLast && Clean(author ?? "").Trim() is { Length: > 0 } name) who = Whose(name);
                 if (kind == ChangeKind.Inserted)
                 {
                     inserted += text.Length;
+                    isSaid = !isLast;
                     spans.Add(new(from, to, "{++", "++}" + who));
                     continue;
                 }
@@ -425,13 +448,19 @@ internal sealed class WordText
                     Show(its, run);
                     gone.Append(its);
                 }
-                var was = Guarded(gone.Replace('\n', ' ').Replace("\u00AD", "").ToString(), false, inCell);
-                points.Add((from, was.Length > 0 ? "{--" + was + "--}" + who : who));
+                var was = Guarded(gone.Replace('\n', ' ').Replace("\u00AD", "").ToString(), Start.Nothing, inCell);
+                isSaid |= was.Length > 0;
+                if (isSaid) points.Add((from, was.Length > 0 ? "{--" + was + "--}" + who : who));
+                isSaid &= !isLast;
             }
+            foreach (var (place, run, node, author) in phrase.GoneThings)
+                if (!_file.Counting.IsHidden(run, says) && Thing(node, inCell) is { Length: > 0 } went) points.Add((place, $"{{--{went}--}}{Whose(author)}"));
             if (says?.Element(_w + "rPr") is not { } end) return;
             if (one.JoinsNext && phrase.Text.Length > 0) points.Add((signs.Length, "{--¶--}"));
             if ((end.Element(_w + "ins") ?? end.Element(_w + "moveTo")) is not null && inserted < signs.Length) points.Add((signs.Length, "{++¶++}"));
         }
+
+        string Whose(string? author) => Clean(author ?? "").Trim() is { Length: > 0 } name ? $"{{>>{Guarded(name, Start.Nothing, inCell)}<<}}" : "";
 
         void Commented()
         {
@@ -439,13 +468,13 @@ internal sealed class WordText
             var changes = spans.Count;
             foreach (var (id, place, begins) in phrase.Comments)
                 if (begins) open.TryAdd(id, place);
-                else if (Remark(id) is { } remark)
+                else if (Remark(id, inCell) is { } remark)
                 {
                     if (open.TryGetValue(id, out var from) && from < place && !(from == 0 && place == signs.Length) && IsFree(from, place)) spans.Add(new(from, place, "{==", "==}" + remark));
                     else points.Add((place, remark));
                 }
             foreach (var piece in phrase.Pieces)
-                if (piece.Node.Name == _w + "commentReference" && (string?)piece.Node.Attribute(_w + "id") is { } its && Remark(its) is { } alone) points.Add((piece.From, alone));
+                if (piece.Node.Name == _w + "commentReference" && (string?)piece.Node.Attribute(_w + "id") is { } its && Remark(its, inCell) is { } alone) points.Add((piece.From, alone));
 
             // Words are marked as those that a comment is about when its signs cross no others.
             bool IsFree(int from, int to)
@@ -459,42 +488,52 @@ internal sealed class WordText
     }
 
     /// <summary>What a comment says, if it has not been said yet.</summary>
-    private string? Remark(string id)
+    private string? Remark(string id, bool inCell = false)
     {
         if (!_file.Remarks.TryGetValue(id, out var comment) || !_said.Add(id)) return null;
         var author = Clean(comment.Author ?? "").Trim();
-        return $"{{>>{Guarded(author.Length > 0 ? author + ": " : "", false)}{Guarded(Clean(comment.Text).Replace('\n', ' ').Trim(), false)}<<}}";
+        return $"{{>>{Guarded((author.Length > 0 ? author + ": " : "") + Clean(comment.Text).Replace('\n', ' ').Trim(), Start.Nothing, inCell)}<<}}";
     }
 
     /// <summary>What people see that is no text.</summary>
-    private string? Thing(in Piece piece, bool inCell)
+    private string? Thing(XElement node, bool inCell)
     {
-        var node = piece.Node;
         switch (node.Name.LocalName)
         {
             case "footnoteReference" or "endnoteReference" when (string?)node.Attribute(_w + "id") is { } id:
                 return Note(node.Name.LocalName == "footnoteReference" ? WordPlace.Footnote : WordPlace.Endnote, id, (string?)node.Attribute(_w + "customMarkFollows") is "1" or "true" or "on");
             case "sym" when int.TryParse((string?)node.Attribute(_w + "char"), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var sign) && sign is > ' ' and < 0x10000 and not (>= 0xD800 and < 0xE000):
-                return Symbols.Of((string?)node.Attribute(_w + "font"), (char)sign).ToString();
+                return Guarded(Symbols.Of((string?)node.Attribute(_w + "font"), (char)sign).ToString(), Start.Nothing, inCell);
             case "fldChar" when node.Element(_w + "ffData")?.Element(_w + "checkBox") is { } box:
                 return Phrase.Is(box.Element(_w + "checked") ?? box.Element(_w + "default")) ? "☒" : "☐";
             case "ruby": // how Chinese and Japanese signs are read stands above them, and behind them in a line
                 string Inside(string name) => Clean(string.Concat(node.Elements(_w + name).Descendants(_w + "t").Where(one => one.Parent is { } run && !_file.Counting.IsHidden(run, null)).Select(one => one.Value))).Replace('\n', ' ');
                 var (signs, sound) = (Inside("rubyBase"), Inside("rt"));
-                return Guarded(sound.Length > 0 ? $"{signs}({sound})" : signs, false, inCell);
+                return Guarded(sound.Length > 0 ? $"{signs}({sound})" : signs, Start.Nothing, inCell);
             case "oMath" or "oMathPara":
-                var formula = new StringBuilder();
-                Formulas.Write(node, formula);
-                return Guarded(Clean(formula.ToString()).Replace('\n', ' ').Trim(), false, inCell);
+                return Guarded(Clean(Formulas.Of(node)).Replace('\n', ' ').Trim(), Start.Nothing, inCell);
             case "drawing" or "pict" or "object" or "AlternateContent":
                 var shown = node.Name.LocalName == "AlternateContent" ? Phrase.Shown(node) : node;
                 var said = shown?.Descendants().Where(one => one.Name.LocalName is "docPr" or "shape" or "rect" or "imagedata").Select(one => (string?)one.Attribute("descr") ?? (string?)one.Attribute("alt")).FirstOrDefault(one => !string.IsNullOrWhiteSpace(one));
                 if (said is null) return null;
                 said = Clean(said).Replace('\n', ' ').Trim();
-                return _isMarkdown ? $"![{Guarded(said, false, inCell).Replace("[", "\\[", StringComparison.Ordinal).Replace("]", "\\]", StringComparison.Ordinal)}]()" : $"[{said}]";
+                return _isMarkdown ? $"![{Closed(Guarded(said, Start.Nothing, inCell))}]()" : $"[{Guarded(said, Start.Nothing)}]";
             default:
                 return null;
         }
+    }
+
+    // No bracket in it ends what stands in brackets.
+    private static string Closed(string text)
+    {
+        var made = new StringBuilder(text.Length + 4);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\\' && i + 1 < text.Length) made.Append(text[i++]);
+            else if (text[i] is '[' or ']') made.Append('\\');
+            made.Append(text[i]);
+        }
+        return made.ToString();
     }
 
     /// <summary>The mark of a note, which is counted from the first one on.</summary>
@@ -539,37 +578,43 @@ internal sealed class WordText
         return text;
     }
 
-    private string Guarded(string text, bool starts, bool inCell = false)
+    /// <summary>A text with a backslash before every sign that would mean something else than itself.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="starts">What it may begin.</param>
+    /// <param name="inCell">Whether it stands in a table.</param>
+    /// <param name="own">What of it is ours and stays as it is, in its order. Without it, the text is put between others, so nobody knows what stands beside it.</param>
+    private string Guarded(string text, Start starts, bool inCell = false, List<(int From, int To)>? own = null)
     {
-        if (Guard(text, starts, inCell, true) is not { } guard) return text;
+        if (Guard(text, starts, inCell, own is not { Count: 0 }, own is null || _isJoined) is not { } guard) return text;
+        foreach (var (from, to) in own ?? []) guard.AsSpan(from..to).Clear();
         var made = new StringBuilder(text.Length + 8);
         for (var i = 0; i < text.Length; i++) made.Append(guard[i] ? "\\" : "").Append(text[i]);
         return made.ToString();
     }
 
-    /// <summary>Before which signs a backslash has to stand, because they would mean something else than themselves.</summary>
-    /// <param name="text">The text.</param>
-    /// <param name="starts">Whether it begins a line.</param>
-    /// <param name="inCell">Whether it stands in a table.</param>
-    /// <param name="hasMarks">Whether other signs are put between its own.</param>
-    private bool[]? Guard(ReadOnlySpan<char> text, bool starts, bool inCell, bool hasMarks)
+    private bool[]? Guard(ReadOnlySpan<char> text, Start starts, bool inCell, bool hasMarks, bool isOpen)
     {
         bool[]? made = null;
+        // Where something is put beside it, its first or last sign may become a part of more.
+        for (var i = text.IndexOf('['); i >= 0 && i < text.Length; i++)
+            if (text[i] == '[' && (i + 1 == text.Length ? isOpen : text[i + 1] == '^')) (made ??= new bool[text.Length])[i] = true;
         if (_hasChanges || _hasComments)
             for (var i = text.IndexOfAny('{', '}'); i >= 0 && i < text.Length; i++)
-                if (text[i] == '{' && i + 2 < text.Length && text[i + 1] == text[i + 2] && Ends.Contains(text[i + 1], StringComparison.Ordinal) || text[i] == '}' && i >= 2 && text[i - 1] == text[i - 2] && Closes.Contains(text[i - 1], StringComparison.Ordinal))
+                if (text[i] == '{' && (i + 1 == text.Length ? isOpen : Ends.Contains(text[i + 1], StringComparison.Ordinal) && (i + 2 == text.Length ? isOpen : text[i + 1] == text[i + 2]))
+                    || text[i] == '}' && (i == 0 ? isOpen : Closes.Contains(text[i - 1], StringComparison.Ordinal) && (i == 1 ? isOpen : text[i - 1] == text[i - 2])))
                     (made ??= new bool[text.Length])[i] = true;
         if (!_isMarkdown || !text.ContainsAny(Special)) return made;
         made ??= new bool[text.Length];
         var waves = text.Count('~') > 1;
-        var (isStart, closes, entity) = (starts, text.IndexOf("]:") >= 0, -2);
+        var (isStart, closes, entity) = (starts != Start.Nothing, text.IndexOf("]:") >= 0, -2);
         for (var i = 0; i < text.Length; i++)
         {
             if (isStart && Numbered(text[i..]) is > 0 and var number)
             {
+                var isLater = i > 0 || Counted(text[i..]) == 0;
                 i += number - 1;
-                made[i] = i >= number; // in a later line of a paragraph it would begin a list
-                isStart = i < number;
+                made[i] = isLater; // in a later line of a paragraph it would begin a list
+                isStart = !isLater;
                 continue;
             }
             var next = i + 1 < text.Length ? text[i + 1] : '\n';
@@ -580,7 +625,7 @@ internal sealed class WordText
                 case '~' when waves:
                 case '|' when inCell:
                 case '<' when char.IsAsciiLetter(next) || next is '/' or '!' or '?':
-                case '[' when next == '^' || isStart && closes:
+                case '[' when isStart && closes || next == '^':
                 case ']' when next is '(' or '[':
                 case '>' when isStart:
                     made[i] = true;
@@ -594,9 +639,9 @@ internal sealed class WordText
                     made[i] = true;
                     break;
                 case '-' or '=' or '_' or '*' or '+' when isStart:
-                    // A line of nothing but these would be one that is drawn. What somebody has typed as a list stays one, if it is a paragraph.
+                    // A line of nothing but these would be one that is drawn. What somebody has typed as a list stays one, but minus five is no list.
                     var end = text[i..].IndexOf('\n') is >= 0 and var found ? i + found : text.Length;
-                    made[i] = next is ' ' or '\t' && (text[i] is '*' or '+' || text[i] == '-' && text[..i].Contains('\n')) || text[i..end].TrimEnd(" \t").IndexOfAnyExcept(text[i], ' ', '\t') < 0;
+                    made[i] = next is ' ' or '\t' && (text[i] is '*' or '+' || starts != Start.Paragraph || text[..i].Contains('\n') || !char.IsLetter(text[i..].TrimStart("- \t") is { Length: > 0 } words ? words[0] : ' ')) || text[i..end].TrimEnd(" \t").IndexOfAnyExcept(text[i], ' ', '\t') < 0;
                     break;
             }
             isStart = text[i] == '\n' && !inCell || isStart && text[i] is ' ' or '\t';

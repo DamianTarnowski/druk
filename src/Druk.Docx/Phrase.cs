@@ -125,6 +125,12 @@ internal sealed class Phrase
     /// <summary>What is marked as deleted, run by run, with the change that it belongs to.</summary>
     public List<(int Change, XElement Run, string Text)> Gone { get; } = [];
 
+    /// <summary>What is no text and has been put in, by the number of the piece, and who has done so.</summary>
+    public Dictionary<int, string?> NewThings { get; } = [];
+
+    /// <summary>What is no text and is marked as deleted.</summary>
+    public List<(int At, XElement Run, XElement Node, string? Author)> GoneThings { get; } = [];
+
     /// <summary>The runs with digits in what it said before the changes, and where in <see cref="Before"/> they stand.</summary>
     public List<(XElement Run, int From, int To)> Earlier { get; } = [];
 
@@ -195,6 +201,7 @@ internal sealed class Phrase
                 {
                     HasFormula = true;
                     Pieces.Add(new(one, one, _text.Length, _text.Length, Bit.Thing, FieldNow, _lock ?? "A formula stands there, and it cannot be taken out as a change."));
+                    Part();
                 }
                 else if (one.Name.LocalName == "AlternateContent" && Shown(one) is { } shown)
                 {
@@ -409,5 +416,14 @@ internal sealed class Phrase
     private void Add(XElement run, XElement node, Bit kind)
     {
         if (_went is null) Pieces.Add(new(run, node, _text.Length, _text.Length, kind, FieldNow, _lock));
+        else if (kind == Bit.Thing) GoneThings.Add((_text.Length, run, node, _went.Value.Author));
+        if (kind == Bit.Thing) Part();
+    }
+
+    // What is no text stands between two changes, unless it came with them.
+    private void Part()
+    {
+        if (_went is null && _came is { } came) NewThings.Add(Pieces.Count - 1, came.Author);
+        if (_came is not { } who || _went is not null || Changes.Count == 0 || (Changes[^1].Kind, Changes[^1].Author, Changes[^1].Time) != (ChangeKind.Inserted, who.Author, who.Time)) _end = -1;
     }
 }

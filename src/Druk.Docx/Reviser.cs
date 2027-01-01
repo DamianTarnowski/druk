@@ -293,10 +293,21 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             }
             if (at < 0 && paragraph.Raised is { } raised && words.AsSpan().ContainsAny(RaisedDigits.All))
             {
-                // Somebody writes article 417¹ as people see it, and the text has the digits of 4171.
-                (text, sought) = (Fold(raised), Fold(words));
-                at = text.IndexOf(sought, StringComparison.Ordinal);
-                if (at < 0) at = (text = Fold(paragraph.Text)).IndexOf(sought = Fold(RaisedDigits.Lower(words, raised, paragraph.Text)), StringComparison.Ordinal);
+                // Somebody writes article 417¹ as people see it, and the file holds the digits of 4171. Only where they stand above the line is it that article.
+                (text, sought, raised) = (RaisedDigits.Lower(Fold(text)), RaisedDigits.Lower(Fold(words)), Fold(raised));
+                var (first, tries) = (-1, 0);
+                for (at = text.IndexOf(sought, StringComparison.Ordinal); at >= 0 && tries < MostTries; at = text.IndexOf(sought, at + 1, StringComparison.Ordinal), tries++)
+                    if (!IsThere(at)) continue;
+                    else if (first < 0) first = at;
+                    else return Twice();
+                if (tries == MostTries) return Twice();
+                if (first >= 0) return (first, first + sought.Length);
+
+                bool IsThere(int place)
+                {
+                    for (var its = 0; its < words.Length; its++) if (RaisedDigits.All.Contains(words[its]) && raised[place + its] != words[its]) return false;
+                    return true;
+                }
             }
             if (at < 0)
             {
@@ -304,12 +315,13 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 Wrong(WordProblemKind.NotFound, i, $"Paragraph {number} does not say '{Short(words)}'. " + (other.Length > 0 ? $"That stands in paragraph {string.Join(" and ", other)}." : $"It says: '{Short(paragraph.Text)}'."));
                 return null;
             }
-            if (text.IndexOf(sought, at + 1, StringComparison.Ordinal) >= 0)
+            return text.IndexOf(sought, at + 1, StringComparison.Ordinal) >= 0 ? Twice() : (at, at + sought.Length);
+
+            (int, int)? Twice()
             {
                 Wrong(WordProblemKind.FoundTwice, i, $"Paragraph {number} says '{Short(words)}' more than once. Give more of the words around it.");
                 return null;
             }
-            return (at, at + sought.Length);
         }
 
         static string Fold(string text) => string.Create(text.Length, text, (to, from) =>
@@ -325,6 +337,8 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 };
         });
     }
+
+    private const int MostTries = 1000;
 
     private static string Short(string text) => Words.Short(text, 300);
 
@@ -488,10 +502,14 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
 
         void Differ(int edit, int from, int to, string text)
         {
-            var came = Clean(text);
-            var old = phrase.Text[from..to];
-            // Digits that stand above the line already stay there, whichever way they are written. What comes in is written as it was said.
-            text = edits[edit].IsExact || file.Paragraphs[number - 1].Raised is not { } raised || raised.Length != phrase.Text.Length ? came : RaisedDigits.Lower(came, raised.AsSpan(from, to - from), old);
+            text = Clean(text);
+            var (old, seen) = (phrase.Text[from..to], phrase.Text);
+            // Whoever writes article 417¹ as people see it is understood in the same way everywhere.
+            if (!edits[edit].IsExact && text.AsSpan().ContainsAny(RaisedDigits.All) && file.Paragraphs[number - 1].Raised is { } raised && raised.Length == seen.Length)
+            {
+                text = RaisedDigits.Lift(text, raised[from..to], old);
+                (old, seen) = (raised[from..to], raised);
+            }
             if (old == text)
             {
                 Note(WordProblemKind.Same, edit, $"Paragraph {number} says that already.");
@@ -503,19 +521,19 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             {
                 if (runs[i].Same)
                 {
-                    Spaces(edit, from + runs[i].Old, from + runs[i].OldEnd, text.AsSpan(runs[i].New..runs[i].NewEnd));
+                    Spaces(edit, seen, from + runs[i].Old, from + runs[i].OldEnd, text.AsSpan(runs[i].New..runs[i].NewEnd));
                     continue;
                 }
                 var first = i;
                 while (i + 1 < runs.Count && !runs[i + 1].Same) i++;
-                hunks.Add(new(from + runs[first].Old, from + runs[i].OldEnd, came[runs[first].New..runs[i].NewEnd], [edit]));
+                hunks.Add(new(from + runs[first].Old, from + runs[i].OldEnd, text[runs[first].New..runs[i].NewEnd], [edit]));
             }
         }
 
         // Tabs, ends of lines and spaces of another kind between words that are the same. A plain space for one that holds words together is no wish of anybody: models write only those.
-        void Spaces(int edit, int at, int end, ReadOnlySpan<char> text)
+        void Spaces(int edit, string seen, int at, int end, ReadOnlySpan<char> text)
         {
-            var old = phrase.Text.AsSpan();
+            var old = seen.AsSpan();
             for (var its = 0; at < end && its < text.Length;)
                 if (char.IsWhiteSpace(old[at]) || char.IsWhiteSpace(text[its]))
                 {
