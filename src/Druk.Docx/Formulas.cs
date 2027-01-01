@@ -4,15 +4,20 @@ using System.Xml.Linq;
 namespace Druk.Docx;
 
 /// <summary>Writes a formula of Word in one line, as people type them: <c>(a+b)/c</c>, <c>x²</c>, <c>√(2)</c> (ISO/IEC 29500-1, 22.1).</summary>
-internal static class Formulas
+internal static partial class Formulas
 {
-    private const char Edge = '\uE000'; // behind a fraction, until it is known what follows
+    private const char Edge = '\u0001'; // behind a fraction, until it is known what follows; no XML holds it
 
     /// <summary>What a formula says. No part of a file is deeper than it may be, or it would not have been opened.</summary>
     public static string Of(XElement formula)
     {
         var made = new StringBuilder();
         Write(formula, made);
+        return Settled(made);
+    }
+
+    private static string Settled(StringBuilder made)
+    {
         for (var i = made.Length - 1; i >= 0; i--)
             if (made[i] == Edge && i + 1 < made.Length && char.IsLetterOrDigit(made[i + 1])) made[i] = ' ';
         return made.Replace(Edge.ToString(), "").ToString();

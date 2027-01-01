@@ -172,7 +172,7 @@ internal sealed class WordText
         if (label.Length > 0)
             while (_items.Count > 0 && _items[^1].Level >= place)
             {
-                before = _items[^1].Level == place ? _items[^1].Mark : null;
+                before = _items[^1].Mark; // it stands as far in as this one will, whatever its level
                 _items.RemoveAt(_items.Count - 1);
             }
         if (label.Length > 0 && _items.Count > 0) indent = _items[^1].Indent;
@@ -338,7 +338,7 @@ internal sealed class WordText
     private string Said(int number, Start starts, string line, bool inCell)
     {
         var (spot, one) = (_file.Spots[number], _file.Paragraphs[number]);
-        if (one.Text.Length == 0 && !one.HasMore && !_hasChanges && !_hasComments) return "";
+        if (one.Text.Length == 0 && !one.HasMore && !_hasChanges && !_hasComments && !spot.Element.Descendants().Any(its => its.Name.LocalName is "fldChar" or "fldSimple")) return "";
         if (spot.IsCovered) return ""; // by a merged cell, of which Word shows only the first
         var phrase = new Phrase(spot.Element, spot.Open);
         var isGone = spot.IsGone && phrase.Text.Length > 0; // with all that stands around it
@@ -363,7 +363,21 @@ internal sealed class WordText
             for (var i = 0; i < phrase.Pieces.Count; i++)
                 if (phrase.Pieces[i] is { Kind: not Bit.Text } piece && !_file.Counting.IsHidden(piece.Run, says) && Thing(piece.Node, inCell) is { Length: > 0 } thing)
                     points.Add((piece.From, _hasChanges && phrase.NewThings.TryGetValue(i, out var author) && !spans.Exists(span => span.From < piece.From && span.To > piece.From) ? $"{{++{thing}++}}{Whose(author)}" : thing));
+            // Fields that the file has no words for, though Word shows some.
+            var last = -1;
+            foreach (var piece in phrase.Pieces)
+                if (piece.Kind == Bit.Code && piece.Field > last)
+                {
+                    last = piece.Field;
+                    if (!_file.Counting.IsHidden(piece.Run, says)) Shown(phrase.Fields[last]);
+                }
+            foreach (var field in phrase.Fields) if (field.Element is not null) Shown(field);
             if (_hasComments) Commented();
+        }
+
+        void Shown(Field field)
+        {
+            if (field.From == field.To && Formulas.Of(field.Code.ToString()) is { } its && Clean(its).Replace('\n', ' ').Trim() is { Length: > 0 } seen) points.Add((field.From, Guarded(seen, Start.Nothing, inCell)));
         }
 
         // All that will stand there, with what of it is not said by the file itself.

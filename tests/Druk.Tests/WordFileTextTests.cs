@@ -239,6 +239,17 @@ public partial class WordFileTests
     {
         Assert.Equal("1 1/2%, 3 3/4 x, 2 10³, 10(a)/b", Text(Runs(R("1"), M(Half("1", "2")), R("%, "), M(T("3") + Half("3", "4") + T("x")), R(", "), M(T("2") + $"<m:sSup><m:e>{T("10")}</m:e><m:sup>{T("3")}</m:sup></m:sSup>"), R(", "), M(T("1") + T("0") + "<m:f><m:num>" + T("a").Replace("</m:r>", "</m:r>" + T(""), StringComparison.Ordinal) + "</m:num><m:den>" + T("b") + "</m:den></m:f>"))));
         Assert.Equal("1/2 5", Text(Runs(M(Half("1", "2")), R("5"))));
+        // Formulas and buttons of the time when Word had only fields for them.
+        static string Field(string code) => $"<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText xml:space=\"preserve\">{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>";
+        Assert.Equal("Udział 1/2 i 1 3/4, 1,5/2.", Text(Runs(R("Udział "), Field(@" EQ \f(1;2) "), R(" i 1"), Field(@"EQ \f(3,4)"), R(", "), Field(@"eq \f(1,5;2)"), R("."))));
+        Assert.Equal("3√(x+1) a² b_(i+1) [x] ∑_(i=1)^n i/(n+1) ○3 1, 2 f(x)", Text(Runs(Field(@"EQ \r(3;x+1) a\s\up8(2) b\s\do 5(i+1) \b\bc\[(x) \i\su(i=1;n;\f(i;n+1)) \o\ac(○;3) \l(1,2) f\(x\)"))));
+        Assert.Equal("Dear [Name], see 7", Text(Runs(R("Dear "), Field(" MACROBUTTON NoMacro [Name]"), R(", "), $"<w:fldSimple w:instr=\"GOTOBUTTON there see 7\"/>")));
+        Assert.Equal("Dear", Text(Runs(R("Dear "), Field(" DATE "), Field(" EQ "), Field("MACROBUTTON"), Field(@"EQ \f("), Field(@"EQ \"))));
+        foreach (var code in new[] { new string('(', 50_000), new string('\\', 50_001), string.Concat(Enumerable.Repeat(@"\f(", 20_000)), string.Concat(Enumerable.Repeat(@"\b\bc\", 9_000)), string.Concat(Enumerable.Repeat(")", 50_000)) })
+            Assert.InRange(Text(Runs(Field("EQ " + code))).Length, 0, 200_000);
+        // A list that begins inside of another one, which comes later. Word counts as if that one had begun.
+        const string Levels = """<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="3"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>""";
+        Assert.Equal("3. In\n4. In\n\n2\\. Out\n\n3. Out", Markdown(Item("In", 1) + Item("In", 1) + Item("Out") + Item("Out"), Levels));
         // Numbers that Markdown would write otherwise are text, and minus five is no list.
         const string Zeros = """<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="5"/><w:numFmt w:val="decimalZero"/><w:lvlText w:val="%1."/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>""";
         Assert.Equal("05\\. Penalty\n\n06\\. End", Markdown(Item("Penalty") + Item("End"), Zeros));
