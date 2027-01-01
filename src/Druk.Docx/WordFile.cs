@@ -104,6 +104,8 @@ public sealed class WordFile
         IsSigned = Related("", "digital-signature/origin").Any();
 
         var made = new List<WordParagraph>();
+        var bindings = new Bindings(this);
+        bindings.Fill(main.Root);
         Read(main, body, WordPlace.Body, made);
         // Each is read once, whatever refers to it, and headers in the order in which the sections show them, which another program keeps when it writes the file anew.
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { MainPath };
@@ -111,9 +113,12 @@ public sealed class WordFile
         foreach (var (kind, place) in (ReadOnlySpan<(string, WordPlace)>)[("footnotes", WordPlace.Footnote), ("endnotes", WordPlace.Endnote), ("header", WordPlace.Header), ("footer", WordPlace.Footer)])
             foreach (var path in shown[kind].OfType<string>().Concat(Related(MainPath, kind)))
                 if (known.Add(path) && Part(path, paragraphs: true) is { } part && part.Root.Name.Namespace == w)
+                {
+                    bindings.Fill(part.Root);
                     if (place is WordPlace.Header or WordPlace.Footer) Read(part, part.Root, place, made);
                     // The first ones are only the lines above the notes.
                     else foreach (var note in part.Root.Elements().Where(note => (string?)note.Attribute(w + "type") is null or "normal")) Read(part, note, place, made);
+                }
         _paragraphs = Fixed<WordParagraph>.Of(made);
         if (Related(MainPath, "comments").Concat(Related(MainPath, "numbering")).FirstOrDefault(known.Contains) is { } both) throw new UnreadableException(WordRejection.Damaged, $"The file is damaged: '{both}' in it is meant to be two things at once.");
         if (Related(MainPath, "comments").Select(path => Part(path)).FirstOrDefault() is { } said && said.Root.Name.Namespace == w) Said(said.Root);
@@ -196,8 +201,8 @@ public sealed class WordFile
     /// What it says as one text, for people, for a search or for a language model: with the numbers that Word writes before paragraphs (§ 3), rows of tables in one line, boxes of text
     /// behind the paragraph that holds them, and notes, whose marks <c>[^1]</c> stand where they are referred to and again before the notes at the end. Digits above and below the line stay there
     /// (art. 417¹), boxes to tick are ☒ and ☐, and spaces and hyphens at which no line may end are ordinary ones. Words that Word hides are left out, and so are headers and footers; both are in
-    /// <see cref="Paragraphs"/>. Lines end with <c>\n</c>. Fields and content controls that Word fills in by itself, such as a date or a title from the properties of the file, say
-    /// what they said when the file was saved.
+    /// <see cref="Paragraphs"/>. Lines end with <c>\n</c>. Fields and dates that Word fills in by itself say what they said when the file was
+    /// saved.
     /// </summary>
     /// <param name="options">Whether it is Markdown, and whether marked changes and comments are seen.</param>
     /// <param name="ct">Stops the work.</param>
