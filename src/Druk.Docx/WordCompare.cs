@@ -177,123 +177,149 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
 
     private static string Says(WordParagraph[] part) => string.Join('\n', part.Select(one => one.Text)).Trim();
 
-    /// <summary>Which header or footer is which of the other file. There are three ways to tell. The one is taken that loses the fewest of them, and of those the one by which every page gets the right one, or else the one that changes the least.</summary>
+    /// <summary>Which header or footer is which of the other file. No rule is right for all files, so there are several guesses, and every one is looked at as the pages will be afterwards: the one is taken that loses the fewest of them, and of those the one by which every page gets the right one, or else the first, which changes the least.</summary>
     /// <returns>Those of this file that stay as they are, because nobody knows what has become of their pages, or there would be too much to write.</returns>
     private HashSet<int> Over(List<WordParagraph[]> ones, List<WordParagraph[]> others, Dictionary<int, int> made, HashSet<int> taken)
     {
         if (ones.Count == 0) return [];
-        var (here, there) = (Runs(Sections(before)), Runs(Sections(after)));
+        var (here, there) = (Sections(before), Sections(after));
         var (own, its) = (Named(before, ones), Named(after, others));
         string[] says = [.. ones.Select(Says)], said = [.. others.Select(Says)];
-
-        // Which sections may be one: those with the same text in them, which count twice, and those that only stand between such.
-        var (over, between) = (new Dictionary<(int Old, int New), int>(), new List<((int Old, int New) Pair, (int Old, int New) Before, (int Old, int New) Behind)>());
-        foreach (var (from, to, start, end, isText) in Stretches(Telling(), here, there))
-        {
-            Between(from, start);
-            if (to - from == end - start) for (var i = 1; i < to - from; i++) Between(from + i, start + i);
-            if (isText) over[(to, end)] = 2;
-            else Between(to, end);
-
-            void Between(int old, int now)
-            {
-                if (over.TryAdd((old, now), 1)) between.Add(((old, now), (from, start), (to, end)));
-            }
-        }
-        var votes = Votes(over);
-        var voted = votes.Select(vote => vote.Old).ToHashSet();
-
-        // Nobody has touched those that say the same. Or the place decides, first where one section can only be one of the other file.
         // Some stand on no page, such as that of a first page which is not to be another one. They only lie in the file.
         var (shown, theirs) = (On(here.Of, own).ToHashSet(), On(there.Of, its).Where(other => said[other].Length > 0).ToHashSet());
-        Dictionary<int, int>[] ways = [Choose([], isText: true), Choose(Sure(), isText: true), Choose([], isText: false)];
-        foreach (var (one, other) in ways.Select(way => (Way: way, Wrong: Wrong(way), Lost: theirs.Select(other => said[other]).Except(way.Values.Select(other => said[other])).Count())).OrderBy(way => way.Lost).ThenBy(way => way.Wrong > 0).First().Way)
-        {
-            made.Add(one, other);
-            taken.Add(other);
-        }
-        return [.. shown.Except(On(over.Keys.Select(pair => here.Of[pair.Old]), own)).Concat(voted.Where(one => !made.ContainsKey(one)))];
 
-        // The paragraphs that say which section is which. Cells without words are asked only where there are more sections between two of them in one file than in the other.
-        IEnumerable<(WordParagraph Old, WordParagraph New)> Telling()
+        var isSame = shown.Select(one => says[one]).Where(text => text.Length > 0).ToHashSet().SetEquals(theirs.Select(other => said[other]));
+
+        // Words say best which section is which. Empty tables say it too, where there are no words, and sections with the same headers look like one.
+        (WordParagraph Old, WordParagraph New)[] all = [.. _both.Where(pair => pair.Old.Place == WordPlace.Body)], words = [.. all.Where(pair => IsFull(pair.Old))];
+        var (one, other) = (Runs(here), Runs(there));
+        var guesses = Guesses(words, one, other).Concat(Guesses(words, here, there)).Concat(all.Length == words.Length ? [] : Guesses(all, one, other).Concat(Guesses(all, here, there)));
+
+        var known = new Dictionary<string, int>(StringComparer.Ordinal) { [""] = 0 };
+        var looks = new Dictionary<(int, int, int, int, int, int), int>();
+        var wanted = Looks(there.Of, path => its.TryGetValue(path, out var at) ? said[at] : "");
+        var (byWords, byAll) = (Stretches(words, here, there).ToArray(), Stretches(all, here, there).ToArray());
+        var best = guesses.Select(guess => (guess.Pairs, guess.Kept, Lost: theirs.Select(at => said[at]).Except(guess.Pairs.Values.Select(at => said[at])).Count(),
+                Made: Looks(here.Of, path => !own.TryGetValue(path, out var at) ? "" : guess.Pairs.TryGetValue(at, out var now) ? said[now] : guess.Kept.Contains(at) ? says[at] : "")))
+            .OrderBy(guess => guess.Lost).ThenBy(guess => IsWrong(guess.Made, byWords)).ThenBy(guess => IsWrong(guess.Made, byAll)).First();
+        foreach (var (at, now) in best.Pairs)
         {
-            var (blank, old, now) = (new List<(WordParagraph, WordParagraph)>(), 0, 0);
-            foreach (var pair in _both.Where(pair => pair.Old.Place == WordPlace.Body))
-            {
-                if (!IsFull(pair.Old))
-                {
-                    blank.Add(pair);
-                    continue;
-                }
-                var (to, end) = (here.At[pair.Old.Number - 1], there.At[pair.New.Number - 1]);
-                if (to - old != end - now) foreach (var one in blank) yield return one;
-                yield return pair;
-                (old, now) = (to, end);
-                blank.Clear();
-            }
-            if (here.Of.Count - 1 - old != there.Of.Count - 1 - now) foreach (var one in blank) yield return one;
+            made.Add(at, now);
+            taken.Add(now);
         }
+        return best.Kept;
+
+        // For every section a number that stands for what its headers say.
+        int[] Looks(List<string[]> sections, Func<string, string> text) => [.. sections.Select(section =>
+        {
+            var look = (Number(section[0]), Number(section[1]), Number(section[2]), Number(section[3]), Number(section[4]), Number(section[5]));
+            if (!looks.TryGetValue(look, out var number)) looks.Add(look, number = looks.Count);
+            return number;
+
+            int Number(string path)
+            {
+                var its = text(path);
+                if (!known.TryGetValue(its, out var at)) known.Add(its, at = known.Count);
+                return at;
+            }
+        })];
+
+        bool IsWrong(int[] ours, (int From, int To, int Start, int End, bool IsText)[] stretches) => Array.Exists(stretches, one => !Follows(ours, one.From, one.To, wanted, one.Start, one.End));
 
         static IEnumerable<int> On(IEnumerable<string[]> sections, Dictionary<string, int> parts) => sections.SelectMany(section => section).Where(parts.ContainsKey).Select(path => parts[path]);
 
-        Dictionary<int, int> Choose(IEnumerable<(int, int)> first, bool isText)
+        List<(Dictionary<int, int> Pairs, HashSet<int> Kept)> Guesses((WordParagraph, WordParagraph)[] body, (int[] At, List<string[]> Of) here, (int[] At, List<string[]> Of) there)
         {
-            var (pairs, used) = (new Dictionary<int, int>(), new HashSet<int>());
-            foreach (var (one, other) in first) Add(one, other);
-            if (isText)
+            // Which sections may be one: those with the same text in them, which count twice, and those that only stand between such.
+            var (over, between) = (new Dictionary<(int Old, int New), int>(), new List<((int Old, int New) Pair, (int Old, int New) Before, (int Old, int New) Behind)>());
+            foreach (var (from, to, start, end, isText) in Stretches(body, here, there))
             {
-                foreach (var (one, other) in votes) if (says[one] == said[other] && says[one].Length > 0) Add(one, other);
-                var left = theirs.Order().Where(other => !used.Contains(other)).GroupBy(other => said[other], StringComparer.Ordinal).ToDictionary(group => group.Key, group => new Queue<int>(group), StringComparer.Ordinal);
-                foreach (var one in shown.Order()) if (!pairs.ContainsKey(one) && left.TryGetValue(says[one], out var same) && same.TryDequeue(out var other)) Add(one, other);
-            }
-            foreach (var (one, other) in votes) Add(one, other);
-            // Where there is one section now, both of its headers say what the one there says. That is no more than the files hold themselves, or they stay as they are.
-            (int Old, int New)[] again = [.. votes.Where(vote => !pairs.ContainsKey(vote.Old)).DistinctBy(vote => vote.Old)];
-            if (again.Sum(vote => (long)others[vote.New].Length) <= 200L + before.Paragraphs.Count + after.Paragraphs.Count) foreach (var (one, other) in again) pairs.Add(one, other);
-            return pairs;
+                Between(from, start);
+                if (to - from == end - start) for (var i = 1; i < to - from; i++) Between(from + i, start + i);
+                if (isText) over[(to, end)] = 2;
+                else Between(to, end);
 
-            void Add(int one, int other)
-            {
-                if (!pairs.ContainsKey(one) && used.Add(other)) pairs.Add(one, other);
-            }
-        }
-
-        List<(int, int)> Sure()
-        {
-            var (olds, news) = (over.Keys.CountBy(pair => pair.Old).ToDictionary(), over.Keys.CountBy(pair => pair.New).ToDictionary());
-            var sure = over.Where(pair => IsOne(pair.Key)).ToDictionary();
-            foreach (var (pair, front, behind) in between) if (!IsOne(front) || !IsOne(behind)) sure.Remove(pair);
-            var all = Votes(sure);
-            var (ofOld, ofNew) = (all.CountBy(pair => pair.Old).ToDictionary(), all.CountBy(pair => pair.New).ToDictionary());
-            return all.FindAll(pair => ofOld[pair.Old] == 1 && ofNew[pair.New] == 1);
-
-            bool IsOne((int Old, int New) pair) => olds[pair.Old] == 1 && news[pair.New] == 1;
-        }
-
-        // The pairs that stand over the same sections, the ones of most of them first.
-        List<(int Old, int New)> Votes(Dictionary<(int Old, int New), int> sections)
-        {
-            var made = new Dictionary<(int Old, int New), int>();
-            foreach (var (both, count) in sections)
-                for (var i = 0; i < 6; i++)
-                    if (own.TryGetValue(here.Of[both.Old][i], out var one) && its.TryGetValue(there.Of[both.New][i], out var other)) made[(one, other)] = made.GetValueOrDefault((one, other)) + count;
-            return [.. made.OrderByDescending(vote => vote.Value).ThenBy(vote => vote.Key).Select(vote => vote.Key)];
-        }
-
-        // How many sections have another one than in the newer file when the changes are made.
-        int Wrong(Dictionary<int, int> pairs)
-        {
-            var wrong = 0;
-            foreach (var (both, count) in over)
-                for (var i = 0; i < 6; i++)
+                void Between(int old, int now)
                 {
-                    var (isOwn, isIts) = (own.TryGetValue(here.Of[both.Old][i], out var one), its.TryGetValue(there.Of[both.New][i], out var other));
-                    if ((!isOwn ? "" : pairs.TryGetValue(one, out var now) ? said[now] : voted.Contains(one) ? says[one] : "") != (isIts ? said[other] : "")) wrong += count;
+                    if (over.TryAdd((old, now), 1)) between.Add(((old, now), (from, start), (to, end)));
                 }
-            return wrong;
+            }
+            var votes = Votes(over);
+            var voted = votes.Select(vote => vote.Old).ToHashSet();
+            var far = shown.Except(On(over.Keys.Select(pair => here.Of[pair.Old]), own)).ToArray();
+
+            // Nobody has touched those that say the same. Or the place decides, first where one section can only be one of the other file.
+            Dictionary<int, int>[] ways = [Choose([], isText: true), Choose(Sure(), isText: true), Choose([], isText: false)];
+            List<(Dictionary<int, int>, HashSet<int>)> all = [.. ways.Select(way => (way, far.Concat(voted.Where(one => !way.ContainsKey(one))).ToHashSet()))];
+            // Where both files have the same ones and only the pages are others, there is nothing to write.
+            if (!isSame) return all;
+            var still = Choose([], isText: true, isPlace: false);
+            return [(still, far.Concat(shown.Where(one => says[one].Length > 0 && !still.ContainsKey(one))).ToHashSet()), .. all];
+
+            Dictionary<int, int> Choose(IEnumerable<(int, int)> first, bool isText, bool isPlace = true)
+            {
+                var (pairs, used) = (new Dictionary<int, int>(), new HashSet<int>());
+                foreach (var (one, other) in first) Add(one, other);
+                if (isText)
+                {
+                    foreach (var (one, other) in votes) if (says[one] == said[other] && says[one].Length > 0) Add(one, other);
+                    var left = theirs.Order().Where(other => !used.Contains(other)).GroupBy(other => said[other], StringComparer.Ordinal).ToDictionary(group => group.Key, group => new Queue<int>(group), StringComparer.Ordinal);
+                    foreach (var one in shown.Order()) if (!pairs.ContainsKey(one) && left.TryGetValue(says[one], out var same) && same.TryDequeue(out var other)) Add(one, other);
+                }
+                foreach (var (one, other) in votes) if (isPlace || says[one] == said[other]) Add(one, other);
+                if (!isPlace) return pairs;
+                // Where there is one section now, both of its headers say what the one there says. That is no more than the files hold themselves, or they stay as they are.
+                (int Old, int New)[] again = [.. votes.Where(vote => !pairs.ContainsKey(vote.Old)).DistinctBy(vote => vote.Old)];
+                if (again.Sum(vote => (long)others[vote.New].Length) <= 200L + before.Paragraphs.Count + after.Paragraphs.Count) foreach (var (one, other) in again) pairs.Add(one, other);
+                return pairs;
+
+                void Add(int one, int other)
+                {
+                    if (!pairs.ContainsKey(one) && used.Add(other)) pairs.Add(one, other);
+                }
+            }
+
+            List<(int, int)> Sure()
+            {
+                var (olds, news) = (over.Keys.CountBy(pair => pair.Old).ToDictionary(), over.Keys.CountBy(pair => pair.New).ToDictionary());
+                var sure = over.Where(pair => IsOne(pair.Key)).ToDictionary();
+                foreach (var (pair, front, behind) in between) if (!IsOne(front) || !IsOne(behind)) sure.Remove(pair);
+                var all = Votes(sure);
+                var (ofOld, ofNew) = (all.CountBy(pair => pair.Old).ToDictionary(), all.CountBy(pair => pair.New).ToDictionary());
+                return all.FindAll(pair => ofOld[pair.Old] == 1 && ofNew[pair.New] == 1);
+
+                bool IsOne((int Old, int New) pair) => olds[pair.Old] == 1 && news[pair.New] == 1;
+            }
+
+            // The pairs that stand over the same sections, the ones of most of them first.
+            List<(int Old, int New)> Votes(Dictionary<(int Old, int New), int> sections)
+            {
+                var made = new Dictionary<(int Old, int New), int>();
+                foreach (var (both, count) in sections)
+                    for (var i = 0; i < 6; i++)
+                        if (own.TryGetValue(here.Of[both.Old][i], out var one) && its.TryGetValue(there.Of[both.New][i], out var other)) made[(one, other)] = made.GetValueOrDefault((one, other)) + count;
+                return [.. made.OrderByDescending(vote => vote.Value).ThenBy(vote => vote.Key).Select(vote => vote.Key)];
+            }
         }
 
         static Dictionary<string, int> Named(WordFile file, List<WordParagraph[]> all) => all.Select((part, at) => (file.Spots[part[0].Number - 1].Part.Path, at)).ToDictionary(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Whether the same things follow one another in a stretch of both files, however many sections have the same.</summary>
+    private static bool Follows(int[] ours, int from, int to, int[] theirs, int start, int end)
+    {
+        while (true)
+        {
+            if (ours[from] != theirs[start]) return false;
+            (from, start) = (Next(ours, from, to), Next(theirs, start, end));
+            if (from < 0 || start < 0) return from == start;
+        }
+
+        static int Next(int[] all, int at, int last)
+        {
+            for (var next = at + 1; next <= last; next++) if (all[next] != all[at]) return next;
+            return -1;
+        }
     }
 
     /// <summary>From one paragraph with something in it that both files have to the next, the sections of this file and of the other one, also those without a word between them. Whether both end with such a paragraph, or with the file.</summary>
@@ -834,7 +860,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                     made.Add((table.Key, seat.Left), count);
                     last = seat.Left;
                 }
-                if (count == 0) foreach (var seat in all) made[(table.Key, seat.Left)] = -1 - seat.Columns.At(seat.Left);
+                if (count == 0) foreach (var seat in all) made[(table.Key, seat.Left)] = -1 - (int)Math.Clamp((seat.Left + WordFile.Columns.Hair) / (2 * WordFile.Columns.Hair), 0, int.MaxValue - 1);
             }
             return made;
         }
@@ -1018,7 +1044,7 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 var (isAtStart, isTurned) = (IsAtStart(side, other), (side, other) is (Align.Left, Align.Right) or (Align.Right, Align.Left) && !HasSame(Edge(old, side), Edge(now, other)));
                 if (!isTurned && IsStill(old, now, isAtStart)) continue;
                 var (here, there) = (At(old), At(now));
-                if (!isTurned && here == there && (isSame || isAtStart || Last(old) == Last(now) && !((side, other) is (Align.Centre, Align.Centre) && IsUnderAnother(old, now))) && (!isSame || (IsNear(old.Left, now.Left) && (isAtStart || IsNear(old.Right, now.Right)) || HasSame(old, now)) && known.All(its => its.Key == here ? its.Value == (there, there) : its.Key < here ? its.Value.Most < there : its.Value.Least > there))) Know(here, there);
+                if (!isTurned && here == there && (isSame || isAtStart || Last(old) == Last(now) && !((side, other) is (Align.Centre, Align.Centre) && one.Text.Any(char.IsDigit) && IsUnderAnother(old, now, one.Number))) && (!isSame || (IsNear(old.Left, now.Left) && (isAtStart || IsNear(old.Right, now.Right)) || HasSame(old, now)) && known.All(its => its.Key == here ? its.Value == (there, there) : its.Key < here ? its.Value.Most < there : its.Value.Least > there))) Know(here, there);
                 else
                 {
                     if (first is null || one.Number < first.Number) first = one;
@@ -1036,13 +1062,15 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 return has;
             }
 
-            // In a cell over several columns, an amount in the middle stands under one of them. What stood right under one word and stands right under another one now has moved. A line over the whole table belongs to none of them.
-            bool IsUnderAnother(WordFile.Seat old, WordFile.Seat now)
+            // In a cell over several columns, an amount in the middle stands under one of the words above. A line over the whole table belongs to none of them.
+            bool IsUnderAnother(WordFile.Seat old, WordFile.Seat now, int number)
             {
-                var (from, to) = (old.Left + old.Right, now.Left + now.Right);
-                return Spans() is { Count: <= 500 } all && all.Exists(other => Math.Min(other.From - old.Left, old.Right - other.To) < -WordFile.Columns.Hair) && all.Exists(other => IsUnder(other.From + other.To, from) && !IsUnder(other.Start + other.End, to)) && all.Exists(other => !IsUnder(other.From + other.To, from) && IsUnder(other.Start + other.End, to));
+                var (from, to) = ((old.Left + old.Right) / 2, (now.Left + now.Right) / 2);
+                var above = table.Take(500).TakeWhile(other => other.One.Number < number).ToArray();
+                return Array.Exists(above, other => IsIn(other.Old, from) && !IsIn(other.New, to)) && Array.Exists(above, other => !IsIn(other.Old, from) && IsIn(other.New, to))
+                    && table.Take(500).Any(other => Math.Min(other.Old.Left - old.Left, old.Right - other.Old.Right) < -WordFile.Columns.Hair);
 
-                static bool IsUnder(long one, long other) => IsNear(one / 2, other / 2);
+                static bool IsIn(WordFile.Seat seat, long place) => place > seat.Left && place < seat.Right;
             }
 
             List<(long From, long To, long Start, long End)> Spans() => spans ??= [.. table.Select(cell => (cell.Old.Left, cell.Old.Right, cell.New.Left, cell.New.Right)).Distinct().Take(501)];
