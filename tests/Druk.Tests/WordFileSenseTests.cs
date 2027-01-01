@@ -551,4 +551,13 @@ public partial class WordFileTests
         Assert.DoesNotContain(notices, one => one.Contains("would see them", StringComparison.Ordinal));
         Assert.Contains(notices, one => one.Contains("Word hides words in a paragraph that cannot be put in here: 'Not '", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void What_a_control_says_of_itself_counts_also_when_it_is_said_twice()
+    {
+        const string Newer = "xmlns:w15=\"http://schemas.microsoft.com/office/word/2012/wordml\"";
+        static string Says(string bound) => $"<w:sdtPr>{bound}</w:sdtPr>";
+        var file = Open(Made($"<w:p><w:sdt><mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" {Newer}><mc:Choice Requires=\"w15\">{Says("<w15:dataBinding w:xpath=\"/a\" w:storeItemID=\"{0}\"/>")}</mc:Choice><mc:Fallback>{Says("<w:dataBinding w:xpath=\"/a\" w:storeItemID=\"{0}\"/>")}</mc:Fallback></mc:AlternateContent><w:sdtContent>{R("950")}</w:sdtContent></w:sdt></w:p>"));
+        Assert.Contains("data of the file", Assert.Single(file.Check([new WordEdit.Replace(1, "975") { Old = "950" }])).Message, StringComparison.Ordinal);
+    }
 }

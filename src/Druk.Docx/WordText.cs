@@ -369,18 +369,23 @@ internal sealed partial class WordText
         if (own.Count == 1) return Said(own[0], starts, line, inCell).Trim(' ', '\t');
         var made = new StringBuilder();
         _isJoined = true;
-        var first = -1;
+        var (first, wasNumber) = (-1, false);
         foreach (var one in own)
         {
+            _edges = default;
             var words = Said(one, made.Length == 0 ? starts : Start.Nothing, line, inCell);
-            if (words.Length > 0) (first, _source) = (first < 0 ? one : first, (first < 0 ? one : first, one));
+            if (words.Length == 0) continue;
+            (first, _source) = (first < 0 ? one : first, (first < 0 ? one : first, one));
+            if ((wasNumber || _edges.First) && Things.IsOneNumber(made, words)) made.Append(' ');
             made.Append(words);
+            wasNumber = _edges.Last;
         }
         _isJoined = false;
         return made.ToString().Trim(' ', '\t');
     }
 
     private bool _isJoined; // with another paragraph, so that something comes behind its end
+    private (bool First, bool Last) _edges; // whether a paragraph begins and ends with a number that is no text, such as a formula with a half
 
     private string Said(int number, Start starts, string line, bool inCell)
     {
@@ -470,7 +475,8 @@ internal sealed partial class WordText
                 if (made.Length == start && (isNumber || wasNumber) && Things.IsOneNumber(made, words.AsSpan(at))) Own(" "); // one, and a formula with a half
                 made.Append(inCell && words[at] == '\t' ? ' ' : words[at]);
             }
-            if (made.Length > start) wasNumber = isNumber;
+            if (made.Length == start) continue;
+            _edges = (start == 0 ? isNumber : _edges.First, wasNumber = isNumber);
         }
         if (hand is { } last) End(last, true);
         if (_hasChanges && !isGone && says?.Element(_w + "rPr") is { } end)

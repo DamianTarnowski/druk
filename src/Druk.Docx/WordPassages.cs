@@ -75,7 +75,7 @@ internal sealed partial class WordText
             // A row for which there is no room, perhaps with the heading over its table.
             List<(int At, int End, int Length)> Notes(ReadOnlyMemory<char> its) => [.. Called(its.Span).Where(one => due.Contains(one.Note)).Select(one => (one.At, one.End, NoteOf(one.Note).Length + line.Length))];
             var mine = Notes(words);
-            var parts = marks[next - 1].Table >= 0 && (next == first + 1 || begun.Rank != RowRank) && (begun.Rank == RowRank ? head.Length : 0) + words.Length + mine.Sum(one => one.Length <= most / 2 ? one.Length : 0) > most ? Rows(marks[next - 1], all, from, end, most, Notes) : null;
+            var parts = marks[next - 1].Table >= 0 && (next == first + 1 || begun.Rank != RowRank) && (begun.Rank == RowRank ? head.Length + HeadNotes(begun, most) : 0) + words.Length + mine.Sum(one => one.Length <= most / 2 ? one.Length : 0) > most ? Rows(marks[next - 1], all, from, end, most, Notes) : null;
             var text = new StringBuilder(parts is null && begun.Rank == RowRank ? head : "");
             var isNext = false;
             foreach (var (part, begin, behind) in parts ?? Pieces(words, most, text.Length, mine))
@@ -181,7 +181,7 @@ internal sealed partial class WordText
     {
         if (row.Cells is not { Count: > 1 } its) return null;
         var (cells, lead, head) = (its.ConvertAll(one => all.AsMemory(one.From..one.To)), all[from..row.At], HeadOf(row, most));
-        var (room, same) = (most - head.Length - 3 * cells.Count - 1, 0);
+        var (room, same) = (most - head.Length - (row.Rank == RowRank ? HeadNotes(row, most) : 0) - 3 * cells.Count - 1, 0);
         // Those of the first row say nothing about its others.
         for (var width = 0; row.Rank == RowRank && same < cells.Count - 1 && (width += cells[same].Length) <= room / 4;) same++;
         if (room - cells.Take(same).Sum(one => one.Length) < Least) same = 0;
@@ -309,8 +309,7 @@ internal sealed partial class WordText
         if (says.Length + label.Length == 0) return;
         var whole = label.Length > 0 && says.Length > 0 ? $"{label} {says}" : label + says;
         var isShort = whole.Length <= MostOfHeading;
-        var rank = one.Heading > 0 ? one.Heading : label.Length == 0 && one.Cell is null && isShort && Alone().IsMatch(whole) || whole[0] == '§' && isShort && whole[^1] is not ('.' or ';' or ':' or ',') ? ClauseRank
-            // A whole sentence begins something, but it is no name of it: § 2 of this agreement applies.
+        var rank = one.Heading > 0 ? one.Heading : label.Length == 0 && one.Cell is null && isShort && Alone().IsMatch(whole) || whole[0] == '§' && (label.Length > 0 || IsClause(whole, isShort)) ? ClauseRank
             : whole[0] == '§' ? NumberRank
             : label.Length > 0 ? NumberRank + Math.Min(_file.Counting.KindOf(_file.Spots[own[^1]].Element).Level, 8) : Counted(says) > 0 ? NumberRank : PlainRank;
         // A clause often has its name in the next line: § 3, and under it Payment.
@@ -320,7 +319,27 @@ internal sealed partial class WordText
             rank = RowRank; // so nothing is cut between them
         }
         _isTitle = rank == ClauseRank && Alone().IsMatch(whole);
+        if (rank == ClauseRank && whole[0] == '§') _clause = NumberOf(whole, out _);
         _mark = new(0, own[0], rank, _notes.Count, -1, rank < NumberRank && isShort ? whole : null);
+    }
+
+    private int _clause; // the number of the last one that began with §
+
+    // Whether a clause begins with what somebody has typed. A whole sentence may only speak of one: § 2 of this agreement applies.
+    private bool IsClause(string whole, bool isShort)
+    {
+        var number = NumberOf(whole, out var rest);
+        if (isShort && (rest.Length == 0 || whole[^1] is not ('.' or ';' or ':' or ','))) return true;
+        if (rest.Length > 0 && char.IsLower(rest[0])) return false;
+        return number == 1 || number == _clause + 1 || isShort && rest.Count(' ') < (whole[^1] == ':' ? 6 : 3);
+    }
+
+    private static int NumberOf(string whole, out ReadOnlySpan<char> rest)
+    {
+        var said = whole.AsSpan(1).TrimStart(" \u00A0");
+        var length = said.IndexOfAnyExceptInRange('0', '9') is >= 0 and var end ? end : said.Length;
+        rest = said[length..].TrimStart(".) \u00A0");
+        return int.TryParse(said[..length], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : 0;
     }
 
     // One word and a number, such as Article 5, Rozdział IV or § 3.

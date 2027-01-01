@@ -230,6 +230,16 @@ public partial class WordFileTests
     }
 
     [Fact]
+    public void Two_numbers_stay_two_where_a_paragraph_is_joined_to_the_next()
+    {
+        const string Ends = "<w:pPr><w:rPr><w:del w:id=\"7\" w:author=\"Ada\"/></w:rPr></w:pPr>";
+        var half = M($"<m:f><m:num>{T("1")}</m:num><m:den>{T("2")}</m:den></m:f>");
+        Assert.Equal("Interest is 1 1/2%", Open(Made($"<w:p>{Ends}{R("Interest is 1")}</w:p><w:p>{half}{R("%")}</w:p>")).ToText());
+        Assert.Equal("Interest is 1/2 5", Open(Made($"<w:p>{Ends}{R("Interest is ")}{half}</w:p><w:p>{R("5")}</w:p>")).ToText());
+        Assert.Equal("Interest is 15%", Open(Made($"<w:p>{Ends}{R("Interest is 1")}</w:p><w:p>{R("5%")}</w:p>")).ToText());
+    }
+
+    [Fact]
     public void A_backslash_before_a_note_comes_back_as_one()
     {
         var file = Open(Made($"<w:p>{R("Send it on Friday to C:\\old\\")}<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>", footnotes: $"<w:footnote w:id=\"1\">{P("Or by post.")}</w:footnote>"));

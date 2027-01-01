@@ -68,6 +68,32 @@ public sealed partial class WordFileTests
     }
 
     [Fact]
+    public void What_is_typed_behind_the_sign_of_a_clause_says_whether_it_is_one()
+    {
+        static IReadOnlyList<string> Above(params string[] lines) => Open(Made(string.Concat(lines.Select(one => P(one))) + P(Long("rent", 900)))).ToPassages(400)[^1].Above;
+        Assert.Equal(["§ 2 Termination:"], Above("§ 1 Rent", "§ 2 Termination:"));
+        Assert.Equal(["§ 2 Termination."], Above("§ 1 Rent", "§ 2 Termination."));
+        Assert.Equal(["§ 2 The tenant may leave at any time."], Above("§ 1 Rent", "§ 2 The tenant may leave at any time."));
+        Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 of this agreement applies."));
+        Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 Umowy nie ma tu zastosowania."));
+    }
+
+    [Fact]
+    public void The_note_of_a_first_row_goes_with_every_part_of_a_long_one()
+    {
+        static string Row(params string[] cells) => $"<w:tr>{string.Concat(cells.Select(one => $"<w:tc>{one}</w:tc>"))}</w:tr>";
+        var price = $"<w:p>{R("EUR")}<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>";
+        var file = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"2000\"/></w:tblGrid>{Row(P("Service"), price, P("Scope"))}{Row(P("Hosting"), P("20"), P("All."))}{Row(P("Support"), P("90"), P(Long("help", 1500)))}</w:tbl>{P("End.")}", footnotes: $"<w:footnote w:id=\"1\">{P("Per user, without the fee of EUR 700.")}</w:footnote>"));
+        foreach (var isMarkdown in new[] { false, true })
+        {
+            var made = file.ToPassages(500, new() { Markdown = isMarkdown }).Where(one => one.Text.Contains("Support", StringComparison.Ordinal)).ToList();
+            Assert.True(made.Count > 2);
+            Assert.All(made, one => Assert.Contains("[^1]: Per user, without the fee of EUR 700.", one.Text, StringComparison.Ordinal));
+            Assert.All(made, one => Assert.InRange(one.Text.Length, 1, 500));
+        }
+    }
+
+    [Fact]
     public void The_note_of_a_first_row_is_said_with_it_every_time()
     {
         var rows = string.Concat(Enumerable.Range(1, 30).Select(i => $"<w:tr><w:tc>{P($"Service {i}")}</w:tc><w:tc>{P($"{i * 10}")}</w:tc></w:tr>"));

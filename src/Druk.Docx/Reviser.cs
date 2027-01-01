@@ -1145,7 +1145,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
                 else (at, behind) = (box, true);
             }
             // What somebody has put into a control is not its hint any more.
-            foreach (var control in at.Ancestors(_w + "sdt")) control.Element(_w + "sdtPr")?.Element(_w + "showingPlcHdr")?.Remove();
+            foreach (var control in at.Ancestors(_w + "sdt")) control.Elements().Where(one => one.Name != _w + "sdtContent").Descendants(_w + "showingPlcHdr").Remove();
         }
         else if (side is { } known)
         {
