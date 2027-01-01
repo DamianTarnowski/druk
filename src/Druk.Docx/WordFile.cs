@@ -35,18 +35,15 @@ public sealed class WordFile
     /// <summary>A place in the width of a table: the left side of a cell.</summary>
     /// <param name="Columns">Where all cells of the table begin.</param>
     /// <param name="Left">How far it is from the left side of the table, in twentieths of a point.</param>
+    /// <param name="Right">How far its other side is from there.</param>
     /// <param name="Grid">How many columns of the grid are before it.</param>
-    internal sealed record Seat(Columns Columns, long Left, int Grid)
-    {
-        /// <summary>Whether it is under the same column as a cell of another table: in the same order among all cells, or at the same place of the same grid.</summary>
-        public bool IsLike(Seat other) => Columns.At(Left) == other.Columns.At(other.Left) || Grid == other.Grid && Columns.HasGridOf(other.Columns);
-    }
+    internal sealed record Seat(Columns Columns, long Left, long Right, int Grid);
 
     /// <summary>Where the cells begin in the rows of a table that are not marked as deleted. What lies within a hair is one place, unless a row has a cell between.</summary>
     /// <param name="grid">How wide the columns are of which the cells are made, in twentieths of a point.</param>
     internal sealed class Columns(long[] grid)
     {
-        private const int Hair = 150; // in twentieths of a point, by which rows and programs differ in where a cell begins
+        public const int Hair = 150; // in twentieths of a point, by which rows and programs differ in where a cell begins
         private readonly SortedDictionary<long, long> _all = []; // a place, and the nearest one before it in any row
         private List<long>? _starts;
 
@@ -315,7 +312,7 @@ public sealed class WordFile
             else if (field.Place is { } here) made.Add((At(here), Of(here), field.From, field.To, Places.GetValueOrDefault(here)));
         return [.. made.OrderBy(one => one.From)];
 
-        static Goal Of(string place) => place.StartsWith('_') ? Goal.Own : Goal.Place;
+        static Goal Of(string place) => place.StartsWith("_Toc", StringComparison.Ordinal) || place.StartsWith("__RefHeading", StringComparison.Ordinal) ? Goal.Own : Goal.Place;
 
         string At(string place) => Places.TryGetValue(place, out var number) && _paragraphs[number - 1].Text is { Length: > 0 } text ? text[..Math.Min(text.Length, 200)] : Of(place) == Goal.Own ? "" : place;
     }
@@ -466,7 +463,7 @@ public sealed class WordFile
                                 for (var end = next + Whole(says?.Element(w + "gridSpan")?.Attribute(w + "val"), 1, MostColumns); next < end; next++) right += columns.Wide(next);
                                 if (!went) columns.Add(left, last);
                                 last = left;
-                                seat = new(columns, left, from);
+                                seat = new(columns, left, right, from);
                                 Walk(its, new(table, row, ++column), closed, went, covered || merged is not null && (string?)merged.Attribute(w + "val") != "restart", place);
                                 (seat, left) = (around, right);
                             }

@@ -71,6 +71,35 @@ public partial class WordFileTests
         // Another text over each, and the end of the section moves far: each header is still changed for itself.
         static byte[] Long(int end, string first, string second) => Whole(string.Concat(Enumerable.Range(1, 9).Select(i => i == end ? EndsPage($"Clause {i}.", Head("a")) : P($"Clause {i}."))) + Last(Head("b")), null, ("a", "header", P(first)), ("b", "header", P(second)));
         Assert.Equal(["Lease 2", "Annex 2"], Compared(Long(1, "Lease 1", "Annex 1"), Long(8, "Lease 2", "Annex 2")).Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
+        // Every section ends one paragraph later, and one of them is empty.
+        static byte[] Four(params int[] ends) => Whole(string.Concat(new[] { "One.", "Two.", "", "Three.", "Four." }.Select((text, i) => Array.IndexOf(ends, i) is >= 0 and var at ? EndsPage(text, Head("abc"[at].ToString())) : P(text))) + Last(Head("d")), null, ("a", "header", P("Approved")), ("b", "header", P("Pending")), ("c", "header", P("Rejected")), ("d", "header", P("Cancelled")));
+        foreach (var (first, second) in new[] { (Four(0, 1, 2), Four(1, 2, 3)), (Four(1, 2, 3), Four(0, 1, 2)) })
+        {
+            var later = Compared(first, second);
+            Assert.Empty(later.Edits);
+            Assert.Contains(Other, Assert.Single(later.Notices), StringComparison.Ordinal);
+        }
+        // Two headers have changed, and elsewhere the end of a section has moved: neither hides the other.
+        static byte[] Mixed(string first, string second, int end) => Whole(EndsPage("One.", Head("a")) + EndsPage("Two.", Head("b")) + string.Concat(Enumerable.Range(3, 4).Select(i => i == end ? EndsPage($"Clause {i}.", Head("c")) : P($"Clause {i}."))) + Last(Head("d")), null, ("a", "header", P(first)), ("b", "header", P(second)), ("c", "header", P("Schedule")), ("d", "header", P("Annex")));
+        var mixed = Compared(Mixed("Draft", "Approved", 3), Mixed("Approved", "Rejected", 5));
+        Assert.Equal(["Approved", "Rejected"], mixed.Edits.OfType<WordEdit.Replace>().OrderBy(one => one.Paragraph).Select(one => one.Text));
+        Assert.Contains(Other, Assert.Single(mixed.Notices), StringComparison.Ordinal);
+        // One section has gone or come, and its header says what the other one says. Every page has the right one, and nobody hears of a header that is new.
+        static byte[] Parted(params int[] ends) => Whole(string.Concat(new[] { "One.", "Two.", "Three." }.Select((text, i) => Array.IndexOf(ends, i) is >= 0 and var at ? EndsPage(text, Head("ab"[at].ToString())) : P(text))) + Last(Head("c")), null, ("a", "header", P("Lease")), ("b", "header", P("Lease")), ("c", "header", P("Lease")));
+        foreach (var (first, second) in new[] { (Parted(0, 1), Parted(0)), (Parted(0, 1), Parted()), (Parted(0), Parted(0, 1)), (Parted(), Parted(0, 1)) })
+        {
+            var parted = Compared(first, second);
+            Assert.Empty(parted.Edits);
+            Assert.Empty(parted.Notices);
+        }
+        // A section whose header says something else has gone. Its page stays, with the header it had, and somebody hears of it.
+        static byte[] Gone(bool isOld) => Whole(EndsPage("One.", Head("a")) + (isOld ? EndsPage("", Head("b")) : "") + P("Two.") + Last(Head("c")), null, ("a", "header", P("Lease")), ("b", "header", P("Annex")), ("c", "header", P("Schedule")));
+        var gone = Compared(Gone(true), Gone(false));
+        Assert.DoesNotContain(gone.Edits, edit => edit is WordEdit.Replace or WordEdit.Insert);
+        Assert.Contains(Other, Assert.Single(gone.Notices), StringComparison.Ordinal);
+        // The header of a first page lies in the file, but no section has such a page. It goes when the newer file has none.
+        static byte[] Unseen(bool has) => Whole(P("One.") + Last(Head("a") + (has ? Head("b", "first") : "")), null, has ? [("a", "header", P("Lease")), ("b", "header", P("Title"))] : [("a", "header", P("Lease"))]);
+        Assert.IsType<WordEdit.Delete>(Assert.Single(Compared(Unseen(true), Unseen(false)).Edits));
         // A page comes before all others, with a header of its own.
         static byte[] Covered(bool isCovered, string first) => Whole((isCovered ? EndsPage("Cover.", Head("c")) : "") + EndsPage("One.", Head("a")) + P("Two.") + Last(Head("b")), null, ("a", "header", P(first)), ("b", "header", P("Annex")), ("c", "header", P("Title")));
         Assert.Equal("Lease 2", Assert.Single(Compared(Covered(false, "Lease 1"), Covered(true, "Lease 2")).Edits.OfType<WordEdit.Replace>()).Text);
@@ -163,6 +192,26 @@ public partial class WordFileTests
         static byte[] Ledger(bool isDebit, int last) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { 2400, 300, 2100, 300, 1800, last }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("Credit"), 2)}{Cell(P("Debit"), 3)}</w:tr><w:tr>{Cell(P("Transfer"), isDebit ? 4 : 2)}{Cell(P("2,500"))}{Cell(P(""), isDebit ? 1 : 3)}</w:tr></w:tbl>" + P("End."));
         foreach (var last in new[] { 300, 301, 900 }) Assert.Contains("such as the one that says '2,500'", Assert.Single(Compared(Ledger(false, 300), Ledger(true, last)).Notices), StringComparison.Ordinal);
         Assert.Empty(Compared(Ledger(false, 300), Ledger(false, 301)).Notices);
+        // The same row, divided into other cells: its words stay where they are, and nothing is taken out and put in again.
+        static byte[] Divided(string row) => Grid($"<w:tr>{Cell(P("Item"), 2)}{Cell(P("Amount"), 2)}</w:tr><w:tr>{row}</w:tr><w:tr>{Cell(P("Fee"), 2)}{Cell(P("400"), 2)}</w:tr>");
+        var (whole, parts) = (Divided(Cell(P("Rent"), 2) + Cell(P("200"), 2)), Divided(Cell(P("Rent")) + Cell(P("")) + Cell(P("200")) + Cell(P(""))));
+        foreach (var (first, second) in new[] { (whole, parts), (parts, whole) })
+        {
+            var divided = Compared(first, second);
+            Assert.Empty(divided.Edits);
+            Assert.Empty(divided.Notices);
+        }
+        // In the same grid, and in the same order among the cells, an amount comes to stand under another word.
+        static byte[] Under(int first) => Grid($"<w:tr>{Cell(P("Credit"), 2)}{Cell(P(""))}{Cell(P("Debit"))}</w:tr><w:tr>{Cell(P("Rent"), first)}{Cell(P("200"), 4 - first)}</w:tr>");
+        Assert.Contains("such as the one that says '200'", Assert.Single(Compared(Under(2), Under(1)).Notices), StringComparison.Ordinal);
+        // A cell without words begins a hair before the word over the amounts, and only in the older file.
+        static byte[] Compact(bool isDebit, int gap) => Made($"<w:tbl><w:tblPr/><w:tblGrid>{string.Concat(new[] { 2320, gap, 1700, 1700, 1300 }.Select(wide => $"<w:gridCol w:w=\"{wide}\"/>"))}</w:tblGrid><w:tr>{Cell(P("Item"), 2)}{Cell(P("Credit"))}{Cell(P("Debit"))}{Cell(P("Note"))}</w:tr><w:tr>{Cell(P("Transfer"))}{Cell(P(""), isDebit ? 2 : 1)}{Cell(P("2,500"))}{Cell(P(""), isDebit ? 1 : 2)}</w:tr></w:tbl>" + P("End."));
+        foreach (var gap in new[] { 140, 160 })
+            foreach (var (first, second) in new[] { (false, true), (true, false) })
+                Assert.Contains("such as the one that says '2,500'", Assert.Single(Compared(Compact(first, gap), Compact(second, gap)).Notices), StringComparison.Ordinal);
+        // The same grid, and the first column is wider in every row: nothing stands under another word.
+        static byte[] Two(int first) => Grid(string.Concat(new[] { "Item|Amount", "Rent|200", "Deposit|400" }.Select(row => $"<w:tr>{Cell(P(row.Split('|')[0]), first)}{Cell(P(row.Split('|')[1]), 4 - first)}</w:tr>")));
+        Assert.Empty(Compared(Two(1), Two(3)).Notices);
         // A row without a word moves nothing that somebody reads, also where it divides a column.
         static byte[] Spaced(params int[] spans) => Made($"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"100\"/><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"100\"/></w:tblGrid><w:tr>{Cell(P("Item"), 2)}{Cell(P("Amount"), 2)}</w:tr><w:tr>{Cell(P("Fee"), 2)}{Cell(P("200"), 2)}</w:tr><w:tr>{string.Concat(spans.Select(span => Cell(P(""), span)))}</w:tr></w:tbl>" + P("End."));
         Assert.Empty(Compared(Spaced(1, 1, 2), Spaced(2, 1, 1)).Notices);
@@ -235,6 +284,22 @@ public partial class WordFileTests
         static byte[] Accounts(string place, string other = "_Ref222") => Made($"<w:p><w:hyperlink w:anchor=\"{place}\">{R("Pay here")}</w:hyperlink></w:p>" + P("Schedule A") + Named("First", 1, "Payment details") + P("Account 111") + P("Schedule B") + Named(other, 2, "Payment details") + P("Account 222"));
         foreach (var other in new[] { "Second", "_Ref222" }) Assert.Contains("leads to another place in the other file, which says the same: 'Payment details'", Only(Accounts("First"), Accounts(other, other)), StringComparison.Ordinal);
         Assert.Empty(Compared(Accounts("_Ref222"), Accounts("_Ref333", "_Ref333")).Notices);
+        // Two words that lead to two places, and then both to a third one: what stood there as two links is one now.
+        static byte[] Choice(string first, string second, string between) => Made($"<w:p><w:hyperlink w:anchor=\"{first}\">{R("Rent")}</w:hyperlink>{R(between)}<w:hyperlink w:anchor=\"{second}\">{R("Deposit")}</w:hyperlink></w:p>" + Named("_Ref1", 1, "Payment details") + P("Account 111") + Named("_Ref2", 2, "Payment details") + P("Account 222") + Named("_Ref3", 3, "Escrow account") + P("Account 333"));
+        foreach (var between in new[] { "    ", " or " })
+        {
+            Assert.Contains("leads to the place 'Payment details', and in the other file to the place 'Escrow account'", Only(Choice("_Ref1", "_Ref2", between), Choice("_Ref3", "_Ref3", between)), StringComparison.Ordinal);
+            Assert.Contains("leads to the place 'Escrow account', and in the other file to the place 'Payment details'", Only(Choice("_Ref3", "_Ref3", between), Choice("_Ref1", "_Ref2", between)), StringComparison.Ordinal);
+            Assert.Empty(Compared(Choice("_Ref1", "_Ref2", between), Choice("_Ref1", "_Ref2", between)).Notices);
+            Assert.Contains("leads to the place '_Ref8'", Compared(Choice("_Ref8", "_Ref9", between), Choice("_Ref1", "_Ref2", between)).Notices[0], StringComparison.Ordinal); // there is no such place in the older file
+        }
+        // A cross-reference that somebody has made is part of the text. Those in a list of contents come and go with it.
+        static byte[] Refers(string name, bool isLink) => Made($"<w:p>{R("See ")}{(isLink ? $"<w:hyperlink w:anchor=\"{name}\">{R("clause 5")}</w:hyperlink>" : R("clause 5"))}</w:p>" + Named(name, 1, "Termination"));
+        foreach (var isOld in new[] { true, false })
+        {
+            Assert.Contains("the place 'Termination'", Only(Refers("_Ref5", isOld), Refers("_Ref5", !isOld)), StringComparison.Ordinal);
+            Assert.Empty(Compared(Refers("_Toc5", isOld), Refers("_Toc5", !isOld)).Notices);
+        }
         // A sign that is a link stands beside an address with the same goal.
         Assert.Equal(WordProblemKind.Link, Assert.Single(Notices(With(Out(Symbol) + Out(R("example.org/pay"))), new WordEdit.Replace(1, "elsewhere.org/pay"))).Kind);
         // Words beside an address are no words of the link.

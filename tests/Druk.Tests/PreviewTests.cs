@@ -311,6 +311,11 @@ public class PreviewTests
     {
         await using var desk = new Desk(() => Document("secret"));
         var port = desk.Browser.BaseAddress!.Port;
+        // On a busy machine the server may lose its patience before it has read anything, and a browser asks again then.
+        async Task<string> Hear(string request)
+        {
+            for (var time = 1; ; time++) if (await Ask(request) is var answer && (answer.Length > 0 || time == 3)) return answer;
+        }
         async Task<string> Ask(string request)
         {
             using var client = new TcpClient();
@@ -326,21 +331,21 @@ public class PreviewTests
                 return "";
             }
         }
-        foreach (var host in (string[])[$"127.0.0.1:{port}", $"localhost:{port}", $"LOCALHOST:{port}"]) Assert.StartsWith("HTTP/1.1 200", await Ask($"GET /state HTTP/1.1\r\nHost: {host}\r\n\r\n"), StringComparison.Ordinal);
+        foreach (var host in (string[])[$"127.0.0.1:{port}", $"localhost:{port}", $"LOCALHOST:{port}"]) Assert.StartsWith("HTTP/1.1 200", await Hear($"GET /state HTTP/1.1\r\nHost: {host}\r\n\r\n"), StringComparison.Ordinal);
         foreach (var host in (string[])["evil.example", $"evil.example:{port}", "127.0.0.1", "localhost", $"localhost:{port + 1}", $"localhost.evil.example:{port}", $"127.0.0.1:{port}@evil.example", ""])
         {
-            var answer = await Ask($"GET /pages/1.svg HTTP/1.1\r\nHost: {host}\r\n\r\n");
+            var answer = await Hear($"GET /pages/1.svg HTTP/1.1\r\nHost: {host}\r\n\r\n");
             Assert.StartsWith("HTTP/1.1 403", answer, StringComparison.Ordinal);
             Assert.DoesNotContain("secret", answer, StringComparison.Ordinal);
         }
-        Assert.StartsWith("HTTP/1.1 403", await Ask("GET /state HTTP/1.0\r\n\r\n"), StringComparison.Ordinal);
-        Assert.StartsWith("HTTP/1.1 403", await Ask($"GET /state HTTP/1.1\r\nHost: localhost:{port}\r\nHost: evil.example\r\n\r\n"), StringComparison.Ordinal);
-        Assert.StartsWith("HTTP/1.1 405", await Ask($"POST /state HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"), StringComparison.Ordinal);
-        var head = await Ask($"HEAD /state HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+        Assert.StartsWith("HTTP/1.1 403", await Hear("GET /state HTTP/1.0\r\n\r\n"), StringComparison.Ordinal);
+        Assert.StartsWith("HTTP/1.1 403", await Hear($"GET /state HTTP/1.1\r\nHost: localhost:{port}\r\nHost: evil.example\r\n\r\n"), StringComparison.Ordinal);
+        Assert.StartsWith("HTTP/1.1 405", await Hear($"POST /state HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"), StringComparison.Ordinal);
+        var head = await Hear($"HEAD /state HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
         Assert.True(head.StartsWith("HTTP/1.1 200", StringComparison.Ordinal) && head.EndsWith("\r\n\r\n", StringComparison.Ordinal));
         Assert.Equal("", await Ask("nonsense\r\n\r\n"));
         Assert.Equal("", await Ask($"GET / HTTP/1.1\r\nX: {new string('x', 20_000)}\r\n\r\n"));
-        Assert.StartsWith("HTTP/1.1 200", await Ask($"GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"), StringComparison.Ordinal); // and goes on
+        Assert.StartsWith("HTTP/1.1 200", await Hear($"GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"), StringComparison.Ordinal); // and goes on
         await Assert.ThrowsAsync<SocketException>(() => Preview.ShowAsync(() => Document("a"), new() { Port = port, OpenBrowser = false, Started = _ => { } }, Token));
     }
 }

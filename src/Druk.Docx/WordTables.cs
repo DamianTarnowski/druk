@@ -19,7 +19,9 @@ internal static class WordTables
     /// <param name="old">The paragraphs of the one file.</param>
     /// <param name="now">The paragraphs of the other.</param>
     /// <param name="alone">The rows that only one of the files has.</param>
-    public static List<(int Old, int New)> Paired(List<(int Old, int New)> pairs, WordParagraph[] old, WordParagraph[] now, List<Row> alone)
+    /// <param name="here">Where the cell of a paragraph of the one file stands.</param>
+    /// <param name="there">The same for the other.</param>
+    public static List<(int Old, int New)> Paired(List<(int Old, int New)> pairs, WordParagraph[] old, WordParagraph[] now, List<Row> alone, Func<WordParagraph, WordFile.Seat> here, Func<WordParagraph, WordFile.Seat> there)
     {
         if (!Array.Exists(old, one => one.Cell is not null)) return pairs;
         var (before, after) = (Tables(old), Tables(now));
@@ -42,7 +44,8 @@ internal static class WordTables
                 for (; j < its; j++)
                     if (shapes.TryGetValue(others[j].Count, out var like)) alone.Add(new(rows[Math.Max(0, row - 1)][0][0], row == 0, rows[Nearest(like, row)][0][0], others[j]));
                 if (row == rows.Count) break;
-                for (var column = 0; column < rows[row].Count; column++) Cells(rows[row][column], others[its][column], table);
+                if (rows[row].Count == others[its].Count && !IsDivided(rows[row], others[its])) for (var column = 0; column < rows[row].Count; column++) Cells(rows[row][column], others[its][column], table);
+                else foreach (var (cell, other) in rows[row].Where(cell => cell.Exists(at => old[at].Text.Length > 0)).Zip(others[its].Where(cell => cell.Exists(at => now[at].Text.Length > 0)))) Cells(cell, other, table);
                 (i, j) = (row + 1, its + 1);
             }
         }
@@ -72,6 +75,16 @@ internal static class WordTables
         }
         Alone(old.Length, now.Length);
         return made;
+
+        // Whether the cells of a row with the same words have got other widths, of the same grid. Then the words have not gone from one cell to the next.
+        bool IsDivided(List<List<int>> row, List<List<int>> other)
+        {
+            if (row.Count == 0 || !Said(row, old).SequenceEqual(Said(other, now), StringComparer.Ordinal) || !here(old[row[0][0]]).Columns.HasGridOf(there(now[other[0][0]]).Columns)) return false;
+            for (var i = 0; i < row.Count; i++) if (here(old[row[i][0]]).Grid != there(now[other[i][0]]).Grid) return true;
+            return false;
+
+            static IEnumerable<string> Said(List<List<int>> cells, WordParagraph[] all) => cells.Select(cell => string.Join('\n', cell.Select(at => all[at].Text))).Where(text => text.Length > 0);
+        }
 
         void Alone(int one, int other)
         {
@@ -164,7 +177,7 @@ internal static class WordTables
         }
     }
 
-    /// <summary>The rows of two tables that belong together: as many as can be in their order, and of all ways to do that the one with the most cells that say the same.</summary>
+    /// <summary>The rows of two tables that belong together, those with as many cells or with as many that say something: as many as can be in their order, and of all ways to do that the one with the most cells that say the same.</summary>
     private static List<(int Old, int New)> Rows(List<List<List<int>>> rows, List<List<List<int>>> others, WordParagraph[] old, WordParagraph[] now, Dictionary<int, int> alike)
     {
         var known = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -181,6 +194,7 @@ internal static class WordTables
             return made;
         }
 
+        int[][] words = Words(ones), said = Words(twos);
         var best = new int[height + 1, width + 1];
         for (var i = height - 1; i >= 0; i--)
             for (var j = width - 1; j >= 0; j--)
@@ -195,13 +209,21 @@ internal static class WordTables
         int Alike(int one, int other)
         {
             var (its, those) = (ones[one], twos[other]);
-            if (its.Length != those.Length) return int.MinValue / 2;
+            if (its.Length != those.Length)
+            {
+                // One that is only divided into other cells still says the same.
+                var (here, there, same) = (words[one], said[other], 0);
+                if (here.Length == there.Length) for (var i = 0; i < here.Length; i++) if (here[i] == there[i]) same++;
+                return same > 0 ? 10 * same : here.Length + there.Length == 0 ? 1 : int.MinValue / 2;
+            }
             var weight = 1;
             for (var i = 0; i < its.Length; i++)
                 if (its[i].Text != 0 && its[i].Text == those[i].Text) weight += 10 + its[i].Length;
                 else if (its[i].Text != 0 && alike.GetValueOrDefault(rows[one][i][0], -1) == others[other][i][0]) weight += 8;
             return weight;
         }
+
+        static int[][] Words((int Text, int Length)[][] table) => [.. table.Select(row => row.Where(cell => cell.Text != 0).Select(cell => cell.Text).ToArray())];
 
         // Every text gets a number, and nothing is 0.
         (int Text, int Length)[][] Said(List<List<List<int>>> table, WordParagraph[] all) => [.. table.Select(row => row.Select(cell =>
