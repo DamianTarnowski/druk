@@ -141,6 +141,13 @@ if (WordFile.Open(theirs) is WordOpenResult.Opened(var file))
 }
 ```
 
+What such a file says, for people, a search or a language model, with the numbers that Word writes before the clauses, article 417¹ that is not article 4171, and who has changed what:
+
+```csharp
+string words = file.ToText();
+string all = file.ToText(new() { Markdown = true, Changes = true, Comments = true }); // The rent is {--5,000--}{++5,500++}{>>Ada Lovelace<<} a month.
+```
+
 It does not turn HTML into PDF or make forms. Text that runs from right to left or whose letters join or change places, such as Arabic, Hebrew and Devanagari, is refused rather than set wrong. Variable fonts with PostScript outlines do not work.
 
 ## With language models

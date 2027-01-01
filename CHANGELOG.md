@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 (2027-01-01)
+
+- **A Word file as one text** (`Druk.Docx`). `WordFile.ToText()` gives what a Word file of others says, plain or as Markdown: with the numbers of clauses that Word writes by itself, tables with their columns, notes, boxes to tick, symbols and formulas. With `Changes` and `Comments` it says who has struck out and added what, and who remarked what on which words. Signs in the text that would mean something in Markdown, or look like somebody's change, get a backslash. Words that Word hides are left out.
+- **Article 417¹ is not article 4171.** In a Word file the small digit is an ordinary one with a look, so until now it was read as one. `WordParagraph.Raised` and `RaisedBefore` have the text with such digits as people see them, and so has `WordJson.Numbered` for a model. `Revise` and `WordJson.Read` find words in both ways, and digits above the line stay there.
+- `druk read contract.docx --markdown` and `--text`.
+
 ## 1.0.0 (2027-01-01)
 
 The first version that keeps its promises: within 1.x, what compiles goes on compiling and what runs goes on running. What exactly that means stands in the README under "Versions".

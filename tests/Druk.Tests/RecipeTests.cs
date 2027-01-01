@@ -626,6 +626,26 @@ public partial class RecipeTests
     }
 
     [Fact]
+    public void A_file_of_somebody_else_as_text()
+    {
+        var said = new List<string>();
+        Assert.Equal("Terms\nPayment is due in 30 days.", Read(((DocxResult.Done)Printing.Document("Terms", "Payment is due in 30 days.").ToDocx()).Bytes, said.Add));
+        Assert.Equal("Terms\n\nPayment is due in 30 days.", Assert.Single(said));
+        Assert.Null(Read([1, 2, 3], said.Add));
+
+        static string? Read(byte[] theirs, Action<string> log)
+        {
+            // guide: what a Word file of somebody else says
+            if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return null; // package Druk.Docx
+            var words = file.ToText(); // with "§ 3", "a)" and "art. 417¹" as Word shows them, rows as "a | b" and notes at the end; changes count as accepted
+            var all = file.ToText(new() { Markdown = true, Changes = true, Comments = true }); // {++new++}{--old--}{>>Ada Lovelace<<} and {==words==}{>>Ada Lovelace: a comment<<}
+            log(all);
+            return words; // headers, footers and words that Word hides are only in file.Paragraphs
+            // end
+        }
+    }
+
+    [Fact]
     public void Two_files_of_somebody_else()
     {
         static byte[] Word(params Block[] blocks) => ((DocxResult.Done)Printing.Document(blocks).ToDocx()).Bytes;

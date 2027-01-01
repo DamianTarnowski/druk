@@ -38,6 +38,13 @@ internal static class Wording
         return new(true, made.Append(WordJson.Numbered(file, first, from)).Append(CultureInfo.InvariantCulture, $"=== The file goes on to paragraph {end}. Ask for it from {from + 1}. ===").ToString());
     }
 
+    /// <summary>All of the text, as a reader sees it.</summary>
+    /// <param name="files">Where the file is.</param>
+    /// <param name="name">Its name.</param>
+    /// <param name="isMarkdown">Whether it is Markdown with the changes and comments, and not the words alone.</param>
+    public static Outcome Whole(Files files, string name, bool isMarkdown) =>
+        Open(files, name, out var problem) is { } file ? new(true, file.ToText(new() { Markdown = isMarkdown, Changes = isMarkdown, Comments = isMarkdown })) : new(false, problem);
+
     /// <summary>Puts changes into a file, so that Word shows them.</summary>
     /// <param name="files">Where the files are.</param>
     /// <param name="name">The file.</param>

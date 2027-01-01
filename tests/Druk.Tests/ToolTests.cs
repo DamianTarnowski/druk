@@ -477,6 +477,10 @@ public sealed class ToolTests : IDisposable
         Assert.False(Wording.Revise(Confined, "sent.docx", "SENT.docx".ToLowerInvariant(), Edits("2,000"), null, true).Done); // never over the file that is read
         Assert.Contains("~ comment of A. Tenant on \"1,800\": Too much.", Wording.Read(Confined, "back.docx", 1, null, all: false).Text, StringComparison.Ordinal);
 
+        Assert.Contains("\n\nThe rent is {--2,000--}{++{==1,800==}{>>A. Tenant: Too much.<<}++}{>>A. Tenant<<}.\n\n1. First.\n2. Second.", Wording.Whole(Confined, "back.docx", isMarkdown: true).Text, StringComparison.Ordinal);
+        Assert.Equal("Contract\nThe rent is 1,800.\n1. First.\n2. Second.", Wording.Whole(Confined, "back.docx", isMarkdown: false).Text);
+        Assert.False(Wording.Whole(Confined, "none.docx", isMarkdown: true).Done);
+
         Assert.StartsWith("marked.docx: 1 change and 0 comments", Wording.Compare(Confined, "sent.docx", "back.docx", "marked.docx", null, false).Text, StringComparison.Ordinal);
         Assert.StartsWith("The words of both files are the same", Wording.Compare(Confined, "sent.docx", "sent.docx", "same.docx", null, false).Text, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(_folder, "same.docx")));

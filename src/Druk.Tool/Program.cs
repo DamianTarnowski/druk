@@ -35,7 +35,7 @@ namespace Druk.Tool
             }
             var files = new Files(".", confined: false);
             var names = new List<string>();
-            var known = args[0] switch { "make" => Setting.OfDocuments, "join" => [.. Setting.OfPages, new("password", ""), new("turn", ""), new("replace", "") { IsFlag = true }], "info" => [new("password", "")], "read" => [new("first", ""), new("last", "")], "revise" or "compare" => [new("author", ""), new("replace", "") { IsFlag = true }], _ => null };
+            var known = args[0] switch { "make" => Setting.OfDocuments, "join" => [.. Setting.OfPages, new("password", ""), new("turn", ""), new("replace", "") { IsFlag = true }], "info" => [new("password", "")], "read" => [new("first", ""), new("last", ""), new("markdown", "") { IsFlag = true }, new("text", "") { IsFlag = true }], "revise" or "compare" => [new("author", ""), new("replace", "") { IsFlag = true }], _ => null };
             if (known is null) return Say(new(false, $"There is no command '{args[0]}'. 'druk help' lists them."), 2);
             var settings = new Dictionary<string, string>();
             for (var i = 1; i < args.Length; i++)
@@ -62,6 +62,9 @@ namespace Druk.Tool
                 case "join" when names.Count > 1:
                     if (settings.GetValueOrDefault("turn", "0") is var said && !int.TryParse(said, out var turn)) return Say(new(false, $"'{said}' is not a number of degrees."), 2);
                     return Say(Joining.Join(files, [.. names.Skip(1).Select(name => Piece(name) with { Turn = turn, Password = settings.GetValueOrDefault("password") })], names[0], settings, settings.ContainsKey("replace")));
+                case "read" when names.Count == 1 && (settings.ContainsKey("markdown") || settings.ContainsKey("text")):
+                    if (settings.Count > 1) return Say(new(false, "--markdown and --text give all of the file, so neither goes with another setting."), 2);
+                    return Say(Wording.Whole(files, names[0], settings.ContainsKey("markdown")));
                 case "read" when names.Count == 1:
                     if (!int.TryParse(settings.GetValueOrDefault("first", "1"), out var first) || !int.TryParse(settings.GetValueOrDefault("last", "0"), out var last)) return Say(new(false, "After --first and --last there is the number of a paragraph."), 2);
                     return Say(Wording.Read(files, names[0], first, settings.ContainsKey("last") ? last : null, all: true));
@@ -98,6 +101,7 @@ namespace Druk.Tool
                 druk join all.pdf one.pdf two.pdf --contents            a bundle with a list and a label on every page
                 druk info file.pdf [--password text]
                 druk read contract.docx [--first 1] [--last 200]        what a Word file of others says, paragraph by paragraph
+                druk read contract.docx --markdown                      all of it as Markdown, with the changes and comments in it; --text for the words alone
                 druk revise contract.docx edits.json new.docx           puts changes and comments in; Word shows them as such
                 druk compare old.docx new.docx changes.docx             what the new one says otherwise, as changes in the old one
                 druk mcp [folder]                                       serves language models; they see nothing but the folder

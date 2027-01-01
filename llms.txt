@@ -51,7 +51,8 @@ using static Druk.Units; // Mm, Cm, Inches
 | "see section 2.3", "§ 3 ust. 2" | `new NumberOf("id")` with the `Id` of a heading or of a point of a list. `List.Reference = "ust. {0}"` says what a point is called |
 | a place to be filled in later | `new Blank("date")` in a paragraph, `document.Blanks()`, `document.Fill(values)` |
 | what changed between two versions | `newer.ChangesSince(older)`: a `Document` with both and a list of `Changes` |
-| changes in a Word file that somebody else has made, or two of them compared | `WordFile` in `Druk.Docx`, below |
+| what a Word file of somebody else says, as text or Markdown | `WordFile.Open(bytes)` and `ToText()` in `Druk.Docx`, below |
+| changes in such a file, or two of them compared | `Revise` and `ChangesTo` of the same, below |
 | a remark on some text | `TextStyle.Comment`; a colour behind the letters is `TextStyle.Highlight` |
 | in the middle of a height | `new Row(new RowItem(new Spacer(300), Width.Points(1)), block) { Align = VerticalAlign.Middle }` |
 | many PDF files as one, with contents, stamps and bookmarks | `Bundle` in `Druk.Pages`; `PdfPages` for joining alone |
@@ -444,6 +445,15 @@ if (result is WordReviseResult.Rejected no) log(string.Join('\n', no.Problems.Se
 return (result as WordReviseResult.Done)?.Bytes; // Word shows what is new and what is gone, to be accepted or refused
 ```
 
+<!-- what a Word file of somebody else says -->
+```csharp
+if (WordFile.Open(theirs) is not WordOpenResult.Opened(var file)) return null; // package Druk.Docx
+var words = file.ToText(); // with "§ 3", "a)" and "art. 417¹" as Word shows them, rows as "a | b" and notes at the end; changes count as accepted
+var all = file.ToText(new() { Markdown = true, Changes = true, Comments = true }); // {++new++}{--old--}{>>Ada Lovelace<<} and {==words==}{>>Ada Lovelace: a comment<<}
+log(all);
+return words; // headers, footers and words that Word hides are only in file.Paragraphs
+```
+
 <!-- two Word files compared -->
 ```csharp
 if (WordFile.Open(sent) is not WordOpenResult.Opened(var file) || WordFile.Open(cameBack) is not WordOpenResult.Opened(var other)) return null; // package Druk.Docx
@@ -668,11 +678,11 @@ One list for every package. What can be set stands as `type name`. `?` means tha
 - `WordEdit.InsertRow : WordEdit`: InsertRow(int Paragraph, string[] Cells); string[] Cells; bool Before; int? Like
 - `WordEdit.Remark : WordEdit`: Remark(int Paragraph, string Text); int? At; string Text; string? Quote
 - `WordEdit.Replace : WordEdit`: Replace(int Paragraph, string Text); int? At; string Text; string? Old
-- `WordFile`: WordChange[] Changes { get; }; WordComment[] Comments { get; }; WordParagraph[] Paragraphs { get; }; WordProblem[] Check(WordEdit[] edits, CancellationToken ct = default); WordComparison ChangesTo(WordFile newer, CancellationToken ct = default); WordReviseResult Revise(WordEdit[] edits, WordReviseOptions options, CancellationToken ct = default); static WordOpenResult Open(ReadOnlyMemory<byte> file, CancellationToken ct = default); string? Lock { get; }; string? Unread { get; }
+- `WordFile`: WordChange[] Changes { get; }; WordComment[] Comments { get; }; WordParagraph[] Paragraphs { get; }; WordProblem[] Check(WordEdit[] edits, CancellationToken ct = default); WordComparison ChangesTo(WordFile newer, CancellationToken ct = default); WordReviseResult Revise(WordEdit[] edits, WordReviseOptions options, CancellationToken ct = default); static WordOpenResult Open(ReadOnlyMemory<byte> file, CancellationToken ct = default); string ToText(WordTextOptions? options = default, CancellationToken ct = default); string? Lock { get; }; string? Unread { get; }
 - `WordOpenResult`: 
 - `WordOpenResult.Opened : WordOpenResult`: Opened(WordFile File); WordFile File
 - `WordOpenResult.Rejected : WordOpenResult`: Rejected(WordRejection Reason, string Message); WordRejection Reason; string Message
-- `WordParagraph`: WordParagraph(int Number, string Text); WordCell? Cell; WordPlace Place; bool HasMore; bool JoinsNext; int Heading; int Number; string Text; string? Before; string? Hidden; string? Label; string? Lock
+- `WordParagraph`: WordParagraph(int Number, string Text); WordCell? Cell; WordPlace Place; bool HasMore; bool JoinsNext; int Heading; int Number; string Text; string? Before; string? Hidden; string? Label; string? Lock; string? Raised; string? RaisedBefore
 - `WordPlace`: Body; Footnote; Endnote; Header; Footer; TextBox
 - `WordProblem`: WordProblem(WordProblemKind Kind, int Edit, string Message); WordProblemKind Kind; int Edit; string Message
 - `WordProblemKind`: NoParagraph; NotFound; FoundTwice; Clash; Text; List; Table; Locked; Protected; Damaged; Same; Field; Thing; Note; Formula; Empty; Joined; Link
@@ -681,6 +691,7 @@ One list for every package. What can be set stands as `type name`. `?` means tha
 - `WordReviseResult`: 
 - `WordReviseResult.Done : WordReviseResult`: Done(byte[] Bytes, WordProblem[] Notices); WordProblem[] Notices; byte[] Bytes
 - `WordReviseResult.Rejected : WordReviseResult`: Rejected(WordProblem[] Problems); WordProblem[] Problems
+- `WordTextOptions`: bool Changes; bool Comments; bool Markdown
 
 ### Druk.Fonts.Emoji
 
