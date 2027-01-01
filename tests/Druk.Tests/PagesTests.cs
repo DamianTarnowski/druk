@@ -451,6 +451,25 @@ public class PagesTests
         Assert.Equal(500, Open(Plain($"/Kids [{string.Concat(Enumerable.Repeat("3 0 R ", 500))}]") + $"3 0 obj %{new string('a', 2000)}\n{new string(' ', 2000)}<</Type /Page>> endobj ").Pages.Count);
     }
 
+    /// <summary>Streams of objects, each of which says that its length stands in the next one.</summary>
+    [Fact]
+    public void Streams_that_need_one_another_do_not_use_up_the_stack()
+    {
+        const int Count = 20_000;
+        var file = new StringBuilder("%PDF-1.7\n");
+        var rows = new StringBuilder("0200002710"); // object 1 lies in stream 10000
+        for (var i = 0; i < Count; i++)
+        {
+            rows.Append($"01{file.Length:X8}");
+            var (number, held) = i == 0 ? ("1 0 ", "<</Type/Catalog/Pages<</Kids[<</Type/Page>>]>>>>") : ($"{100_000 + i - 1} 0 ", (i == 1 ? 52 : 14).ToString().PadLeft(3));
+            file.Append($"{10_000 + i} 0 obj<</Type/ObjStm/N 1/First {number.Length}/Length {100_000 + i} 0 R>>stream\n{number}{held}\nendstream endobj\n");
+        }
+        for (var i = 1; i < Count; i++) rows.Append($"02{10_000 + i:X8}");
+        var table = file.Length;
+        file.Append($"9 0 obj<</Type/XRef/Size 900000/W[1 4 0]/Index[1 1 10000 {Count} 100000 {Count - 1}]/Root 1 0 R/Length {rows.Length}/Filter/ASCIIHexDecode>>stream\n{rows}\nendstream endobj startxref {table} %%EOF");
+        Assert.Single(Open(file.ToString()).Pages);
+    }
+
     [Fact]
     public void An_object_is_found_quickly_where_the_table_has_the_wrong_place()
     {

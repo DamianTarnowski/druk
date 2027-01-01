@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 (2027-01-02)
+
+- **Update if you open PDF files of strangers** (`Druk.Pages`). In a file made for it, thousands of streams could each have their length in the next one. Following them used up the stack, which ends the whole program and cannot be caught. All versions up to 1.2.0 have this.
+
 ## 1.2.0 (2027-01-02)
 
 - **A long Word file in passages** (`Druk.Docx`), for a search by meaning (RAG) or a model that cannot read all of it. `WordFile.ToPassages()` cuts the text of `ToText` at headings and clauses, says under which of them each passage stands and which paragraphs it has, repeats the first row of a table that goes on, keeps the columns of a row that is longer than a passage, and puts notes behind the words that refer to them.

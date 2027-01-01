@@ -33,7 +33,7 @@ internal sealed record Leaf(int Number, Entries Own, Value Resources, Box Media,
 /// </summary>
 internal sealed class Source
 {
-    private const int MostPages = 200_000;
+    private const int MostPages = 200_000, MostInside = 8;
 
     private enum Place : byte { Free, Alone, Packed }
 
@@ -343,7 +343,8 @@ internal sealed class Source
         lock (_gate)
         {
             if (_packs.TryGetValue(number, out var known)) return known;
-            if (!_opening.Add(number)) return null;
+            // One may need another for its length. A long row of them would use up the stack, which nothing can catch.
+            if (_opening.Count >= MostInside || !_opening.Add(number)) return null;
             try
             {
                 return _packs[number] = Open();
