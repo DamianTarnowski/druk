@@ -195,7 +195,8 @@ public sealed class WordFile
     /// What it says as one text, for people, for a search or for a language model: with the numbers that Word writes before paragraphs (§ 3), rows of tables in one line, boxes of text
     /// behind the paragraph that holds them, and notes, whose marks <c>[^1]</c> stand where they are referred to and again before the notes at the end. Digits above and below the line stay there
     /// (art. 417¹), boxes to tick are ☒ and ☐, and spaces and hyphens at which no line may end are ordinary ones. Words that Word hides are left out, and so are headers and footers; both are in
-    /// <see cref="Paragraphs"/>. Lines end with <c>\n</c>.
+    /// <see cref="Paragraphs"/>. Lines end with <c>\n</c>. Fields and content controls that Word fills in by itself, such as a date or a title from the properties of the file, say
+    /// what they said when the file was saved.
     /// </summary>
     /// <param name="options">Whether it is Markdown, and whether marked changes and comments are seen.</param>
     /// <param name="ct">Stops the work.</param>
