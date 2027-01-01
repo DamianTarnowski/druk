@@ -371,24 +371,26 @@ internal sealed partial class WordText
         (_source, _joints) = ((own[^1], own[^1]), null);
         if (own.Count == 1) return Said(own[0], starts, line, inCell).Trim(' ', '\t');
         var made = new StringBuilder();
-        _isJoined = true;
+        (_isJoined, _waits) = (true, 0);
         var joints = new List<(int Paragraph, int From, int To)>();
-        var (first, wasNumber) = (-1, false);
+        var wasNumber = false;
         foreach (var one in own)
         {
-            _edges = default;
+            (_edges, _follows) = (default, made.Length > 0);
             var words = Said(one, made.Length == 0 ? starts : Start.Nothing, line, inCell);
             if (words.Length == 0) continue;
-            (first, _source) = (first < 0 ? one : first, (first < 0 ? one : first, one));
             if ((wasNumber || _edges.First) && Things.IsOneNumber(made, words)) made.Append(' ');
-            var (from, text) = (made.Length + words.Length - words.AsSpan().TrimStart(" \t\n").Length, words.AsSpan().TrimEnd(" \t\n").Length);
-            if (made.Length + text > from) joints.Add((one, from, made.Length + text));
+            var (from, to) = (0, words.AsSpan().TrimEnd(" \t\n").Length);
+            while (words.AsSpan(from).StartsWith(line)) from += line.Length;
+            while (from < to && words[from] is ' ' or '\t') from++;
+            if (from < to) joints.Add((one, made.Length + from, made.Length + to));
             made.Append(words);
             wasNumber = _edges.Last;
         }
         _isJoined = false;
         var all = made.ToString();
         var end = all.AsSpan().TrimEnd(" \t").Length;
+        if (joints.Count > 0) _source = (joints[0].Paragraph, joints[^1].Paragraph);
         // Counted from the end, because something may still be taken away at the beginning, such as the number of a list.
         _joints = joints.ConvertAll(one => (one.Paragraph, end - one.From, end - one.To));
         return all.Trim(' ', '\t');
@@ -402,7 +404,8 @@ internal sealed partial class WordText
         if (_isBody && _joints is { Count: > 1 } its) _marks![^1] = _marks[^1] with { Joints = its.ConvertAll(one => (one.Paragraph, _to.Length - one.From, _to.Length - one.To)) };
     }
 
-    private bool _isJoined; // with another paragraph, so that something comes behind its end
+    private bool _isJoined, _follows; // with another paragraph, so that something comes behind its end, and whether words stand before it
+    private int _waits; // how many ends of lines stand at the end of it, which count as soon as something comes in the next one
     private (bool First, bool Last) _edges; // whether a paragraph begins and ends with a number that is no text, such as a formula with a half
 
     private string Said(int number, Start starts, string line, bool inCell)
@@ -454,6 +457,7 @@ internal sealed partial class WordText
         var made = new StringBuilder(signs.Length + 16);
         var own = new List<(int From, int To)>();
         var (waits, wasNumber, hand, about, next) = (0, false, default((ChangeKind Kind, string? Author)?), hasComments ? About(parts) : [], 0); // and where the next one is that is no comment
+        if (_isJoined) waits = _waits;
         for (var i = 0; i < parts.Count; i++)
         {
             var (step, text, isOwn, isNumber) = parts[i];
@@ -487,7 +491,7 @@ internal sealed partial class WordText
                 if (text is null && (hidden is not null && hidden[step.From + at] || words[at] == '\u00AD')) continue;
                 if (words[at] == '\n')
                 {
-                    if (made.Length > 0) waits++;
+                    if (made.Length > 0 || _isJoined && _follows) waits++;
                     continue;
                 }
                 Break();
@@ -503,6 +507,7 @@ internal sealed partial class WordText
             if (one.JoinsNext && phrase.Text.Length > 0) Own("{--¶--}");
             if ((end.Element(_w + "ins") ?? end.Element(_w + "moveTo")) is not null && inserted < signs.Length) Own("{++¶++}");
         }
+        _waits = waits;
         return _isOver ? made.ToString() : Guarded(made.ToString(), starts, inCell, own);
 
         (ChangeKind Kind, string? Author)? HandOf(int part) => parts[part].Step is { Kind: { } kind, Author: var author } ? (kind, author) : null;

@@ -583,6 +583,14 @@ public partial class WordFileTests
             Assert.Equal(0, Left(Block(says, P("Enter amount") + P("Enter date")), fill, new WordEdit.Replace(2, "2 May") { Old = "Enter date" }));
             Assert.Equal(says == plain ? 1 : 2, Left(Block(says, P("Enter amount")), new WordEdit.Remark(1, "Which one?")));
             Assert.Equal(says == plain ? 1 : 2, Left(Block(says, P("Enter amount")) + P("Rent"), new WordEdit.Replace(2, "Deposit") { Old = "Rent" }));
+            // Who chooses one of several has filled it in, though nothing new comes.
+            var choose = new WordEdit.Replace(1, "30 days") { Old = "14 / 30 days" };
+            Assert.Equal(0, Left(Block(says, P("14 / 30 days")), choose));
+            Assert.Equal(0, Left($"<w:p>{R("Within ")}{Block(says, R("14 / 30 days"))}{R(".")}</w:p>", choose));
+            Assert.Equal(0, Left($"<w:p>{R("Within ")}{Block(says, R("14 / ") + R("30 days"))}{R(".")}</w:p>", choose));
+            // A hint that stands beside the words, or that goes as a whole, stays one.
+            Assert.Equal(says == plain ? 1 : 2, Left($"<w:p>{Block(says, R("Enter amount"))}{R(" within 14 / 30 days.")}</w:p>", new WordEdit.Replace(1, "Enter amount within 30 days.") { Old = "Enter amount within 14 / 30 days." }));
+            Assert.Equal(says == plain ? 1 : 2, Left($"<w:p>{R("Pay ")}{Block(says, R("now"))}{R(" in EUR.")}</w:p>", new WordEdit.Replace(1, "Pay in EUR.") { Old = "Pay now in EUR." }));
         }
     }
 }

@@ -129,11 +129,19 @@ internal sealed partial class WordText
                 {
                     // Of paragraphs that are one, only those of which a word stands in this passage: whoever changes something there must not find the same words in another one.
                     var (least, last) = marks[i].From;
-                    if (marks[i].Joints is { } joints && joints.Find(one => one.From < to && one.To > from) is { To: > 0 } begins) (least, last) = (begins.Paragraph, joints.FindLast(one => one.From < to && one.To > from).Paragraph);
+                    if (marks[i].Joints is { } joints && (First(joints, one => one.To > from), First(joints, one => one.From >= to)) is var (begins, ends) && begins < ends) (least, last) = (joints[begins].Paragraph, joints[ends - 1].Paragraph);
                     (low, high) = (Math.Min(low, least), Math.Max(high, last));
                 }
                 if (text.ToString() is var its && !string.IsNullOrWhiteSpace(its)) made.Add(new(its, low + 1, high + 1) { Above = over });
                 text.Clear();
+            }
+
+            // The first one of which something is true that is true of all behind it.
+            static int First(List<(int Paragraph, int From, int To)> all, Predicate<(int Paragraph, int From, int To)> isPast)
+            {
+                var (low, high) = (0, all.Count);
+                while (low < high) if (isPast(all[(low + high) / 2])) high = (low + high) / 2; else low = (low + high) / 2 + 1;
+                return low;
             }
 
             // The last one of its marks before a place.
@@ -344,16 +352,33 @@ internal sealed partial class WordText
         return number == 1 || number == _clause + 1 || isShort && rest.Count(' ') < (whole[^1] == ':' ? 6 : 3);
     }
 
+    private static readonly string[] Verbs = ["ają", "eją", "ują", "uszą", "ogą", "ędą", "owinny"]; // wymagają, muszą, mogą, będą, powinny
+
     /// <summary>Whether a sentence goes on as one about a clause of something: § 1 Umowy nie ma zastosowania. But § 1 Umowy ramowe zawiera się na piśmie is about agreements, for the word is the same.</summary>
     private static bool IsOfAnother(ReadOnlySpan<char> rest)
     {
         var word = rest[..Letters(rest)];
         if (word is "Regulaminu" or "Kodeksu" or "Statutu" or "Załącznika" or "Aneksu" or "Konstytucji" or "Ordynacji" or "Niniejszej" or "Niniejszego" or "Abs" or "Satz" or "BGB" or "HGB" or "ZPO" or "StGB" or "UStG" or "EStG") return true;
         if (word is not ("Umowy" or "Ustawy" or "Uchwały" or "Porozumienia" or "Rozporządzenia")) return false;
-        rest = rest[word.Length..].TrimStart(" \u00A0");
-        if (rest.StartsWith("nie ", StringComparison.Ordinal)) rest = rest[4..];
-        var next = rest[..Letters(rest)];
-        return !(next.EndsWith('ą') || next.EndsWith('e') && !next.EndsWith("je", StringComparison.Ordinal));
+        rest = rest[word.Length..];
+        // About several ones when a word in the plural comes next, or when the sentence says what several ones do: Umowy najmu wymagają formy pisemnej. In § 5 Umowy Strony zmieniają it is others who do it.
+        for (var at = 0; at < 10; at++)
+        {
+            rest = rest.TrimStart(" \u00A0");
+            var next = rest[..Letters(rest)];
+            if (next.Length == 0 || next is "Strony" or "Strona") return true;
+            if (next is "są" || Plural(next)) return false;
+            if (at == 0 && next is not "nie" && (next.EndsWith('ą') || next.EndsWith('e') && !next.EndsWith("je", StringComparison.Ordinal))) return false;
+            rest = rest[next.Length..];
+            if (next is "zawiera" or "sporządza" or "zawrzeć" && rest.StartsWith(" się ", StringComparison.Ordinal)) return false;
+        }
+        return true;
+
+        static bool Plural(ReadOnlySpan<char> verb)
+        {
+            foreach (var end in Verbs) if (verb.EndsWith(end, StringComparison.Ordinal)) return true;
+            return false;
+        }
 
         static int Letters(ReadOnlySpan<char> text)
         {

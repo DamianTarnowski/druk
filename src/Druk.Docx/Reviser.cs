@@ -124,6 +124,33 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
     /// <summary>What says of a control that it has only its hint in it, such as Enter amount, which Word takes away as a whole when somebody clicks on it. Who has put something in does not want that.</summary>
     private IEnumerable<XElement> Hints(XElement control) => control.Elements().Where(one => one.Name != _w + "sdtContent").Descendants(_w + "showingPlcHdr");
 
+    /// <summary>Who replaces 14 / 30 days by 30 days has chosen, though nothing new comes into the control. What stays there is no hint any more.</summary>
+    private void Choose(XElement paragraph, WordFile.Spot spot, List<Hunk> hunks)
+    {
+        var cuts = hunks.FindAll(hunk => hunk.From < hunk.To && hunk.Edits.Exists(edit => edits[edit] is WordEdit.Replace one && !string.IsNullOrWhiteSpace(one.Text)));
+        if (cuts.Count == 0) return;
+        var (phrase, touched, left) = (new Phrase(paragraph, spot.Open), new HashSet<XElement>(), new HashSet<XElement>()); // the controls out of which something goes, and in which something stays
+        var (cut, gone) = (0, 0);
+        foreach (var piece in phrase.Pieces)
+        {
+            if (piece.Kind != Bit.Text || piece.From == piece.To) continue;
+            while (cut < cuts.Count && cuts[cut].To <= piece.From) cut++;
+            while (gone < hunks.Count && hunks[gone].To <= piece.From) gone++;
+            var (isTouched, at, stays) = (cut < cuts.Count && cuts[cut].From < piece.To, piece.From, false);
+            for (var i = gone; i < hunks.Count && hunks[i].From < piece.To && !stays; at = Math.Max(at, hunks[i++].To)) stays = hunks[i].From > at && !phrase.Text.AsSpan(at..hunks[i].From).IsWhiteSpace();
+            stays |= at < piece.To && !phrase.Text.AsSpan(at..piece.To).IsWhiteSpace();
+            _isFilled |= stays; // for those around all of it
+            if (isTouched || stays)
+                foreach (var control in piece.Run.Ancestors(_w + "sdt"))
+                {
+                    if (isTouched) touched.Add(control);
+                    if (stays) left.Add(control);
+                }
+        }
+        touched.IntersectWith(left);
+        touched.SelectMany(Hints).ToList().ForEach(hint => hint.Remove());
+    }
+
     /// <summary>Whether all of a paragraph stands in a control that takes no second one and no mark of a comment.</summary>
     private bool IsInPlain(int number) => file.Spots[number - 1].Element.Ancestors(_w + "sdt").Any(Phrase.IsPlain);
 
@@ -452,6 +479,7 @@ internal sealed partial class Reviser(WordFile file, IReadOnlyList<WordEdit> edi
             var isGood = true;
             try
             {
+                Choose(element, spot, hunks);
                 Change(element, spot, hunks, plan.Gone, remarks);
                 if (isWhole && !stays) Mark(element, "del");
                 var now = new Phrase(element, spot.Open);

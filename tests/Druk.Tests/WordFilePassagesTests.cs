@@ -77,8 +77,9 @@ public sealed partial class WordFileTests
         Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 of this agreement applies."));
         Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", "§ 2 Umowy nie ma tu zastosowania."));
         // Also when it is the first one, or the one that would come next.
-        foreach (var refers in new[] { "§ 1 Umowy nie ma tu zastosowania.", "§ 6 Umowy otrzymuje następujące brzmienie.", "§ 6 Regulaminu stosuje się odpowiednio.", "§ 1 Abs. 2 gilt nicht." }) Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", refers));
-        foreach (var clause in new[] { "§ 6 Umowy ramowe zawiera się na piśmie.", "§ 6 Umowy nie mogą być zmieniane ustnie.", "§ 6 Umowy są jawne dla obu stron." }) Assert.Equal([clause], Above("§ 5 Rent", clause));
+        foreach (var refers in new[] { "§ 1 Umowy nie ma tu zastosowania.", "§ 6 Umowy z wykonawcą nie ma tu zastosowania.", "§ 6 Umowy Strony zmieniają w ten sposób, że otrzymuje on nowe brzmienie.", "§ 6 Umowy otrzymuje następujące brzmienie.", "§ 6 Regulaminu stosuje się odpowiednio.", "§ 1 Abs. 2 gilt nicht." }) Assert.Equal(["§ 5 Rent"], Above("§ 5 Rent", refers));
+        foreach (var clause in new[] { "§ 6 Umowy ramowe zawiera się na piśmie.", "§ 6 Umowy nie mogą być zmieniane ustnie.", "§ 6 Umowy są jawne dla obu stron.",
+            "§ 6 Umowy z podwykonawcami wymagają uprzedniej pisemnej zgody zamawiającego.", "§ 6 Umowy o pracę zawiera się na piśmie.", "§ 6 Umowy najmu nie mogą być zmieniane ustnie." }) Assert.Equal([clause], Above("§ 5 Rent", clause));
     }
 
     [Fact]
@@ -263,6 +264,36 @@ public sealed partial class WordFileTests
             Assert.Equal([(1, 4)], file.ToPassages(4000, new() { Markdown = isMarkdown }).Select(one => (one.First, one.Last)));
             // And where a passage has the end of one and the beginning of the other.
             Assert.Contains(Enumerable.Range(0, 20).SelectMany(step => file.ToPassages(300 + 20 * step, new() { Markdown = isMarkdown })), one => (one.First, one.Last) == (2, 3) && one.Text.Contains("deposit", StringComparison.Ordinal) && one.Text.Contains("notice", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void The_end_of_a_line_stays_where_two_paragraphs_become_one()
+    {
+        const string Break = "<w:r><w:br/></w:r>";
+        foreach (var (first, second) in new[] { (Break, ""), ("", Break), (R(" ") + Break, ""), ("", R(" ") + Break), ($"{Break}</w:p><w:p>{Joins}", ""), ($"</w:p><w:p>{Joins}{Break}", "") })
+        {
+            var file = Open(Made($"<w:p>{Joins}{R("§ 4 Deposit EUR 500")}{first}</w:p><w:p>{second}{R("2 equal instalments")}</w:p>{P(Long("rent", 900))}"));
+            Assert.StartsWith("§ 4 Deposit EUR 500\n2 equal instalments\n", file.ToText().Replace(" \n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+            var its = file.ToPassages(400);
+            Assert.All(its.Skip(1), one => Assert.Equal("§ 4 Deposit EUR 500 2 equal instalments", string.Join(' ', Assert.Single(one.Above).Split(' ', StringSplitOptions.RemoveEmptyEntries))));
+            Assert.DoesNotContain("5002", file.ToText(new() { Markdown = true }), StringComparison.Ordinal);
+        }
+        // Only what stands between words counts, and without any all is one.
+        Assert.StartsWith("EUR 5002 equal\n", Open(Made($"<w:p>{Joins}{Break}{R("EUR 500")}</w:p><w:p>{R("2 equal")}{Break}</w:p>{P("End.")}")).ToText(), StringComparison.Ordinal);
+        Assert.Contains("EUR 5002 equal |", Open(Made($"<w:tbl><w:tr><w:tc><w:p>{Joins}{R("EUR 500")}</w:p><w:p>{R("2 equal")}</w:p></w:tc><w:tc>{P("Rent")}</w:tc></w:tr></w:tbl>{P("End.")}")).ToText(new() { Markdown = true }), StringComparison.Ordinal);
+        Assert.Contains("EUR 500<br>2 equal |", Open(Made($"<w:tbl><w:tr><w:tc><w:p>{Joins}{R("EUR 500")}{Break}</w:p><w:p>{R("2 equal")}</w:p></w:tc><w:tc>{P("Rent")}</w:tc></w:tr></w:tbl>{P("End.")}")).ToText(new() { Markdown = true }), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_paragraph_in_which_nobody_sees_a_word_is_no_part_of_a_passage()
+    {
+        foreach (var unseen in new[] { R(" "), "<w:r><w:tab/></w:r>", "<w:r><w:br/></w:r>", $"<w:r><w:rPr><w:vanish/></w:rPr><w:t>The deposit is paid back within 30 days.</w:t></w:r>{R(" ")}" })
+        foreach (var isMarkdown in new[] { false, true })
+        {
+            var file = Open(Made($"<w:p>{Joins}{unseen}</w:p>{P(Long("rent", 900) + " The notice period is 30 days.")}"));
+            Assert.All(file.ToPassages(400, new() { Markdown = isMarkdown }), one => Assert.Equal((2, 2), (one.First, one.Last)));
+            Assert.Equal((2, 2), Assert.Single(file.ToPassages(4000, new() { Markdown = isMarkdown }).Select(one => (one.First, one.Last))));
         }
     }
 
