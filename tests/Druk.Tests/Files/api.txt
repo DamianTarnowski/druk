@@ -342,6 +342,17 @@ sealed record Druk.InlineDrawing : Inline, IEquatable<Inline>
   new(Drawing Drawing, double Depth = 0)
   void Deconstruct(out Drawing Drawing, out double Depth)
 
+sealed record Druk.InlineImage : Inline, IEquatable<Inline>
+  Picture Picture { get; init; }
+  TextChange? Change { get; init; }
+  double Depth { get; init; }
+  double? Height { get; init; }
+  double? TextSize { get; init; }
+  double? Width { get; init; }
+  new(Picture Picture, double Depth = 0)
+  string? Description { get; init; }
+  void Deconstruct(out Picture Picture, out double Depth)
+
 sealed record Druk.Leader : Inline, IEquatable<Inline>
   TextStyle? Style { get; init; }
   char Mark { get; init; }

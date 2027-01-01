@@ -284,7 +284,7 @@ internal sealed class TextShape(Glyph[] glyphs, Run[] runs, Glyph?[] hyphens, (G
                     if (used + glyph.Advance > room)
                     {
                         if (end > start) break;
-                        throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a {(runs[glyph.Run].Drawing is null ? "letter" : "drawing")} of {glyph.Advance:0.##}."));
+                        throw new RefusedException(DocumentRejection.TooLarge, FormattableString.Invariant($"A line {width - indent:0.##} points wide has no room for a {(runs[glyph.Run].Drawing is not { } shown ? "letter" : shown.Form is null ? "picture" : "drawing")} of {glyph.Advance:0.##}."));
                     }
                     end = at + 1;
                     seen = used + glyph.Advance;
@@ -903,6 +903,11 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
                     pieces.Add(new(Object, Marked(drawing.Change, style), lead, Drawing: Stand(drawing, style, lead)));
                     Way.Back(Way.Length - 1);
                     break;
+                case InlineImage image:
+                    Way.Enter(nameof(Link.Content), i);
+                    pieces.Add(new(Object, Marked(image.Change, style), lead, Drawing: Stand(image, style, lead)));
+                    Way.Back(Way.Length - 1);
+                    break;
                 case PageNumber here:
                     SaidNumber = true;
                     pieces.Add(new(Numbers().Number, Checked(here.Style, style), lead));
@@ -960,14 +965,35 @@ internal sealed class Shaper(Document document, Resources resources, PdfOptions 
         var form = Sketcher.Make(drawing, style);
         var (width, height) = Builder.DrawingSize(drawing, double.PositiveInfinity);
         RefusedException.Check(shown.Depth, "How far a drawing reaches below its line", -2000, 2000);
-        var (larger, depth) = (Larger(shown, style), shown.Depth);
+        var (larger, depth) = (Larger(shown.TextSize, style), shown.Depth);
         (width, height, depth) = (width * larger, height * larger, depth * larger);
         RefusedException.Check(height, "The height of a drawing");
-        return new(Fonts(style)[0], style.Size!.Value, style.Colour!.Value, style.Rise!.Value, false, false, lead, height - depth, depth, false, null) { Drawing = new(form, width / drawing.CanvasWidth, width, height, drawing.Description) };
+        return Stand(new(form, null, width / drawing.CanvasWidth, width, height, drawing.Description), depth, style, lead);
     }
 
-    /// <summary>How many times larger than it was drawn a drawing in a line of text is.</summary>
-    public static double Larger(InlineDrawing shown, TextStyle style) => shown.TextSize is { } made ? style.Size!.Value / RefusedException.Check(made, "The size of the text a drawing was made for", 0.5, 2000) : 1;
+    /// <summary>Has a picture stand in a line of text.</summary>
+    private Run Stand(InlineImage shown, TextStyle style, Lead? lead)
+    {
+        var (width, height, depth) = Measure(shown, style);
+        if (tagged && Page is null) Builder.CheckDescription(shown.Description);
+        effort.Add(Effort.Block);
+        return Stand(new(null, shown.Picture, 1, width, height, shown.Description), depth, style, lead);
+    }
+
+    private Run Stand(Within shown, double depth, TextStyle style, Lead? lead) =>
+        new(Fonts(style)[0], style.Size!.Value, style.Colour!.Value, style.Rise!.Value, false, false, lead, shown.Height - depth, depth, false, null) { Drawing = shown };
+
+    /// <summary>How large a picture in a line of text is, and how far it reaches below the line.</summary>
+    public static (double Width, double Height, double Depth) Measure(InlineImage shown, TextStyle style)
+    {
+        var (width, height) = Builder.PictureSize(shown.Alone, double.PositiveInfinity);
+        RefusedException.Check(shown.Depth, "How far a picture reaches below its line", -2000, 2000);
+        var larger = Larger(shown.TextSize, style);
+        return (RefusedException.Check(width * larger, "The width of a picture"), RefusedException.Check(height * larger, "The height of a picture"), shown.Depth * larger);
+    }
+
+    /// <summary>How many times larger than it was made something in a line of text is.</summary>
+    public static double Larger(double? size, TextStyle style) => size is { } made ? style.Size!.Value / RefusedException.Check(made, "The size of the text that something in a line was made for", 0.5, 2000) : 1;
 
     public static RefusedException NoPlaceForNote() => new(DocumentRejection.Misplaced, "Notes work only in the body of the document, and not in what comes back on other pages.");
 

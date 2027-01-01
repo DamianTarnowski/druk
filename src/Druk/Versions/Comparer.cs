@@ -700,6 +700,7 @@ internal sealed class Comparer
         NumberOf number => prints.Number(number) ?? "",
         PageOf => "…",
         InlineDrawing drawing => drawing.Drawing?.Description ?? "",
+        InlineImage image => image.Description ?? "",
         Footnote note => $"[{string.Concat(prints.Atoms(note.Content).Select(one => one.Source is Footnote ? "" : Words(prints, one)))}]",
         Leader => " ",
         _ => "",
@@ -747,6 +748,7 @@ internal sealed class TextWriter(Eraser eraser, TextChange came, TextChange went
         {
             Footnote one => one with { Change = mark },
             InlineDrawing one => one with { Change = mark },
+            InlineImage one => one with { Change = mark },
             PageNumber one => one with { Style = On(one.Style) },
             PageCount one => one with { Style = On(one.Style) },
             PageOf one => one with { Style = On(one.Style) },

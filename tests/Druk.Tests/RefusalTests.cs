@@ -216,7 +216,7 @@ public class RefusalTests
         Block block = kind switch
         {
             0 => new Paragraph(new Text(Words(random), new() { Unbroken = random.Next(4) == 0 }), new Leader(random.Next(2) == 0 ? '.' : ' '), new PageOf("end")) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4) },
-            1 => new Paragraph(random.Next(5) == 0 ? [new Text(Words(random)), new Footnote(Words(random))] : random.Next(6) == 0 ? [new Text(Words(random)), new InlineDrawing(new Drawing(random.Next(1, 30), random.Next(1, 40), new Shape.Ellipse(5, 5, 5, 5) { Fill = Colour.Black }) { Description = random.Next(2) == 0 ? "" : "9" }, random.Next(-3, 20))] : [new Text(Words(random))]) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
+            1 => new Paragraph(random.Next(5) == 0 ? [new Text(Words(random)), new Footnote(Words(random))] : random.Next(6) == 0 ? [new Text(Words(random)), random.Next(3) == 0 ? new InlineImage(picture, random.Next(-3, 20)) { Width = random.Next(1, 60), Description = random.Next(2) == 0 ? "" : "9" } : new InlineDrawing(new Drawing(random.Next(1, 30), random.Next(1, 40), new Shape.Ellipse(5, 5, 5, 5) { Fill = Colour.Black }) { Description = random.Next(2) == 0 ? "" : "9" }, random.Next(-3, 20))] : [new Text(Words(random))]) { Align = (Align)random.Next(4), LinesTogether = random.Next(1, 4), FirstLineIndent = random.Next(3) == 0 ? 8 : 0 },
             2 => new Rule(new(random.Next(1, 4), Colour.Black)),
             3 => new Spacer(random.Next(0, 60)),
             4 => new Image(picture) { Width = random.Next(1, 90), Description = random.Next(2) == 0 ? "" : "7" },

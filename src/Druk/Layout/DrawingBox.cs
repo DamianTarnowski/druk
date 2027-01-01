@@ -18,13 +18,14 @@ internal sealed class DrawingBox : Box, IPicture
     public override void Draw(Painter painter, double x, double y) => painter.Drawing(_form, x, y, _width, Height, _scale);
 }
 
-/// <summary>A drawing that stands in a line of text.</summary>
-/// <param name="Form">What is drawn.</param>
+/// <summary>A drawing or a picture that stands in a line of text.</summary>
+/// <param name="Form">What is drawn, unless it is a picture.</param>
+/// <param name="Picture">The picture, unless it is drawn.</param>
 /// <param name="Scale">How much larger it is than its canvas.</param>
 /// <param name="Width">Its width on the page.</param>
 /// <param name="Height">Its height there.</param>
 /// <param name="Description">What it shows.</param>
-internal sealed record Within(Form Form, double Scale, double Width, double Height, string? Description);
+internal sealed record Within(Form? Form, Picture? Picture, double Scale, double Width, double Height, string? Description);
 
 /// <summary>Bars with the text under them.</summary>
 internal sealed class BarcodeBox : Box, IPicture
@@ -70,13 +71,14 @@ internal sealed partial class Painter
         _ops.Text("q ").Matrix(new Transform(scale, 0, 0, -scale, x, pageHeight - y)).Text(" cm /D").Int(resources.Drawing(form)).Text(" Do Q\n");
     }
 
-    /// <summary>A drawing in a line of text.</summary>
+    /// <summary>A drawing or a picture in a line of text.</summary>
     public void Drawing(Within shown, double x, double y)
     {
         var before = _tag;
         if (structure is not null && _aside is null && before is not null && before != Tag.Decoration)
             _tag = string.IsNullOrWhiteSpace(shown.Description) ? Tag.Decoration : new Tag("Figure", before, $" /Alt {PdfFile.TextString(shown.Description)}");
-        Drawing(shown.Form, x, y, shown.Width, shown.Height, shown.Scale, inLine: true);
+        if (shown.Form is { } form) Drawing(form, x, y, shown.Width, shown.Height, shown.Scale, inLine: true);
+        else Picture(shown.Picture!, x, y, shown.Width, shown.Height, inLine: true);
         _tag = before;
     }
 

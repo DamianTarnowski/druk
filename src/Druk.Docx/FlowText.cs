@@ -72,6 +72,9 @@ internal sealed partial class Flow
         /// <summary>A drawing that stands there instead of letters, and the look around it.</summary>
         public InlineDrawing? Drawing { get; init; }
 
+        /// <summary>The picture that stands there.</summary>
+        public InlineImage? Image { get; init; }
+
         /// <summary>Whether it takes all the room that is left in the line.</summary>
         public bool Leads { get; init; }
 
@@ -481,6 +484,12 @@ internal sealed partial class Flow
                     _path.RemoveAt(_path.Count - 1);
                     _pieces.Add(new("\uFFFC", Shaper.Marked(drawing.Change, style), target) { Drawing = drawing });
                     break;
+                case InlineImage image:
+                    _path.Add(new(nameof(Link.Content), i));
+                    Shaper.Measure(image, style);
+                    _path.RemoveAt(_path.Count - 1);
+                    _pieces.Add(new("\uFFFC", Shaper.Marked(image.Change, style), target) { Image = image });
+                    break;
                 case Leader leader:
                     _pieces.Add(new(char.IsWhiteSpace(leader.Mark) || char.IsControl(leader.Mark) ? " " : leader.Mark.ToString(), Shaper.Combine(leader.Style, style), target) { Leads = true });
                     break;
@@ -688,6 +697,7 @@ internal sealed partial class Flow
             if (blank is not null) OpenField(blank, piece.Look, under); // in the change, so that whoever rejects it has no field left
             if (entry is not null) Refer(entry, first, isLink, piece);
             else if (piece.Drawing is { } drawing) Drawing(drawing, piece.Look);
+            else if (piece.Image is { } image) Picture(image, piece.Look);
             else Write(piece, held.Slice(place, piece.Text.Length), under);
             if (blank is not null)
             {

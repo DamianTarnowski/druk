@@ -44,7 +44,7 @@ using static Druk.Units; // Mm, Cm, Inches
 | many letters in one file, each with its own "page 1 of 2" | `new PageBreak { StartsAnew = true }` between them |
 | things that stay together | `KeepTogether`, `KeepWithNext`, `LinesBefore` on the later block |
 | a text cut to a number of lines | `Paragraph.MaxLines` |
-| vector graphics | `new Drawing(canvasWidth, canvasHeight, shapes)`, scaled to its `Width` or `Height`; y grows downwards. `Drawing.LoadSvg(bytes)` for files. In a line of text: `InlineDrawing` |
+| vector graphics | `new Drawing(canvasWidth, canvasHeight, shapes)`, scaled to its `Width` or `Height`; y grows downwards. `Drawing.LoadSvg(bytes)` for files. In a line of text: `InlineDrawing`, and `InlineImage` for a picture |
 | a picture | `new Image(Picture.Load(bytes)) { Width = 200, Description = "…" }` |
 | codes | `new QrCode("…") { Size = 90 }`, `new Barcode("…", BarcodeKind.Ean13)` |
 | a fixed number of labels or cards on a sheet | rows of frames with `MinHeight`, which is the height of the page without its margins and gaps, divided by the rows. What needs more becomes higher, so see whether `Done.Pages` is what you want |
@@ -571,6 +571,7 @@ One list for every package. What can be set stands as `type name`. `?` means tha
 - `Image : Block`: Image(Picture Picture); Align? Align; Picture Picture; double? Height; double? Width; string? Description
 - `Inline`: made from string
 - `InlineDrawing : Inline`: InlineDrawing(Drawing Drawing, double Depth = 0); Drawing Drawing; TextChange? Change; double Depth; double? TextSize
+- `InlineImage : Inline`: InlineImage(Picture Picture, double Depth = 0); Picture Picture; TextChange? Change; double Depth; double? Height; double? TextSize; double? Width; string? Description
 - `Leader : Inline`: Leader(char Mark = ., TextStyle? Style = default); TextStyle? Style; char Mark
 - `Line`: Line(double Width, Colour Colour); Colour Colour; double Width
 - `LineCap`: Flat; Round; Square

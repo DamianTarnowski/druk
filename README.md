@@ -104,7 +104,7 @@ new Table(Width.Share(), new(Width.Auto) { LineUpAt = '.' })
 }
 ```
 
-Icons, formulas and small charts stand in a line like letters, and a chapter can begin its own numbers:
+Icons, formulas, small charts and pictures (`InlineImage`) stand in a line like letters, and a chapter can begin its own numbers:
 
 ```csharp
 new PageBreak(new() { Numbers = NumberStyle.LowerRoman, FirstNumber = 1, Footer = new Paragraph(new PageNumber()) { Align = Align.Centre } }),

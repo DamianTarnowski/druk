@@ -249,6 +249,7 @@ internal sealed class Prints(Document document, Dictionary<object, int> same)
                         PageOf page => "p" + page.Id,
                         Footnote note => "f" + note.Mark + "\u0004" + string.Concat(Notes(note, depth)),
                         InlineDrawing drawing => "d" + (drawing.Drawing is { } drawn ? Opaque(drawn) : ""),
+                        InlineImage image => "i" + (image.Picture is null ? "" : Opaque(image.Alone)),
                         Leader leader => "l" + leader.Mark,
                         _ => inline.GetType().Name,
                     } + (within is null ? "" : "\u0002" + within.Target), inline, null, within));

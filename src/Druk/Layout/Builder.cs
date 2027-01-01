@@ -317,6 +317,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
             Blank blank => blank.Shown,
             NumberOf asked => number?.Invoke(asked),
             InlineDrawing shown => shown.Drawing?.Description,
+            InlineImage shown => shown.Description,
             _ => "",
         }));
     }
@@ -328,6 +329,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         Blank blank => blank.Style?.Change,
         NumberOf number => number.Style?.Change,
         InlineDrawing drawing => drawing.Change,
+        InlineImage image => image.Change,
         _ => null,
     };
 
@@ -579,7 +581,7 @@ internal sealed partial class Builder(Document document, Shaper shaper, Effort e
         _ => null,
     })?.Change;
 
-    public (double Width, double Height) PictureSize(Image image, double room)
+    public static (double Width, double Height) PictureSize(Image image, double room)
     {
         if (image.Picture is null) throw new RefusedException(DocumentRejection.Misplaced, "An image has no picture.");
         return Fit(image.Picture.Width, image.Picture.Height, image.Width, image.Height, 0.75, room, "a picture"); // 96 pixels to an inch

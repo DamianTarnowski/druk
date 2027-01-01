@@ -296,6 +296,9 @@ internal sealed class MarkdownWriter
                     break;
 
                     bool Same(InlineDrawing? formula) => formula is not null && formula.Drawing.Equals(drawing) && formula.Depth.Equals(shown.Depth);
+                case InlineImage { Description: { } said } image when !string.IsNullOrWhiteSpace(said):
+                    Put(Picture(said, marks.Marks), marks with { Change = image.Change?.Kind ?? marks.Change });
+                    break;
                 case Leader:
                     Put(new(" ", Marks.None));
                     break;

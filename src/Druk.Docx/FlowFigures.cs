@@ -96,7 +96,7 @@ internal sealed partial class Flow
 
     private void Image(Image image, Place place, Look look)
     {
-        var (width, height) = _builder.PictureSize(image, place.Width);
+        var (width, height) = Builder.PictureSize(image, place.Width);
         look.Align = image.Align ?? place.Around.Align;
         Figure(place, look, shared.File(image.Picture), width, height, image.Description, image.Picture.Turn);
     }
@@ -148,7 +148,7 @@ internal sealed partial class Flow
         try
         {
             var (form, width, height) = _builder.Checked(drawing, Lengths.Most, new(style, Align.Left));
-            var larger = Shaper.Larger(shown, style);
+            var larger = Shaper.Larger(shown.TextSize, style);
             return (form, Check(width * larger, "The width of a drawing"), Check(height * larger, "The height of a drawing"));
         }
         catch (RefusedException refused) when (refused.In(_builder.Way.ToString())) { throw; }
@@ -164,7 +164,7 @@ internal sealed partial class Flow
         var (left, top) = cover is var (_, x, y) ? (x, y) : (0.0, 0.0);
         if (block is Image image)
         {
-            var (wide, high) = _builder.PictureSize(cover is { } all ? image with { Width = all.Width } : image, cover?.Width ?? width);
+            var (wide, high) = Builder.PictureSize(cover is { } all ? image with { Width = all.Width } : image, cover?.Width ?? width);
             if (cover is null) left = Shift(image.Align ?? Align.Left, width - wide);
             Picture(shared.File(image.Picture), wide, high, "", image.Picture.Turn, null, under: (left, top));
         }
@@ -184,9 +184,16 @@ internal sealed partial class Flow
     private void Drawing(InlineDrawing shown, TextStyle style)
     {
         var (form, width, height) = Measure(shown, style);
-        var (drawing, lower) = (shown.Drawing, shown.Depth * Shaper.Larger(shown, style) - style.Rise!.Value);
+        var (drawing, lower) = (shown.Drawing, shown.Depth * Shaper.Larger(shown.TextSize, style) - style.Rise!.Value);
         var file = shared.File(form, width, height, tracer => tracer.Trace(drawing, style));
         Picture(file.Name + ".png", width, height, drawing.Description, 1, file.Name + ".svg", (int)Math.Round(-2 * lower));
+    }
+
+    /// <summary>A picture in a line of text.</summary>
+    private void Picture(InlineImage shown, TextStyle style)
+    {
+        var (width, height, depth) = Shaper.Measure(shown, style);
+        Picture(shared.File(shown.Picture), width, height, shown.Description, shown.Picture.Turn, null, (int)Math.Round(-2 * (depth - style.Rise!.Value)));
     }
 
     private void Code(Barcode code, Place place, Look look)

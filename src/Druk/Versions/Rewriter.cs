@@ -224,6 +224,7 @@ internal abstract class Rewriter
             Leader one => Same(Style(one.Style), one.Style) ? one : one with { Style = Style(one.Style) },
             Blank one => Same(Style(one.Style), one.Style) ? one : one with { Style = Style(one.Style) },
             InlineDrawing one => Same(Change(one.Change), one.Change) ? one : one with { Change = Change(one.Change) },
+            InlineImage one => Same(Change(one.Change), one.Change) ? one : one with { Change = Change(one.Change) },
             _ => inline,
         };
         // The same note in two places has to stay one note.
@@ -257,7 +258,7 @@ internal abstract class Rewriter
         _ => null,
     };
 
-    private static TextChange? ChangeOf(Inline inline) => inline switch { Footnote note => note.Change, InlineDrawing drawing => drawing.Change, _ => StyleOf(inline)?.Change };
+    private static TextChange? ChangeOf(Inline inline) => inline switch { Footnote note => note.Change, InlineDrawing drawing => drawing.Change, InlineImage image => image.Change, _ => StyleOf(inline)?.Change };
 
     private static bool Same(object? one, object? other) => ReferenceEquals(one, other);
 

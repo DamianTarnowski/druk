@@ -335,6 +335,7 @@ public class JudgeFiles
             with { HeadingNumbers = ["{1}.", "{1}.{2}"], Page = new() { Width = 400, Height = 300, Margins = 40, FirstHeader = "The first page", Header = "Never", Footer = new Paragraph("Page ", new PageNumber()) } });
         // Every picture there is, with the name of its file as its description.
         var pictures = Given("DRUK_PICTURES", ".png", ".jpg").Select(path => (Name: Path.GetFileName(path), Picture: Picture.TryLoad(File.ReadAllBytes(path), out var loaded, out _) ? loaded : null)).Where(one => one.Picture is not null).ToArray();
+        if (pictures.Length > 0) Write("pictures-in-lines", Document(new Paragraph([.. pictures.SelectMany(one => (Inline[])[new InlineImage(one.Picture!, 2) { Height = 14, Description = one.Name }, " and "])])));
         if (pictures.Length > 0) Write("pictures", Document([.. pictures.Select(one => (Block)new Image(one.Picture!) { Description = one.Name })]));
         var picture = Picture.FromPixels(2, 2, new byte[16]);
         for (int seed = 0, written = 0; written < 150; seed++)

@@ -278,11 +278,11 @@ internal sealed partial class Painter(Resources resources, double pageHeight, By
         }
     }
 
-    public void Picture(Picture picture, double x, double y, double width, double height)
+    public void Picture(Picture picture, double x, double y, double width, double height, bool inLine = false)
     {
         if (picture.Data.Mask is not null) Transparent = true;
         Mark();
-        Locate(x, y, width, height);
+        Locate(x, y, width, height, inLine);
         Opacity(1);
         double left = x, bottom = pageHeight - y - height, right = x + width, top = pageHeight - y;
         // The file has the picture as the camera stored it; the matrix turns it the way EXIF says.

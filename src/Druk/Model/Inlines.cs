@@ -157,6 +157,38 @@ public sealed record InlineDrawing(Drawing Drawing, double Depth = 0) : Inline
 }
 
 /// <summary>
+/// A picture that stands in a line of text like a letter: the logo of a company, a scanned signature, a photo of a button. The line makes room for it. It is as large as
+/// <see cref="Width"/> and <see cref="Height"/> say, or else shown at 96 pixels to an inch. What is drawn from shapes stays sharp as an <see cref="InlineDrawing"/>.
+/// </summary>
+/// <param name="Picture">What to show.</param>
+/// <param name="Depth">How far it reaches below the line on which the letters stand, in points. With 0 it stands on that line.</param>
+public sealed record InlineImage(Picture Picture, double Depth = 0) : Inline
+{
+    /// <summary>Width in points.</summary>
+    public double? Width { get; init; }
+
+    /// <summary>Height in points. When only one of the two is given, the other follows from the proportions; with both, the picture fits inside.</summary>
+    public double? Height { get; init; }
+
+    /// <summary>
+    /// What it shows, in words, for people who cannot see it. Empty when it says nothing and is there only to look nice. A file that is
+    /// <see cref="PdfOptions.Accessible"/> needs one or the other.
+    /// </summary>
+    public string? Description { get; init; }
+
+    /// <summary>
+    /// The size of the text it was measured for, in points. In text of another size it is made larger or smaller together with that text. Unless given, it is always as
+    /// large as it says.
+    /// </summary>
+    public double? TextSize { get; init; }
+
+    /// <summary>Whether it is new or gone since another version of the document. Unless given, it goes with the text around it.</summary>
+    public TextChange? Change { get; init; }
+
+    internal Image Alone => new(Picture) { Width = Width, Height = Height, Description = Description };
+}
+
+/// <summary>
 /// Takes all the room that is left in its line and fills it with a character: dots up to a page number, or a line to sign on. What stands after it ends at the right
 /// edge. With a space nothing is seen but a gap, or with <see cref="TextStyle.Underline"/> a line.
 /// </summary>
