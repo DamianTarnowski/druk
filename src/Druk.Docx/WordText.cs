@@ -74,7 +74,7 @@ internal sealed partial class WordText
     {
         var end = 0;
         while (end < _cells.Length && ReferenceEquals(_file.Spots[end].Part, _file.Document)) end++;
-        (_isBody, _ends) = (_marks is not null, end);
+        _isBody = _marks is not null;
         Blocks(0, end, 0);
         (_isBody, _bodyEnd) = (false, _to.Length);
         for (var i = 0; i < _notes.Count; i++) // no note refers to another one, but nobody knows what a file holds
@@ -110,7 +110,7 @@ internal sealed partial class WordText
         _isBegun = false;
         if (_to.Length > 0) _to.Append(_isMarkdown && !isClose ? "\n\n" : "\n").Append(_margin);
         _last = sort;
-        if (_isBody) _marks!.Add(_mark with { At = _to.Length });
+        if (_isBody) _marks!.Add(_mark with { At = _to.Length, From = _source });
     }
 
     private void Blocks(int from, int to, int level)
@@ -261,14 +261,21 @@ internal sealed partial class WordText
             Begin(Sort.Row, !isFirst);
             var begun = _to.Length;
             if (_isMarkdown) _to.Append("| ");
+            var its = _cuts is null ? null : new List<(int, int)>();
+            _rowSource = (-1, -1);
             foreach (var start in cells)
             {
                 if (_isMarkdown)
-                    for (var its = ColumnOf(start, at); column < its && _blanks > 0; column++, _blanks--) _to.Append("| ");
+                    for (var place = ColumnOf(start, at); column < place && _blanks > 0; column++, _blanks--)
+                    {
+                        its?.Add((_to.Length, _to.Length));
+                        _to.Append("| ");
+                    }
                 else if (column > 0) _to.Append(" | ");
                 (_gap, var length) = ("", _to.Length);
                 Flat(start, End(), level + 1);
                 isEmpty &= _to.Length == length;
+                its?.Add((length, _to.Length));
                 if (_isMarkdown) _to.Append(_to.Length == length ? "| " : " | ");
                 column++;
             }
@@ -279,6 +286,8 @@ internal sealed partial class WordText
                 if (_isBody) _marks!.RemoveRange(marks, _marks.Count - marks);
                 continue;
             }
+            if (_isBody) _marks![^1] = _marks[^1] with { From = _rowSource, Cells = its };
+            if (isFirst && _isBody) _headCells.Add(cells.Count);
             if (!_isMarkdown)
             {
                 if (isFirst && _isBody) _heads.Add(_to.ToString(begun, _to.Length - begun));
@@ -320,6 +329,7 @@ internal sealed partial class WordText
                 {
                     _to.Append(_gap).Append(Guarded(label, Start.Nothing, true)).Append(label.Length > 0 && text.Length > 0 ? " " : "").Append(text);
                     _gap = apart;
+                    _rowSource = (_rowSource.First < 0 ? _source.First : _rowSource.First, _source.Last);
                 }
                 foreach (var (start, end) in boxes) Flat(start, end, level);
                 at = next;
@@ -347,10 +357,17 @@ internal sealed partial class WordText
     /// <param name="inCell">Whether they stand in a table.</param>
     private string Said(List<int> own, Start starts, string line, bool inCell)
     {
+        _source = (own[^1], own[^1]);
         if (own.Count == 1) return Said(own[0], starts, line, inCell).Trim(' ', '\t');
         var made = new StringBuilder();
         _isJoined = true;
-        foreach (var one in own) made.Append(Said(one, made.Length == 0 ? starts : Start.Nothing, line, inCell));
+        var first = -1;
+        foreach (var one in own)
+        {
+            var words = Said(one, made.Length == 0 ? starts : Start.Nothing, line, inCell);
+            if (words.Length > 0) (first, _source) = (first < 0 ? one : first, (first < 0 ? one : first, one));
+            made.Append(words);
+        }
         _isJoined = false;
         return made.ToString().Trim(' ', '\t');
     }

@@ -31,6 +31,13 @@ public sealed partial class WordFileTests
         Assert.All(its, one => Assert.StartsWith("| Month | Amount |\n|---|---|\n| Month ", one.Text, StringComparison.Ordinal));
         Assert.Equal(30, its.Sum(one => one.Text.Split('\n').Length - 2));
         Assert.All(Open(Made(Table(30))).ToPassages(200), one => Assert.StartsWith("Month | Amount\nMonth ", one.Text, StringComparison.Ordinal));
+        // The first row does not stand at the end of a passage, without any of the others.
+        for (var length = 100; length < 200; length += 5) Assert.DoesNotContain(Open(Made(P(Long("rent", length)) + Table(30))).ToPassages(200), one => one.Text.EndsWith("Month | Amount", StringComparison.Ordinal));
+
+        // Also a first row of which a passage has hardly room for two, since without it nobody knows what 30 is.
+        var prices = string.Concat(Enumerable.Range(1, 9).Select(row => $"<w:tr><w:tc>{P($"Parking space {row}")}</w:tc><w:tc>{P("30")}</w:tc></w:tr>"));
+        var schedule = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr><w:tc>{P("Service")}</w:tc><w:tc>{P("Total price in EUR per calendar month")}</w:tc></w:tr>{prices}</w:tbl>")).ToPassages(200, new() { Markdown = true });
+        Assert.All(schedule, one => Assert.StartsWith("| Service | Total price in EUR per calendar month |\n|---|---|\n| Parking", one.Text, StringComparison.Ordinal));
 
         const string Note = "<w:r><w:footnoteReference w:id=\"1\"/></w:r>";
         var file = Open(Made(P(Long("before", 150)) + Runs(R("Net of tax"), Note, R(".")) + P(Long("after", 150)), footnotes: $"<w:footnote w:id=\"1\">{P("At 23%.")}</w:footnote>"));
@@ -43,6 +50,13 @@ public sealed partial class WordFileTests
         Assert.EndsWith("\n[^1]: Water is included in the rent, and heating is not.", cut[0].Text, StringComparison.Ordinal);
         Assert.All(cut, one => Assert.InRange(one.Text.Length, 20, 200));
         Assert.DoesNotContain("[^1]", string.Concat(cut.Skip(1).Select(one => one.Text)), StringComparison.Ordinal);
+        // Two notes that would leave no room for words do not get all of it.
+        var two = Open(Made(Runs(R("Rent"), Note, R(" and fee"), Note.Replace("\"1\"", "\"2\"", StringComparison.Ordinal), R(" are due. " + Long("after", 300))), footnotes: $"<w:footnote w:id=\"1\">{P(Long("one", 80))}</w:footnote><w:footnote w:id=\"2\">{P(Long("two", 80))}</w:footnote>")).ToPassages(200);
+        Assert.StartsWith("Rent[^1] and fee[^2] are due.", two[0].Text, StringComparison.Ordinal);
+        Assert.All(two, one => Assert.InRange(one.Text.Length, 40, 200));
+        // And no mark is torn from its word, also where somebody has put a space between them.
+        for (var length = 150; length < 200; length++)
+            Assert.DoesNotContain(Open(Made(Runs(R(Long("before", length) + " utilities "), Note, R(" " + Long("after", 90))), footnotes: $"<w:footnote w:id=\"1\">{P("Water.")}</w:footnote>")).ToPassages(200), one => one.Text.StartsWith("[^1] ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -63,6 +77,23 @@ public sealed partial class WordFileTests
             if (isMarkdown) Assert.All(its.Skip(1), one => Assert.Contains("| Maintenance | ", one.Text, StringComparison.Ordinal)); // what the row is about
             Assert.Equal(14, its.Sum(one => one.Text.Split("Work number").Length - 1));
         }
+        // What ends with a backslash is a cell like any other, a line in the words is none between two cells, and a form with a long gap is no hundred of them.
+        var scopes = string.Join(' ', Enumerable.Repeat("Copies go to the customer.", 9));
+        string Row(params string[] cells) => $"<w:tr>{string.Concat(cells.Select(one => Cell(P(one))))}</w:tr>";
+        var three = $"<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>{Row("Item", "Terms", "Folder")}";
+        var folder = Open(Made($"{three}{Row("Plan A | Premium", scopes, @"\\office\invoices\")}</w:tbl>")).ToPassages(200);
+        Assert.All(folder, one => Assert.StartsWith("Item | Terms | Folder\nPlan A | Premium | Copies", one.Text, StringComparison.Ordinal));
+        Assert.EndsWith(@" | \\office\invoices\", folder[^1].Text, StringComparison.Ordinal);
+        var form = Open(Made($"{three}{Row("A12", "Signed at" + new string(' ', 250) + "on 1 March 2026.", "700")}</w:tbl>")).ToPassages(200, new() { Markdown = true });
+        Assert.Equal(["| A12 | Signed at |  |", "| A12 | on 1 March 2026. | 700 |"], form.Select(one => one.Text.Split('\n')[^1]));
+        // A first row that is as long, as in a contract in two languages, keeps its columns too.
+        var both = Open(Made($"{three}{Row("x", "y", "z")}</w:tbl>".Replace(Row("Item", "Terms", "Folder"), Row("1.", scopes, scopes), StringComparison.Ordinal))).ToPassages(200, new() { Markdown = true });
+        Assert.All(both, one => Assert.StartsWith("| | | |\n|---|---|---|\n| ", one.Text, StringComparison.Ordinal));
+        var under = Open(Made(P("§ 1") + P("Copies") + $"{three}{Row("x", "y", "z")}</w:tbl>".Replace(Row("Item", "Terms", "Folder"), Row("Kopie", scopes, scopes), StringComparison.Ordinal))).ToPassages(200, new() { Markdown = true });
+        Assert.StartsWith("§ 1\n\nCopies\n\n| | | |\n|---|---|---|\n| Kopie | Copies go to the customer.", under[0].Text, StringComparison.Ordinal);
+        Assert.Equal((1, 5), (under[0].First, under[0].Last));
+        Assert.All(under.Skip(1), one => Assert.StartsWith("| | | |\n|---|---|---|\n| ", one.Text, StringComparison.Ordinal));
+        Assert.All(under.Skip(1), one => Assert.Equal("§ 1 Copies", Assert.Single(one.Above)));
     }
 
     [Fact]
@@ -92,14 +123,30 @@ public sealed partial class WordFileTests
         Assert.All(made.Skip(1), one => Assert.StartsWith("{++Sentence", one.Text, StringComparison.Ordinal));
         Assert.All(made.SkipLast(1), one => Assert.EndsWith("thing.++}", one.Text, StringComparison.Ordinal));
         Assert.EndsWith("++}{>>Ada<<}", made[^1].Text, StringComparison.Ordinal);
+        // A heading of which Word hides a part is one all the same, and says what is to be seen.
+        static string Head(string inner) => $"<w:p><w:pPr><w:outlineLvl w:val=\"0\"/></w:pPr>{inner}</w:p>";
+        var ends = Open(Made(Head(R("Rent")) + P(sentences) + Head(R("Termination") + "<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space=\"preserve\"> internal</w:t></w:r>") + P(sentences))).ToPassages(200);
+        Assert.Equal(["Rent", "Termination"], ends.SelectMany(one => one.Above).Distinct());
+        Assert.Empty(Assert.Single(ends, one => one.Text.StartsWith("Termination\n", StringComparison.Ordinal)).Above);
+        // The numbers are those of paragraphs of which there is a word, whatever is empty, hidden or gone around them.
+        var hides = $"<w:p/><w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>Ask Ada.</w:t></w:r></w:p>";
+        var lost = $"<w:p><w:pPr><w:rPr><w:del w:id=\"8\" w:author=\"Ada\"/></w:rPr></w:pPr><w:del w:id=\"9\" w:author=\"Ada\"><w:r><w:delText>Old rent.</w:delText></w:r></w:del></w:p>";
+        var parts = Open(Made(P(sentences) + hides + lost + P(sentences) + hides)).ToPassages(200);
+        Assert.Equal([(1, 1), (5, 5)], parts.Select(one => (one.First, one.Last)).Distinct());
+        // A long gap is passed in one go.
+        var gap = Open(Made(P("Signed at" + new string(' ', 30_000) + "on 1 March 2026."))).ToPassages(200);
+        Assert.Equal(["Signed at", "on 1 March 2026."], gap.Select(one => one.Text));
+        Assert.All(Open(Made(P(string.Concat(Enumerable.Repeat(@"yearly\ ", 60))))).ToPassages(200), one => Assert.EndsWith(@"yearly\", one.Text, StringComparison.Ordinal));
+        for (var length = 150; length < 200; length++) Assert.EndsWith("March 2026.", Open(Made(P("Signed" + new string(' ', length) + "on 1 March 2026."))).ToPassages(200)[^1].Text, StringComparison.Ordinal);
+        Assert.All(Enumerable.Range(150, 50), length => Assert.DoesNotContain(Open(Made(P("Signed" + new string(' ', length) + "internationally on that day."))).ToPassages(200), one => one.Text.Contains("intern", StringComparison.Ordinal) && !one.Text.Contains("internationally", StringComparison.Ordinal)));
         // No spaces at all, signs of two halves, and a word that is longer than all.
         foreach (var text in new[] { new string('x', 5000), string.Concat(Enumerable.Repeat("\U0001F600", 2500)), new string(' ', 300) + "x", string.Concat(Enumerable.Repeat("{++", 1500)) })
             foreach (var options in new WordTextOptions[] { new(), new() { Markdown = true, Changes = true } })
             {
-                var parts = Open(Made(P(text))).ToPassages(200, options);
-                Assert.All(parts, one => Assert.InRange(one.Text.Length, 1, 200));
-                Assert.All(parts, one => Assert.False(char.IsLowSurrogate(one.Text[0]) || char.IsHighSurrogate(one.Text[^1])));
-                Assert.Equal(text.Trim().Count(one => one != ' '), string.Concat(parts.Select(one => one.Text)).Count(one => one is not (' ' or '\\')));
+                var many = Open(Made(P(text))).ToPassages(200, options);
+                Assert.All(many, one => Assert.InRange(one.Text.Length, 1, 200));
+                Assert.All(many, one => Assert.False(char.IsLowSurrogate(one.Text[0]) || char.IsHighSurrogate(one.Text[^1])));
+                Assert.Equal(text.Trim().Count(one => one != ' '), string.Concat(many.Select(one => one.Text)).Count(one => one is not (' ' or '\\')));
             }
     }
 }

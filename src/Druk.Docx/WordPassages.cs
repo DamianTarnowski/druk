@@ -20,6 +20,12 @@ internal sealed partial class WordText
     /// <param name="Heading">What it says, if it stands over others.</param>
     private readonly record struct Mark(int At, int Paragraph, int Rank, int Notes, int Table, string? Heading = null)
     {
+        /// <summary>The first and the last of its paragraphs of which a word is in the text.</summary>
+        public (int First, int Last) From { get; init; }
+
+        /// <summary>Of a row: where the text of each cell begins and ends.</summary>
+        public List<(int From, int To)>? Cells { get; init; }
+
         /// <summary>Whether it stands over others: a heading, a clause, or the name of one in a line of its own.</summary>
         public bool IsOver => Rank < NumberRank || Rank == RowRank && Table < 0;
     }
@@ -28,11 +34,13 @@ internal sealed partial class WordText
 
     private readonly List<int> _noteStarts = []; // and where the last one ends
     private readonly List<string> _heads = []; // the first row of every table
+    private readonly List<int> _headCells = []; // and how many cells it has
     private List<Mark>? _marks;
     private HashSet<int>? _cuts; // the paragraphs with which a passage begins
     private Mark _mark;
     private bool _isBody, _isTitle;
-    private int _bodyEnd, _ends;
+    private int _bodyEnd;
+    private (int First, int Last) _source, _rowSource; // of what has just been written
 
     /// <summary>The text in passages of at most so many characters.</summary>
     public static List<WordPassage> Cut(WordFile file, int most, WordTextOptions options, CancellationToken ct)
@@ -55,27 +63,31 @@ internal sealed partial class WordText
         {
             _ct.ThrowIfCancellationRequested();
             for (next = first + 1; next < marks.Count && !_cuts!.Contains(marks[next].Paragraph);) next++;
+            // The first row of a table says nothing alone, and the next passage begins with it anyway.
+            if (next == first + 1 && next < marks.Count && marks[first] is { Table: >= 0, Rank: not RowRank } && marks[next] is { Rank: RowRank } row && row.Notes == marks[first].Notes && HeadOf(row, most).Length > _heads[row.Table].Length) continue;
             var (begun, end, stop, seen) = (marks[first], next < marks.Count ? marks[next].At : _bodyEnd, next, first); // seen: of which marks it is known what stands over the words
             var (from, to, over) = (begun.At, begun.At, Over(begun.At));
             var due = Enumerable.Range(begun.Notes, (next < marks.Count ? marks[next].Notes : _notes.Count) - begun.Notes).ToHashSet();
-            var (words, head) = (all.AsMemory(from, end - from).TrimEnd(" \n"), begun.Rank == RowRank ? Head(_heads[begun.Table], most) : "");
-            var text = new StringBuilder(head);
-            var parts = begun.Rank == RowRank && next == first + 1 && words.Length > most - head.Length ? Rows(words, begun.Table, most - head.Length) : null;
+            var (words, head) = (all.AsMemory(from, end - from).TrimEnd(" \n"), HeadOf(begun, most));
+            // A row for which there is no room, perhaps with the heading over its table.
+            var parts = marks[next - 1].Table >= 0 && (next == first + 1 || begun.Rank != RowRank) && head.Length + words.Length > most ? Rows(marks[next - 1], all, from, end, most) : null;
+            var text = new StringBuilder(parts is null && begun.Rank == RowRank ? head : "");
             var isNext = false;
             foreach (var (part, begin, behind) in parts ?? Pieces(words, most, text.Length, [.. Called(words.Span).Where(one => due.Contains(one.Note)).Select(one => (one.At, one.End, NoteOf(one.Note).Length + line.Length))]))
             {
                 if (isNext) Add();
-                if (isNext && parts is not null) text.Append(head);
                 (from, to, isNext) = (begun.At + begin, begun.At + behind, true);
                 over = Over(from);
                 text.Append(part);
                 // The notes it refers to, and those for which there is no room behind it.
                 var late = new List<int>();
-                foreach (var (_, _, note) in Called(part))
+                var (here, free) = (new List<int>(), most - text.Length);
+                foreach (var (_, _, note) in Called(part).OrderBy(one => NoteOf(one.Note).Length)) // a long one must not take the room that is kept for the others
                     if (!due.Remove(note)) continue;
-                    else if (text.Length + line.Length + NoteOf(note).Length <= most) text.Append(line).Append(NoteOf(note));
+                    else if ((free -= line.Length + NoteOf(note).Length) >= 0) here.Add(note);
                     else late.Add(note);
-                foreach (var note in late) Say(note);
+                foreach (var note in here.Order()) text.Append(line).Append(NoteOf(note));
+                foreach (var note in late.Order()) Say(note);
             }
             foreach (var note in due.Order()) Say(note);
             Add();
@@ -92,7 +104,9 @@ internal sealed partial class WordText
 
             void Add()
             {
-                if (text.ToString() is var its && !string.IsNullOrWhiteSpace(its)) made.Add(new(its, marks[At(from + 1)].Paragraph + 1, Math.Max(marks[At(to)].Paragraph + 1, At(to) + 1 < marks.Count ? marks[At(to) + 1].Paragraph : _ends)) { Above = over });
+                var (low, high) = (int.MaxValue, 0);
+                for (var i = At(from + 1); i <= At(to); i++) (low, high) = (Math.Min(low, marks[i].From.First), Math.Max(high, marks[i].From.Last));
+                if (text.ToString() is var its && !string.IsNullOrWhiteSpace(its)) made.Add(new(its, low + 1, high + 1) { Above = over });
                 text.Clear();
             }
 
@@ -140,24 +154,29 @@ internal sealed partial class WordText
     }
 
     /// <summary>A row that is longer than a passage, as several that have the same columns: what there was no room for goes on in the next one, under its column. Short cells at the beginning say what the row is about, so they stand in each.</summary>
-    private IEnumerable<(string Text, int From, int To)>? Rows(ReadOnlyMemory<char> row, int table, int most)
+    /// <param name="row">The row.</param>
+    /// <param name="all">The whole text.</param>
+    /// <param name="from">Where the passage begins, with a heading or with the row itself.</param>
+    /// <param name="end">Where the row ends.</param>
+    /// <param name="most">How many characters a passage may have.</param>
+    private IEnumerable<(string Text, int From, int To)>? Rows(Mark row, string all, int from, int end, int most)
     {
-        var cells = Cells(row);
-        if (_isMarkdown && cells.Count > 2) cells = cells[1..^1]; // before the first line and behind the last one is nothing
-        var (room, same) = (most - 3 * cells.Count - 1, 0);
-        // Without Markdown a line in the words looks like one between two cells, and then nobody knows what the first ones are.
-        var isSure = _isMarkdown || Cells(_heads[table].Split('\n')[0].AsMemory()).Count == cells.Count;
+        if (row.Cells is not { Count: > 1 } its) return null;
+        var (cells, lead, head) = (its.ConvertAll(one => all.AsMemory(one.From..one.To)), all[from..row.At], HeadOf(row, most));
+        var (room, same) = (most - head.Length - 3 * cells.Count - 1, 0);
+        // Where it has not as many as the first row, nobody knows what the first ones are. Of the first row itself they say nothing about the others.
+        var isSure = row.Rank == RowRank && (_isMarkdown || _headCells[row.Table] == cells.Count);
         for (var width = 0; isSure && same < cells.Count - 1 && (width += cells[same].Length) <= room / 4;) same++;
         if (room - cells.Take(same).Sum(one => one.Length) < Least) same = 0;
         room -= cells.Take(same).Sum(one => one.Length);
-        return cells.Count < 2 || room < Least ? null : Made();
+        return room - lead.Length < Least ? null : Made();
 
         IEnumerable<(string, int, int)> Made()
         {
-            var (now, left) = (new string[cells.Count], room);
+            var (now, left, begin) = (new string[cells.Count], room - lead.Length, 0);
             for (var column = same; column < now.Length; column++)
             {
-                if (cells[column].Length > left && (cells[column].Length <= room || left < Math.Max(room / 4, Least))) yield return Whole();
+                if (cells[column].Length > left && (cells[column].Length <= room && begin > 0 || left < Math.Max(room / 4, Least))) yield return Whole();
                 foreach (var (part, _, _) in Pieces(cells[column], room, room - left))
                 {
                     if (now[column] is not null) yield return Whole();
@@ -170,10 +189,11 @@ internal sealed partial class WordText
             (string, int, int) Whole()
             {
                 for (var column = 0; column < same; column++) now[column] = cells[column].ToString();
-                var whole = _isMarkdown ? $"| {string.Join(" | ", now)} |" : string.Join(" | ", now).TrimEnd(' ');
+                var whole = (begin == 0 ? lead : "") + head + (_isMarkdown ? $"| {string.Join(" | ", now)} |" : string.Join(" | ", now).TrimEnd(' '));
+                var its = (whole, begin, end - from);
                 Array.Clear(now);
-                left = room;
-                return (whole, 0, row.Length);
+                (left, begin) = (room, row.At - from);
+                return its;
             }
         }
     }
@@ -182,7 +202,7 @@ internal sealed partial class WordText
     private int Next(int first, int most)
     {
         var (marks, next) = (_marks!, first + 1);
-        var room = most - (marks[first].Rank == RowRank ? Head(_heads[marks[first].Table], most).Length : 0);
+        var room = most - (marks[first].Rank == RowRank ? HeadOf(marks[first], most).Length : 0);
         while (next < marks.Count && Length(next + 1) <= room) next++;
         if (next >= marks.Count) return marks.Count;
         var best = next;
@@ -193,6 +213,13 @@ internal sealed partial class WordText
         while (text < marks.Count && marks[text].IsOver) text++;
         if (text >= best) return Math.Min(text + 1, marks.Count);
         while (marks[best - 1].IsOver) best--;
+        // Nor does the first row of a table, with the heading over it.
+        if (best - 1 > first && marks[best] is { Rank: RowRank, Table: >= 0 } && marks[best - 1] is { Table: >= 0, Rank: not RowRank })
+        {
+            var before = best - 1;
+            while (before > first && marks[before - 1].IsOver) before--;
+            if (before > first) best = before;
+        }
         return best;
 
         // Of all from the first one until this one, with their notes.
@@ -204,12 +231,24 @@ internal sealed partial class WordText
     }
 
     /// <summary>What stands over the rows of a table that goes on: the first one, or if that is long, only the signs of one, without which Markdown would see no table.</summary>
-    private string Head(string head, int most)
+    private string HeadOf(Mark row, int most)
     {
-        if (head.Length < most / 4) return head + "\n";
+        if (row.Table < 0) return "";
+        var head = _heads[row.Table];
+        if (row.Rank == RowRank && head.Length < most / 2) return head + "\n"; // without it nobody knows what a number in the last column counts
         if (!_isMarkdown) return "";
         var rule = head[(head.LastIndexOf('\n') + 1)..].Trim();
         return rule.Length < most / 8 ? $"{rule.Replace("---", " ", StringComparison.Ordinal)}\n{rule}\n" : "";
+    }
+
+    // The words of a paragraph without those that Word hides.
+    private string Seen(int number)
+    {
+        var (spot, one) = (_file.Spots[number], _file.Paragraphs[number]);
+        var all = one.Raised ?? one.Text;
+        if (one.Hidden is null || spot.IsCovered) return spot.IsCovered ? "" : all;
+        var says = spot.Element.Element(_w + "pPr");
+        return string.Concat(new Phrase(spot.Element, spot.Open).Pieces.Where(piece => piece.From < piece.To && !_file.Counting.IsHidden(piece.Run, says)).Select(piece => all[piece.From..piece.To]));
     }
 
     /// <summary>Remembers what the next block is.</summary>
@@ -221,7 +260,7 @@ internal sealed partial class WordText
             _last = Sort.Nothing;
         }
         var (one, wasTitle) = (_file.Paragraphs[own[^1]], _isTitle);
-        var says = Clean(string.Join("", own.Select(its => _file.Paragraphs[its]).Select(its => its.Hidden is null ? its.Raised ?? its.Text : ""))).Replace('\n', ' ').Trim();
+        var says = Clean(string.Join("", own.Select(Seen))).Replace('\n', ' ').Trim();
         _isTitle = false;
         _mark = new(0, own[0], PlainRank, _notes.Count, -1); // as of one in which all has been struck out
         if (says.Length + label.Length == 0) return;
@@ -276,23 +315,10 @@ internal sealed partial class WordText
             var left = room;
             for (var i = called; i < notes.Count && notes[i].At < from + left; i++)
                 if (notes[i].Length > room / 2) continue;
-                else if (notes[i].End - from <= left - notes[i].Length) left -= notes[i].Length;
+                else if (left - notes[i].Length >= Math.Max(notes[i].End - from + 15, room / 4)) left -= notes[i].Length; // and not so much that no words are left
                 else if (notes[i].At - from >= room / 4) return Math.Min(left, notes[i].At - from);
             return left;
         }
-    }
-
-    private static List<ReadOnlyMemory<char>> Cells(ReadOnlyMemory<char> row)
-    {
-        var (cells, from) = (new List<ReadOnlyMemory<char>>(), 0);
-        for (var at = 0; at <= row.Length; at++)
-            if (at < row.Length && row.Span[at] == '\\') at++;
-            else if (at == row.Length || row.Span[at] == '|')
-            {
-                cells.Add(row[from..at].Trim(' '));
-                from = at + 1;
-            }
-        return cells;
     }
 
     // Whether a sentence ends before a space. After "art.", "ul." and "Ltd. 5" it goes on.
@@ -314,7 +340,7 @@ internal sealed partial class WordText
         for (var at = from; at < from + room;)
         {
             var (one, step) = (text[at], 1);
-            if (one == '\\' && at + 1 < text.Length && text[at + 1] != '\n') step = 2;
+            if (one == '\\' && at + 1 < text.Length && text[at + 1] is > ' ' and < '\u007F' && !char.IsAsciiLetterOrDigit(text[at + 1])) step = 2;
             else if (one == '{' && (_hasChanges || _hasComments) && at + 2 < text.Length && text[at + 1] == text[at + 2] && Ends.Contains(text[at + 1], StringComparison.Ordinal) && open.Length < 15) (step, open) = (3, $"{open}{text.Slice(at, 3)}");
             else if (open.Length > 0 && at + 2 < text.Length && text[at + 2] == '}' && text[at + 1] == one && one == Closer(open[^1])) (step, open) = (3, open[..^3]);
             else if (char.IsHighSurrogate(one)) step = 2;
@@ -323,14 +349,17 @@ internal sealed partial class WordText
                 // The signs for a new line in a paragraph go with it.
                 var (end, next) = (at > from + 1 && one == '\n' && text[at - 1] == '\\' ? at - 1 : at, at);
                 while (next < text.Length && text[next] is ' ' or '\n') next++;
-                word = (end, next, open);
-                if (one == '\n' || IsEnd(text, at, next)) sentence = word;
+                // The mark of a note belongs to what stands before it, also behind a space.
+                if (next + 1 >= text.Length || text[next] != '[' || text[next + 1] != '^') word = (end, next, open);
+                if (word.End == end && (one == '\n' || IsEnd(text, at, next))) sentence = word;
                 step = next - at;
             }
             at += step;
             if (at <= from + room) hard = (at, at, open);
         }
-        var found = sentence.End - from >= room / 2 ? sentence : word.End - from >= room / 4 ? word : hard;
+        // Many spaces in a row, as in forms, are passed in one go, however little stands before them.
+        while (hard.Next < text.Length && text[hard.Next] is ' ' or '\n') hard.Next++;
+        var found = sentence.Next - from >= room / 2 ? sentence : word.Next - from >= room / 4 ? word : hard;
         return found.End > from ? found : (Math.Min(from + 1, text.Length), Math.Min(from + 1, text.Length), open);
     }
 }

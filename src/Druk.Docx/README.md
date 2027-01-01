@@ -98,7 +98,7 @@ What is between the lines of a Word file is often what matters: `§ 3`, `2)` and
 - **Lists** keep the numbers of Word. Where Markdown would count otherwise, the number is written as text.
 - **Changes** count as accepted, unless `Changes` is set: then old and new words stand there with the name of whoever changed them, in the signs of [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit). Nobody can forge them by typing such signs, nor a heading, a link or a table: those get a backslash.
 - **Notes** stand at the end, boxes to tick are ☒ and ☐, pictures give their description, formulas stand in one line, such as `I = (K×r×d)/365`, and symbols of Wingdings are signs that everybody can read.
-- **Controls** that show data of the file, such as its title or the number that a server has given a contract, say what Word shows, also where the text saved beside them is an old one.
+- **Controls** that show data of the file, such as its title or the number that a server has given a contract, say what was saved in the text. Word may show something newer when it opens the file. `Revise` refuses to change them, since Word would take the change back.
 
 ### In passages
 
