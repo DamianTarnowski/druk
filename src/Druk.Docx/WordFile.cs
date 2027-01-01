@@ -207,7 +207,7 @@ public sealed class WordFile
     /// The same text as <see cref="ToText"/> in passages, for a search by meaning (RAG) or for a model that cannot read all of it at once. Each begins at a heading or a clause where one is
     /// near, and no sentence is cut that has room.
     /// </summary>
-    /// <param name="most">How many characters one passage has at most, at least 200. The headings in <see cref="WordPassage.Above"/> are not counted.</param>
+    /// <param name="most">How many characters one passage has at most, as <see cref="string.Length"/> counts them, at least 200. The headings in <see cref="WordPassage.Above"/> are not counted.</param>
     /// <param name="options">As for <see cref="ToText"/>.</param>
     /// <param name="ct">Stops the work.</param>
     public IReadOnlyList<WordPassage> ToPassages(int most = 4000, WordTextOptions? options = null, CancellationToken ct = default)

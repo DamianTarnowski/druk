@@ -133,9 +133,9 @@ public sealed record WordChange(int Paragraph, ChangeKind Kind, string Text)
 }
 
 /// <summary>A part of a text, for a search by meaning or for a language model that cannot read all of it.</summary>
-/// <param name="Text">What it says, in itself a whole: the rows of a table have the first one over them, and the notes stand with the words that refer to them.</param>
-/// <param name="First">The <see cref="WordParagraph.Number"/> of its first paragraph, or of the one in the middle of which it begins.</param>
-/// <param name="Last">The number of the last one. Parts of one long paragraph all have the same.</param>
+/// <param name="Text">What it says, in itself a whole: the rows of a table have the first one over them, and the notes stand behind the words that refer to them. A note for which there is no room there is a passage of its own.</param>
+/// <param name="First">The <see cref="WordParagraph.Number"/> of its first paragraph, or of the one in the middle of which it begins. Paragraphs of which it has no word do not count.</param>
+/// <param name="Last">The number of the last one. Parts of one long paragraph all have the same, and parts of one row those of the whole row. A note has the numbers of the words that refer to it.</param>
 public sealed record WordPassage(string Text, int First, int Last)
 {
     /// <summary>The headings and clauses it stands under, the highest first, such as "II. Rent" and "§ 5 Late payment". They tell whoever reads the passage where it comes from. What is looked for by its meaning is better the text alone.</summary>

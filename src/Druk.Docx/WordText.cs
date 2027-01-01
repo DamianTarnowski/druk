@@ -110,7 +110,7 @@ internal sealed partial class WordText
         _isBegun = false;
         if (_to.Length > 0) _to.Append(_isMarkdown && !isClose ? "\n\n" : "\n").Append(_margin);
         _last = sort;
-        if (_isBody) _marks!.Add(_mark with { At = _to.Length, From = _source });
+        if (_isBody) _marks!.Add(_mark with { At = _to.Length, From = _source, Box = _box });
     }
 
     private void Blocks(int from, int to, int level)
@@ -172,7 +172,12 @@ internal sealed partial class WordText
             }
         }
         else Item(own, label);
-        foreach (var (from, end) in boxes) Blocks(from, end, level);
+        foreach (var (from, end) in boxes)
+        {
+            (var outer, _box) = (_box, from + 1);
+            Blocks(from, end, level);
+            _box = outer;
+        }
         return next;
     }
 
@@ -265,13 +270,13 @@ internal sealed partial class WordText
             _rowSource = (-1, -1);
             foreach (var start in cells)
             {
-                if (_isMarkdown)
-                    for (var place = ColumnOf(start, at); column < place && _blanks > 0; column++, _blanks--)
-                    {
-                        its?.Add((_to.Length, _to.Length));
-                        _to.Append("| ");
-                    }
-                else if (column > 0) _to.Append(" | ");
+                for (var place = ColumnOf(start, at); column < place && _blanks > 0; column++, _blanks--)
+                {
+                    if (!_isMarkdown && column > 0) _to.Append(" | ");
+                    its?.Add((_to.Length, _to.Length));
+                    if (_isMarkdown) _to.Append("| ");
+                }
+                if (!_isMarkdown && column > 0) _to.Append(" | ");
                 (_gap, var length) = ("", _to.Length);
                 Flat(start, End(), level + 1);
                 isEmpty &= _to.Length == length;
@@ -287,7 +292,6 @@ internal sealed partial class WordText
                 continue;
             }
             if (_isBody) _marks![^1] = _marks[^1] with { From = _rowSource, Cells = its };
-            if (isFirst && _isBody) _headCells.Add(cells.Count);
             if (!_isMarkdown)
             {
                 if (isFirst && _isBody) _heads.Add(_to.ToString(begun, _to.Length - begun));
@@ -650,12 +654,29 @@ internal sealed partial class WordText
     /// <param name="own">What of it is ours and stays as it is, in its order. Without it, the text is put between others, so nobody knows what stands beside it.</param>
     private string Guarded(string text, Start starts, bool inCell = false, List<(int From, int To)>? own = null)
     {
-        if (Guard(text, starts, inCell, own is not { Count: 0 }, own is null || _isJoined) is not { } guard) return text;
-        foreach (var (from, to) in own ?? []) guard.AsSpan(from..to).Clear();
+        var guard = Guard(text, starts, inCell, own is not { Count: 0 }, own is null || _isJoined);
+        if (guard is not null) foreach (var (from, to) in own ?? []) guard.AsSpan(from..to).Clear();
+        if (!_isMarkdown) guard = Slashes(text, guard, own);
+        if (guard is null) return text;
         var made = new StringBuilder(text.Length + 8);
         // Markdown takes one backslash away, and what then stands there has to look other than a change all the same.
         for (var i = 0; i < text.Length; i++) made.Append(!guard[i] ? "" : _isMarkdown && text[i] is '{' or '}' ? @"\\\" : @"\").Append(text[i]);
         return made.ToString();
+    }
+
+    /// <summary>Backslashes that somebody has typed, such as at the end of the name of a folder, right before a sign of ours or before one of the backslashes that come in here. Each gets another one, or it would seem to belong to what follows.</summary>
+    private static bool[]? Slashes(string text, bool[]? guard, List<(int From, int To)>? own)
+    {
+        var next = 0;
+        for (var i = text.IndexOf('\\'); i >= 0; i = text.IndexOf('\\', i))
+        {
+            var from = i;
+            while (i < text.Length && text[i] == '\\') i++;
+            while (own is not null && next < own.Count && own[next].From < i) next++;
+            if (i < text.Length ? guard?[i] == true || own is not null && next < own.Count && own[next].From == i && !char.IsWhiteSpace(text[i]) : own is null) (guard ??= new bool[text.Length]).AsSpan(from..i).Fill(true);
+            if (i == text.Length) break;
+        }
+        return guard;
     }
 
     private bool[]? Guard(ReadOnlySpan<char> text, Start starts, bool inCell, bool hasMarks, bool isOpen)

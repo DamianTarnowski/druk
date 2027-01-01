@@ -23,7 +23,7 @@ public sealed partial class WordFileTests
     }
 
     [Fact]
-    public void Rows_and_notes_go_with_what_they_belong_to()
+    public void Rows_and_notes_go_with_what_they_besizeto()
     {
         static string Table(int rows) => "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>" + string.Concat(Enumerable.Range(0, rows + 1).Select(row => $"<w:tr><w:tc>{P(row == 0 ? "Month" : $"Month {row}")}</w:tc><w:tc>{P(row == 0 ? "Amount" : $"{row}00.00")}</w:tc></w:tr>")) + "</w:tbl>";
         var its = Open(Made(Table(30))).ToPassages(200, new() { Markdown = true });
@@ -77,6 +77,27 @@ public sealed partial class WordFileTests
             if (isMarkdown) Assert.All(its.Skip(1), one => Assert.Contains("| Maintenance | ", one.Text, StringComparison.Ordinal)); // what the row is about
             Assert.Equal(14, its.Sum(one => one.Text.Split("Work number").Length - 1));
         }
+        // A note of a row takes room as well, and does not make a plain text of it. In all lengths, since each may be the one that just does not fit.
+        const string Note = "<w:r><w:footnoteReference w:id=\"1\"/></w:r>";
+        for (var length = 20; length < 260; length += 3)
+            foreach (var (size, behind) in new[] { (20, 0), (60, 1), (150, 2) })
+            {
+                string With(int column, string text) => Cell(Runs(R(text), behind == column ? Note : ""));
+                var priced = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>{Cell(P("Service"))}{Cell(P("Scope"))}{Cell(P("EUR"))}</w:tr><w:tr>{With(0, "Cleaning")}{With(1, Long("daily", length))}{With(2, "700")}</w:tr></w:tbl>", footnotes: $"<w:footnote w:id=\"1\">{P(Long("net", size))}</w:footnote>")).ToPassages(200, new() { Markdown = true });
+                Assert.All(priced, one => Assert.InRange(one.Text.Length, 20, 200));
+                Assert.All(priced.Where(one => !one.Text.StartsWith("[^1]", StringComparison.Ordinal)), one => Assert.StartsWith("| Service | Scope | EUR |\n|---|---|---|\n| Cleaning", one.Text, StringComparison.Ordinal));
+                Assert.Single(priced, one => one.Text.Split("\n\n")[0].Split('\n')[^1] is ['|', .., '|'] row && row.Replace("[^1]", "", StringComparison.Ordinal).EndsWith(" | 700 |", StringComparison.Ordinal));
+                if (size >= 100) continue;
+                // It is there where its mark comes first, and again with a cell that is said again, if there is room.
+                Assert.Contains("\n[^1]: ", priced.First(one => one.Text.Contains("[^1]", StringComparison.Ordinal)).Text, StringComparison.Ordinal);
+                Assert.All(priced.Where(one => one.Text.Contains("[^1]: ", StringComparison.Ordinal)), one => Assert.Contains("[^1]", one.Text.Split("\n\n")[0], StringComparison.Ordinal));
+            }
+        // Where a cell goes over two columns, the next one still stands under its own.
+        var merged = $"<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>{Cell(P("Item"))}{Cell(P("EUR once"))}{Cell(Runs(R("EUR/month"), Note))}</w:tr><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr>{P("Maintenance")}</w:tc>{Cell(P("700"))}</w:tr>{string.Concat(Enumerable.Range(1, 9).Select(one => $"<w:tr>{Cell(P($"Service {one}"))}{Cell(P(""))}{Cell(P("30"))}</w:tr>"))}</w:tbl>";
+        var tariff = Open(Made(merged, footnotes: $"<w:footnote w:id=\"1\">{P("Without VAT.")}</w:footnote>"));
+        Assert.StartsWith("Item | EUR once | EUR/month[^1]\nMaintenance |  | 700\nService 1 |  | 30\n", tariff.ToText(), StringComparison.Ordinal);
+        // And the note of the first row stands under it each time.
+        foreach (var isMarkdown in new[] { true, false }) Assert.All(tariff.ToPassages(200, new() { Markdown = isMarkdown }), one => Assert.EndsWith("\n[^1]: Without VAT.", one.Text, StringComparison.Ordinal));
         // What ends with a backslash is a cell like any other, a line in the words is none between two cells, and a form with a long gap is no hundred of them.
         var scopes = string.Join(' ', Enumerable.Repeat("Copies go to the customer.", 9));
         string Row(params string[] cells) => $"<w:tr>{string.Concat(cells.Select(one => Cell(P(one))))}</w:tr>";
@@ -133,6 +154,24 @@ public sealed partial class WordFileTests
         var lost = $"<w:p><w:pPr><w:rPr><w:del w:id=\"8\" w:author=\"Ada\"/></w:rPr></w:pPr><w:del w:id=\"9\" w:author=\"Ada\"><w:r><w:delText>Old rent.</w:delText></w:r></w:del></w:p>";
         var parts = Open(Made(P(sentences) + hides + lost + P(sentences) + hides)).ToPassages(200);
         Assert.Equal([(1, 1), (5, 5)], parts.Select(one => (one.First, one.Last)).Distinct());
+        // A row that is gone, with a word that is hidden, in a frame of one column.
+        var hiding = "<w:r><w:rPr><w:vanish/></w:rPr><w:t>code</w:t></w:r>";
+        var frame = Open(Made($"<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr><w:tc>{P("Rent EUR 700.")}</w:tc></w:tr><w:tr><w:trPr><w:del w:id=\"7\" w:author=\"Ada\"/></w:trPr><w:tc>{Runs(R("Deposit EUR 500"), hiding)}</w:tc></w:tr></w:tbl>"));
+        foreach (var options in new WordTextOptions[] { new(), new() { Changes = true, Comments = true }, new() { Markdown = true, Changes = true } })
+            Assert.Equal(frame.ToText(options), Assert.Single(frame.ToPassages(200, options)).Text);
+        // The name of a folder at the end of a change or a comment does not hide where that ends.
+        var path = @"\\office\old\";
+        var portal = Open(Made(Runs(R("Reports go to "), $"<w:del w:id=\"9\" w:author=\"Ada\"><w:r><w:delText>{path}</w:delText></w:r></w:del>", R(". The fee is EUR 700. " + sentences))));
+        foreach (var isMarkdown in new[] { true, false })
+        {
+            var those = portal.ToPassages(200, new() { Markdown = isMarkdown, Changes = true });
+            Assert.Contains(@"old\\--}{>>Ada<<}. The fee", those[0].Text, StringComparison.Ordinal);
+            Assert.All(those.Skip(1), one => Assert.StartsWith("Sentence", one.Text, StringComparison.Ordinal));
+        }
+        // The headings of a box of text stand over what is in it, and not over what comes behind.
+        static string Boxed(string inner) => $"<w:p>{R("The rent is due monthly.")}<w:r><w:pict><v:shape xmlns:v=\"urn:schemas-microsoft-com:vml\"><v:textbox><w:txbxContent>{inner}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>";
+        var boxed = Open(Made(Head(R("Rent")) + Boxed(Head(R("Deposit")) + P(sentences)) + P(sentences) + Head(R("Law")) + P(sentences))).ToPassages(200);
+        Assert.Equal(["", "Rent", "Rent > Deposit", "Rent", "", "Law"], boxed.Select(one => string.Join(" > ", one.Above)).Aggregate(new List<string>(), (all, one) => { if (all.Count == 0 || all[^1] != one) all.Add(one); return all; }));
         // A long gap is passed in one go.
         var gap = Open(Made(P("Signed at" + new string(' ', 30_000) + "on 1 March 2026."))).ToPassages(200);
         Assert.Equal(["Signed at", "on 1 March 2026."], gap.Select(one => one.Text));

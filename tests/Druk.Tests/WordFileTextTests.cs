@@ -171,7 +171,7 @@ public partial class WordFileTests
         var body = Grid(Row(Cell(P("Item")), Cell(P("Number")), Cell(P("Price"))), Row(Cell(P("Total"), "<w:gridSpan w:val=\"2\"/>"), Cell(P("20") + P("net"))), Row(Cell(P("")), Cell(P("")), Cell(P(""))),
             Row(Cell(P("A"), "<w:vMerge w:val=\"restart\"/>"), Cell(P("1")), Cell(P("2"))), Row(Cell(P("never seen"), "<w:vMerge/>"), Cell(P("3")), Cell(P("4"))));
         Assert.Equal("| Item | Number | Price |\n|---|---|---|\n| Total | | 20<br>net |\n| A | 1 | 2 |\n| | 3 | 4 |", Markdown(body));
-        Assert.Equal("Item | Number | Price\nTotal | 20 net\nA | 1 | 2\n | 3 | 4", Text(body));
+        Assert.Equal("Item | Number | Price\nTotal |  | 20 net\nA | 1 | 2\n | 3 | 4", Text(body));
         // A table of one column is only a frame, and one in a cell is told in the line of that cell.
         Assert.Equal("Framed\n\nA | 1 | x, y; z\nEnd".Replace("\n\n", "\n", StringComparison.Ordinal).Replace("; ", " ", StringComparison.Ordinal), Text(Grid(Row(Cell(P("Framed")))) + Grid(Row(Cell(P("A")), Cell(P("1")), Cell(Grid(Row(Cell(P("x")), Cell(P("y"))), Row(Cell(P("z")))) + P("")))) + P("End")));
     }
