@@ -848,22 +848,20 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
             return says;
         }
 
-        // For every place at which a cell with something in it begins, which one it is in its table. Cells in which nothing stands may be divided in any way, unless there is only one place, as that of a cross. Then it counts where in the table that is, and for words on the right or in the middle that side.
+        // For every place at which a cell with something in it begins, which one it is in its table. Cells in which nothing stands may be divided in any way, unless there is only one place, as that of a cross.
         static Dictionary<(int, long), int> Columns(WordFile file, IEnumerable<WordParagraph> part)
         {
             var made = new Dictionary<(int, long), int>();
-            foreach (var table in part.Where(one => IsFull(one) && one.Cell is not null).Select(one => (one.Cell!.Value.Table, Spot: file.Spots[one.Number - 1])).Where(one => one.Spot.Seat is not null).GroupBy(one => one.Table, one => one.Spot))
+            foreach (var table in part.Where(one => IsFull(one) && one.Cell is not null).Select(one => (one.Cell!.Value.Table, file.Spots[one.Number - 1].Seat)).Where(one => one.Seat is not null).GroupBy(one => one.Table, one => one.Seat!))
             {
-                var (count, last, all) = (0, long.MinValue, table.DistinctBy(spot => spot.Seat!.Left).OrderBy(spot => spot.Seat!.Left).ToArray());
-                foreach (var seat in all.Select(spot => spot.Seat!))
+                var (count, last, all) = (0, long.MinValue, table.DistinctBy(seat => seat.Left).OrderBy(seat => seat.Left).ToArray());
+                foreach (var seat in all)
                 {
                     if (last != long.MinValue && seat.Left > last + WordFile.Columns.Hair) count++;
                     made.Add((table.Key, seat.Left), count);
                     last = seat.Left;
                 }
-                if (count == 0)
-                    foreach (var (seat, side) in all.Select(spot => (spot.Seat!, file.Counting.SideOf(spot.Element))))
-                        made[(table.Key, seat.Left)] = -1 - (int)Math.Clamp(((side switch { Align.Right => seat.Right, Align.Centre => (seat.Left + seat.Right) / 2, _ => seat.Left }) + WordFile.Columns.Hair) / (2 * WordFile.Columns.Hair), 0, int.MaxValue - 1);
+                if (count == 0) foreach (var seat in all) made[(table.Key, seat.Left)] = -1 - (int)Math.Clamp((seat.Left + WordFile.Columns.Hair) / (2 * WordFile.Columns.Hair), 0, int.MaxValue - 1);
             }
             return made;
         }
@@ -1065,15 +1063,15 @@ internal sealed partial class WordCompare(WordFile before, WordFile after, Cance
                 return has;
             }
 
-            // In a cell over several columns, an amount or a cross in the middle stands under one of the words above, and a longer word right under the middle of another cell. A line over the whole table belongs to none of them.
+            // In a cell over several columns, an amount in the middle stands under one of the words above, and a cross or a word right under the middle of another cell. A line over the whole table belongs to none of them.
             bool IsUnderAnother(WordFile.Seat old, WordFile.Seat now, WordParagraph one)
             {
-                var (from, to, isMark) = ((old.Left + old.Right) / 2, (now.Left + now.Right) / 2, one.Text.Any(char.IsDigit) || one.Text.AsSpan().Trim().Length <= 3);
+                var (from, to, isAmount) = ((old.Left + old.Right) / 2, (now.Left + now.Right) / 2, one.Text.Any(char.IsDigit));
                 return Spans().Exists(other => Math.Min(other.From - old.Left, old.Right - other.To) < -WordFile.Columns.Hair)
                     && Spans().Exists(other => IsUnder(other.From, other.To, other.First, from) && !IsUnder(other.Start, other.End, other.First, to))
                     && Spans().Exists(other => !IsUnder(other.From, other.To, other.First, from) && IsUnder(other.Start, other.End, other.First, to));
 
-                bool IsUnder(long left, long right, int first, long place) => isMark ? first < one.Number && place > left && place < right : IsNear((left + right) / 2, place);
+                bool IsUnder(long left, long right, int first, long place) => isAmount ? first < one.Number && place > left && place < right : IsNear((left + right) / 2, place);
             }
 
             // The places of the cells, each with the first paragraph that stands there.
