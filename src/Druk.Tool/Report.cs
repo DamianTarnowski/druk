@@ -13,6 +13,7 @@ internal sealed class Report
     private readonly IReadOnlyDictionary<string, string> _settings;
     private readonly List<string> _losses = [];
     private readonly Dictionary<string, object?> _known = []; // pictures by their addresses
+    private readonly HashSet<string> _small = [];
     private readonly Colour _accent;
     private readonly string _language;
     private long _read;
@@ -227,6 +228,7 @@ internal sealed class Report
             Gap = 4,
             Table = table => table with { HeaderBackground = Pale(), HeaderLine = new(0.8, _accent), RowLine = new(0.4, Colour.Grey(215)) },
             Picture = Picture,
+            InlinePicture = (address, description) => Small(address, description, size, room),
             Fenced = (language, code) => figures.Make(language, code, _losses),
             Formulas = Set,
         };
@@ -274,10 +276,33 @@ internal sealed class Report
         };
     }
 
+    /// <summary>A picture in the middle of a line, no larger than a line can bear, also one in a table.</summary>
+    private Inline Small(string address, string description, double size, double room)
+    {
+        var described = description.Length > 0 ? description : null;
+        var picture = Known(address);
+        var (width, height) = picture switch { Drawing drawing => (drawing.CanvasWidth, drawing.CanvasHeight), Picture one => (one.Width * 0.75, one.Height * 0.75), _ => (1, 1) };
+        var scale = Math.Min(1, Math.Min(room / 8 / width, size * 2.5 / height));
+        if (scale < 0.5 && _small.Add(address)) _losses.Add($"The picture '{address}' is made much smaller, because it stands in a line of text. In a paragraph of its own it is larger.");
+        var (wide, depth) = (Math.Max(0.5, width * scale), height * scale > size ? size * 0.25 : 0);
+        return picture switch
+        {
+            Drawing drawing => new InlineDrawing(drawing with { Width = wide, Height = null, Description = described }, depth),
+            Picture one => new InlineImage(one, depth) { Width = wide, Description = described },
+            _ => new Text(description.Length > 0 ? description : address, TextStyle.Emphasis),
+        };
+    }
+
+    private object? Known(string address)
+    {
+        if (!_known.TryGetValue(address, out var picture)) _known[address] = picture = Load(address);
+        return picture;
+    }
+
     private Block? Picture(string address, string description)
     {
         var described = description.Length > 0 ? description : null;
-        if (!_known.TryGetValue(address, out var picture)) _known[address] = picture = Load(address);
+        var picture = Known(address);
         return picture switch
         {
             Drawing drawing => drawing with { Description = described },

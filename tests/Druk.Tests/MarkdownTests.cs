@@ -192,6 +192,23 @@ public class MarkdownTests
     }
 
     [Fact]
+    public void Pictures_in_a_line_come_from_the_program_too()
+    {
+        var dot = Picture.FromPixels(1, 1, [0, 0, 0, 255]);
+        var asked = new List<(string, string)>();
+        var look = new MarkdownLook { InlinePicture = (target, about) => { asked.Add((target, about)); return target == "no" ? null : new InlineImage(dot) { Description = about }; } };
+        var content = ((Paragraph)Markdown.Read("**a ![b *c* ![d](e)\nf](g.png) h** [![i](j)](https://example.com) ![k](no) l", look, out var losses)[0]).Content;
+        Assert.Equal([("g.png", "b c d f"), ("j", "i"), ("no", "k")], asked);
+        Assert.Equal(["a ", "b c d f", " h", " ", "i", " k l"], content.Select(Said));
+        Assert.True(((Text)content[2]).Style!.Bold);
+        Assert.Contains("'no'", Assert.Single(losses), StringComparison.Ordinal);
+        // One that stands alone is asked for in the same way when nothing else finds it.
+        Assert.IsType<InlineImage>(Assert.Single(((Paragraph)Markdown.Read("![a](b)", look)[0]).Content));
+
+        static string Said(Inline inline) => inline switch { Text text => text.Value, InlineImage image => image.Description!, Link link => string.Concat(link.Content.Select(Said)), _ => "?" };
+    }
+
+    [Fact]
     public void Things_to_do_have_boxes()
     {
         const string text = "- [ ] a\n- [x] b\n- c\n\n3. [X] d\n4. e";

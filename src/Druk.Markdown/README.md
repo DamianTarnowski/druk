@@ -19,7 +19,7 @@ if (report.ToPdf(new() { Replacement = new('?') }) is PdfResult.Done pdf) File.W
 It understands [CommonMark](https://spec.commonmark.org/0.31.2/) and from GitHub tables, lists of things to do, struck-out text and addresses without brackets. The blocks are ordinary blocks of Druk, so you can put others between them, and [Druk.Docx](https://www.nuget.org/packages/Druk.Docx) saves them as a Word file.
 
 - Every text is Markdown, so reading never fails, and text made to be slow is not.
-- Nothing is read from a disk or a network. For pictures, give `MarkdownLook.Picture` a function that finds them; without it their descriptions are printed.
+- Nothing is read from a disk or a network. For pictures, give `MarkdownLook.Picture` a function that finds them, and `MarkdownLook.InlinePicture` one for those in the middle of a line; without it their descriptions are printed.
 - Links to addresses and to headings of the same text work. Others, such as `javascript:` or paths of files, are only text.
 - `Markdown.Read(text, look, out var losses)` tells in sentences with line numbers which links, pictures and cells of tables are not in the document. A model can use them to mend its answer.
 - Notes, `[^name]`, stand at the foot of the page they are referred to from. `<!-- pagebreak -->` begins a new page.

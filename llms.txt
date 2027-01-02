@@ -790,7 +790,7 @@ One list for every package. What can be set stands as `type name`. `?` means tha
 
 - `delegate FormulaReader`: virtual InlineDrawing? Invoke(string source, bool alone, out string? problem)
 - `Markdown`: static Block[] Read(string text, MarkdownLook? look = default); static Block[] Read(string text, MarkdownLook? look, out string[] losses); static Inline[] ReadInline(string text, MarkdownLook? look = default); static Inline[] ReadInline(string text, MarkdownLook? look, out string[] losses)
-- `MarkdownLook`: (string Open, string Done) Tasks; Colour? CodeBackground; FormulaReader? Formulas; Func<Table, Table>? Table; Func<string, Inline?>? Note; Func<string, string, Block?>? Fenced; Func<string, string, Block?>? Picture; Line Rule; Line? QuoteBar; TextStyle Code; TextStyle Link; TextStyle Quote; double Gap; int FirstLevel; string Bullet; string IdPrefix
+- `MarkdownLook`: (string Open, string Done) Tasks; Colour? CodeBackground; FormulaReader? Formulas; Func<Table, Table>? Table; Func<string, Inline?>? Note; Func<string, string, Block?>? Fenced; Func<string, string, Block?>? Picture; Func<string, string, Inline?>? InlinePicture; Line Rule; Line? QuoteBar; TextStyle Code; TextStyle Link; TextStyle Quote; double Gap; int FirstLevel; string Bullet; string IdPrefix
 
 ### Druk.Math
 

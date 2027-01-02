@@ -3,6 +3,7 @@
 ## 1.3.0 (2027-01-02)
 
 - `InlineImage`: a picture in a line of text, such as a logo or a scanned signature. Until now only drawings could stand there. It is in PDF, PNG, SVG and Word files, with its description for those who have a document read out.
+- `MarkdownLook.InlinePicture` (`Druk.Markdown`) finds pictures in the middle of a line, which were only their descriptions. `druk` and its server for language models show them, no higher than a few lines.
 - `Table.Description`: what a table is about, for those who have it read out. It is in accessible PDF files and in Word files, and it is not printed.
 - The server for language models (`Druk.Tool`) no longer tells a model where the folder is: the way to it mostly has the name of a person in it. `list_files` understands the name of the folder itself.
 

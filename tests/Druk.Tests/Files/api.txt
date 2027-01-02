@@ -1913,6 +1913,7 @@ sealed record Druk.MarkdownLook
   Func<string, Inline?>? Note { get; init; }
   Func<string, string, Block?>? Fenced { get; init; }
   Func<string, string, Block?>? Picture { get; init; }
+  Func<string, string, Inline?>? InlinePicture { get; init; }
   Line Rule { get; init; }
   Line? QuoteBar { get; init; }
   TextStyle Code { get; init; }

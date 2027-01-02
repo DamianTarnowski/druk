@@ -59,6 +59,12 @@ public sealed class ToolTests : IDisposable
         var said = string.Join('\n', Enumerable.Range(1, Printed("out/report.pdf").Pages.Count).SelectMany(page => Printed("out/report.pdf").Lines(page)));
         foreach (var part in new[] { "Report", "1 Where", "2 Why", "Above", "Below", "1 / ", "DRAFT", "{\"kind\": \"pie\"}", "Again.", "[x]here" }) Assert.True(said.Contains(part, StringComparison.Ordinal), $"{part} is not in\n{said}");
         Assert.True(Report.Make(Confined, Confined, "| a | b |\n|-|-|\n| 1 | 2 |", "table.docx", Said(), false).Done);
+        Assert.True(Report.Make(Confined, Confined, "x", "photo.png", Said(), false).Done);
+        outcome = Report.Make(Confined, Confined, "Made by ![us](photo.png) and ![us](photo.png)\n\n|a|b|c|d|e|f|\n|-|-|-|-|-|-|\n|1|2|3|4|5|by ![us](photo.png) here|\n\n![us](none.png) too", "small.pdf", Said(("page", "a5")), false);
+        Assert.True(outcome.Done, outcome.Text);
+        Assert.Equal(2, outcome.Text.Split("photo.png").Length); // told once
+        Assert.Equal(3, Printed("small.pdf").Numbers.Count(number => Printed("small.pdf").Object(number).Contains("/Alt (us)", StringComparison.Ordinal)));
+        Assert.Contains("none.png", outcome.Text, StringComparison.Ordinal);
         Assert.Equal("The text is not here", Printed(Made("The text is not here", "plain.pdf")).Lines(1)[0]);
     }
 

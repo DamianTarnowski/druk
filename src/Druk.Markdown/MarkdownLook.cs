@@ -52,10 +52,16 @@ public sealed record MarkdownLook
     public Func<string, string, Block?>? Fenced { get; init; }
 
     /// <summary>
-    /// Finds the picture for an address and a description. Nothing is ever read from a disk or a network without it: a picture that is not found, or that stands in
-    /// the middle of a line, is only its description.
+    /// Finds the picture for an address and a description. Nothing is ever read from a disk or a network without it: a picture that is not found is only its description.
+    /// It is asked for pictures that stand alone; for those in the middle of a line there is <see cref="InlinePicture"/>.
     /// </summary>
     public Func<string, string, Block?>? Picture { get; init; }
+
+    /// <summary>
+    /// The same for a picture in the middle of a line, such as a logo or an icon: an <see cref="InlineImage"/> or an <see cref="InlineDrawing"/>. Give it a size that a
+    /// line has room for, also in a column of a table. When the answer is null, or without a function, its description is printed.
+    /// </summary>
+    public Func<string, string, Inline?>? InlinePicture { get; init; }
 
     /// <summary>
     /// What stands for <c>[^name]</c> when the text has no note of that name, asked with the name: a <see cref="Footnote"/>, or a <see cref="Link"/> to an entry in a list of

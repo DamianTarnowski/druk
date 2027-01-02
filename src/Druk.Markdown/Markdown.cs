@@ -265,8 +265,12 @@ public static class Markdown
         private Block? Picture(List<Piece> pieces)
         {
             if (look.Picture is null || pieces.Count < 2 || pieces[0].Mark != Mark.OpenImage || pieces.FindIndex(piece => piece.Mark == Mark.CloseImage) != pieces.Count - 1) return null;
-            return look.Picture(pieces[0].Value, string.Concat(pieces.Where(piece => piece.Mark is Mark.Text or Mark.Code or Mark.SoftBreak).Select(piece => piece.Mark == Mark.SoftBreak ? " " : piece.Value)));
+            return look.Picture(pieces[0].Value, About(pieces));
         }
+
+        /// <summary>The words that describe a picture.</summary>
+        private static string About(IEnumerable<Piece> pieces) =>
+            string.Concat(pieces.Where(piece => piece.Mark is Mark.Text or Mark.Code or Mark.SoftBreak).Select(piece => piece.Mark == Mark.SoftBreak ? " " : piece.Value));
 
         private List<Inline> Inlines(List<Piece> pieces)
         {
@@ -274,10 +278,12 @@ public static class Markdown
             var into = all;
             var text = new StringBuilder();
             TextScript? script = null;
-            int bold = 0, italic = 0, struck = 0, pictures = 0, links = 0, outer = 0;
+            int bold = 0, italic = 0, struck = 0, pictures = 0, links = 0, outer = 0, done = 0;
             string? target = null;
             var tags = Scripts(pieces);
             foreach (var (place, piece) in pieces.Index())
+            {
+                if (place < done) continue;
                 switch (piece.Mark)
                 {
                     case Mark.Text: text.Append(piece.Value); break;
@@ -318,6 +324,19 @@ public static class Markdown
                         else into.Add(known ? Note(node!) : _others[piece.Value]!);
                         break;
                     case Mark.OpenImage:
+                        if (pictures == 0 && look.InlinePicture is { } find)
+                        {
+                            var (end, depth) = (place, 0);
+                            do depth += pieces[end].Mark switch { Mark.OpenImage => 1, Mark.CloseImage => -1, _ => 0 };
+                            while (depth > 0 && ++end < pieces.Count);
+                            if (find(piece.Value, About(pieces.Take(place..end))) is { } shown)
+                            {
+                                Say();
+                                into.Add(shown);
+                                done = end + 1;
+                                break;
+                            }
+                        }
                         if (pictures++ == 0) Lose($"Of the picture '{piece.Value}' there is only its description.");
                         break;
                     case Mark.CloseImage: pictures--; break;
@@ -336,6 +355,7 @@ public static class Markdown
                         (into, target, outer) = (all, null, 0);
                         break;
                 }
+            }
             Say();
             return all;
 
