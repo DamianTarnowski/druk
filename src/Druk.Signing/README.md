@@ -68,7 +68,7 @@ A certificate runs out after a few years, and some time later nobody answers any
 var lasting = await PdfSigner.AddProofsAsync(signed.Bytes, async (address, ct) =>
 {
     try { return await http.GetByteArrayAsync(address, ct); }
-    catch (HttpRequestException) { return null; } // there may be another address
+    catch (Exception problem) when (problem is HttpRequestException || problem is TaskCanceledException && !ct.IsCancellationRequested) { return null; } // there may be another address
 }, new() { TimeStamp = stamp }, ct); // the same function as in the signature
 ```
 
