@@ -3,13 +3,13 @@
   "name": "io.github.DamianTarnowski/druk",
   "title": "Druk",
   "description": "Makes PDF and Word files from Markdown, puts tracked changes into Word files, joins and splits PDFs.",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "packages": [
     {
       "registryType": "nuget",
       "registryBaseUrl": "https://api.nuget.org/v3/index.json",
       "identifier": "Druk.Tool",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "positional", "value": "mcp" },
