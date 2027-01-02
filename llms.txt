@@ -839,11 +839,12 @@ One list for every package. What can be set stands as `type name`. `?` means tha
 ### Druk.Signing
 
 - `Certification`: NoChanges; Signatures; SignaturesAndNotes
-- `PdfSigner`: static SigningResult Sign(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default); static ValueTask<SigningResult> SignAsync(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default, CancellationToken ct = default)
+- `PdfSigner`: static SigningResult Sign(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default); static ValueTask<SigningResult> AddProofsAsync(ReadOnlyMemory<byte> pdf, Func<Uri, CancellationToken, ValueTask<byte[]?>> fetch, ProofOptions? options = default, CancellationToken ct = default); static ValueTask<SigningResult> SignAsync(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default, CancellationToken ct = default)
+- `ProofOptions`: Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>>? TimeStamp; X509Certificate2[] Certificates; X509Certificate2[] Trusted; int TimeStampRoom; string? Password
 - `SignatureAlgorithm`: RsaSha256; RsaSha384; RsaSha512; RsaPssSha256; RsaPssSha384; RsaPssSha512; EcdsaSha256; EcdsaSha384; EcdsaSha512
 - `SignatureOptions`: Area? Area; Certification? Certify; DateTimeOffset? Time; Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>>? TimeStamp; Area[] PlacesForOthers; int TimeStampRoom; string? Contact; string? Description; string? Location; string? Name; string? Password; string? Reason
 - `Signer`: Signer(X509Certificate2 certificate); Signer(X509Certificate2 certificate, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>> sign); X509Certificate2[] Chain; SignatureAlgorithm Algorithm; X509Certificate2 Certificate { get; }
-- `SigningRejection`: UnknownFile; DamagedFile; WrongPassword; NotAllowed; WrongPlace; WrongKey; WrongSignature; WrongTimeStamp; TooLarge
+- `SigningRejection`: UnknownFile; DamagedFile; WrongPassword; NotAllowed; WrongPlace; WrongKey; WrongSignature; WrongTimeStamp; TooLarge; MissingProof
 - `SigningResult`: 
 - `SigningResult.Done : SigningResult`: Done(byte[] Bytes); byte[] Bytes
 - `SigningResult.Rejected : SigningResult`: Rejected(SigningRejection Reason, string Message); SigningRejection Reason; string Message

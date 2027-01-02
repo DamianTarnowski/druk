@@ -1461,10 +1461,19 @@ def signed(file):
         return re.split(r"^Signature #\d+:$", said, flags=re.M)[1:]
 
     found = poppler(file)
+    # Time stamps of the whole file come after the signatures. Poppler sees them, but does not check them yet.
+    stamps, regular = wanted.get("stamps", 0), len(wanted["signatures"])
+    for number, said in enumerate(found[regular:], regular + 1):
+        for line in (f"Signature Field Name: Signature{number}", "- Total document signed" if number == len(found) else "- Not total document signed"):
+            if line not in said:
+                problems.append(f"Poppler does not say '{line}' of time stamp {number}")
+    if len(found) != regular + stamps:
+        problems.append(f"{len(found) - regular} time stamps for Poppler")
+    found = found[:regular]
     if len(found) != len(wanted["signatures"]):
         problems.append(f"{len(found)} signatures for Poppler")
     for number, (said, one) in enumerate(zip(found, wanted["signatures"]), 1):
-        whole = "Total document signed" if number == len(found) else "Not total document signed"
+        whole = "Total document signed" if number == len(found) and not wanted.get("level") else "Not total document signed"
         for line in ("Signature is Valid.", "Signature Type: ETSI.CAdES.detached", f"Signature Field Name: Signature{number}", f"full Distinguished Name: {one['signer'].replace(', ', ',')}", f"- {whole}"):
             if line not in said:
                 problems.append(f"Poppler does not say '{line}' of signature {number}")
@@ -1475,13 +1484,15 @@ def signed(file):
         folder = Path(folder)
         for number, match in enumerate(re.finditer(rb"/ByteRange \[0 (\d+) (\d+) (\d+) *\] /Contents <([0-9A-F]+)>", data), 1):
             before, after, rest = map(int, match.groups()[:3])
+            if number > regular:
+                break
             (folder / "cms").write_bytes(core.Any.load(bytes.fromhex(match[4].decode())).dump())
             for name, content in (("fine", data), ("changed", changed)):
                 (folder / "content").write_bytes(content[:before] + content[after:after + rest])
                 code, said = run("openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", folder / "cms", "-content", folder / "content", "-CAfile", given / "root.pem", "-purpose", "any", "-out", os.devnull)
                 if (code == 0) != (name == "fine"):
                     problems.append(f"OpenSSL: signature {number}, {name}: {code} {said[-200:]}")
-        if number != len(wanted["signatures"]):
+        if number != regular + bool(stamps):
             problems.append(f"{number} signatures for OpenSSL")
         (folder / "changed.pdf").write_bytes(changed)
         if any("Signature is Valid" in said for said in poppler(folder / "changed.pdf")):
@@ -1492,7 +1503,9 @@ def signed(file):
         reader = PdfFileReader(io.BytesIO(content))
         if wanted["password"]:
             reader.decrypt(wanted["password"])
-        every = reader.embedded_signatures
+        every = reader.embedded_regular_signatures
+        if len(reader.embedded_timestamp_signatures) != stamps:
+            problems.append(f"{len(reader.embedded_timestamp_signatures)} time stamps for pyHanko")
         if len(every) != len(wanted["signatures"]):
             problems.append(f"{len(every)} signatures for pyHanko")
         for number, (ours, one) in enumerate(zip(every, wanted["signatures"]), 1):
@@ -1503,7 +1516,7 @@ def signed(file):
                 continue
             # It knows no way to add a tag for a field, so an accessible file may only have signatures in places that were kept for them.
             fine = status.intact and status.valid and status.trusted if one["retagged"] else status.bottom_line
-            if not fine or status.coverage.name != ("ENTIRE_FILE" if number == len(every) else "ENTIRE_REVISION"):
+            if not fine or status.coverage.name != ("ENTIRE_FILE" if number == len(every) and not wanted.get("level") else "ENTIRE_REVISION"):
                 problems.append(f"pyHanko: signature {number}: {status.summary()} {status.coverage}")
             if one["stamped"] != (status.timestamp_validity is not None) or one["stamped"] and not (status.timestamp_validity.valid and status.timestamp_validity.intact and status.timestamp_validity.trusted):
                 problems.append(f"pyHanko: signature {number}: time stamp: {status.timestamp_validity}")
@@ -1520,6 +1533,46 @@ def signed(file):
             attributes = sorted(attribute["type"].native for attribute in ours.signer_info["signed_attrs"])
             if attributes != ["content_type", "message_digest", "signing_certificate_v2"] or "/Cert" in told or len(ours.signed_data["certificates"]) != 2:
                 problems.append(f"pyHanko: signature {number}: {attributes} and {len(ours.signed_data['certificates'])} certificates")
+    if wanted["signatures"]:
+        # In 2050 the certificates of all who signed have run out, and nobody answers for them. With nothing but the root, all else has to come from the file.
+        # So a file without proofs must not pass.
+        import asyncio
+        import datetime
+
+        from pyhanko.sign.validation.ades import simulate_future_ades_lta_validation
+        from pyhanko.sign.validation.policy_decl import LocalKnowledge, PdfSignatureValidationSpec, SignatureValidationSpec
+        from pyhanko_certvalidator.authority import CertTrustAnchor
+        from pyhanko_certvalidator.context import CertValidationPolicySpec
+        from pyhanko_certvalidator.path import ValidationPath
+        from pyhanko_certvalidator.policy_decl import CertRevTrustPolicy, RevocationCheckingPolicy, RevocationCheckingRule
+        from pyhanko_certvalidator.registry import SimpleTrustManager
+
+        # pyHanko 0.38.2 loses every list that an issuer below the root has signed: for a moment it trusts that issuer, and then looks for who issued it.
+        if not hasattr(ValidationPath, "mended"):
+            usual = ValidationPath.truncate_to_issuer_and_append
+
+            def mended(path, certificate):
+                anchor = getattr(path.trust_anchor, "certificate", None)
+                return ValidationPath(path.trust_anchor, [], None) if anchor is not None and anchor.dump() == certificate.dump() else usual(path, certificate)
+
+            ValidationPath.mended = ValidationPath.truncate_to_issuer_and_append = mended
+        level = wanted.get("level")
+        needed = CertRevTrustPolicy(RevocationCheckingPolicy(RevocationCheckingRule.CRL_OR_OCSP_REQUIRED, RevocationCheckingRule.CRL_OR_OCSP_REQUIRED))
+        policy = CertValidationPolicySpec(SimpleTrustManager.build([CertTrustAnchor(trust["trust_roots"][0])]), needed)
+        spec = PdfSignatureValidationSpec(SignatureValidationSpec(policy, ts_cert_validation_policy=policy, local_knowledge=LocalKnowledge()), diff_policy=None)
+        reader = PdfFileReader(io.BytesIO(data))
+        if wanted["password"]:
+            reader.decrypt(wanted["password"])
+        for number, ours in enumerate(reader.embedded_regular_signatures, 1):
+            try:
+                result = asyncio.run(simulate_future_ades_lta_validation(ours, spec, datetime.datetime(2050, 1, 1, tzinfo=datetime.timezone.utc)))
+                if not level and result.ades_subindic.status.name == "PASSED":
+                    problems.append(f"pyHanko: signature {number} lasts until 2050 without any proof")
+                if level and result.ades_subindic.status.name != "PASSED":
+                    problems.append(f"pyHanko: signature {number} in 2050: {result.ades_subindic} {result.failure_msg}")
+            except Exception as problem:  # it has a dozen kinds of them
+                if level:
+                    problems.append(f"pyHanko: signature {number} in 2050: {type(problem).__name__} {problem}")
     return [f"signed: {file.name}: {problem}" for problem in problems]
 
 
@@ -1528,7 +1581,7 @@ def levels(folder, files):
     wanted = {str(file): json.loads(file.with_suffix(".json").read_text("utf-8")) for file in files}
     with tempfile.TemporaryDirectory() as place:
         listing = Path(place) / "files.txt"
-        listing.write_text("".join(f"{file}\t{about['password'] or ''}\n" for file, about in wanted.items()), "utf-8")
+        listing.write_text("".join(f"{file}\t{about['password'] or ''}\t{about.get('level', '')}\n" for file, about in wanted.items()), "utf-8")
         code, said = run("java", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-cp", os.environ["DSS"], Path(__file__).parent / "Dss.java", folder, listing)
     problems = [f"DSS: {code} {said[-500:]}"] if code else []
     answers = {}
@@ -1537,7 +1590,7 @@ def levels(folder, files):
             answers.setdefault(parts[0], []).append(parts[1:])
     for file, about in wanted.items():
         # Without a time it is no baseline signature, and DSS passes no judgement for that reason alone: Druk leaves that to whoever signs.
-        right = [("PAdES-BASELINE-T" if one["stamped"] else "PAdES-BASELINE-B" if one["time"] else "PAdES-BES") for one in about["signatures"]]
+        right = [(f"PAdES-BASELINE-{about['level']}" if about.get("level") else "PAdES-BASELINE-T" if one["stamped"] else "PAdES-BASELINE-B" if one["time"] else "PAdES-BES") for one in about["signatures"]]
         found = answers.get(file, [])
         # It warns about a signature in a place that was kept for it in an accessible file, though that is what such places are for, and still passes all of them.
         warned = [any(later["filled"] for later in about["signatures"][number + 1:]) for number in range(len(about["signatures"]))]

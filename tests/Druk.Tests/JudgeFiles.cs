@@ -582,6 +582,7 @@ public class JudgeFiles
     public async Task Signed()
     {
         var folder = In("signed");
+        byte[] last = [];
         File.WriteAllText(Path.Combine(folder, "root.pem"), TestKeys.Root.ExportCertificatePem());
         File.WriteAllBytes(Path.Combine(folder, "root.crl"), TestKeys.Revoked(TestKeys.Root));
         File.WriteAllBytes(Path.Combine(folder, "issuer.crl"), TestKeys.Revoked(TestKeys.Issuer));
@@ -604,6 +605,13 @@ public class JudgeFiles
             await Write($"notes-{standard}", pdf.Bytes, null, (rsa, first with { Certify = Certification.SignaturesAndNotes, PlacesForOthers = [second.Area!.Value, new(1, 200, 400, 50, 20)] }), (curve, second), (other, options));
             await Write($"waiting-{standard}", pdf.Bytes, null, (rsa, first with { PlacesForOthers = [second.Area!.Value] }), (curve, second));
             await Write($"stamped-{standard}", pdf.Bytes, null, (rsa, first with { TimeStamp = Stamp }), (curve, second with { TimeStamp = Stamp }));
+            await Write($"kept-{standard}", pdf.Bytes, null, (rsa, first with { TimeStamp = Stamp }));
+            Add($"kept-{standard}", null, "LT", 0, await Keep(null, null));
+            await Write($"lasting-{standard}", pdf.Bytes, null, (rsa, first with { TimeStamp = Stamp, Certify = Certification.NoChanges }));
+            Add($"lasting-{standard}", null, "LTA", 1, await Keep(null, Stamp));
+            await Write($"lasting-twice-{standard}", pdf.Bytes, null, (rsa, first with { TimeStamp = Stamp, PlacesForOthers = [second.Area!.Value] }), (curve, second with { TimeStamp = Stamp }));
+            Add($"lasting-twice-{standard}", null, "LTA", 1, await Keep(null, Stamp));
+            Add($"lasting-twice-{standard}", null, "LTA", 2, await Keep(null, Stamp));
         }
         Done(folder);
         foreach (var (name, accessible) in new[] { ("open", false), ("accessible", true) })
@@ -611,14 +619,31 @@ public class JudgeFiles
             var pdf = letter.Print(new() { Password = "zażółć", Accessible = accessible }).Bytes;
             await Write($"locked/{name}-one", pdf, "zażółć", (rsa, options with { Password = "zażółć" }));
             await Write($"locked/{name}-two", pdf, "zażółć", (rsa, options with { Password = "zażółć", Certify = Certification.Signatures, PlacesForOthers = [new(1, 30, 30, 120, 40)] }), (curve, options with { Password = "zażółć", Area = new(1, 30, 30, 120, 40), TimeStamp = Stamp }));
+            await Write($"locked/{name}-lasting", pdf, "zażółć", (rsa, options with { Password = "zażółć", TimeStamp = Stamp }));
+            Add($"locked/{name}-lasting", "zażółć", "LTA", 1, await Keep("zażółć", Stamp));
         }
         Done(Path.Combine(folder, "locked"));
+
+        // The file written last, with its proofs.
+        async Task<byte[]> Keep(string? password, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>>? stamp) =>
+            last = Assert.IsType<SigningResult.Done>(await PdfSigner.AddProofsAsync(last, TestKeys.Fetch, new() { Password = password, TimeStamp = stamp })).Bytes;
+
+        void Add(string name, string? password, string level, int stamps, byte[] file)
+        {
+            File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), file);
+            var about = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(folder, name + ".json")))!;
+            (about["level"], about["stamps"]) = (level, stamps);
+            // The time stamp has a field as well, and so a tag.
+            if (stamps > 0 && (name.EndsWith("2a", StringComparison.Ordinal) || name.Contains("accessible"))) foreach (var one in about["signatures"]!.AsArray()) one!["retagged"] = true;
+            File.WriteAllText(Path.Combine(folder, name + ".json"), about.ToJsonString());
+        }
 
         async Task Write(string name, byte[] pdf, string? password, params (Signer Signer, SignatureOptions Options)[] signatures)
         {
             var file = pdf;
             foreach (var (signer, said) in signatures) file = Assert.IsType<SigningResult.Done>(await PdfSigner.SignAsync(file, signer, said)).Bytes;
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, name))!);
+            last = file;
             File.WriteAllBytes(Path.Combine(folder, name + ".pdf"), file);
             File.WriteAllText(Path.Combine(folder, name + ".json"), JsonSerializer.Serialize(new
             {

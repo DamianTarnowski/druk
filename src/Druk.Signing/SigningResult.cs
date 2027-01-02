@@ -29,6 +29,9 @@ public enum SigningRejection
 
     /// <summary>A reason, a place or a name is longer than a PDF can hold, or the file would be over 2 GB.</summary>
     TooLarge,
+
+    /// <summary>The file has no signature, or a certificate or a list of revoked ones that <see cref="PdfSigner.AddProofsAsync"/> needs is not to be had.</summary>
+    MissingProof,
 }
 
 /// <summary>The signed file or the reason there is none.</summary>

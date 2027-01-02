@@ -56,12 +56,25 @@ internal static class TestKeys
     {
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, true, false));
-        var made = request.Create(issuer.SubjectName, X509SignatureGenerator.CreateForRSA(issuer == Root ? RootKey : IssuerKey, RSASignaturePadding.Pkcs1), From.AddDays(1), To.AddDays(-1), [0x00, 0x9A, (byte)number]);
+        var name = issuer == Root ? "root" : "issuer";
+        request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([$"ldap://example.com/{name}", $"http://example.com/{name}.crl"]));
+        request.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(["http://example.com/ocsp"], [$"http://example.com/{name}.cer"]));
+        var made = request.Create(issuer.SubjectName, X509SignatureGenerator.CreateForRSA(issuer == Root ? RootKey : IssuerKey, RSASignaturePadding.Pkcs1), From.AddDays(1), number == 2 ? To.AddDays(-1) : To.AddYears(-10), [0x00, 0x9A, (byte)number]);
         return number == 2 ? made.CopyWithPrivateKey(IssuerKey) : made;
     }
 
     /// <summary>The list of certificates that an issuer has revoked: none.</summary>
     public static byte[] Revoked(X509Certificate2 issuer) => new CertificateRevocationListBuilder().Build(issuer, 1, To, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+
+    /// <summary>What stands at the addresses in the certificates.</summary>
+    public static ValueTask<byte[]?> Fetch(Uri address, CancellationToken ct) => new(address.AbsoluteUri switch
+    {
+        "http://example.com/root.crl" => Revoked(Root),
+        "http://example.com/issuer.crl" => Revoked(Issuer),
+        "http://example.com/root.cer" => Root.RawData,
+        "http://example.com/issuer.cer" => Issuer.RawData,
+        _ => null,
+    });
 
     /// <summary>A small time stamp service (RFC 3161).</summary>
     public static byte[] TimeStamp(ReadOnlyMemory<byte> request, int status = 0, string? time = null)

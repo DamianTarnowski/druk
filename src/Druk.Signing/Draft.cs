@@ -10,14 +10,14 @@ namespace Druk.Signing;
 /// </summary>
 internal sealed class Draft
 {
-    private const int MostFields = 1000, Deepest = 50, Numeral = 10; // digits of the longest place in a file
+    private const int MostFields = 1000, MostKept = 2000, Deepest = 50, Numeral = 10; // digits of the longest place in a file
 
     private readonly ReadOnlyMemory<byte> _pdf;
     private readonly SignatureOptions _options;
     private readonly Original _original;
     private readonly Dictionary<int, Entries> _open = [];
     private readonly Dictionary<int, byte[]> _lists = []; // the changed ones
-    private readonly List<(int Number, string Dictionary)> _looks = [];
+    private readonly List<(int Number, string Dictionary, byte[] Data)> _streams = [];
     private int _free;
 
     private Draft(ReadOnlyMemory<byte> pdf, SignatureOptions options)
@@ -33,14 +33,81 @@ internal sealed class Draft
     public static Unsigned Make(ReadOnlyMemory<byte> pdf, SignatureOptions options, int room)
     {
         var draft = new Draft(pdf, options);
-        return draft.Write(draft.Change(), room);
+        var number = draft.Change();
+        var (file, hole) = draft.Write((number, draft.Signature(number)), room);
+        return new(file, hole);
+    }
+
+    /// <summary>The same with a place for a time stamp of the whole file, which gets a field of its own (EN 319 142-1, 5.4.3). It is no change to what an author has certified.</summary>
+    public static Unsigned MakeStamp(ReadOnlyMemory<byte> pdf, string? password, int room)
+    {
+        var draft = new Draft(pdf, new() { Password = password, Description = "Time stamp" });
+        var number = draft.Change(isStamp: true);
+        var (file, hole) = draft.Write((number, "<</Type /DocTimeStamp /Filter /Adobe.PPKLite /SubFilter /ETSI.RFC3161"), room);
+        return new(file, hole);
+    }
+
+    /// <summary>What is in the signatures of a file, the oldest first, and the certificates kept beside them (EN 319 142-1, 5.4.2).</summary>
+    public static (List<byte[]> Signatures, List<byte[]> Certificates) Read(ReadOnlyMemory<byte> pdf, string? password)
+    {
+        var draft = new Draft(pdf, new() { Password = password });
+        var catalogue = draft.Catalogue();
+        var signatures = new List<byte[]>();
+        if (catalogue["AcroForm"] is { } form && Entries.Read(draft.Resolve(form), out _)["Fields"] is { } fields)
+        {
+            foreach (var one in Values.List(draft.Resolve(fields), MostFields))
+            {
+                if (Entries.Read(draft.Resolve(one), out _)["V"] is not { } value) continue;
+                var text = Entries.Read(draft.Resolve(value), out _)["Contents"] is { Length: > 2 } known && known.Span[0] == '<' ? known.Span[1..^1] : throw NotSignedException.Damaged("a signature in it is empty");
+                var bytes = new byte[text.Length / 2];
+                if (Convert.FromHexString(text, bytes, out _, out _) != System.Buffers.OperationStatus.Done) throw NotSignedException.Damaged("a signature in it is no signature");
+                signatures.Add(bytes);
+            }
+        }
+        var store = catalogue["DSS"] is { } kept ? Entries.Read(draft.Resolve(kept), out _) : new();
+        return (signatures, draft.Kept(store, "Certs").ConvertAll(one => one.Data));
+    }
+
+    /// <summary>The file with certificates and lists of revoked ones after it. What it has already is not added again.</summary>
+    public static byte[] Keep(ReadOnlyMemory<byte> pdf, string? password, IEnumerable<byte[]> certificates, IEnumerable<byte[]> lists)
+    {
+        var draft = new Draft(pdf, new() { Password = password });
+        var catalogue = draft.Catalogue();
+        var store = catalogue["DSS"] is { } kept ? Entries.Read(draft.Resolve(kept), out _) : new();
+        store.Set("Type", "/DSS");
+        foreach (var (name, all) in new[] { ("Certs", certificates), ("CRLs", lists) })
+        {
+            var old = draft.Kept(store, name);
+            var known = old.Select(one => Convert.ToHexString(SHA256.HashData(one.Data))).ToHashSet(StringComparer.Ordinal);
+            var references = old.ConvertAll(one => $"{one.Number} 0 R");
+            foreach (var data in all)
+            {
+                if (!known.Add(Convert.ToHexString(SHA256.HashData(data)))) continue;
+                references.Add($"{draft._free} 0 R");
+                draft._streams.Add((draft._free++, "", data));
+            }
+            if (references.Count > MostKept) throw new NotSignedException(SigningRejection.TooLarge, $"A file can have {MostKept} certificates and as many lists beside its signatures.");
+            if (references.Count > 0) store.Set(name, $"[{string.Join(' ', references)}]");
+        }
+        if (draft._streams.Count == 0) return pdf.ToArray();
+        catalogue.Set("DSS", store.Write());
+        return draft.Write(null, 0).File;
+    }
+
+    private List<(int Number, byte[] Data)> Kept(Entries store, string name) => store[name] is { } list
+        ? Values.List(Resolve(list), MostKept).ConvertAll(one => Values.Reference(one) is { } number ? (number, _original.Data(number)) : throw NotSignedException.Damaged("there is something else where a certificate should be"))
+        : [];
+
+    private Entries Catalogue()
+    {
+        var catalogue = Open(Values.Reference(_original.Trailer["Root"]) ?? throw NotSignedException.Damaged("it does not say where the document is"));
+        return catalogue.Is("Type", "/Catalog") ? catalogue : throw NotSignedException.Damaged("there is something else where the document should be");
     }
 
     /// <summary>Finds or makes the field of the signature and the empty ones for others, and returns the number the signature will have.</summary>
-    private int Change()
+    private int Change(bool isStamp = false)
     {
-        var catalogue = Open(Values.Reference(_original.Trailer["Root"]) ?? throw NotSignedException.Damaged("it does not say where the document is"));
-        if (!catalogue.Is("Type", "/Catalog")) throw NotSignedException.Damaged("there is something else where the document should be");
+        var catalogue = Catalogue();
         var signature = _free++;
 
         Entries form;
@@ -51,13 +118,13 @@ internal sealed class Draft
         }
         else form = Values.Reference(known) is { } number ? Open(number) : throw NotSignedException.Unknown("it has a form");
         var fields = form["Fields"] is { } list ? Values.List(Resolve(list), MostFields).ConvertAll(one => Open(Values.Reference(one) ?? throw NotSignedException.Unknown("it has a form"))) : [];
-        var isCertified = Certify(catalogue, signature, fields.Exists(field => field["V"] is not null));
+        var isCertified = !isStamp && Certify(catalogue, signature, fields.Exists(field => field["V"] is not null));
 
         var (page, area) = Place(catalogue, _options.Area);
         var names = fields.Select(field => field["T"] is { } known ? Encoding.Latin1.GetString(known.Span) : "").ToHashSet(StringComparer.Ordinal);
         var name = 1; // of the next signature
         // A place that was kept for a signature is taken before a new one is made: the one that is asked for, or without a wish the first.
-        var own = fields.Find(field => field.Is("FT", "/Sig") && field["V"] is null && (area is null || field.Is("Rect", area.Value.Rectangle) && Values.Reference(field["P"]) == page));
+        var own = isStamp ? null : fields.Find(field => field.Is("FT", "/Sig") && field["V"] is null && (area is null || field.Is("Rect", area.Value.Rectangle) && Values.Reference(field["P"]) == page));
         if (own is null)
         {
             if (isCertified) throw new NotSignedException(SigningRejection.NotAllowed, $"The author has certified the file and kept no place for this signature. That is what {nameof(SignatureOptions)}.{nameof(SignatureOptions.PlacesForOthers)} is for.");
@@ -92,7 +159,7 @@ internal sealed class Draft
             field.Set("Rect", area is null ? "[0 0 0 0]" : area.Value.Rectangle);
             if (area is { } seen)
             {
-                _looks.Add((_free, $"/Type /XObject /Subtype /Form /BBox [0 0 {seen.Size}] /Resources <<>>")); // PDF/A wants one, even with nothing in it
+                _streams.Add((_free, $"/Type /XObject /Subtype /Form /BBox [0 0 {seen.Size}] /Resources <<>>", [])); // PDF/A wants one, even with nothing in it
                 field.Set("AP", $"<</N {_free++} 0 R>>");
             }
             if (catalogue["StructTreeRoot"] is { } structure) field.Set("StructParent", Tag(structure, page, self));
@@ -257,7 +324,9 @@ internal sealed class Draft
         }
     }
 
-    private Unsigned Write(int signature, int room)
+    /// <param name="signature">The number of the signature, and what it says up to its bytes. Without one the file only gets longer.</param>
+    /// <param name="room">The most bytes the signature will have.</param>
+    private (byte[] File, Range Hole) Write((int Number, string Said)? signature, int room)
     {
         var file = new ByteWriter((int)Math.Min(Array.MaxLength, _pdf.Length + 2L * room + 8192)).Bytes(_pdf.Span);
         if (_pdf.Span[^1] is not ((byte)'\n' or (byte)'\r')) file.Byte((byte)'\n');
@@ -274,18 +343,22 @@ internal sealed class Draft
             places[number] = (2, packed, count++);
         }
         Stream(packed, $"/Type /ObjStm /N {count} /First {heads.Length}", [.. heads.Written, .. bodies.Written]);
-        foreach (var (number, dictionary) in _looks) Stream(number, dictionary, []);
+        foreach (var (number, dictionary, data) in _streams) Stream(number, dictionary, data);
 
-        places[signature] = (1, file.Length, 0);
-        file.Int(signature).Text(" 0 obj\n").Text(Signature(signature)).Text(" /ByteRange [0 ");
-        var range = file.Length;
-        file.Text(new(' ', 3 * Numeral + 2)).Text("] /Contents ");
-        var start = file.Length;
-        file.Byte((byte)'<');
-        file.Take(checked(2 * room)).Fill((byte)'0');
-        file.Byte((byte)'>');
-        var end = file.Length;
-        file.Text(">>\nendobj\n");
+        var (range, start, end) = (0, file.Length, file.Length);
+        if (signature is { } wanted)
+        {
+            places[wanted.Number] = (1, file.Length, 0);
+            file.Int(wanted.Number).Text(" 0 obj\n").Text(wanted.Said).Text(" /ByteRange [0 ");
+            range = file.Length;
+            file.Text(new(' ', 3 * Numeral + 2)).Text("] /Contents ");
+            start = file.Length;
+            file.Byte((byte)'<');
+            file.Take(checked(2 * room)).Fill((byte)'0');
+            file.Byte((byte)'>');
+            end = file.Length;
+            file.Text(">>\nendobj\n");
+        }
 
         // The second half of the identifier tells one state of the file from another. Here it comes from what was and what is new.
         var id = _original.Trailer["ID"] is { } known ? Values.List(_original.Resolve(known), 2) : [];
@@ -316,8 +389,8 @@ internal sealed class Draft
         file.Text($" /ID [{first} <{mark}>] /Length {rows.Length}>>\nstream\n").Bytes(rows.Written).Text($"\nendstream\nendobj\nstartxref\n{table}\n%%EOF\n");
 
         var whole = file.ToArray();
-        Encoding.ASCII.GetBytes(FormattableString.Invariant($"{start} {end} {whole.Length - end}").PadRight(3 * Numeral + 2), whole.AsSpan(range));
-        return new(whole, start..end);
+        if (signature is not null) Encoding.ASCII.GetBytes(FormattableString.Invariant($"{start} {end} {whole.Length - end}").PadRight(3 * Numeral + 2), whole.AsSpan(range));
+        return (whole, start..end);
 
         string Same(string name) => Encoding.Latin1.GetString(_original.Trailer[name]!.Value.Span);
 

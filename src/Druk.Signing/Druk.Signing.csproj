@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Electronic signatures for the PDF files of Druk: PAdES B-B, and B-T with a time stamp, by RSA or ECDSA, with a certificate at hand or a key on a card, in an HSM or at a service. Visible or not, one after another, and PDF/A and PDF/UA stay what they are. Plain C#, no dependencies but Druk.</Description>
+    <Description>Electronic signatures for the PDF files of Druk: PAdES B-B, B-T with a time stamp, and B-LT and B-LTA for years, by RSA or ECDSA, with a certificate at hand or a key on a card, in an HSM or at a service. Visible or not, one after another, and PDF/A and PDF/UA stay what they are. Plain C#, no dependencies but Druk.</Description>
     <PackageTags>pdf;signature;pades;cades;eidas;pdfa;timestamp;x509;hsm;nativeaot</PackageTags>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>

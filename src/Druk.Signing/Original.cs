@@ -122,17 +122,7 @@ internal sealed class Original
         {
             if (Find(place) is not (1, var start, _)) throw NotSignedException.Damaged($"the objects in {place} are missing");
             var (about, from, length) = StreamAt(start, place);
-            var data = _file.Slice(from, length);
-            Spend(length);
-            try
-            {
-                if (Encryption is not null) data = Encryption.Decrypt(data.Span);
-            }
-            catch (CryptographicException)
-            {
-                throw NotSignedException.Damaged($"object {place} cannot be deciphered");
-            }
-            _holders[place] = holder = (Unpack(about, data), about.Int("N"), about.Int("First"));
+            _holders[place] = holder = (Plain(place, about, from, length), about.Int("N"), about.Int("First"));
         }
         var (all, count, first) = holder;
         if (index >= count || first > all.Length) throw NotSignedException.Damaged($"object {number} is missing");
@@ -155,6 +145,29 @@ internal sealed class Original
             text = text[end..];
             return number;
         }
+    }
+
+    /// <summary>What is in a stream.</summary>
+    public byte[] Data(int number)
+    {
+        if (Find(number) is not (1, var start, _)) throw NotSignedException.Damaged($"object {number} is missing");
+        var (about, from, length) = StreamAt(start, number);
+        return Plain(number, about, from, length);
+    }
+
+    private byte[] Plain(int number, Entries about, int from, int length)
+    {
+        var data = _file.Slice(from, length);
+        Spend(length);
+        try
+        {
+            if (Encryption is not null) data = Encryption.Decrypt(data.Span);
+        }
+        catch (CryptographicException)
+        {
+            throw NotSignedException.Damaged($"object {number} cannot be deciphered");
+        }
+        return Unpack(about, data);
     }
 
     /// <summary>The value itself, or what it points to.</summary>

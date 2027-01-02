@@ -2199,7 +2199,17 @@ enum Druk.Certification
 
 static class Druk.PdfSigner
   static SigningResult Sign(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default)
+  static ValueTask<SigningResult> AddProofsAsync(ReadOnlyMemory<byte> pdf, Func<Uri, CancellationToken, ValueTask<byte[]?>> fetch, ProofOptions? options = default, CancellationToken ct = default)
   static ValueTask<SigningResult> SignAsync(ReadOnlyMemory<byte> pdf, Signer signer, SignatureOptions? options = default, CancellationToken ct = default)
+
+sealed record Druk.ProofOptions
+  Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>>? TimeStamp { get; init; }
+  IReadOnlyList<X509Certificate2> Certificates { get; init; }
+  IReadOnlyList<X509Certificate2> Trusted { get; init; }
+  int TimeStampRoom { get; init; }
+  new()
+  string? Password { get; init; }
+  virtual string ToString()
 
 enum Druk.SignatureAlgorithm
   RsaSha256 = 0
@@ -2245,6 +2255,7 @@ enum Druk.SigningRejection
   WrongSignature = 6
   WrongTimeStamp = 7
   TooLarge = 8
+  MissingProof = 9
 
 abstract record Druk.SigningResult
 

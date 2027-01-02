@@ -1,6 +1,6 @@
 # Druk.Signing
 
-Electronic signatures for the PDF files of [Druk](https://www.nuget.org/packages/Druk), as PAdES says (ETSI EN 319 142-1): level B-B, and B-T with a time stamp.
+Electronic signatures for the PDF files of [Druk](https://www.nuget.org/packages/Druk), as PAdES says (ETSI EN 319 142-1): levels B-B, B-T with a time stamp, and B-LT and B-LTA, which can still be checked after the certificates have run out.
 
 ```
 dotnet add package Druk.Signing
@@ -60,10 +60,28 @@ TimeStamp = async (request, ct) =>
 }
 ```
 
+## A signature that lasts
+
+A certificate runs out after a few years, and some time later nobody answers any more whether it had been revoked. `AddProofsAsync` puts the answers into the file while they can be had: the certificates up to the root and the lists of revoked ones. With a time stamp in each signature the file is PAdES B-LT, and with one more over all of it B-LTA:
+
+```csharp
+var lasting = await PdfSigner.AddProofsAsync(signed.Bytes, async (address, ct) =>
+{
+    using var answer = await http.GetAsync(address, ct);
+    return answer.IsSuccessStatusCode ? await answer.Content.ReadAsByteArrayAsync(ct) : null;
+}, new() { TimeStamp = stamp }, ct); // the same function as in the signature
+```
+
+- **When.** After the last signature, and best a day later: some want a list that was made after the signature, and it is not there at once. Do it again with a new time stamp before the certificate of the last one runs out, which takes some years. What the file has already is not added twice.
+- **What is fetched.** Certificates and lists at the addresses that the certificates name, and each is checked against the key of who should have signed it. Where something is missing, the answer is a `Rejected` that names it, and not a file that only looks as if it lasted. Lists can be large: that of a busy issuer has megabytes, and all of it goes into the file.
+- **What is not.** Druk does not ask for single certificates (OCSP), so an issuer without lists does not work. It does not say whether a certificate has been revoked, either: that is for whoever checks the signature.
+- **Files of strangers.** The addresses come from the file. On a server, let the function go only to addresses on the open web, and not to those that one of them sends it on to.
+- `Certificates` takes what cannot be fetched, and `Trusted` those at which the way ends, such as issuers in the trusted lists of the European Union.
+
 ## Good to know
 
 - Druk does not look at the clock: without `Time` the file does not say when it was signed, and PAdES wants it to.
 - With RSA and PKCS #1 v1.5 the same file, key and options give the same bytes. PSS and ECDSA are random by nature.
 - Whether a signature is a qualified one (eIDAS) depends on your certificate and on where its key is, not on this package.
-- An accessible file (PDF/UA, PDF/A-2a and 3a) names every signature in its tags, and validators disagree about later signatures there. pyHanko holds a place that is added later against the first signature, and accepts one from `PlacesForOthers`. The DSS of the European Commission passes both, but warns when a kept place is filled.
-- Only files made by Druk, and those signed by this package, can be signed. There is no checking of signatures, and data for long-term validation (B-LT, B-LTA) is not added.
+- An accessible file (PDF/UA, PDF/A-2a and 3a) names every signature in its tags, and validators disagree about later signatures there. pyHanko holds a place that is added later against the first signature, and accepts one from `PlacesForOthers`. The DSS of the European Commission passes both, but warns when a kept place is filled. The time stamp of a file that lasts is such a later place for pyHanko as well.
+- Only files made by Druk, and those signed by this package, can be signed or get proofs. There is no checking of signatures.

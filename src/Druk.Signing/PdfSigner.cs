@@ -5,7 +5,7 @@ using Druk.Signing;
 namespace Druk;
 
 /// <summary>
-/// Signs PDF files that Druk made, as PAdES says (ETSI EN 319 142-1): level B-B, and B-T with a <see cref="SignatureOptions.TimeStamp"/>. A signature is added
+/// Signs PDF files that Druk made, as PAdES says (ETSI EN 319 142-1): level B-B, B-T with a <see cref="SignatureOptions.TimeStamp"/>, and B-LT and B-LTA with <see cref="AddProofsAsync"/>. A signature is added
 /// after the end of the file, so a signed file can be signed again by somebody else, and both signatures stay good. PDF/A stays PDF/A, and PDF/UA stays PDF/UA.
 /// </summary>
 public static class PdfSigner
@@ -36,8 +36,7 @@ public static class PdfSigner
         options ??= new();
         try
         {
-            const int MostRoom = 1_000_000;
-            if (options.TimeStampRoom is < 0 or > MostRoom) throw new NotSignedException(SigningRejection.TooLarge, $"{nameof(SignatureOptions.TimeStampRoom)} is {options.TimeStampRoom}; it has to be from 0 to {MostRoom}.");
+            Check(options.TimeStampRoom, nameof(SignatureOptions.TimeStampRoom));
             var hash = signer.Hash;
             var longest = signer.LongestSignature();
             // The file has to be finished before it is signed, so a signature of the same length is made first, to know how much room it takes.
@@ -66,6 +65,60 @@ public static class PdfSigner
         {
             return new SigningResult.Rejected(SigningRejection.TooLarge, refusal.Message);
         }
+    }
+
+    /// <summary>
+    /// Adds to a signed file what readers need to check its signatures when the certificates have run out and nobody answers for them any more: the certificates up to
+    /// the root, and the lists of revoked ones (PAdES B-LT). With a <see cref="ProofOptions.TimeStamp"/> over all of it the file becomes PAdES B-LTA, and before the
+    /// certificate of that time stamp runs out, this can be done again. The signatures stay as they are, even that of an author who allows no changes.
+    /// </summary>
+    /// <remarks>
+    /// Druk puts the lists into the file as they are, and does not say whether somebody in them has revoked a certificate: that is for whoever checks the signature. Some
+    /// want a list that was made after the signature, so wait a day when you can.
+    /// </remarks>
+    /// <param name="pdf">The file, as <see cref="SigningResult.Done.Bytes"/> has it. It is not copied, so leave it as it is until the work is done.</param>
+    /// <param name="fetch">
+    /// Fetches what is at an address, over HTTP or HTTPS, and gives back nothing when there is nothing. This package itself never talks to anybody. The addresses
+    /// come from the certificates in the file, so with files of strangers let it go only to addresses on the open web.
+    /// </param>
+    /// <param name="options">What else is known, and whether there is a time stamp.</param>
+    /// <param name="ct">Handed on to the functions that fetch.</param>
+    /// <returns><see cref="SigningResult.Done"/> with the longer file or <see cref="SigningResult.Rejected"/> with the reason. An exception comes only from the functions that fetch, or when the work is called off.</returns>
+    public static async ValueTask<SigningResult> AddProofsAsync(ReadOnlyMemory<byte> pdf, Func<Uri, CancellationToken, ValueTask<byte[]?>> fetch, ProofOptions? options = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(fetch);
+        options ??= new();
+        try
+        {
+            Check(options.TimeStampRoom, nameof(ProofOptions.TimeStampRoom));
+            var (signatures, kept) = Draft.Read(pdf, options.Password);
+            if (signatures.Count == 0) throw new NotSignedException(SigningRejection.MissingProof, "The file has no signature.");
+            var proofs = new Proofs(options, fetch, ct);
+            await proofs.Gather(signatures, kept).ConfigureAwait(false);
+            var file = Draft.Keep(pdf, options.Password, proofs.Certificates, proofs.Lists);
+            if (options.TimeStamp is not { } ask) return new SigningResult.Done(file);
+            ct.ThrowIfCancellationRequested();
+            var hash = HashAlgorithmName.SHA256;
+            var draft = Draft.MakeStamp(file, options.Password, options.TimeStampRoom);
+            var digest = draft.Hash(hash);
+            var stamp = Cms.TimeStamp(await ask(Cms.TimeStampRequest(digest, hash), ct).ConfigureAwait(false), digest, hash).ToArray();
+            if (stamp.Length > draft.Room) throw new NotSignedException(SigningRejection.WrongTimeStamp, $"The time stamp takes {stamp.Length} bytes. Set {nameof(ProofOptions)}.{nameof(ProofOptions.TimeStampRoom)} to at least that.");
+            return new SigningResult.Done(draft.Fill(stamp));
+        }
+        catch (NotSignedException refusal)
+        {
+            return new SigningResult.Rejected(refusal.Reason, refusal.Message);
+        }
+        catch (RefusedException refusal) // from the parts of Druk that write
+        {
+            return new SigningResult.Rejected(SigningRejection.TooLarge, refusal.Message);
+        }
+    }
+
+    private static void Check(int room, string name)
+    {
+        const int MostRoom = 1_000_000;
+        if (room is < 0 or > MostRoom) throw new NotSignedException(SigningRejection.TooLarge, $"{name} is {room}; it has to be from 0 to {MostRoom}.");
     }
 
     private static int HashLength(HashAlgorithmName hash) => hash == HashAlgorithmName.SHA256 ? 32 : hash == HashAlgorithmName.SHA384 ? 48 : 64;

@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released
+
+- **Signatures that last** (`Druk.Signing`). `PdfSigner.AddProofsAsync` adds to a signed file the certificates up to the root and the lists of revoked ones (PAdES B-LT), and with one more time stamp over all of it makes it PAdES B-LTA. Such a signature can still be checked when the certificates have run out and nobody answers for them. The package itself goes on talking to nobody: you give it the function that fetches. `SigningRejection.MissingProof` is new.
+
 ## 1.3.0 (2027-01-02)
 
 - `InlineImage`: a picture in a line of text, such as a logo or a scanned signature. Until now only drawings could stand there. It is in PDF, PNG, SVG and Word files, with its description for those who have a document read out.
