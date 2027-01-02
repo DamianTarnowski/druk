@@ -69,12 +69,13 @@ public static class PdfSigner
 
     /// <summary>
     /// Adds to a signed file what readers need to check its signatures when the certificates have run out and nobody answers for them any more: the certificates up to
-    /// the root, and the lists of revoked ones (PAdES B-LT). With a <see cref="ProofOptions.TimeStamp"/> over all of it the file becomes PAdES B-LTA, and before the
+    /// the root, and the lists of revoked ones. With a time stamp in every signature that is PAdES B-LT. With a <see cref="ProofOptions.TimeStamp"/> over all of it the file becomes B-LTA, and before the
     /// certificate of that time stamp runs out, this can be done again. The signatures stay as they are, even that of an author who allows no changes.
     /// </summary>
     /// <remarks>
-    /// Druk puts the lists into the file as they are, and does not say whether somebody in them has revoked a certificate: that is for whoever checks the signature. Some
-    /// want a list that was made after the signature, so wait a day when you can.
+    /// Druk puts the lists into the file as they are, and does not say whether a certificate stands in them: that is for whoever checks the signature. Some want a list
+    /// that was made after the signature, so wait a day when you can. Where the file has such a list already, nobody is asked again, and where nobody answers, an older one in
+    /// the file is enough.
     /// </remarks>
     /// <param name="pdf">The file, as <see cref="SigningResult.Done.Bytes"/> has it. It is not copied, so leave it as it is until the work is done.</param>
     /// <param name="fetch">
@@ -91,10 +92,10 @@ public static class PdfSigner
         try
         {
             Check(options.TimeStampRoom, nameof(ProofOptions.TimeStampRoom));
-            var (signatures, kept) = Draft.Read(pdf, options.Password);
+            var (signatures, certificates, lists) = Draft.Read(pdf, options.Password);
             if (signatures.Count == 0) throw new NotSignedException(SigningRejection.MissingProof, "The file has no signature.");
             var proofs = new Proofs(options, fetch, ct);
-            await proofs.Gather(signatures, kept).ConfigureAwait(false);
+            await proofs.Gather(signatures, certificates, lists).ConfigureAwait(false);
             var file = Draft.Keep(pdf, options.Password, proofs.Certificates, proofs.Lists);
             if (options.TimeStamp is not { } ask) return new SigningResult.Done(file);
             ct.ThrowIfCancellationRequested();

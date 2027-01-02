@@ -3,6 +3,7 @@
 ## Not released
 
 - **Signatures that last** (`Druk.Signing`). `PdfSigner.AddProofsAsync` adds to a signed file the certificates up to the root and the lists of revoked ones (PAdES B-LT), and with one more time stamp over all of it makes it PAdES B-LTA. Such a signature can still be checked when the certificates have run out and nobody answers for them. The package itself goes on talking to nobody: you give it the function that fetches. `SigningRejection.MissingProof` is new.
+- A time stamp whose signature is wrong, or that comes without the very certificate it was made with, is refused (`WrongTimeStamp`). Most services answer without any protection on the way, and until now such a stamp got into the file, where only whoever checked it noticed.
 
 ## 1.3.0 (2027-01-02)
 

@@ -206,7 +206,7 @@ internal static class Cms
             if (imprint.ReadSequence().ReadObjectIdentifier() != Name(hash) || !imprint.ReadOctetString().AsSpan().SequenceEqual(digest)) throw Wrong("The time stamp is for something else than this signature.");
             info.ReadInteger(); // its number
             info.ReadGeneralizedTime();
-            return token;
+            return Proofs.Problem(token) is { } problem ? throw Wrong(problem) : token;
         }
         catch (AsnContentException)
         {

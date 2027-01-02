@@ -6,27 +6,44 @@ namespace Druk.Signing;
 
 /// <summary>
 /// Gathers what a reader needs in some years, when nobody answers for the certificates any more: all of them up to a root, and the lists of those that were
-/// revoked (RFC 5280). Everything fetched is checked against who should have signed it, for an address may have something else by now.
+/// revoked (RFC 5280). Everything fetched is checked against who should have signed it, for an address may have something else by now, and lists come over the open
+/// web. What the file has already is as good, so it can be renewed when an issuer is long gone.
 /// </summary>
 internal sealed class Proofs(ProofOptions options, Func<Uri, CancellationToken, ValueTask<byte[]?>> fetch, CancellationToken ct)
 {
-    private const int MostCertificates = 200, MostAddresses = 10, MostBytes = 128 << 20, LongestChain = 20;
-    private const string Points = "2.5.29.31", Access = "1.3.6.1.5.5.7.1.1", IssuerAddress = "1.3.6.1.5.5.7.48.2", OnlyNew = "2.5.29.27", KeyIdentifier = "2.5.29.14";
+    private const int MostCertificates = 200, MostChecks = 5000, MostPeople = 2000, MostBytes = 100 << 20, LongestChain = 20;
+    private const long MostChecked = 1L << 30; // bytes
 
-    private readonly Dictionary<string, X509Certificate2> _known = new(StringComparer.Ordinal), _used = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, byte[]> _lists = new(StringComparer.Ordinal), _fetched = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _trusted = options.Trusted.Select(Key).ToHashSet(StringComparer.Ordinal);
+    private readonly Dictionary<string, Certified> _known = new(StringComparer.Ordinal), _used = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RevokedList> _lists = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, byte[]> _fetched = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RevokedList?> _read = new(StringComparer.Ordinal); // by their addresses
+    private readonly Dictionary<(string Signed, string By), bool> _checked = [];
+    private readonly HashSet<string> _trusted = new(StringComparer.Ordinal);
+    private List<RevokedList> _kept = [];
     private int _left = MostBytes;
+    private long _toCheck = MostChecked;
+    private int _people;
 
-    public IEnumerable<byte[]> Certificates => _used.OrderBy(one => one.Key, StringComparer.Ordinal).Select(one => one.Value.RawData);
+    public IEnumerable<byte[]> Certificates => _used.OrderBy(one => one.Key, StringComparer.Ordinal).Select(one => one.Value.Raw);
 
-    public IEnumerable<byte[]> Lists => _lists.OrderBy(one => one.Key, StringComparer.Ordinal).Select(one => one.Value);
+    public IEnumerable<byte[]> Lists => _lists.OrderBy(one => one.Key, StringComparer.Ordinal).Select(one => one.Value.Raw);
 
-    public async ValueTask Gather(List<byte[]> signatures, List<byte[]> kept)
+    /// <param name="signatures">All signatures and time stamps of the file.</param>
+    /// <param name="certificates">The certificates that it has beside them.</param>
+    /// <param name="lists">The same of the lists.</param>
+    public async ValueTask Gather(List<byte[]> signatures, List<byte[]> certificates, List<byte[]> lists)
     {
-        foreach (var one in options.Certificates.Concat(options.Trusted)) Know(one ?? throw new NotSignedException(SigningRejection.MissingProof, "One of the certificates given is nothing."));
-        foreach (var one in kept) Know(Load(one) ?? throw NotSignedException.Damaged("a certificate in it cannot be read"));
-        var signers = new List<X509Certificate2>();
+        foreach (var one in options.Certificates) Know(Given(one));
+        foreach (var one in options.Trusted)
+        {
+            var trusted = Given(one);
+            Know(trusted);
+            _trusted.Add(trusted.Key);
+        }
+        foreach (var one in certificates) Know(Certified.Read(one) ?? throw NotSignedException.Damaged("a certificate in it cannot be read"));
+        _kept = [.. lists.Select(one => RevokedList.Read(one)).OfType<RevokedList>().OrderByDescending(one => one.From).ThenBy(one => one.Key, StringComparer.Ordinal)];
+        var signers = new List<(Certified Certificate, DateTimeOffset? Time)>();
         foreach (var one in signatures)
         {
             try
@@ -38,55 +55,96 @@ internal sealed class Proofs(ProofOptions options, Func<Uri, CancellationToken, 
                 throw NotSignedException.Damaged("a signature in it is no signature");
             }
         }
-        foreach (var one in signers) await Follow(one).ConfigureAwait(false);
+        foreach (var (certificate, time) in signers) await Follow(certificate, time).ConfigureAwait(false);
+    }
+
+    private static Certified Given(X509Certificate2? certificate)
+    {
+        try
+        {
+            if (certificate is not null && Certified.Read(certificate.RawData) is { } read) return read;
+        }
+        catch (CryptographicException) { } // it was disposed of
+        throw new NotSignedException(SigningRejection.MissingProof, $"One of the certificates in {nameof(ProofOptions)} is nothing or cannot be read.");
     }
 
     /// <summary>Goes from a certificate up to one that is trusted, and sees to it that each has its list.</summary>
-    private async ValueTask Follow(X509Certificate2 certificate)
+    /// <param name="certificate">The one of who signed.</param>
+    /// <param name="time">When that was, if a time stamp says so.</param>
+    private async ValueTask Follow(Certified certificate, DateTimeOffset? time)
     {
-        for (var i = 0; ; i++)
+        var way = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
         {
-            if (i == LongestChain) throw Missing(certificate, "stands under too many others");
-            if (!_used.TryAdd(Key(certificate), certificate)) return;
-            if (_trusted.Contains(Key(certificate)) || IsIssuer(certificate, certificate)) return;
-            var issuer = Issuer(certificate) ?? await FetchIssuer(certificate).ConfigureAwait(false);
-            await FetchList(certificate, issuer).ConfigureAwait(false);
+            if (!way.Add(certificate.Key)) throw Missing(certificate, "was issued by somebody whose own certificate goes back to it, so there is no root");
+            if (way.Count > LongestChain) throw Missing(certificate, "stands under too many others");
+            _used[certificate.Key] = certificate;
+            if (_trusted.Contains(certificate.Key) || certificate.IsSelfIssued && IsSigned(certificate, certificate)) return;
+            var issuer = await FindIssuer(certificate, time ?? certificate.From).ConfigureAwait(false);
+            await FindList(certificate, issuer, time).ConfigureAwait(false);
             certificate = issuer;
         }
     }
 
-    private X509Certificate2? Issuer(X509Certificate2 certificate) => _known.OrderBy(one => one.Key, StringComparer.Ordinal).Select(one => one.Value).FirstOrDefault(one => IsIssuer(one, certificate));
+    /// <summary>The certificate of the issuer. There may be several with one key, such as a renewed one or that of a root signed by another root.</summary>
+    private Certified? Issuer(Certified certificate, DateTimeOffset time) => _known.Values
+        .Where(one => Paper.IsSame(one.Subject, one.Name, certificate.Issuer, certificate.IssuerName)
+            && (_trusted.Contains(one.Key) || one.MayIssue && (one.IsSelfIssued || one.IsValidAt(time) || one.IsValidAt(certificate.From))))
+        .OrderByDescending(one => _trusted.Contains(one.Key)).ThenByDescending(one => one.IsValidAt(time)).ThenByDescending(one => one.IsSelfIssued).ThenByDescending(one => one.Until).ThenBy(one => one.Key, StringComparer.Ordinal)
+        .FirstOrDefault(one => IsSigned(certificate, one));
 
-    private async ValueTask<X509Certificate2> FetchIssuer(X509Certificate2 certificate)
+    private async ValueTask<Certified> FindIssuer(Certified certificate, DateTimeOffset time)
     {
-        var addresses = Addresses(certificate, Access);
-        foreach (var address in addresses)
+        var found = Issuer(certificate, time);
+        if (IsGood(found)) return found!;
+        foreach (var address in certificate.IssuerAddresses)
         {
             if (await Fetch(address).ConfigureAwait(false) is not { } data) continue;
             try
             {
                 // One certificate, or several in a signature that signs nothing (RFC 5280, 4.2.2.1).
-                if (Load(data) is { } one) Know(one);
-                else foreach (var other in Inside(data)) Know(other);
+                if (Certified.Read(data) is { } one) Know(one);
+                else
+                {
+                    Open(data, out var inside);
+                    foreach (var other in inside) Know(other);
+                }
             }
             catch (AsnContentException) { } // another address may be better
-            if (Issuer(certificate) is { } found) return found;
+            if (IsGood(found = Issuer(certificate, time))) return found!;
         }
-        throw Missing(certificate, $"was issued by {Name(certificate.IssuerName)}, whose certificate is {(addresses.Count == 0 ? "not in the file" : $"not at {string.Join(" or ", addresses)}")}. Put it into {nameof(ProofOptions)}.{nameof(ProofOptions.Certificates)}");
+        return found ?? throw Missing(certificate, $"was issued by {certificate.IssuerName}, whose certificate is {(certificate.IssuerAddresses.Count == 0 ? "not in the file" : $"not at {string.Join(" or ", certificate.IssuerAddresses)}")}. Put it into {nameof(ProofOptions)}.{nameof(ProofOptions.Certificates)}");
+
+        bool IsGood(Certified? one) => one is not null && (one.IsValidAt(time) || _trusted.Contains(one.Key));
     }
 
-    private async ValueTask FetchList(X509Certificate2 certificate, X509Certificate2 issuer)
+    private async ValueTask FindList(Certified certificate, Certified issuer, DateTimeOffset? time)
     {
-        var addresses = Addresses(certificate, Points);
-        foreach (var address in addresses)
+        var mayList = issuer.MayList || _trusted.Contains(issuer.Key);
+        // One in the file that was made after the signature says all there is to say. Later ones may leave out a certificate that has run out.
+        var kept = _kept.Find(IsGood);
+        if (kept is not null && time is { } signed && kept.From >= signed) return;
+        foreach (var address in certificate.ListAddresses)
         {
-            if (await Fetch(address).ConfigureAwait(false) is not { } list) continue;
-            if (!IsList(list, certificate, issuer)) continue;
-            _lists[Convert.ToHexString(SHA256.HashData(list))] = list;
+            if (!_read.TryGetValue(address.AbsoluteUri, out var list)) _read[address.AbsoluteUri] = list = await Fetch(address).ConfigureAwait(false) is { } data ? RevokedList.Read(data) : null;
+            if (list is null || !IsGood(list)) continue;
+            _lists[list.Key] = list;
             return;
         }
-        throw Missing(certificate, addresses.Count == 0 ? "does not say where the list of revoked certificates is. Druk knows no other way to ask"
-            : $"has no list of revoked certificates by its issuer at {string.Join(" or ", addresses)}");
+        if (kept is not null) return;
+        throw Missing(certificate, certificate.ListAddresses.Count == 0 ? "does not say where the list of revoked certificates is. Druk knows no other way to ask"
+            : $"has no list of revoked certificates by its issuer, for it and for the time of the signature, at {string.Join(" or ", certificate.ListAddresses)}");
+
+        bool IsGood(RevokedList list) => mayList && list.IsFor(certificate, time ?? certificate.From) && IsSigned(list, issuer);
+    }
+
+    /// <summary>Checks a signature, and each only once. Files of strangers could ask for very many.</summary>
+    private bool IsSigned(Paper paper, Certified by)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_checked.TryGetValue((paper.Key, by.Key), out var known)) return known;
+        if (_checked.Count == MostChecks || (_toCheck -= paper.Length) < 0) throw new NotSignedException(SigningRejection.TooLarge, "There are more certificates and lists to check than any signature needs.");
+        return _checked[(paper.Key, by.Key)] = paper.IsSignedBy(by);
     }
 
     private async ValueTask<byte[]?> Fetch(Uri address)
@@ -104,190 +162,158 @@ internal sealed class Proofs(ProofOptions options, Func<Uri, CancellationToken, 
         return data.Length == 0 ? null : data;
     }
 
-    private void Know(X509Certificate2 certificate)
+    private void Know(Certified certificate)
     {
-        if (_known.TryAdd(Key(certificate), certificate) && _known.Count > MostCertificates) throw new NotSignedException(SigningRejection.TooLarge, $"There are over {MostCertificates} certificates.");
+        if (_known.TryAdd(certificate.Key, certificate) && _known.Count > MostCertificates) throw new NotSignedException(SigningRejection.TooLarge, $"There are over {MostCertificates} certificates.");
     }
 
     /// <summary>Finds who signed, and who stamped that signature. All certificates that come with them are known from then on.</summary>
-    private void Signers(ReadOnlyMemory<byte> signature, List<X509Certificate2> signers, int depth)
+    private void Signers(ReadOnlyMemory<byte> signature, List<(Certified Certificate, DateTimeOffset? Time)> signers, int depth)
     {
         const string TimeStamp = "1.2.840.113549.1.9.16.2.14";
-        var signed = Open(signature, out var inside);
+        var signed = Open(signature, out var inside, out var own);
         foreach (var one in inside) Know(one);
-        if (signed.HasData && signed.PeekTag().HasSameClassAndValue(Context(1))) signed.ReadEncodedValue();
-        for (var people = signed.ReadSetOf(true); people.HasData;)
+        if (signed.HasData && signed.PeekTag().HasSameClassAndValue(Paper.Context(1))) signed.ReadEncodedValue();
+        var people = signed.ReadSetOf(true);
+        if (!people.HasData) throw NotSignedException.Damaged("nobody has signed a signature in it");
+        while (people.HasData)
         {
+            if (++_people > MostPeople) throw new NotSignedException(SigningRejection.TooLarge, $"Over {MostPeople} signatures and time stamps are in it.");
             var person = people.ReadSequence();
-            person.ReadInteger();
-            var who = person.ReadEncodedValue();
-            signers.Add(inside.Find(one => Is(one, who)) ?? throw new NotSignedException(SigningRejection.MissingProof, "A signature comes without the certificate of who made it."));
-            person.ReadSequence(); // the hash
-            if (person.PeekTag().HasSameClassAndValue(Context(0))) person.ReadEncodedValue();
-            person.ReadSequence(); // the algorithm
-            person.ReadOctetString();
-            if (depth > 0 || !person.HasData) continue;
-            for (var more = person.ReadSetOf(true, Context(1)); more.HasData;)
+            var certificate = Signer(person, inside, out _) ?? throw new NotSignedException(SigningRejection.MissingProof, "A signature comes without the certificate of who made it.");
+            var time = own;
+            var found = new List<ReadOnlyMemory<byte>>();
+            if (depth == 0 && person.HasData)
             {
-                var attribute = more.ReadSequence();
-                if (attribute.ReadObjectIdentifier() != TimeStamp) continue;
-                for (var stamps = attribute.ReadSetOf(true); stamps.HasData;) Signers(stamps.ReadEncodedValue(), signers, depth + 1);
-            }
-        }
-
-        static bool Is(X509Certificate2 certificate, ReadOnlyMemory<byte> who)
-        {
-            var reader = new AsnReader(who, AsnEncodingRules.BER);
-            if (reader.PeekTag().HasSameClassAndValue(Context(0)))
-                return certificate.Extensions[KeyIdentifier] is { } known && new AsnReader(known.RawData, AsnEncodingRules.BER).ReadOctetString().AsSpan().SequenceEqual(reader.ReadOctetString(Context(0)));
-            var both = reader.ReadSequence();
-            return both.ReadEncodedValue().Span.SequenceEqual(certificate.IssuerName.RawData) && both.ReadIntegerBytes().Span.SequenceEqual(certificate.SerialNumberBytes.Span);
-        }
-    }
-
-    private static List<X509Certificate2> Inside(ReadOnlyMemory<byte> signature)
-    {
-        Open(signature, out var certificates);
-        return certificates;
-    }
-
-    /// <summary>Opens signed data (RFC 5652, 5.1) and reads it up to the end of the certificates.</summary>
-    private static AsnReader Open(ReadOnlyMemory<byte> signature, out List<X509Certificate2> certificates)
-    {
-        certificates = [];
-        var all = new AsnReader(signature, AsnEncodingRules.BER).ReadSequence(); // after it stand zeros
-        if (all.ReadObjectIdentifier() != "1.2.840.113549.1.7.2") throw new AsnContentException();
-        var signed = all.ReadSequence(Context(0)).ReadSequence();
-        signed.ReadInteger();
-        signed.ReadSetOf(true);
-        signed.ReadSequence();
-        if (!signed.HasData || !signed.PeekTag().HasSameClassAndValue(Context(0))) return signed;
-        for (var inside = signed.ReadSetOf(true, Context(0)); inside.HasData;)
-        {
-            if (certificates.Count == MostCertificates) throw new NotSignedException(SigningRejection.TooLarge, $"A signature has over {MostCertificates} certificates.");
-            var isPlain = inside.PeekTag() == Asn1Tag.Sequence; // and not one of the old kinds
-            if (Load(inside.ReadEncodedValue()) is { } one && isPlain) certificates.Add(one);
-        }
-        return signed;
-    }
-
-    /// <summary>Whether it is the list of this issuer, and a whole one. An address with something else would leave the signature without a proof, and nobody would see it.</summary>
-    private static bool IsList(byte[] list, X509Certificate2 certificate, X509Certificate2 issuer)
-    {
-        try
-        {
-            var inner = new AsnReader(list, AsnEncodingRules.BER).ReadSequence().ReadSequence();
-            if (inner.PeekTag() == Asn1Tag.Integer) inner.ReadInteger();
-            inner.ReadSequence();
-            if (!IsSame(new(inner.ReadEncodedValue().Span), certificate.IssuerName) || !IsSigned(list, issuer)) return false;
-            while (inner.HasData)
-            {
-                if (!inner.PeekTag().HasSameClassAndValue(Context(0)))
+                for (var more = person.ReadSetOf(true, Paper.Context(1)); more.HasData;)
                 {
-                    inner.ReadEncodedValue();
-                    continue;
+                    var attribute = more.ReadSequence();
+                    if (attribute.ReadObjectIdentifier() != TimeStamp) continue;
+                    for (var stamps = attribute.ReadSetOf(true); stamps.HasData;)
+                    {
+                        found.Add(stamps.ReadEncodedValue());
+                        Open(found[^1], out _, out var stamped);
+                        if (time is null || stamped < time) time = stamped;
+                    }
                 }
-                for (var extensions = inner.ReadSequence(Context(0)).ReadSequence(); extensions.HasData;) if (extensions.ReadSequence().ReadObjectIdentifier() == OnlyNew) return false;
             }
-            return true;
-        }
-        catch (Exception problem) when (problem is AsnContentException or CryptographicException)
-        {
-            return false;
-        }
-    }
-
-    private static bool IsIssuer(X509Certificate2 issuer, X509Certificate2 certificate) => IsSame(issuer.SubjectName, certificate.IssuerName) && IsSigned(certificate.RawDataMemory, issuer);
-
-    /// <summary>Whether two names say the same. Some issuers write theirs in other kinds of text from one time to the next.</summary>
-    private static bool IsSame(X500DistinguishedName one, X500DistinguishedName other) => one.RawData.AsSpan().SequenceEqual(other.RawData) || one.Name == other.Name;
-
-    /// <summary>Whether a certificate or a list was signed with the key of a certificate. Both are built alike: what is signed, how, and the signature.</summary>
-    private static bool IsSigned(ReadOnlyMemory<byte> whole, X509Certificate2 by)
-    {
-        try
-        {
-            var parts = new AsnReader(whole, AsnEncodingRules.BER).ReadSequence();
-            var content = parts.ReadEncodedValue().Span;
-            var algorithm = parts.ReadSequence();
-            var id = algorithm.ReadObjectIdentifier();
-            var signature = parts.ReadBitString(out _);
-            using var rsa = by.GetRSAPublicKey();
-            using var curve = by.GetECDsaPublicKey();
-            var hash = id switch
-            {
-                "1.2.840.113549.1.1.5" or "1.2.840.10045.4.1" => HashAlgorithmName.SHA1, // in old roots and their lists
-                "1.2.840.113549.1.1.11" or "1.2.840.10045.4.3.2" => HashAlgorithmName.SHA256,
-                "1.2.840.113549.1.1.12" or "1.2.840.10045.4.3.3" => HashAlgorithmName.SHA384,
-                "1.2.840.113549.1.1.13" or "1.2.840.10045.4.3.4" => HashAlgorithmName.SHA512,
-                "1.2.840.113549.1.1.10" => Masked(algorithm),
-                _ => default,
-            };
-            if (hash.Name is null) return false;
-            if (id.StartsWith("1.2.840.113549.1.1.", StringComparison.Ordinal)) return rsa?.VerifyData(content, signature, hash, id.EndsWith(".10", StringComparison.Ordinal) ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1) ?? false;
-            return curve?.VerifyData(content, signature, hash, DSASignatureFormat.Rfc3279DerSequence) ?? false;
-        }
-        catch (Exception problem) when (problem is AsnContentException or CryptographicException)
-        {
-            return false;
-        }
-
-        static HashAlgorithmName Masked(AsnReader algorithm)
-        {
-            var parameters = algorithm.ReadSequence();
-            if (!parameters.HasData || !parameters.PeekTag().HasSameClassAndValue(Context(0))) return HashAlgorithmName.SHA1;
-            return parameters.ReadSequence(Context(0)).ReadSequence().ReadObjectIdentifier() switch { "2.16.840.1.101.3.4.2.1" => HashAlgorithmName.SHA256, "2.16.840.1.101.3.4.2.2" => HashAlgorithmName.SHA384, "2.16.840.1.101.3.4.2.3" => HashAlgorithmName.SHA512, _ => default };
+            // Who has signed more than once needs a list for the last time, and a newer one when nobody says when that was.
+            var before = signers.FindIndex(one => one.Certificate.Key == certificate.Key);
+            if (before < 0) signers.Add((certificate, time));
+            else if (time is null || signers[before].Time < time) signers[before] = (certificate, time);
+            foreach (var one in found) Signers(one, signers, depth + 1);
         }
     }
 
-    /// <summary>The addresses on the web in an extension: those of lists (RFC 5280, 4.2.1.13) or of the certificate of the issuer (4.2.2.1).</summary>
-    private static List<Uri> Addresses(X509Certificate2 certificate, string extension)
+    /// <summary>The certificate that a signature was made with, and what of it is signed. The reader stands behind the signature then.</summary>
+    private static Certified? Signer(AsnReader person, List<Certified> inside, out (bool? IsRight, HashAlgorithmName Hash, byte[] Attributes) signature)
     {
-        var found = new List<Uri>();
-        if (certificate.Extensions[extension] is not { } value) return found;
-        try
+        person.ReadInteger();
+        var who = person.ReadEncodedValue();
+        var hash = Algorithm.HashOf(person.ReadSequence().ReadObjectIdentifier());
+        byte[] attributes = [];
+        if (person.PeekTag().HasSameClassAndValue(Paper.Context(0)))
         {
-            for (var all = new AsnReader(value.RawData, AsnEncodingRules.BER).ReadSequence(); all.HasData;)
+            attributes = person.ReadEncodedValue().ToArray();
+            attributes[0] = 0x31; // they are signed as an ordinary set (RFC 5652, 5.4)
+        }
+        var algorithm = Algorithm.Read(person.ReadSequence(), hash);
+        var value = person.ReadOctetString();
+        signature = (null, hash, attributes);
+        var (isNamed, by, name) = attributes.Length == 0 ? default : Named(Attributes(attributes));
+        // Anybody can put in a certificate with the same issuer and number. What was signed mostly says which one it is, and the key always does.
+        var wanted = isNamed && by == HashAlgorithmName.SHA256 ? Convert.ToHexString(name) : null;
+        foreach (var one in inside.Where(one => (wanted is null || one.Key == wanted) && Is(one, who)).Take(5))
+        {
+            if (isNamed && wanted is null && !CryptographicOperations.HashData(by, one.Raw).AsSpan().SequenceEqual(name)) continue;
+            signature.IsRight = attributes.Length == 0 ? null : algorithm.Verify(attributes, value, one);
+            if (isNamed || signature.IsRight != false) return one;
+        }
+        return null;
+    }
+
+    private static AsnReader Attributes(byte[] signed) => new AsnReader(signed, AsnEncodingRules.BER).ReadSetOf(true);
+
+    private static bool Is(Certified certificate, ReadOnlyMemory<byte> who)
+    {
+        var reader = new AsnReader(who, AsnEncodingRules.BER);
+        if (reader.PeekTag().HasSameClassAndValue(Paper.Context(0))) return certificate.Identifier is { } known && known.AsSpan().SequenceEqual(reader.ReadOctetString(new Asn1Tag(TagClass.ContextSpecific, 0)));
+        var both = reader.ReadSequence();
+        return both.ReadEncodedValue().Span.SequenceEqual(certificate.Issuer.Span) && both.ReadIntegerBytes().Span.SequenceEqual(certificate.Number.Span);
+    }
+
+    /// <summary>What is wrong with a time stamp that has just been fetched, often without any protection on the way. Nobody could do anything about it in some years.</summary>
+    public static string? Problem(ReadOnlyMemory<byte> stamp)
+    {
+        var signed = Open(stamp, out var inside, out _, out var content);
+        if (signed.HasData && signed.PeekTag().HasSameClassAndValue(Paper.Context(1))) signed.ReadEncodedValue();
+        var people = signed.ReadSetOf(true);
+        if (!people.HasData) return "Nobody has signed the time stamp.";
+        if (Signer(people.ReadSequence(), inside, out var signature) is null) return "The time stamp comes without the certificate that it was signed with, so nobody could check it.";
+        var isSame = signature.Hash.Name is null || Digest(Attributes(signature.Attributes)) is { } digest && CryptographicOperations.HashData(signature.Hash, content).AsSpan().SequenceEqual(digest);
+        return isSame && signature.IsRight != false ? null : "The time stamp is not signed by who it says.";
+
+        static byte[]? Digest(AsnReader attributes)
+        {
+            while (attributes.HasData)
             {
-                var one = all.ReadSequence();
-                if (extension == Access)
-                {
-                    if (one.ReadObjectIdentifier() == IssuerAddress) Add(one);
-                    continue;
-                }
-                if (!one.HasData || !one.PeekTag().HasSameClassAndValue(Context(0))) continue;
-                var names = one.ReadSequence(Context(0));
-                if (names.PeekTag().HasSameClassAndValue(Context(0))) for (names = names.ReadSequence(Context(0)); names.HasData;) Add(names);
+                var attribute = attributes.ReadSequence();
+                if (attribute.ReadObjectIdentifier() == "1.2.840.113549.1.9.4") return attribute.ReadSetOf(true).ReadOctetString();
             }
-        }
-        catch (AsnContentException) { } // what was read until then is as good as it was
-        return found;
-
-        void Add(AsnReader name)
-        {
-            var tag = new Asn1Tag(TagClass.ContextSpecific, 6);
-            if (name.PeekTag() != tag) name.ReadEncodedValue();
-            else if (Uri.TryCreate(name.ReadCharacterString(UniversalTagNumber.IA5String, tag), UriKind.Absolute, out var address) && (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps) && found.Count < MostAddresses) found.Add(address);
-        }
-    }
-
-    private static X509Certificate2? Load(ReadOnlyMemory<byte> data)
-    {
-        try
-        {
-            return X509CertificateLoader.LoadCertificate(data.Span);
-        }
-        catch (CryptographicException)
-        {
             return null;
         }
     }
 
-    private static Asn1Tag Context(int number) => new(TagClass.ContextSpecific, number, true);
+    /// <summary>The hash of the certificate that the signature says it was made with (RFC 5035).</summary>
+    private static (bool IsNamed, HashAlgorithmName Hash, byte[] Name) Named(AsnReader attributes)
+    {
+        while (attributes.HasData)
+        {
+            var attribute = attributes.ReadSequence();
+            var id = attribute.ReadObjectIdentifier();
+            if (id is not ("1.2.840.113549.1.9.16.2.47" or "1.2.840.113549.1.9.16.2.12")) continue;
+            var first = attribute.ReadSetOf(true).ReadSequence().ReadSequence().ReadSequence();
+            var hash = id.EndsWith(".12", StringComparison.Ordinal) ? HashAlgorithmName.SHA1 : first.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence) ? Algorithm.HashOf(first.ReadSequence().ReadObjectIdentifier()) : HashAlgorithmName.SHA256;
+            return (hash.Name is not null, hash, first.ReadOctetString());
+        }
+        return default;
+    }
 
-    private static string Key(X509Certificate2 certificate) => Convert.ToHexString(SHA256.HashData(certificate.RawDataMemory.Span));
+    private static AsnReader Open(ReadOnlyMemory<byte> signature, out List<Certified> certificates) => Open(signature, out certificates, out _);
 
-    private static string Name(X500DistinguishedName name) => name.Name;
+    private static AsnReader Open(ReadOnlyMemory<byte> signature, out List<Certified> certificates, out DateTimeOffset? time) => Open(signature, out certificates, out time, out _);
 
-    private static NotSignedException Missing(X509Certificate2 certificate, string what) => new(SigningRejection.MissingProof, $"The certificate of {Name(certificate.SubjectName)} {what}.");
+    /// <summary>Opens signed data (RFC 5652, 5.1) and reads it up to the end of the certificates.</summary>
+    private static AsnReader Open(ReadOnlyMemory<byte> signature, out List<Certified> certificates, out DateTimeOffset? time, out byte[] stamped)
+    {
+        stamped = [];
+        certificates = [];
+        time = null;
+        var all = new AsnReader(signature, AsnEncodingRules.BER).ReadSequence(); // after it stand zeros
+        if (all.ReadObjectIdentifier() != "1.2.840.113549.1.7.2") throw new AsnContentException();
+        var signed = all.ReadSequence(Paper.Context(0)).ReadSequence();
+        signed.ReadInteger();
+        signed.ReadSetOf(true);
+        var content = signed.ReadSequence();
+        if (content.ReadObjectIdentifier() == "1.2.840.113549.1.9.16.1.4" && content.HasData)
+        {
+            var stamp = new AsnReader(stamped = content.ReadSequence(Paper.Context(0)).ReadOctetString(), AsnEncodingRules.BER).ReadSequence();
+            stamp.ReadInteger();
+            stamp.ReadObjectIdentifier();
+            stamp.ReadSequence();
+            stamp.ReadInteger();
+            time = stamp.ReadGeneralizedTime();
+        }
+        if (!signed.HasData || !signed.PeekTag().HasSameClassAndValue(Paper.Context(0))) return signed;
+        for (var inside = signed.ReadSetOf(true, Paper.Context(0)); inside.HasData;)
+        {
+            if (certificates.Count == MostCertificates) throw new NotSignedException(SigningRejection.TooLarge, $"A signature has over {MostCertificates} certificates.");
+            var isPlain = inside.PeekTag() == Asn1Tag.Sequence; // and not one of the old kinds
+            var data = inside.ReadEncodedValue();
+            if (isPlain && Certified.Read(data) is { } one) certificates.Add(one);
+        }
+        return signed;
+    }
+
+    private static NotSignedException Missing(Certified certificate, string what) => new(SigningRejection.MissingProof, $"The certificate of {certificate.Name} {what}.");
 }

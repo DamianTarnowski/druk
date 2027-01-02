@@ -66,6 +66,65 @@ internal static class TestKeys
     /// <summary>The list of certificates that an issuer has revoked: none.</summary>
     public static byte[] Revoked(X509Certificate2 issuer) => new CertificateRevocationListBuilder().Build(issuer, 1, To, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 
+    /// <summary>The same by hand, with whatever .NET would not write.</summary>
+    public static byte[] Revoked(X509Certificate2 issuer, DateTimeOffset from, DateTimeOffset? until, params (string Id, bool IsCritical, byte[] Value)[] extensions)
+    {
+        var inner = new AsnWriter(AsnEncodingRules.DER);
+        using (inner.PushSequence())
+        {
+            inner.WriteInteger(1);
+            Sha256();
+            inner.WriteEncodedValue(issuer.SubjectName.RawData);
+            inner.WriteUtcTime(from);
+            if (until is { } end) inner.WriteUtcTime(end);
+            if (extensions.Length > 0)
+            {
+                using (inner.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0)))
+                using (inner.PushSequence())
+                {
+                    foreach (var (id, isCritical, value) in extensions)
+                    {
+                        using (inner.PushSequence())
+                        {
+                            inner.WriteObjectIdentifier(id);
+                            if (isCritical) inner.WriteBoolean(true);
+                            inner.WriteOctetString(value);
+                        }
+                    }
+                }
+            }
+        }
+        var content = inner.Encode();
+        inner.Reset();
+        using (inner.PushSequence())
+        {
+            inner.WriteEncodedValue(content);
+            Sha256();
+            using var key = issuer.GetRSAPrivateKey()!;
+            inner.WriteBitString(key.SignData(content, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+        return inner.Encode();
+
+        void Sha256()
+        {
+            using (inner.PushSequence())
+            {
+                inner.WriteObjectIdentifier("1.2.840.113549.1.1.11");
+                inner.WriteNull();
+            }
+        }
+    }
+
+    /// <summary>A certificate for a name and a key, signed by anybody.</summary>
+    public static X509Certificate2 Certify(string name, RSA key, string issuer, RSA by, DateTimeOffset from, DateTimeOffset until, bool isAuthority = true, X509KeyUsageFlags uses = X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, string? address = null, byte number = 1)
+    {
+        var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(isAuthority, false, 0, true));
+        request.CertificateExtensions.Add(Uses(uses));
+        if (address is not null) request.CertificateExtensions.Add(CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([address]));
+        return request.Create(new X500DistinguishedName(issuer), X509SignatureGenerator.CreateForRSA(by, RSASignaturePadding.Pkcs1), from, until, [number]).CopyWithPrivateKey(key);
+    }
+
     /// <summary>What stands at the addresses in the certificates.</summary>
     public static ValueTask<byte[]?> Fetch(Uri address, CancellationToken ct) => new(address.AbsoluteUri switch
     {
@@ -77,7 +136,7 @@ internal static class TestKeys
     });
 
     /// <summary>A small time stamp service (RFC 3161).</summary>
-    public static byte[] TimeStamp(ReadOnlyMemory<byte> request, int status = 0, string? time = null)
+    public static byte[] TimeStamp(ReadOnlyMemory<byte> request, int status = 0, string? time = null, X509Certificate2? clock = null, X509Certificate2[]? beside = null, bool isAlone = false, bool isNamed = true)
     {
         var asked = new AsnReader(request, AsnEncodingRules.DER).ReadSequence();
         asked.ReadInteger();
@@ -93,7 +152,10 @@ internal static class TestKeys
             else info.WriteEncodedValue([0x18, (byte)time.Length, .. System.Text.Encoding.ASCII.GetBytes(time)]);
         }
         var signed = new SignedCms(new ContentInfo(new("1.2.840.113549.1.9.16.1.4"), info.Encode()));
-        signed.ComputeSignature(new CmsSigner(SubjectIdentifierType.IssuerAndSerialNumber, Clock, null, RSASignaturePadding.Pkcs1) { IncludeOption = X509IncludeOption.EndCertOnly });
+        var signer = new CmsSigner(SubjectIdentifierType.IssuerAndSerialNumber, clock ?? Clock, null, RSASignaturePadding.Pkcs1) { IncludeOption = isAlone ? X509IncludeOption.None : X509IncludeOption.EndCertOnly };
+        if (isNamed) signer.SignedAttributes.Add(new AsnEncodedData("1.2.840.113549.1.9.16.2.47", [0x30, 0x26, 0x30, 0x24, 0x30, 0x22, 0x04, 0x20, .. SHA256.HashData((clock ?? Clock).RawData)]));
+        signed.ComputeSignature(signer);
+        foreach (var one in beside ?? []) signed.AddCertificate(one);
         var answer = new AsnWriter(AsnEncodingRules.DER);
         using (answer.PushSequence())
         {

@@ -245,7 +245,7 @@ internal sealed class Original
 
     private Encryption Unlock(ReadOnlyMemory<byte> value, string? password)
     {
-        if (password is null) throw new NotSignedException(SigningRejection.WrongPassword, $"The file has a password. Say it in {nameof(SignatureOptions)}.{nameof(SignatureOptions.Password)}.");
+        if (password is null) throw new NotSignedException(SigningRejection.WrongPassword, $"The file has a password. Say it in the options, as {nameof(SignatureOptions.Password)}.");
         var about = Entries.Read(Resolve(value), out _);
         if (!about.Is("Filter", "/Standard") || !about.Is("V", "5") || !about.Is("R", "6")) throw NotSignedException.Unknown("it is encrypted in a way Druk does not use");
         var (check, key) = (Bytes("U", 48), Bytes("UE", 32));

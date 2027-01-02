@@ -10,7 +10,7 @@ namespace Druk.Signing;
 /// </summary>
 internal sealed class Draft
 {
-    private const int MostFields = 1000, MostKept = 2000, Deepest = 50, Numeral = 10; // digits of the longest place in a file
+    private const int MostFields = 1000, MostKept = 2000, MostStored = 100 << 20, Deepest = 50, Numeral = 10; // digits of the longest place in a file
 
     private readonly ReadOnlyMemory<byte> _pdf;
     private readonly SignatureOptions _options;
@@ -47,8 +47,8 @@ internal sealed class Draft
         return new(file, hole);
     }
 
-    /// <summary>What is in the signatures of a file, the oldest first, and the certificates kept beside them (EN 319 142-1, 5.4.2).</summary>
-    public static (List<byte[]> Signatures, List<byte[]> Certificates) Read(ReadOnlyMemory<byte> pdf, string? password)
+    /// <summary>What is in the signatures of a file, the oldest first, and the certificates and lists kept beside them (EN 319 142-1, 5.4.2).</summary>
+    public static (List<byte[]> Signatures, List<byte[]> Certificates, List<byte[]> Lists) Read(ReadOnlyMemory<byte> pdf, string? password)
     {
         var draft = new Draft(pdf, new() { Password = password });
         var catalogue = draft.Catalogue();
@@ -57,7 +57,9 @@ internal sealed class Draft
         {
             foreach (var one in Values.List(draft.Resolve(fields), MostFields))
             {
-                if (Entries.Read(draft.Resolve(one), out _)["V"] is not { } value) continue;
+                var field = Entries.Read(draft.Resolve(one), out _);
+                if (field["Kids"] is not null) throw NotSignedException.Unknown("it has a form");
+                if (field["V"] is not { } value) continue;
                 var text = Entries.Read(draft.Resolve(value), out _)["Contents"] is { Length: > 2 } known && known.Span[0] == '<' ? known.Span[1..^1] : throw NotSignedException.Damaged("a signature in it is empty");
                 var bytes = new byte[text.Length / 2];
                 if (Convert.FromHexString(text, bytes, out _, out _) != System.Buffers.OperationStatus.Done) throw NotSignedException.Damaged("a signature in it is no signature");
@@ -65,7 +67,7 @@ internal sealed class Draft
             }
         }
         var store = catalogue["DSS"] is { } kept ? Entries.Read(draft.Resolve(kept), out _) : new();
-        return (signatures, draft.Kept(store, "Certs").ConvertAll(one => one.Data));
+        return (signatures, draft.Kept(store, "Certs").ConvertAll(one => one.Data), draft.Kept(store, "CRLs").ConvertAll(one => one.Data));
     }
 
     /// <summary>The file with certificates and lists of revoked ones after it. What it has already is not added again.</summary>
@@ -75,21 +77,26 @@ internal sealed class Draft
         var catalogue = draft.Catalogue();
         var store = catalogue["DSS"] is { } kept ? Entries.Read(draft.Resolve(kept), out _) : new();
         store.Set("Type", "/DSS");
+        long size = 0;
         foreach (var (name, all) in new[] { ("Certs", certificates), ("CRLs", lists) })
         {
             var old = draft.Kept(store, name);
             var known = old.Select(one => Convert.ToHexString(SHA256.HashData(one.Data))).ToHashSet(StringComparer.Ordinal);
             var references = old.ConvertAll(one => $"{one.Number} 0 R");
+            size += old.Sum(one => (long)one.Data.Length);
             foreach (var data in all)
             {
                 if (!known.Add(Convert.ToHexString(SHA256.HashData(data)))) continue;
                 references.Add($"{draft._free} 0 R");
                 draft._streams.Add((draft._free++, "", data));
+                size += data.Length;
             }
             if (references.Count > MostKept) throw new NotSignedException(SigningRejection.TooLarge, $"A file can have {MostKept} certificates and as many lists beside its signatures.");
             if (references.Count > 0) store.Set(name, $"[{string.Join(' ', references)}]");
         }
         if (draft._streams.Count == 0) return pdf.ToArray();
+        // More could be written, but this package would not read it again.
+        if (size > MostStored) throw new NotSignedException(SigningRejection.TooLarge, $"The certificates and lists beside the signatures would take over {MostStored >> 20} MB.");
         catalogue.Set("DSS", store.Write());
         return draft.Write(null, 0).File;
     }
